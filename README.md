@@ -13,9 +13,18 @@ From the project folder:
 python3 server.py
 ```
 
-Then open **http://localhost:8765/** in a browser. (Use a different port with
-`python3 server.py 9000`.) Everything lives in that folder: the board itself, and a
-`media/` folder holding every file you add.
+Then open **http://localhost:8765/** in a browser. Everything lives in that folder:
+the board itself, and a `media/` folder holding every file you add.
+
+Options:
+
+```
+python3 server.py --port 9000     # or -p 9000, or just: python3 server.py 9000
+python3 server.py --dir ~/show    # or -d: serve a different project folder
+python3 server.py --help
+```
+
+If the port is taken, the server says so and suggests the next one.
 
 ## The screen
 

@@ -40,7 +40,8 @@ Runs, in order, and fails if any step fails:
    descriptions). Add a binding in `bindings.js` first, then paste
    `node scripts/check_keybinds.mjs --print-table` output into README.
 3. `python3 -m unittest discover -s test -p "test_*.py"` — `server.py` tests
-   (atomic `/save`, `/import` traversal safety, HTTP `Range`, 404s).
+   (atomic `/save`, `/import` traversal safety, HTTP `Range`, 404s) and `test_cli.py`
+   (the `--port` / `--dir` flags, launched as real subprocesses).
 
 Sub-commands: `npm run test:node`, `npm run test:server`, `npm run test:keybinds`.
 

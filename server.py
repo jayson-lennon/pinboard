@@ -10,8 +10,10 @@ Endpoints:
   POST /save                 -> write board.json atomically (body: the JSON text)
   POST /import?name=<file>   -> write the body into media/<file>, returns {"path": "media/<file>"}
 
-Run from the project folder:  python3 server.py [port]
+Run from the project folder:  python3 server.py [--port N] [--dir DIR]
+                                  python3 server.py 9000        (bare port also accepted)
 """
+import argparse
 import errno
 import json
 import mimetypes
@@ -22,7 +24,7 @@ import tempfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-PROJECT = os.path.realpath(os.getcwd())
+PROJECT = os.path.realpath(os.getcwd())   # --dir changes this in main() before serving
 BUILD = os.path.join(PROJECT, "build")
 MEDIA = os.path.join(PROJECT, "media")
 BOARD = os.path.join(PROJECT, "board.json")
@@ -210,8 +212,50 @@ class Handler(SimpleHTTPRequestHandler):
         self._json(200, {"path": rel, "bytes": len(body)})
 
 
-def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+DEFAULT_PORT = 8765
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(
+        prog="server.py",
+        description="Serve a pinboard project folder. The folder it serves is the project: "
+                    "it holds board.json, media/ and build/.",
+        epilog="A bare number is also accepted as the port:  python3 server.py 9000",
+    )
+    p.add_argument("-p", "--port", type=int, default=None,
+                   help="port to listen on (default: %d)" % DEFAULT_PORT)
+    p.add_argument("-d", "--dir", default=None, metavar="DIR",
+                   help="project folder to serve (default: the current folder)")
+    p.add_argument("positional_port", nargs="?", type=int, default=None, metavar="[port]",
+                   help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+    if args.port is not None and args.positional_port is not None:
+        p.error("give the port once: either --port or a bare number, not both")
+    args.port = args.port if args.port is not None else (args.positional_port or DEFAULT_PORT)
+    if not 1 <= args.port <= 65535:
+        p.error("port must be 1-65535")
+    return args
+
+
+def use_project_dir(path):
+    """Point the module at a different project folder (for --dir)."""
+    global PROJECT, BUILD, MEDIA, BOARD
+    PROJECT = os.path.realpath(path)
+    BUILD = os.path.join(PROJECT, "build")
+    MEDIA = os.path.join(PROJECT, "media")
+    BOARD = os.path.join(PROJECT, "board.json")
+    Handler.directory = PROJECT  # SimpleHTTPRequestHandler resolves static paths against this
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.dir:
+        if not os.path.isdir(args.dir):
+            sys.exit("pinboard: --dir %s is not a folder" % args.dir)
+        use_project_dir(args.dir)
+    if not os.path.isfile(os.path.join(BUILD, "index.html")):
+        sys.exit("pinboard: no build/ in %s — run `npm run build` first" % PROJECT)
+    port = args.port
     mimetypes.add_type("application/javascript", ".mjs")
     mimetypes.add_type("text/html", ".html")
     try:
