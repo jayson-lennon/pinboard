@@ -15,6 +15,7 @@ mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = [];
 let ctx_boardZoomBefore = null, ctx_interactCanvasBefore = null, ctx_selection = null, ctx_selection2 = null, ctx_selection3 = null, ctx_shieldTop = null, ctx_spanTexts = null;
+let ctx_noTextHint = null, ctx_textLayer = null, ctx_interactCanvasAfter = null;
 let ctx_hlBoxes0 = null, ctx_hl = null, ctx_hl2 = null, ctx_hlBefore = null, ctx_hlAfter = null, ctx_hlAlign = null, ctx_hlOnPage3 = null, ctx_hlAfterDelete = null, ctx_hlAfterUndo = null, ctx_hlHide = null, ctx_hlAfterReload = null, ctx_hlReloadAlign = null, ctx_hlSaved = null;
 
 const proj = join(out, 'project');
@@ -135,33 +136,55 @@ await checkpoint('7-wheel-board-zooms', 'In BOARD mode, scrolling the wheel over
   await sleep(250);
 });
 
-await checkpoint('8-interact-textlayer', 'After double-clicking the PDF (currently the scanned/no-text page): does the badge read INTERACT, and is the hint "No selectable text on this page." shown at the bottom of the page?', 'INTERACT, hint shown, 0 spans', async () => {
+await checkpoint('8-interact-no-text-hint', 'Page 3 is a scanned page with no text. After double-clicking it: does the badge read INTERACT, and is the one-line hint "No selectable text on this page." shown near the TOP of the page (just under the page controls), fully visible?', 'INTERACT, hint shown at top, 0 spans', async () => {
   const c = await pageCentre();
   await page.mouse.dblclick(c.x + c.w / 2, c.y + c.h * 0.4);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 6000 });
   await page.waitForFunction(() => document.querySelector('.item-pdf-nohint'), null, { timeout: 8000 });
+  ctx_noTextHint = await page.evaluate(() => {
+    const h = document.querySelector('.item-pdf-nohint'); const r = h.getBoundingClientRect();
+    const canvas = document.querySelector('.item-pdf-canvas').getBoundingClientRect();
+    return { text: h.textContent.trim(), atTop: (r.top - canvas.top) / canvas.height, spans: document.querySelectorAll('.item-pdf .textLayer span').length };
+  });
 });
 
-await checkpoint('9-wheel-interact-flips', 'With the badge still INTERACT, scrolling the wheel UP over the PDF: does the page indicator change to 2 / 3 and does the board NOT zoom (canvas same size)?', 'page 2, canvas same size', async () => {
+await checkpoint('8b-interact-textlayer', 'Wheel up once over the page to go back to page 2 (a text page): is the hint GONE, does the page look like a normal text page in INTERACT (amber outline, crisp text, page controls reading 2 / 3), with real text spans present?', 'page 2, hint gone, spans > 0', async () => {
+  const c = await pageCentre();
+  await page.mouse.move(c.x + c.w / 2, c.y + c.h * 0.4);
+  await page.mouse.wheel(0, -120); // wheel up = previous page (deltaY < 0), as in checkpoint 9
+  await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('2'), null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
+  ctx_textLayer = await page.evaluate(() => ({
+    hint: !!document.querySelector('.item-pdf-nohint'),
+    spans: document.querySelectorAll('.item-pdf .textLayer span').length,
+    label: document.querySelector('.pdf-label').textContent.trim(),
+  }));
+});
+
+await checkpoint('9-wheel-interact-flips', 'With the badge still INTERACT, scrolling the wheel DOWN over the PDF: does the page indicator change to 3 / 3 and does the board NOT zoom (canvas same size)?', 'page 3, canvas same size', async () => {
   ctx_interactCanvasBefore = (await facts()).canvasBox;
   const c = await pageCentre();
   await page.mouse.move(c.x + c.w / 2, c.y + c.h * 0.4);
-  await page.mouse.wheel(0, -120); // wheel up = previous page
+  await page.mouse.wheel(0, 120); // wheel down = next page (deltaY > 0)
+  await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('3'), null, { timeout: 6000 });
+  // Page 3 is the scanned page: no spans by design. Wait for its hint instead, and
+  // record the canvas size so "the board did NOT zoom" is a fact, not an assumption.
+  await page.waitForFunction(() => document.querySelector('.item-pdf-nohint'), null, { timeout: 6000 });
+  // Fact, not assumption: the board must NOT have zoomed (wheel was consumed by the PDF).
+  ctx_interactCanvasAfter = (await facts()).canvasBox;
+  if (Math.abs(ctx_interactCanvasAfter.w - ctx_interactCanvasBefore.w) > 1) throw new Error(`board zoomed on INTERACT wheel: ${ctx_interactCanvasBefore.w} -> ${ctx_interactCanvasAfter.w}`);
+});
+
+await checkpoint('9b-wheel-interact-back', 'Scrolling the wheel UP over the PDF: does the indicator change back to 2 / 3, with real text spans again?', 'page 2, spans > 0', async () => {
+  const c = await pageCentre();
+  await page.mouse.move(c.x + c.w / 2, c.y + c.h * 0.4);
+  await page.mouse.wheel(0, -120); // wheel up = previous page (deltaY < 0)
   await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('2'), null, { timeout: 6000 });
   await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 6000 });
 });
 
-await checkpoint('9b-wheel-interact-forward', 'Scrolling the wheel DOWN over the PDF: does the indicator change to 3 / 3, and is the "No selectable text on this page" hint shown?', 'page 3, hint shown', async () => {
-  const c = await pageCentre();
-  await page.mouse.move(c.x + c.w / 2, c.y + c.h * 0.4);
-  await page.mouse.wheel(0, 120); // wheel down = next page
-  await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('3'), null, { timeout: 6000 });
-  await page.waitForFunction(() => document.querySelector('.item-pdf-nohint'), null, { timeout: 6000 });
-});
-
-// Back to page 2 (has text) for the selection test.
-await page.evaluate(() => document.querySelector('.pdf-prev').click());
-await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 6000 });
+// 9b already left us on page 2 with a live text layer — the selection test starts here.
+// (An extra .pdf-prev click here would go to page 1 and race its re-render.)
 
 await checkpoint('10-text-select', 'Is a full sentence of text on the page visibly SELECTED (highlighted in blue)? What does the selected text say?', 'selection == first span text', async () => {
   // Drag across the FIRST span only: press INSIDE the span (a press on the canvas under
@@ -374,6 +397,7 @@ for (const r of report) {
 }
 console.log(`  boardZoom canvas before=${JSON.stringify(ctx_boardZoomBefore)} | interact canvas before=${JSON.stringify(ctx_interactCanvasBefore)}`);
 console.log(`  HL: color=${ctx_hl?.color} added=${ctx_hl?.highlights.length} then=${ctx_hl2?.highlights.length} onPage3=${ctx_hlOnPage3} afterDelete=${ctx_hlAfterDelete?.highlights.length} afterUndo=${ctx_hlAfterUndo?.highlights.length} hide: hidden=${ctx_hlHide?.hidden} n=${ctx_hlHide?.highlights.length} afterReload=${ctx_hlAfterReload?.highlights.length} saved=${JSON.stringify(ctx_hlSaved)}`);
+console.log(`  TEXT noTextHint=${JSON.stringify(ctx_noTextHint)} textLayer=${JSON.stringify(ctx_textLayer)}`);
 console.log(`  HL after reload: boxes=${JSON.stringify(ctx_hlAfterReload?.boxes)} align=${JSON.stringify(ctx_hlReloadAlign)}`);
 console.log(`  HL box0 vs span0: box=${JSON.stringify(ctx_hl?.boxes[0])} span=${JSON.stringify(ctx_hlBoxes0?.[0])}`);
 console.log(`  HL align after resize: ${JSON.stringify(ctx_hlAlign)}`);
