@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<button id="b" style="position:absolute;left:40px;top:40px;width:160px;height:60px;font-size:20px">click me</button>
+<input id="i" style="position:absolute;left:40px;top:140px;width:200px;font-size:20px">
+<script>
+  let n = 0;
+  document.getElementById('b').onclick = () => { n++; document.getElementById('b').textContent = 'clicked ' + n; };
+  window.clicks = () => n;
+</script>
