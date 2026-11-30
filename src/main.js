@@ -179,9 +179,10 @@ function onPaste(e) {
 
 // ---------- boot ----------
 async function main() {
+  // The server answers 204 when no board exists yet (fresh project); start empty then.
   try {
     const r = await fetch('board.json', { cache: 'no-store' });
-    if (r.ok) store.board = normalize(await r.json());
+    if (r.status === 200) store.board = normalize(await r.json());
   } catch { /* start empty */ }
   shell = new Shell(store, { onSelectTab: selectTab, onNewTab: newTab, onDeleteTab: deleteTab });
   board = new Board(store, shell);

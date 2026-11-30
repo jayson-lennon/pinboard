@@ -94,6 +94,18 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"pinboard", body)
         self.assertTrue(headers["Content-Type"].startswith("text/html"))
 
+    def test_missing_board_is_204_not_404(self):
+        # Other tests may have saved a board already; start from "no board".
+        try:
+            os.unlink(os.path.join(self.tmp, "board.json"))
+        except FileNotFoundError:
+            pass
+        status, _, body = self.get("/board.json")
+        self.assertEqual(status, 204)
+        self.assertEqual(body, b"")
+        self.post("/save", b'{"n": 1}')
+        self.assertEqual(self.get("/board.json")[0], 200)   # once saved, it's a normal file
+
     def test_missing_file_404(self):
         self.assertEqual(self.get("/media/nope.bin")[0], 404)
         self.assertEqual(self.get("/build/missing.js")[0], 404)

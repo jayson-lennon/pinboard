@@ -75,6 +75,14 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", ""):
             return self._serve_file(os.path.join(BUILD, "index.html"))
+        if path == "/board.json" and not os.path.isfile(BOARD):
+            # No board yet (fresh project): answer "no content" rather than a 404 so the
+            # browser console stays clean on first load. The client starts empty.
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         # Project files (media/, board.json) win; otherwise look in build/ so that
         # index.html can reference ./bundle.js, ./styles.css and the pdf.js worker.
         local = self.translate_path(path)
