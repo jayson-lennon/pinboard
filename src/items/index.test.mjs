@@ -3,19 +3,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { types, forFile, byName } from './index.js';
+import { types, forFile, forText, forHtml, byName } from './index.js';
 
 const F = (name, type = '') => ({ name, type });
 
 // ---------- the list ----------
 
-test('the registry lists markdown, text, pdf, image, video and html, in that order', () => {
+test('the registry lists markdown, text, pdf, image, video, html and link, in that order', () => {
   // Given the registry.
   // When listing every type's name.
   const names = types().map((t) => t.type);
 
   // Then the order is the one forFile() relies on: markdown precedes text because both claim .md.
-  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'html']);
+  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'html', 'link']);
 });
 
 test('every type in the registry exports the full contract', () => {
@@ -55,7 +55,7 @@ test('byName returns null for an unknown type', () => {
 
 // ---------- purity at import (invariant 3) ----------
 
-for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'html']) {
+for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'html', 'link']) {
   test(`${name}/index.js imports in Node with no DOM`, () => {
     // Given a Node process with no `document`, `window` or `navigator`.
     // When importing the type's index.js.
@@ -223,4 +223,66 @@ test('forFile: a dropped .markdown is a markdown item, never a text item', () =>
 
   // Then it is a markdown item.
   assert.equal(t?.type, 'markdown');
+});
+
+// ---------- forText: which type wants clipboard text ----------
+
+test('forText: a bare https URL is wanted by the link type', () => {
+  // Given clipboard text that is exactly one https URL.
+  // When asking the registry which type wants it.
+  const hit = forText('https://example.com/a?b=c');
+
+  // Then the link type answers with the URL as its value.
+  assert.equal(hit?.type.type, 'link');
+  assert.equal(hit?.value, 'https://example.com/a?b=c');
+});
+
+test('forText: a file:// URL is wanted by no type', () => {
+  // Given clipboard text that is a file:// URL — a path, not a link.
+  // When asking the registry.
+  const hit = forText('file:///home/you/notes.txt');
+
+  // Then no type wants it.
+  assert.equal(hit, null);
+});
+
+test('forText: plain words are wanted by no type', () => {
+  // Given clipboard text that is an ordinary sentence.
+  // When asking the registry.
+  const hit = forText('see https://example.com here');
+
+  // Then no type wants it.
+  assert.equal(hit, null);
+});
+
+// ---------- forHtml: which type wants clipboard HTML ----------
+
+const KAGI = '<meta http-equiv="content-type" content="text/html; charset=utf-8"><img src="https://p.kagi.com/proxy/Sample-Final-blue-6d294ab8024a4cdca8050cc58ab20c42.jpg?c=ex-HQjOvs1gvVedvCIaSxQ90orVlD_I2Fqs45DZpQhGA2_3PlaiGZl5z8CfRzqUirRghbPAY3I6qR8ipuoGPQF3_dgzypueOPgUVILS4O-UJ6Ov8mOT1Lq-h5d86Nl-nnmNbVlaO79ULO3Jn3BFXwledIqwlfqHHT9dtpSvBmL-UL4C3oXMxG1xmlUqlseZiuQqQoNJjgusUkC26bPSg4aB57YC3Bv5BRz4jmYCzC2d1EDp4NAK7Lpr2vp-XYxKJ" id="PreviewImageElement">';
+
+test('forHtml: a web "copy image" is wanted by the image type, with the src as its value', () => {
+  // Given the HTML a browser puts on the clipboard for a copied web image.
+  // When asking the registry which type wants it.
+  const hit = forHtml(KAGI);
+
+  // Then the image type answers with the picture's address.
+  assert.equal(hit?.type.type, 'image');
+  assert.equal(hit?.value, 'https://p.kagi.com/proxy/Sample-Final-blue-6d294ab8024a4cdca8050cc58ab20c42.jpg?c=ex-HQjOvs1gvVedvCIaSxQ90orVlD_I2Fqs45DZpQhGA2_3PlaiGZl5z8CfRzqUirRghbPAY3I6qR8ipuoGPQF3_dgzypueOPgUVILS4O-UJ6Ov8mOT1Lq-h5d86Nl-nnmNbVlaO79ULO3Jn3BFXwledIqwlfqHHT9dtpSvBmL-UL4C3oXMxG1xmlUqlseZiuQqQoNJjgusUkC26bPSg4aB57YC3Bv5BRz4jmYCzC2d1EDp4NAK7Lpr2vp-XYxKJ');
+});
+
+test('forHtml: HTML with no image is wanted by no type', () => {
+  // Given a paragraph of pasted HTML.
+  // When asking the registry.
+  const hit = forHtml('<p>just <b>text</b></p>');
+
+  // Then no type wants it.
+  assert.equal(hit, null);
+});
+
+test('forHtml: a data: image is wanted by no type', () => {
+  // Given HTML whose image is inline data — nothing to download.
+  // When asking the registry.
+  const hit = forHtml('<img src="data:image/png;base64,iVBORw0KGgo=">');
+
+  // Then no type wants it.
+  assert.equal(hit, null);
 });

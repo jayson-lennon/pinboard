@@ -4,6 +4,7 @@
 import { Board } from './board.js';
 import { types } from '../items/index.js';
 import { bindRows } from './keys.js';
+import { cascade } from './geometry.js';
 
 export function activate(host) {
   const board = new Board(host);
@@ -37,9 +38,10 @@ export function activate(host) {
   // The live camera object itself (it is replaced on tab switch, so a getter, not a snapshot).
   host.registerCell('camera', { get: () => board.camera });
   // Placing a new item: `at` is a SCREEN point (a drop) or null (paste / picker → the
-  // viewport centre). The import slice calls this; it never learns the camera.
+  // viewport centre, stepped down-right for each item already there so successive pastes do
+  // not stack). The import slice calls this; it never learns the camera.
   host.registerCell('add', (item, at) => {
-    const p = at ? board.camera.toBoard(at.x, at.y) : board.camera.toBoard(window.innerWidth / 2, window.innerHeight / 2);
+    const p = at ? board.camera.toBoard(at.x, at.y) : centreWithCascade(board);
     return board.add({ ...item, x: p.x, y: p.y });
   });
   host.onMode((_mode, tool) => board.setTool(tool ?? 'select'));
@@ -55,4 +57,12 @@ export function activate(host) {
   document.addEventListener('keyup', (e) => board.syncModifier(e));
 
   return board;
+}
+
+// The viewport centre in board space, offset by the cascade step for however many items the
+// tab already holds (see geometry.cascade).
+function centreWithCascade(board) {
+  const p = board.camera.toBoard(window.innerWidth / 2, window.innerHeight / 2);
+  const c = cascade(board.store.tab.items.length);
+  return { x: p.x + c.x, y: p.y + c.y };
 }

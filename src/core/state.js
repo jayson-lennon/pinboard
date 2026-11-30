@@ -12,7 +12,7 @@
 //   currentTab: <index into tabs>,
 //   tabs: [ { id, name, camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
 // }
-// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text', src, x, y, w, h, rotation,
+// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link', src (a media/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
 //         highlights (pdf): the pdf.js viewer's own highlight annotations, serialised —
 //         see normalizeHighlight(). Page-space, so they survive item resize/move/rotation. }

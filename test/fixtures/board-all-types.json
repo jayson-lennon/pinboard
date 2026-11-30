@@ -99,6 +99,16 @@
           "w": 720,
           "h": 540,
           "rotation": 0
+        },
+        {
+          "id": "it_a7",
+          "type": "link",
+          "src": "https://example.com/",
+          "x": 80,
+          "y": 80,
+          "w": 480,
+          "h": 160,
+          "rotation": 0
         }
       ],
       "strokes": [

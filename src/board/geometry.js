@@ -2,6 +2,17 @@
 // records for undo, and the rotation a drag produces. No DOM, no state — the board calls
 // these with the numbers it has.
 
+// The offset, in board units, for the n-th item in a row placed at the viewport centre with
+// no drop point (a paste, the picker). Each one steps down-right so successive pastes do not
+// land exactly on top of each other; the step wraps after CASCADE_WRAP so a long run never
+// walks off the screen.
+export const CASCADE_STEP = 24;
+export const CASCADE_WRAP = 8;
+export function cascade(n) {
+  const k = ((n % CASCADE_WRAP) + CASCADE_WRAP) % CASCADE_WRAP;
+  return { x: k * CASCADE_STEP, y: k * CASCADE_STEP };
+}
+
 // The five transform fields a move/resize/rotate can change. History entries store these.
 export function snapshot(item) { return { x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }; }
 

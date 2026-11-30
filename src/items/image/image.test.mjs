@@ -175,3 +175,44 @@ test('the image type binds no keys', () => {
   // Then there are none.
   assert.equal(count, 0);
 });
+
+// ---------- fromHtml: the picture's address in pasted HTML ----------
+
+const HTML_SRC_CASES = [
+  ['double-quoted src', '<img src="https://example.com/pic.png">', 'https://example.com/pic.png'],
+  ['single-quoted src', "<img src='https://example.com/pic.png'>", 'https://example.com/pic.png'],
+  ['spaces around the equals sign', '<img src = "https://example.com/pic.png">', 'https://example.com/pic.png'],
+  ['uppercase tag and attribute', '<IMG SRC="https://example.com/pic.png">', 'https://example.com/pic.png'],
+  ['a src with a query string', '<img src="https://p.kagi.com/proxy/x.jpg?c=abc_123">', 'https://p.kagi.com/proxy/x.jpg?c=abc_123'],
+  ['the second img when the first is a data: URL', '<img src="data:image/png;base64,xx"><img src="https://example.com/real.png">', 'https://example.com/real.png'],
+];
+
+for (const [label, html, want] of HTML_SRC_CASES) {
+  test(`fromHtml finds the address in ${label}`, () => {
+    // Given pasted HTML with ${label}.
+    // When asking the image contract's fromHtml.
+    const src = image.fromHtml(html);
+
+    // Then the http(s) address comes back.
+    assert.equal(src, want);
+  });
+}
+
+const HTML_NO_SRC_CASES = [
+  ['no img at all', '<p>hello</p>'],
+  ['a data: URL only', '<img src="data:image/png;base64,iVBORw0KGgo=">'],
+  ['a relative address', '<img src="/static/pic.png">'],
+  ['an empty string', ''],
+  ['a missing value', undefined],
+];
+
+for (const [label, html] of HTML_NO_SRC_CASES) {
+  test(`fromHtml answers null for ${label}`, () => {
+    // Given ${label}.
+    // When asking fromHtml.
+    const src = image.fromHtml(html);
+
+    // Then nothing comes back — there is nothing to download.
+    assert.equal(src, null);
+  });
+}

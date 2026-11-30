@@ -1,8 +1,9 @@
 // Unit tests for the board's pure transform geometry: snapshot, proportional resize,
-// rotation, and the interact-modifier check. No DOM, no state.
+// rotation, the interact-modifier check, and the cascade offset for centre-placed items.
+// No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, rotation, modifierHeld } from './geometry.js';
+import { snapshot, resize, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -203,4 +204,44 @@ test('no modifier held is false for every modifier', () => {
   // When checked against each modifier
   // Then none is held
   for (const m of ['alt', 'ctrl', 'shift', 'meta']) assert.equal(modifierHeld(e, m), false);
+});
+
+// ---------- cascade: where the n-th centre-placed item lands ----------
+
+test('cascade: the first centre-placed item gets no offset', () => {
+  // Given nothing has been placed yet.
+  // When asking for the cascade offset.
+  const c = cascade(0);
+
+  // Then it is exactly the viewport centre.
+  assert.deepEqual(c, { x: 0, y: 0 });
+});
+
+test('cascade: each further item steps down and right by CASCADE_STEP', () => {
+  // Given three items already placed at the centre.
+  // When asking for the fourth's offset.
+  const c = cascade(3);
+
+  // Then it is three steps down-right, so it does not sit on top of them.
+  assert.deepEqual(c, { x: 3 * CASCADE_STEP, y: 3 * CASCADE_STEP });
+});
+
+test('cascade: the offset wraps after CASCADE_WRAP so it never walks off the screen', () => {
+  // Given CASCADE_WRAP items already placed at the centre.
+  // When asking for the next offset.
+  const c = cascade(CASCADE_WRAP);
+
+  // Then it is back at the centre.
+  assert.deepEqual(c, { x: 0, y: 0 });
+  // And the one after that is a single step again.
+  assert.deepEqual(cascade(CASCADE_WRAP + 1), { x: CASCADE_STEP, y: CASCADE_STEP });
+});
+
+test('cascade: a negative count wraps instead of going up-left', () => {
+  // Given a count below zero, which modulo alone would turn into a negative offset.
+  // When asking for the cascade offset.
+  const c = cascade(-1);
+
+  // Then it is the last step before the wrap.
+  assert.deepEqual(c, { x: (CASCADE_WRAP - 1) * CASCADE_STEP, y: (CASCADE_WRAP - 1) * CASCADE_STEP });
 });

@@ -50,9 +50,19 @@ If the port is taken, the server says so and suggests the next one.
 
 ## Adding material
 
-Drop files from your file manager anywhere onto the board, paste an image from the
-clipboard, or press `I` to pick files. A copy of every file is placed in the project's
-`media/` folder — the original is never touched.
+Drop files from your file manager anywhere onto the board, paste from the clipboard, or
+press `I` to pick files. A copy of every file is placed in the project's `media/` folder —
+the original is never touched.
+
+The clipboard can hold any of these, and one paste makes one item:
+
+- **an image file** — a screenshot, or "Copy image" in an editor;
+- **an image copied from a web page** — it arrives as HTML, so the server fetches the picture
+  into `media/` once, and the board works offline afterwards;
+- **a web address** (`http://` or `https://`) — it becomes a link item;
+- **the path of a file** (absolute, or starting with `~`) — copied in exactly as if dropped.
+
+Anything else on the clipboard is left alone.
 
 | You add | You get |
 |---|---|
@@ -60,6 +70,7 @@ clipboard, or press `I` to pick files. A copy of every file is placed in the pro
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
+| Web address (pasted) | The URL as a link. Double-click it (or hold `Alt`) and click to open it in a new browser tab. |
 | Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
 | Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
 | Code & config (`.py`, `.js`, `.ts`, `.rs`, `.go`, `.c`, `.json`, `.yml`, `.toml`, `.sql`, `Dockerfile`, `Makefile`…) | The file in monospace with syntax highlighting. An extension that isn't on the list still opens — as plain text. |
