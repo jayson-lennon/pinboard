@@ -68,14 +68,15 @@ an item with `Ctrl+D`) and change the page on each copy. Every PDF has `‹ n / 
 page controls in its top-right corner: click `‹` / `›` to step, or click the `n / N`
 text, type a page number and press `Enter` (`Esc` cancels). With a PDF selected you
 can also use `Ctrl+Page Up` / `Ctrl+Page Down`. Inside an interacted PDF, the mouse
-wheel turns pages.
+wheel turns pages. To select or highlight text you need the page's text layer: hold
+`Alt` over the PDF and drag, or double-click it first (see below).
 
 ## Working with items
 
 Click an item to select it — you'll see four corner grips and a round grip above it.
 
 - **Move:** drag it.
-- **Resize:** drag a corner grip. Hold `Shift` to keep the proportions.
+- **Resize:** drag a corner grip. Resizing always keeps the item's proportions.
 - **Rotate:** drag the round grip. Hold `Shift` to snap to 15° steps.
 - **Delete:** `Delete` or `Backspace`. **Duplicate:** `Ctrl+D`.
 - **Nudge:** arrow keys (1px; hold `Shift` for 10px).

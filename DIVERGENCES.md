@@ -113,3 +113,31 @@ Every departure from `.plans/pinboard/plan.md`, logged at the moment it happened
 - Why: Chromium reports **every** 404 response as a console error. A first-time import is by definition a miss, so each new file emitted one — the `visual-board` driver (which imports four files) reported `console errors: 4`. The "0 console errors" gate caught it; a miss is an ordinary answer, not a missing resource.
 - Resolution: `200 {"path": "media/…"}` on a hit, `200 {"path": null}` on a miss, `400` only for a malformed hash. Client treats a falsy path as a miss. Two tests renamed (`…miss_is_200_null`) and the symlink test strengthened: it now asserts the outside-of-`media/` target is reported as *not found*, not just "some error".
 - Spec changed: no
+
+## D-17: The grid is a 45° lattice (two crossing families), not a single line pattern
+- When: Follow-up run, Phase 5 (3a20796); corrects the first run's grid (D-11 era).
+- What diverged: the first run shipped `repeating-linear-gradient(45deg, … 60px)` — ONE family of 45° lines — and it rendered as dashes at 100% and specks at ≤0.5×.
+- Why: two faults. (1) The brief said "a GRID rotated 45°"; a grid has intersecting lines, and one family is half a grid. (2) A 45° stripe tiled into a square tile it cannot connect across is broken by construction — the earlier claim that it "pans and scales with the camera as the grid does today" was true of the math and false of the rendering. The image model confirmed it from screenshots (zoom 2 continuous, zoom 1 dashed, ≤0.5 specks).
+- Resolution: `src/grid.js` draws a canvas tile containing BOTH families, regenerated at the current camera scale so the line stays ~1 device pixel, with an 8 px spacing floor. The tile is exactly one period in whole device pixels and the realised spacing is derived from it — that is what makes it seamless (a fraction-of-a-pixel period error produced one brighter line / blob / band per tile; all three were named by the image model and are gone). `--bg-grid` `#262932` → `#282c35` (WCAG relative luminance ×1.126, hue preserved; measured 1.122 from the rendered tile).
+- Spec changed: yes — "single 45° diagonal line pattern" → "45°-rotated lattice, two crossing families, 60 px perpendicular spacing, continuous at every zoom". The RECORD entry is amended to match.
+
+## D-18: Corner resize is always proportional; `Shift` no longer matters for corners
+- When: Follow-up run, Phase 1 (1d695aa).
+- What diverged: the plan's end state kept `Shift+corner` as "keep proportions" and made the non-uniform path stay available. The run removed the non-uniform path for grips entirely.
+- Why: the user said "there is no situation where I want to scale non-uniformly", and non-uniform resize was the direct cause of the highlight-misplacement report: with aspect ≠ page aspect the canvas is letterboxed (scale `min(w/W, h/H)`) while highlights were positioned against the wrapper, so they slid off the page.
+- Resolution: `board.resize()` preserves the aspect captured at pointer-down for every corner grip, `Shift` or not. Highlights and the text layer are now positioned over the **canvas**, not the wrapper, so a hand-edited non-uniform item still loads and keeps its highlights on the words. Edge grips are gone (there were none to remove; the four corners are the only grips).
+- Spec changed: yes — "Hold `Shift` to keep the proportions" is removed from README; "Resize" now states proportions are always kept.
+
+## D-19: PDF text selection is owned by the app, not by the browser's drag-selection
+- When: Follow-up run, Phase 3 (4e12855).
+- What diverged: the plan said to port pdf.js's `.endOfContent` sentinel and let the browser's selection flow. That alone made things WORSE: with a `pointer-events: none` container (invariant I7) the sentinel became the only anchor, so every press anchored at the END of the page.
+- Why: pdf.js spans are absolutely positioned islands (11 px ink on a 14 px pitch) and native drag hit-testing is unreliable in the gaps — a slow single-line drag collapsed to nothing, a press above the first line selected nothing, a drag ending below the last line flipped the anchor to "Sph".
+- Resolution: the layer owns the drag outright. `pointerdown` fixes the anchor (the browser's caret when on a span, else `nearestTextRange()`), every `pointermove` writes the range explicitly, and the native drag-selection is suppressed for the duration (`.textLayer.owned`). `nearestTextRange` resolves bands at the midpoint of the gap (ties → the line above), maps above-the-first-line to the start of text and below-the-last to the end.
+- Spec changed: no — the end state ("a drag that starts in a gap, above the first line or below the last still selects the nearest text") is met; only the mechanism changed.
+
+## D-20: A highlight covers the whole line box, and old highlights keep their old thin boxes
+- When: Follow-up run, Phase 4 (ec005a1).
+- What diverged: the first run stored the selection's `getClientRects()` box (a thin band tight to the glyphs). The follow-up stores the LINE box (pitch-high, no gap between consecutive lines), and old highlights are not migrated.
+- Why: "the highlight on PDF is in the wrong spot and the wrong size" — the thin box was the "wrong size"; a highlighter covers the line. Old highlights are not migrated because rewriting stored user data without a way to re-derive the original selection would be guesswork.
+- Resolution: `expandToLineBoxes()` snaps each rect's vertical extent to its line box (horizontal extent is kept, so partial lines stay partial); a line followed by a blank line is capped at 1.45× its ink height so a paragraph break is never painted. Old highlights load unchanged (they keep the thin boxes they were made with); re-create one with `H` to get the line box.
+- Spec changed: yes — "covering the selection's line boxes" is now explicit and the no-migration rule is recorded.
