@@ -144,9 +144,15 @@ export class Board {
   // pinned state in step with the model. The pushpin must swallow the press itself: with
   // the interact modifier held, onItemPointerDown would otherwise start a drag from it,
   // and a double-click on it would toggle INTERACT.
+  //
+  // The chip's element (the hover reach) is taller than the box the user sees: it extends
+  // down to the item's top edge so the pointer never leaves the item wrapper on the way
+  // from the item to the chip. The visible box is .item-filename-box inside it.
   makeFilenameChip(item) {
     const chip = document.createElement('div');
     chip.className = 'item-filename';
+    const box = document.createElement('div');
+    box.className = 'item-filename-box';
     const pin = document.createElement('button');
     pin.type = 'button';
     pin.className = 'item-pin';
@@ -159,7 +165,8 @@ export class Board {
     pin.setAttribute('aria-label', 'Pin the file name');
     const name = document.createElement('span');
     name.className = 'item-filename-name';
-    chip.append(pin, name);
+    box.append(pin, name);
+    chip.append(box);
     for (const type of ['pointerdown', 'dblclick']) pin.addEventListener(type, (e) => e.stopPropagation());
     pin.addEventListener('click', (e) => { e.stopPropagation(); this.togglePin(item); });
     return chip;
@@ -208,9 +215,12 @@ export class Board {
     const name = item.src ? item.src.split('/').pop() : '';
     const label = chip.querySelector('.item-filename-name');
     const pin = chip.querySelector('.item-pin');
+    // The tooltip goes on the visible box, so it appears when the pointer is on what the
+    // user sees as the chip, not in the transparent reach beneath it.
+    const box = chip.querySelector('.item-filename-box');
     if (label.textContent !== name) {
       label.textContent = name;
-      chip.title = name;
+      box.title = name;
     }
     chip.classList.toggle('no-file', !name);
     const pinned = !!item.pinned;

@@ -394,11 +394,35 @@ test('the chip sits outside the item, wholly above its top edge and flush to its
   await pinboard.openPage();
   await dropCode(page);
   await enterInteract(page);
-  // When the chip's box and the item's box are measured
-  const [chip, item] = await Promise.all([page.locator(CHIP).boundingBox(), page.locator('.item').first().boundingBox()]);
-  // Then the chip ends at or above the item's top, and starts at the item's left
-  expect(chip.y + chip.height).toBeLessThanOrEqual(item.y + 1);
+  // When the visible chip's box and the item's box are measured
+  const [chip, item] = await Promise.all([page.locator('.item-filename-box').boundingBox(), page.locator('.item').first().boundingBox()]);
+  // Then the visible chip ends above the item's top, and starts at the item's left
+  expect(chip.y + chip.height).toBeLessThanOrEqual(item.y);
   expect(Math.abs(chip.x - item.x)).toBeLessThanOrEqual(1);
+});
+
+test('with the modifier held, the pointer can travel from the item into the chip without it vanishing, and pin it', async ({ page, pinboard }) => {
+  // Given a dropped code file, with Alt held over the item so its chip is showing
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  const item = await page.locator('.item').first().boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(item.x + 30, item.y + 40);
+  await expect(page.locator(CHIP)).toBeVisible();
+  // When the pointer walks straight up from inside the item toward the chip, one pixel at a time
+  const chip = await page.locator('.item-filename-box').boundingBox();
+  let hiddenAt = null;
+  for (let y = item.y + 20; y >= chip.y + chip.height / 2; y -= 1) {
+    await page.mouse.move(item.x + 30, y);
+    if (!(await chipVisible(page))) { hiddenAt = y; break; }
+  }
+  // Then it never left: the chip was still showing at every pixel on the way in
+  expect(hiddenAt).toBeNull();
+  // And the pushpin can be clicked while Alt is still held, and the pin takes
+  await page.locator('.item-pin').click();
+  await expect(page.locator('.item-pin')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Alt');
 });
 
 test('the pushpin shows a glyph, and pinning changes its colour', async ({ page, pinboard }) => {
