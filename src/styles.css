@@ -3,7 +3,7 @@
 
 :root {
   --bg: #1b1d22;
-  --bg-grid: #262932;
+  --bg-grid: #282c35;
   --bg-panel: #121418;
   --bg-panel-2: #1a1d24;
   --fg: #e6e8ee;
@@ -35,12 +35,11 @@ body {
   position: absolute;
   inset: 0;
   background-color: var(--bg);
-  /* Single 45° line pattern, 60 px pitch (perpendicular distance between lines).
-     The tile is square so the angle stays true; board.js sets background-size to
-     60 * camera.scale and background-position to the camera translate, so the grid
-     pans and zooms with the board exactly as the old square grid did. */
-  background-image: repeating-linear-gradient(45deg, var(--bg-grid) 0 1px, transparent 1px 60px);
-  background-size: 60px 60px;
+  /* The grid is a 45°-rotated lattice drawn by board.js as a canvas tile (src/grid.js):
+     two crossing line families, 60 px apart, re-tiled at the current zoom so the line
+     stays a hairline. Only the line colour lives here; --bg-grid is ~10% brighter than
+     the old value (WCAG relative luminance 1.126× on #262932, hue preserved). */
+  background-repeat: repeat;
 }
 
 /* ---------- chrome: rail, status strip, toolbar ----------

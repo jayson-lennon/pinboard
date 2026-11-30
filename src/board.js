@@ -15,10 +15,10 @@ import * as imageView from './items/image.js';
 import * as videoView from './items/video.js';
 import * as htmlView from './items/html.js';
 import * as pdfView from './items/pdf.js';
+import { gridSpacing, makeGridTile } from './grid.js';
 import { placeholder } from './items/common.js';
 
 const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView };
-const GRID_PITCH = 60; // board px between diagonal grid lines (must match styles.css .board)
 
 export class Board {
   constructor(store, shell, cb = {}) {
@@ -399,8 +399,25 @@ export class Board {
   applyCamera() {
     this.layer.style.transform = `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.camera.scale})`;
     this.layer.style.transformOrigin = '0 0';
+    // The grid pans with the camera (cheap, every frame) and is re-tiled only when the
+    // scale actually changes (see grid.js): the tile is drawn at the current spacing so
+    // the line stays ~1 device pixel at every zoom.
     this.host.style.backgroundPosition = `${this.camera.x}px ${this.camera.y}px`;
-    this.host.style.backgroundSize = `${GRID_PITCH * this.camera.scale}px ${GRID_PITCH * this.camera.scale}px`;
+    const spacing = gridSpacing(this.camera.scale);
+    if (spacing !== this._gridSpacing) { this._gridSpacing = spacing; this.scheduleGridTile(spacing); }
+  }
+
+  // Redraw the grid tile on the next frame (a zoom gesture fires applyCamera many times).
+  scheduleGridTile(spacing) {
+    if (this._gridRaf) return;
+    this._gridRaf = requestAnimationFrame(() => {
+      this._gridRaf = null;
+      if (spacing !== this._gridSpacing) return; // a newer scale already superseded this one
+      const color = getComputedStyle(this.host).getPropertyValue('--bg-grid').trim() || '#282c35';
+      const tile = makeGridTile(spacing, window.devicePixelRatio || 1, color);
+      this.host.style.backgroundImage = tile.image;
+      this.host.style.backgroundSize = tile.size;
+    });
   }
 
   persistCamera() {
