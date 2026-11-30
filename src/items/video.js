@@ -25,6 +25,9 @@ export function mount(item) {
   video.addEventListener('loadedmetadata', () => {
     seekPending = false;
     seekToStart();
+    // With preload="metadata" a paused video at 0 shows black; a tiny seek decodes
+    // the first frame so the item shows its poster-like frame after reload.
+    if ((item.start ?? 0) === 0) { try { video.currentTime = 0.001; } catch { /* ignore */ } }
   });
   video.addEventListener('error', () => { video.classList.add('failed'); });
   video.addEventListener('play', () => {

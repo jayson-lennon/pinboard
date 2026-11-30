@@ -122,9 +122,14 @@ function onKeydown(e) {
   board.syncModifier(e);
   const key = eventToKey(e);
   if (!key) return;
-  const b = lookup(BINDINGS, key, board.selected.size ? 'items' : 'always');
-  if (!b) return;
-  const fn = ALWAYS_KEYS[key] || ITEM_KEYS[key];
+  const scope = board.selected.size ? 'items' : 'always';
+  // Shift is a constraint modifier (nudge 10px, etc.): "shift+arrowdown" falls back to
+  // the plain "arrowdown" binding and the handler reads e.shiftKey. Only when the
+  // shift-chord itself is not a binding (shift+delete / shift+home are real bindings).
+  const plain = key.startsWith('shift+') ? key.slice(6) : key;
+  const useKey = lookup(BINDINGS, key, scope) ? key : (lookup(BINDINGS, plain, scope) ? plain : null);
+  if (!useKey) return;
+  const fn = ALWAYS_KEYS[useKey] || ITEM_KEYS[useKey];
   if (fn) { e.preventDefault(); fn(e); }
 }
 function onKeyup(e) { if (!isTextInput(e.target)) board.syncModifier(e); }
