@@ -120,6 +120,13 @@ export class GridLayer {
     this._raf = requestAnimationFrame(() => { this._raf = 0; this.draw(); });
   }
 
+  // Force a redraw even though camera/angle/dpr are unchanged — for when only the COLOUR
+  // changed (a theme switch). draw() keys its cache on geometry alone, so the key is cleared.
+  redraw() {
+    this._lastKey = '';
+    this.draw();
+  }
+
   // Redraw only when something that changes the picture changed (camera, angle, dpr).
   draw() {
     const { x, y, scale } = this.camera;

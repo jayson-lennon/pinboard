@@ -162,3 +162,17 @@ Every departure from `.plans/pinboard/plan.md`, logged at the moment it happened
 - Why it hid on first load: the live editor still held its real colour; only an editor rebuilt purely from stored data (a duplicated item or tab) shows the stored value. The reload test passed for the same reason — it never compared colour.
 - Resolution: `pdfview.js` stores `[r,g,b]` exactly as `serialize()` emits and replays it as-is; `state.js` treats 0..255 as canonical, clamps out-of-range components, and REPAIRS data written by the first v3 build (every component ≤ 1 with one fractional ⇒ multiply by 255) so boards saved in between come back as the colour that was picked. Three unit tests pin the unit; `visual-pdf` gained `dup-item-color` / `dup-tab-color`, which compare the rendered hex across every PDF frame after `Ctrl+D` and `Ctrl+Shift+D`.
 - Spec changed: no — D-22's intent (store what the viewer serialises) is now actually true; its Resolution line's "color 0..1" was corrected in place.
+
+## D-24: A new theme file needs `npm run build` — it is not discovered without a rebuild
+- When: More file types + themes unit (plan `.plans/pinboard-more-filetypes`, §12 Record Updates)
+- What diverged: §12's record entry: "the app applies one by name and discovers new ones **without a rebuild**".
+- Why: `src/themes.js` is constructed from `build/themes/index.json`, which `build.mjs` writes by scanning `themes/*.css`. The server serves the built folder, not the source folder, so a CSS file dropped into `themes/` is invisible until the build copies it and rewrites the manifest. Making the server enumerate `themes/` at request time would mean serving from the source tree, which breaks the "everything is served from `build/` or `media/`" invariant.
+- Resolution: Kept the build as the discovery step and said so plainly: README's "Adding a theme" and AGENTS.md both end with "then run `npm run build`". RECORD.md states the build-manifest fact instead of the planned sentence.
+- Spec changed: yes (one clause). The user's underlying want — "change the look by swapping a CSS file" — holds; the swap costs one build command.
+
+## D-25: Item colours are chosen by MODE, not by the theme file's `tm=` header
+- When: More file types + themes unit (plan §12 Record Updates)
+- What diverged: §12: "Code and markdown item colours follow the active mode's TextMate theme" — read as *the theme's* TextMate theme, named by the `tm=` header each CSS file carries.
+- Why: The `tm=` header is parsed into `index.json` but nothing consumes it at runtime. `src/items/docframe.js` binds `one-light` to light and `sonokai` to dark directly, because the highlighter is a singleton loaded once with exactly two palettes and a theme can only be light or dark. With one theme per mode the two readings coincide; they come apart only for a third theme that names a different `tm=`.
+- Resolution: Left as is and recorded honestly (RECORD.md says "chosen by mode rather than by the theme file's `tm=` header, which the manifest records but nothing reads yet"). To honour `tm=` later the highlighter must load the named theme on demand, which is a network fetch of a bundled asset and was out of scope.
+- Spec changed: yes. The shipped outcome (Sonokai dark / One Light light, as the user named) is exactly what was asked; the generalisation to arbitrary `tm=` is not delivered.

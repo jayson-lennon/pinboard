@@ -1,0 +1,18 @@
+{
+  "themes": [
+    {
+      "id": "dark",
+      "file": "dark.css",
+      "name": "Dark",
+      "mode": "dark",
+      "tm": "sonokai"
+    },
+    {
+      "id": "light",
+      "file": "light.css",
+      "name": "Light",
+      "mode": "light",
+      "tm": "one-light"
+    }
+  ]
+}

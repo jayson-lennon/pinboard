@@ -59,6 +59,14 @@ clipboard, or press `I` to pick files. A copy of every file is placed in the pro
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
+| Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
+| Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
+| Code & config (`.py`, `.js`, `.ts`, `.rs`, `.go`, `.c`, `.json`, `.yml`, `.toml`, `.sql`, `Dockerfile`, `Makefile`…) | The file in monospace with syntax highlighting. An extension that isn't on the list still opens — as plain text. |
+
+Markdown and text files are **read-only**. They are rendered inside a sandboxed frame with
+scripts disabled: a `<script>` inside a markdown file is shown as text, never run. Files
+that aren't valid UTF-8 (a Latin-1 file, say) show a "Not a text file" placeholder instead
+of garbage. Double-click a document to scroll it (see below).
 
 Adding a file that is already in the project (same bytes) doesn't store a second copy —
 the new item simply points at the existing one.
@@ -161,6 +169,41 @@ retract. `H` again to bring them back for good.
 Everything saves automatically, about a second after each change and whenever you
 switch tabs or leave the page. There is no save button. The board is a single
 `board.json` file in the project folder; back up the folder and you have everything.
+
+## Themes
+
+At the right end of the toolbar are two controls:
+
+- **Mode toggle** (`◐ system` / `☾ dark` / `☀ light`). Click to cycle light → dark →
+  system. In *system* mode the app follows your OS's light/dark setting, and changes
+  the moment the OS does.
+- **Theme picker.** Lists the installed themes for the current mode (in system mode,
+  for the scheme the OS is currently using). Two are installed: **Dark** and **Light**.
+
+The whole app follows — the rail, status strip, toolbar, board grid, selection handles
+and the document items. Your choice is saved in `board.json` with the rest of the board,
+so it's the same when you come back. (The PDF and live-HTML viewers keep their own
+colours; a web page is rendered as its author wrote it.)
+
+### Adding a theme
+
+A theme is one CSS file in the `themes/` folder. Copy `themes/dark.css`, give it a
+unique file name, and edit the header comment and the colour variables:
+
+```css
+/* theme name=Sepia mode=dark tm=sonokai */
+[data-theme="sepia"] {
+  --bg: #2b2416;
+  --bg-grid: #3a3122;
+  /* …every variable from themes/dark.css… */
+}
+```
+
+`name=` is what the picker shows, `mode=` is `light` or `dark`, and `tm=` names the
+TextMate theme used to highlight code and markdown inside items (Sonokai for dark,
+One Light for light). Then run `npm run build` — the build lists every theme in
+`build/themes/index.json` and the picker picks it up. Every variable from `dark.css`
+must be defined; a test fails otherwise.
 
 ## Keyboard shortcuts
 

@@ -93,7 +93,12 @@ python3 -c "import ast,sys; ..."                   # see test_server / stdlib au
 ## Conventions
 
 - Vanilla JS ES modules. No framework, no state library, no CSS framework.
-- The only runtime npm dependency is `konva`. pdf.js is vendored under `vendor/pdfjs` (see Build).
+- Runtime npm dependencies are `konva`, `shiki` (+ `@shikijs/langs`, `@shikijs/themes`) for
+  syntax highlighting in text/markdown items, and `markdown-it` for the markdown item. pdf.js
+  is vendored under `vendor/pdfjs` (see Build).
+- Text and markdown items render in a sandboxed srcdoc iframe (`src/items/docframe.js`) with
+  `allow-same-origin` only — never add `allow-scripts`. All doc colours come from the theme's
+  TextMate palette so items follow the mode without a re-render.
 - Item views live in `src/items/<type>.js` and export `mount(item, ctx)` returning
   `{ el, destroy, ... }`. A view must never throw for a bad file — render a
   placeholder (`items/common.js`).
@@ -114,7 +119,9 @@ src/keymap.js      KeyboardEvent → key        src/camera.js screen ↔ board m
 src/tabs.js        rail, status strip, hidden mode, toolbar
 src/board.js       camera, item layer, selection, handles, shield
 src/draw.js        Konva drawing layer        src/import.js  upload + item sizing
-src/items/         pdf.js image.js video.js html.js common.js (pdfview.js = viewer bridge)
-scripts/           build.mjs, check_keybinds.mjs, visual*.mjs
+src/items/         pdf.js image.js video.js html.js text.js markdown.js common.js docframe.js (pdfview.js = viewer bridge)
+src/themes.js       theme registry: manifest, data-theme, system mode via matchMedia
+themes/             one CSS file per theme (header: name/mode/tm) + vendored sonokai json
+scripts/           build.mjs, theme-header.mjs, check_keybinds.mjs, visual*.mjs
 test/              *.test.mjs (node:test), test_server.py (unittest), fixtures/
 ```

@@ -5,7 +5,7 @@ export default [
   {
     files: ['src/**/*.js', 'scripts/**/*.mjs', 'test/**/*.mjs', 'test/**/*.js'],
     languageOptions: {
-      ecmaVersion: 2024,
+      ecmaVersion: 2025, // import attributes (`import x from './y.json' with { type: 'json' }`)
       sourceType: 'module',
       globals: {
         window: 'readonly', document: 'readonly', navigator: 'readonly',
@@ -24,7 +24,7 @@ export default [
         confirm: 'readonly', prompt: 'readonly', alert: 'readonly', Range: 'readonly',
         DOMParser: 'readonly', XMLSerializer: 'readonly', Path2D: 'readonly', ImageData: 'readonly',
         screen: 'readonly', innerWidth: 'readonly', innerHeight: 'readonly', devicePixelRatio: 'readonly',
-        Node: 'readonly', NodeFilter: 'readonly',
+        Node: 'readonly', NodeFilter: 'readonly', TextDecoder: 'readonly', TextEncoder: 'readonly', matchMedia: 'readonly', HTMLIFrameElement: 'readonly',
         process: 'readonly',
       },
     },

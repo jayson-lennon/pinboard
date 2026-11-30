@@ -1,9 +1,11 @@
 // esbuild bundler for pinboard.
-// Produces build/index.html, build/bundle.js, build/styles.css, build/pdfjs/ (the pdf.js viewer).
+// Produces build/index.html, build/bundle.js, build/styles.css, build/pdfjs/ (the pdf.js viewer),
+// and build/themes/ (one CSS file per theme + themes/index.json, the manifest the app reads).
 import { build } from 'esbuild';
-import { cpSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { missingThemeVars, parseThemeHeader, themeIdFromFile } from './theme-header.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'build');
@@ -20,7 +22,7 @@ await build({
   sourcemap: false,
   minify: false,
   logLevel: 'info',
-  loader: { '.css': 'css' },
+  loader: { '.css': 'css', '.json': 'json' },
   external: [],
 });
 
@@ -34,4 +36,23 @@ cpSync(join(root, 'vendor/pdfjs'), join(out, 'pdfjs'), { recursive: true });
 copyFileSync(join(root, 'src/index.html'), join(out, 'index.html'));
 copyFileSync(join(root, 'src/styles.css'), join(out, 'styles.css'));
 
-console.log('pinboard: build/ written');
+// ---------- themes ----------
+// A theme is a CSS file in themes/ whose leading comment declares name/mode/tm. The manifest
+// is the one generated artefact: the app reads themes/index.json at startup, so adding a
+// theme is "drop a CSS file in themes/ and rebuild" — no code change.
+const themesDir = join(root, 'themes');
+const themeFiles = readdirSync(themesDir).filter((f) => f.endsWith('.css')).sort();
+const themes = [];
+for (const file of themeFiles) {
+  const css = readFileSync(join(themesDir, file), 'utf8');
+  const meta = parseThemeHeader(css);
+  if (!meta) throw new Error(`themes/${file}: missing or malformed header — expected a leading "/* theme name=… mode=light|dark tm=… */"`);
+  const missing = missingThemeVars(css);
+  if (missing.length) throw new Error(`themes/${file}: does not define ${missing.join(', ')} (every theme must define the complete set)`);
+  themes.push({ id: themeIdFromFile(file), file, ...meta });
+}
+writeFileSync(join(themesDir, 'index.json'), `${JSON.stringify({ themes }, null, 2)}\n`);
+// Copied after the manifest is written so build/themes/index.json is the fresh one.
+cpSync(themesDir, join(out, 'themes'), { recursive: true });
+
+console.log(`pinboard: build/ written (${themes.length} theme${themes.length === 1 ? '' : 's'}: ${themes.map((t) => t.id).join(', ')})`);

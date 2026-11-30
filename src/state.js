@@ -4,10 +4,12 @@
 // {
 //   version: 3,
 //   railSide: 'left' | 'right',
+//   theme: '<id of a theme in themes/index.json>' (default 'dark'),
+//   mode: 'light' | 'dark' | 'system' (default 'system' — follows the OS),
 //   currentTab: <index into tabs>,
 //   tabs: [ { id, name, camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
 // }
-// Item: { id, type: 'pdf'|'image'|'video'|'html', src, x, y, w, h, rotation,
+// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text', src, x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
 //         highlights (pdf): the pdf.js viewer's own highlight annotations, serialised —
 //         see normalizeHighlight(). Page-space, so they survive item resize/move/rotation. }
@@ -18,7 +20,8 @@
 // Version history: v1 had no highlights; v2 had page-space rect highlights (hand-built text
 // layer); v3 has pdf.js viewer highlight annotations. normalize() reads any version and
 // always produces the current shape (PDF items get highlights: [] when missing; v2 rects
-// cannot become viewer annotations and load as none — DIVERGENCES D-22).
+// cannot become viewer annotations and load as none — DIVERGENCES D-22). theme/mode were
+// added inside v3 (optional fields): an older board simply loads dark + system.
 
 export const SCHEMA_VERSION = 3;
 
@@ -29,7 +32,10 @@ export function uid(prefix = 'id') {
   return `${prefix}_${nextId.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export const ITEM_TYPES = ['pdf', 'image', 'video', 'html'];
+export const ITEM_TYPES = ['pdf', 'image', 'video', 'html', 'markdown', 'text'];
+export const THEME_MODES = ['light', 'dark', 'system'];
+export const DEFAULT_THEME = 'dark';
+export const DEFAULT_MODE = 'system';
 export const STROKE_TOOLS = ['freehand', 'line', 'arrow', 'rect', 'ellipse'];
 export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 32;
@@ -44,7 +50,7 @@ export function makeTab(name = 'Tab') {
 }
 
 export function emptyBoard(railSide = 'right') {
-  return { version: SCHEMA_VERSION, railSide: railSide === 'left' ? 'left' : 'right', currentTab: 0, tabs: [makeTab('Tab 1')] };
+  return { version: SCHEMA_VERSION, railSide: railSide === 'left' ? 'left' : 'right', theme: DEFAULT_THEME, mode: DEFAULT_MODE, currentTab: 0, tabs: [makeTab('Tab 1')] };
 }
 
 function num(v, fallback) {
@@ -151,6 +157,12 @@ export function normalize(raw) {
   const out = {
     version: SCHEMA_VERSION,
     railSide: b.railSide === 'left' ? 'left' : 'right',
+    // theme/mode are optional (added inside v3). A missing or junk value loads the default:
+    // an old board with neither opens dark + system. A saved theme id that is no longer
+    // installed is kept as-is here (the model doesn't know what's installed) and themes.js
+    // falls back at apply time.
+    theme: typeof b.theme === 'string' && b.theme ? b.theme : DEFAULT_THEME,
+    mode: THEME_MODES.includes(b.mode) ? b.mode : DEFAULT_MODE,
     currentTab: 0,
     tabs: tabs.map((t) => ({
       id: (t && typeof t.id === 'string' && t.id) || uid('tab'),
@@ -200,6 +212,8 @@ export function serialize(board) {
   return prettyJson({
     version: SCHEMA_VERSION,
     railSide: board.railSide,
+    theme: board.theme,
+    mode: board.mode,
     currentTab: board.currentTab,
     tabs: board.tabs.map((t) => ({
       id: t.id,

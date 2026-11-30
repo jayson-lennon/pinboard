@@ -15,10 +15,12 @@ import * as imageView from './items/image.js';
 import * as videoView from './items/video.js';
 import * as htmlView from './items/html.js';
 import * as pdfView from './items/pdf.js';
+import * as textView from './items/text.js';
+import * as markdownView from './items/markdown.js';
 import { GridLayer } from './grid.js';
 import { placeholder } from './items/common.js';
 
-const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView };
+const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView, text: textView, markdown: markdownView };
 
 export class Board {
   constructor(store, shell, cb = {}) {
@@ -63,6 +65,15 @@ export class Board {
     this.tool = tool;
     this.host.dataset.tool = tool;
     if (tool !== 'select') this.clearSelection();
+  }
+
+  // The active theme changed. Views that carry their own stylesheet (text / markdown doc
+  // frames) expose setMode(mode) to flip light/dark WITHOUT re-rendering; everything else
+  // is coloured by CSS variables and follows <html data-theme> on its own. The mode is
+  // remembered so a view mounting later starts in the right one.
+  setTheme(themeId, mode) {
+    this.themeMode = mode === 'light' ? 'light' : 'dark';
+    for (const v of this.views.values()) v.setMode?.(this.themeMode, themeId);
   }
 
   // ---------- rendering ----------

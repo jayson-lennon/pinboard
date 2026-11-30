@@ -2,7 +2,7 @@
 // the content element. A view must never throw because of a bad file — it renders
 // a placeholder instead (Decision Rules).
 
-export const TYPE_LABEL = { pdf: 'PDF', image: 'Image', video: 'Video', html: 'HTML' };
+export const TYPE_LABEL = { pdf: 'PDF', image: 'Image', video: 'Video', html: 'HTML', markdown: 'Markdown', text: 'Text' };
 
 export function placeholder(item, title, hint = '') {
   const el = document.createElement('div');
@@ -43,6 +43,33 @@ export function fileExists(src, cb) {
   fetch(mediaUrl(src), { method: 'HEAD', cache: 'no-store' })
     .then((r) => cb(r.ok))
     .catch(() => cb(false));
+}
+
+// Decode raw bytes as UTF-8 text, or null when they are not valid UTF-8. The decoder is
+// `fatal`, so a Latin-1 file (or any binary) is REJECTED instead of silently becoming
+// U+FFFD replacement characters. A leading byte-order mark is stripped. Pure: no I/O.
+export function decodeText(bytes) {
+  if (!(bytes instanceof ArrayBuffer) && !ArrayBuffer.isView(bytes)) return null;
+  try {
+    let text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+// Read a media file as text. Resolves to its contents (UTF-8, BOM stripped) or null when
+// the file is missing, unreadable, or not valid UTF-8 — the caller renders a placeholder.
+export async function fetchText(src) {
+  if (!src) return null;
+  try {
+    const r = await fetch(mediaUrl(src), { cache: 'no-store' });
+    if (!r.ok) return null;
+    return decodeText(await r.arrayBuffer());
+  } catch {
+    return null;
+  }
 }
 
 // Decode an image with a promise that resolves to the <img> or null.

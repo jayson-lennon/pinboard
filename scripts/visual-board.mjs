@@ -17,6 +17,7 @@ const report = [];
 const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
 cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
+cpSync(join(root, 'build/themes'), join(proj, 'build', 'themes'), { recursive: true });
 for (const f of ['index.html', 'bundle.js', 'styles.css']) {
   copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 }

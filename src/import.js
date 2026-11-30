@@ -2,21 +2,32 @@
 import { pageSize } from './items/pdf.js';
 import { initialSize } from './items/image.js';
 import { loadImage } from './items/common.js';
+import { isTextFile, textExtensions } from './items/text.js';
 
+// Extension → item type. Order matters where tables overlap: `.md` is in both the markdown
+// and the text (fence-language) tables, and the FIRST match wins, so markdown comes first.
 const EXT = {
   pdf: ['pdf'],
   image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp'],
   video: ['mp4', 'webm', 'mov', 'm4v', 'ogv'],
   html: ['html', 'htm'],
+  markdown: ['md', 'markdown'],
+  // Every code / JSON / config extension that has a grammar, plus plain .txt/.log/.text.
+  text: textExtensions(),
 };
 
 export function typeForFile(file) {
-  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const name = file.name || '';
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  // Files with no useful extension: known by name (Dockerfile, Makefile).
+  if (!name.includes('.') && isTextFile(name)) return 'text';
   for (const [type, exts] of Object.entries(EXT)) if (exts.includes(ext)) return type;
   if (file.type === 'application/pdf') return 'pdf';
   if (file.type.startsWith('image/')) return 'image';
   if (file.type.startsWith('video/')) return 'video';
   if (file.type === 'text/html') return 'html';
+  // A browser-reported "text/plain" with an unknown extension is NOT imported: it could
+  // be anything, and an unknown file should be ignored rather than guessed at.
   return null;
 }
 
@@ -58,6 +69,8 @@ export async function importFiles(files) {
       size = initialSize(img?.naturalWidth, img?.naturalHeight);
     } else if (type === 'video') size = { w: 640, h: 360 };
     else if (type === 'html') size = { w: 960, h: 640 };
+    else if (type === 'markdown') size = { w: 640, h: 800 };
+    else if (type === 'text') size = { w: 720, h: 540 };
     const item = { id: undefined, type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0 };
     if (type === 'pdf') item.page = 1;
     if (type === 'video') { item.start = 0; item.end = null; }

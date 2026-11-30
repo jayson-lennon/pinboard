@@ -7,10 +7,11 @@ import { Shell } from './tabs.js';
 import { Board } from './board.js';
 import { DrawLayer } from './draw.js';
 import { importFiles } from './import.js';
+import { Themes } from './themes.js';
 
 const app = document.getElementById('app');
 const store = new Store();
-let shell, board, draw;
+let shell, board, draw, themes;
 
 // ---------- persistence ----------
 let saveTimer = null;
@@ -109,6 +110,30 @@ function setWidth(w) {
   draw.setWidth(w);
   shell.setActiveWidth(w);
 }
+
+// ---------- theme ----------
+// The one place a theme/mode change lands, whether it came from the toolbar, a saved
+// board.json on boot, or the OS flipping while in system mode. Not undoable (like railSide).
+async function applyThemeState(mode, preferred) {
+  const theme = await themes.setMode(mode, preferred);
+  if (!theme) return theme;
+  // Remember what is on screen. A saved theme that is not installed resolved to the
+  // fallback; write THAT back so board.json never names a missing theme.
+  store.board.theme = theme.id;
+  store.board.mode = themes.mode;
+  return theme;
+}
+function onThemeChange(theme) {
+  const mode = theme.mode;
+  shell.setThemeState(theme.id, themes.mode, themes.ofMode(mode));
+  board?.grid.redraw();
+  // Doc frames (text / markdown) carry their own stylesheet; flip their mode, no re-render.
+  board?.setTheme(themes.current, mode);
+  scheduleSave();
+  store.dirty = true;
+}
+function cycleMode(mode) { applyThemeState(mode, store.board.theme).then(onThemeChange); }
+function pickTheme(id) { applyThemeState(store.board.mode, id).then(onThemeChange); }
 
 // ---------- item actions ----------
 function selectedVideo() {
@@ -210,12 +235,26 @@ async function main() {
     const r = await fetch('board.json', { cache: 'no-store' });
     if (r.status === 200) store.board = normalize(await r.json());
   } catch { /* start empty */ }
+  // Theme before anything is built: the saved look is on screen for the very first paint
+  // (no dark-then-light flash), and the grid's first draw already reads the right colour.
+  // The manifest is the one theme artefact that is fetched; its loss degrades to the
+  // dark fallback in styles.css rather than blocking the app.
+  let index = { themes: [] };
+  try { index = await fetch('themes/index.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { themes: [] })); } catch { /* fallback */ }
+  themes = new Themes(index);
+  await applyThemeState(store.board.mode, store.board.theme);
   shell = new Shell(store, { onSelectTab: selectTab, onNewTab: newTab, onDeleteTab: deleteTab });
   board = new Board(store, shell);
   draw = new DrawLayer(store, shell, board, document.getElementById('draw-layer'));
+  // The OS flipping while in system mode goes Themes → apply(); route it through the same
+  // onThemeChange the toolbar uses so controls, grid, doc frames and board.json all follow.
+  themes.onChange = onThemeChange;
+  onThemeChange(themes.current ? themes.get(themes.current) : { id: store.board.theme, mode: 'dark' });
   app.addEventListener('pinboard:tool', (e) => setTool(e.detail.tool));
   app.addEventListener('pinboard:color', (e) => setColor(e.detail.color));
   app.addEventListener('pinboard:width', (e) => setWidth(e.detail.width));
+  app.addEventListener('pinboard:mode', (e) => cycleMode(e.detail.mode));
+  app.addEventListener('pinboard:theme', (e) => pickTheme(e.detail.theme));
   setColor(CONFIG.defaultColor);
   setWidth(CONFIG.defaultWidth);
   document.addEventListener('keydown', onKeydown);
@@ -229,6 +268,6 @@ async function main() {
   store.on((kind) => { if (kind === 'camera') store.dirty = true; });
   setTool('select');
   shell.toast('pinboard ready');
-  app.__pinboard = { shell, store, board, draw, setTool, setColor, setWidth }; // test hook
+  app.__pinboard = { shell, store, board, draw, themes, setTool, setColor, setWidth }; // test hook
 }
 main();

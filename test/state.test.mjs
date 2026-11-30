@@ -1,7 +1,7 @@
 // Unit tests for the pure board model: normalization, serialization, history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { History, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize, prettyJson } from '../src/state.js';
+import { History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize, prettyJson } from '../src/state.js';
 
 test('emptyBoard has one tab and a default rail side', () => {
   const b = emptyBoard();
@@ -291,4 +291,60 @@ test('serialize() round-trips exactly: JSON.parse gives back the identical board
   assert.deepEqual(once, JSON.parse(JSON.stringify(once)), 'the parsed board re-serialises to the same JSON');
   assert.deepEqual(once, JSON.parse(serialize(normalize(once))), 'normalize → serialize is stable');
   assert.equal(once.tabs[0].items.find((i) => i.id === 'p').highlights[0].quadPoints.length, 8);
+});
+
+// ---------- theme + mode (optional v3 fields; old boards load dark + system) ----------
+
+test('an old board with no theme/mode loads dark + system (backward compatible)', () => {
+  const b = normalize({ version: 3, railSide: 'right', tabs: [{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] }] });
+  assert.equal(b.theme, 'dark');
+  assert.equal(b.mode, 'system');
+  const n = normalize(null);
+  assert.equal(n.theme, 'dark');
+  assert.equal(n.mode, 'system');
+  const e = emptyBoard();
+  assert.equal(e.theme, 'dark');
+  assert.equal(e.mode, 'system');
+});
+
+test('a saved theme and mode are preserved; each valid mode round-trips', () => {
+  for (const mode of ['light', 'dark', 'system']) {
+    const b = normalize({ theme: 'sepia', mode, tabs: [{ name: 'T' }] });
+    assert.equal(b.theme, 'sepia', mode);
+    assert.equal(b.mode, mode, mode);
+    const back = normalize(JSON.parse(serialize(b)));
+    assert.equal(back.theme, 'sepia');
+    assert.equal(back.mode, mode);
+  }
+});
+
+test('a junk mode falls back to system; an empty/non-string theme falls back to dark', () => {
+  assert.equal(normalize({ mode: 'neon', tabs: [{ name: 'T' }] }).mode, 'system');
+  assert.equal(normalize({ mode: 3, tabs: [{ name: 'T' }] }).mode, 'system');
+  assert.equal(normalize({ mode: '', tabs: [{ name: 'T' }] }).mode, 'system');
+  assert.equal(normalize({ theme: '', tabs: [{ name: 'T' }] }).theme, 'dark');
+  assert.equal(normalize({ theme: 42, tabs: [{ name: 'T' }] }).theme, 'dark');
+});
+
+test('serialize writes theme and mode as persisted fields', () => {
+  const raw = JSON.parse(serialize(normalize({ theme: 'light', mode: 'light', tabs: [{ name: 'T' }] })));
+  assert.equal(raw.theme, 'light');
+  assert.equal(raw.mode, 'light');
+});
+
+// ---------- new item types: markdown + text ----------
+
+test('ITEM_TYPES includes markdown and text; both normalise as plain src + geometry items', () => {
+  assert.ok(ITEM_TYPES.includes('markdown'));
+  assert.ok(ITEM_TYPES.includes('text'));
+  const m = normalizeItem({ type: 'markdown', src: 'media/notes.md', x: 1, y: 2, w: 640, h: 800 });
+  assert.equal(m.type, 'markdown');
+  assert.equal(m.src, 'media/notes.md');
+  assert.equal(m.w, 640);
+  assert.equal('highlights' in m, false);
+  const t = normalizeItem({ type: 'text', src: 'media/main.py' });
+  assert.equal(t.type, 'text');
+  assert.equal(t.w, 100);
+  // a raw literal without w/h still normalises (and clamps to the minimum)
+  assert.equal(normalizeItem({ type: 'text', src: 'media/a.txt', w: -5 }).w, 1);
 });

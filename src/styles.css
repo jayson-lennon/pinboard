@@ -1,7 +1,14 @@
 /* pinboard — a local whiteboard for recording.
-   Layering (bottom → top): board background, items, strokes, chrome (rail/status/toolbar). */
+   Layering (bottom → top): board background, items, strokes, chrome (rail/status/toolbar).
+
+   Colour comes from the active THEME: a CSS file in themes/ (see themes/index.json, built by
+   scripts/build.mjs), applied by src/themes.js as data-theme="<id>" on <html> through a single
+   <link id="theme-css">. The :root block below carries the dark theme's values as the
+   fallback, so a page whose theme link has not loaded yet never renders unstyled; the
+   geometry/typography variables (--edge, --rail-w, …) are global and never themed. */
 
 :root {
+  /* fallback == themes/dark.css (keep in sync; the unit tests assert the two agree) */
   --bg: #1b1d22;
   --bg-grid: #282c35;
   --bg-panel: #121418;
@@ -10,6 +17,12 @@
   --fg-dim: #8b90a0;
   --accent: #4f8cff;
   --amber: #f5a623;
+  --border: #262a33;
+  --shadow: rgba(0, 0, 0, 0.35);
+  --on-accent: #ffffff;
+  --on-amber: #1b1d22;
+  --item-bg: #0d0e11;
+  /* geometry + typography (not themed) */
   --edge: 10px;
   --rail-w: 200px;
   --rail-h: 44px;
@@ -37,8 +50,7 @@ body {
   background-color: var(--bg);
   /* The grid is a lattice drawn on a viewport-sized canvas behind the item layer
      (src/grid.js) — a CSS tile cannot repeat a rotated lattice seamlessly at most angles.
-     Only the line colour lives here; --bg-grid is ~10% brighter than the old value
-     (WCAG relative luminance 1.126× on #262932, hue preserved). */
+     Only the line colour lives here, and it comes from the active theme (themes/*.css). */
 }
 .grid-canvas {
   position: absolute;
@@ -69,9 +81,9 @@ body {
   gap: 4px;
   padding: 4px;
   background: var(--bg-panel);
-  border: 1px solid #262a33;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 24px var(--shadow);
   overflow-y: auto;
   overflow-x: hidden;
   transition: transform 220ms ease, opacity 220ms ease;
@@ -90,14 +102,14 @@ body {
   white-space: nowrap;
 }
 .tab:hover { background: var(--bg-panel-2); color: var(--fg); }
-.tab.active { background: var(--accent); color: #fff; }
+.tab.active { background: var(--accent); color: var(--on-accent); }
 .tab-num { font-size: 10px; opacity: 0.7; min-width: 14px; text-align: right; }
 .tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; user-select: none; }
 .tab-close {
   border: 0; background: transparent; color: inherit; opacity: 0.55;
   font-size: 14px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 4px;
 }
-.tab-close:hover { opacity: 1; background: rgba(255, 255, 255, 0.15); }
+.tab-close:hover { opacity: 1; background: var(--bg-panel-2); }
 .tab-rename {
   flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--accent); border-radius: 4px; padding: 1px 4px; outline: none;
@@ -105,7 +117,7 @@ body {
 .tab.drop-before { box-shadow: 0 -2px 0 0 var(--amber); }
 .tab.drop-after  { box-shadow: 0  2px 0 0 var(--amber); }
 .tab-add {
-  margin-top: auto; border: 1px dashed #3a3f4b; background: transparent; color: var(--fg-dim);
+  margin-top: auto; border: 1px dashed var(--border); background: transparent; color: var(--fg-dim);
   border-radius: 7px; padding: 6px; cursor: pointer; font-size: 15px; line-height: 1;
 }
 .tab-add:hover { color: var(--fg); border-color: var(--fg-dim); }
@@ -127,7 +139,7 @@ body {
   row-gap: 0;
   padding: 4px 10px;
   background: var(--bg-panel);
-  border: 1px solid #262a33;
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 11px;
   line-height: 1.3;
@@ -140,10 +152,10 @@ body {
 .status-mode {
   grid-area: mode;
   font-weight: 700; padding: 1px 7px; border-radius: 4px;
-  background: #2a2e38; color: var(--fg);
+  background: var(--item-bg); color: var(--fg);
 }
-.status-mode[data-mode="INTERACT"] { background: var(--amber); color: #1b1d22; }
-.status-mode[data-mode="DRAW"] { background: var(--stroke, #ff3b30); color: #fff; }
+.status-mode[data-mode="INTERACT"] { background: var(--amber); color: var(--on-amber); }
+.status-mode[data-mode="DRAW"] { background: var(--stroke, #ff3b30); color: var(--on-accent); }
 .status-mod { grid-area: mod; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
 .status-tab { grid-area: tab; color: var(--fg); overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .status-pos { grid-area: pos; color: var(--fg-dim); font-variant-numeric: tabular-nums; align-self: center; }
@@ -158,9 +170,9 @@ body {
   gap: 2px;
   padding: 4px;
   background: var(--bg-panel);
-  border: 1px solid #262a33;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 24px var(--shadow);
   z-index: 21;
   transition: transform 220ms ease, opacity 220ms ease;
 }
@@ -169,7 +181,7 @@ body {
   padding: 5px 9px; border-radius: 6px; cursor: pointer;
 }
 .tool-btn:hover { background: var(--bg-panel-2); color: var(--fg); }
-.tool-btn.active { background: var(--accent); color: #fff; }
+.tool-btn.active { background: var(--accent); color: var(--on-accent); }
 
 /* toasts */
 .toasts {
@@ -177,8 +189,8 @@ body {
   display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 30; pointer-events: none;
 }
 .toast {
-  background: rgba(18, 20, 24, 0.92); color: var(--fg); padding: 6px 12px; border-radius: 8px;
-  border: 1px solid #2a2e38; font-size: 12px;
+  background: var(--bg-panel); color: var(--fg); padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--border); font-size: 12px; box-shadow: 0 4px 14px var(--shadow);
 }
 
 /* ---------- hide-for-recording ---------- */
@@ -219,7 +231,7 @@ body {
   position: absolute; inset: 0;
   overflow: hidden;
   border-radius: 3px;
-  background: #0d0e11;
+  background: var(--item-bg);
 }
 .item-video-wrap { position: absolute; inset: 0; }
 .item-video { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -237,11 +249,14 @@ body {
 /* PDF item: the pdf.js viewer in an iframe (src/items/pdf.js). Fills the item; the board's
    shield sits above it in BOARD mode like every other item. */
 .item-pdf-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+/* Text / markdown items: a sandboxed srcdoc iframe (src/items/docframe.js). Fills the item;
+   its own stylesheet carries the colours so it follows the theme (setDocMode flips data-mode). */
+.item-doc-frame { width: 100%; height: 100%; border: 0; display: block; background: var(--item-bg); }
 
 .item-placeholder {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 4px;
   align-items: center; justify-content: center; text-align: center; padding: 10px;
-  background: #1e2129; color: var(--fg); border: 1px dashed #3a3f4b; font-size: 12px;
+  background: var(--bg-panel-2); color: var(--fg); border: 1px dashed var(--border); font-size: 12px;
 }
 .item-placeholder .ph-file { color: var(--fg-dim); font-size: 11px; word-break: break-all; }
 .item-placeholder .ph-hint { color: var(--amber); font-size: 11px; }
@@ -285,14 +300,14 @@ html[data-interact="1"] .item.interact .item-content { user-select: text; -webki
 .item-handles { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .handle {
   position: absolute; width: 12px; height: 12px; pointer-events: auto;
-  background: #fff; border: 1.5px solid var(--accent); border-radius: 50%;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+  background: var(--on-accent); border: 1.5px solid var(--accent); border-radius: 50%;
+  box-shadow: 0 1px 3px var(--shadow);
 }
 .grip-nw { left: -7px; top: -7px; cursor: nwse-resize; }
 .grip-ne { right: -7px; top: -7px; cursor: nesw-resize; }
 .grip-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
 .grip-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
-.grip-rotate { left: 50%; top: -26px; margin-left: -7px; background: var(--amber); border-color: #fff; cursor: grab; }
+.grip-rotate { left: 50%; top: -26px; margin-left: -7px; background: var(--amber); border-color: var(--on-accent); cursor: grab; }
 .item-handles::before {
   content: ''; position: absolute; left: 50%; top: -14px; width: 1.5px; height: 14px;
   background: var(--amber); transform: translateX(-50%);
@@ -310,12 +325,12 @@ html[data-interact="1"] .item.interact .item-content { user-select: text; -webki
 #draw-layer .konvajs-content { position: absolute; }
 
 /* toolbar extras: color swatches + stroke width */
-.tool-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: #2a2e38; }
+.tool-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--border); }
 .swatches { display: flex; gap: 3px; align-items: center; padding: 0 4px; }
 .swatch {
   width: 16px; height: 16px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
 }
-.swatch.active { border-color: #fff; }
+.swatch.active { border-color: var(--on-accent); box-shadow: 0 0 0 1px var(--border); }
 .swatch-custom { position: relative; overflow: hidden; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
 .swatch-custom input { position: absolute; inset: -8px; opacity: 0; cursor: pointer; }
 .width-btn {
@@ -324,3 +339,14 @@ html[data-interact="1"] .item.interact .item-content { user-select: text; -webki
 }
 .width-btn:hover, .width-btn.active { background: var(--bg-panel-2); color: var(--fg); }
 .width-btn i { display: block; border-radius: 2px; background: currentColor; }
+
+/* theme controls: the mode toggle is an ordinary tool button; the picker is a native
+   <select> styled to match. Its popup list is drawn by the OS/browser. */
+.mode-btn { min-width: 92px; text-align: left; font-variant-numeric: tabular-nums; }
+.theme-select {
+  font: inherit; color: var(--fg-dim); background: transparent; border: 0; border-radius: 6px;
+  padding: 5px 4px; cursor: pointer; max-width: 140px; outline: none;
+}
+.theme-select:hover:not(:disabled), .theme-select:focus { background: var(--bg-panel-2); color: var(--fg); }
+.theme-select:disabled { opacity: 0.5; cursor: default; }
+.theme-select option { background: var(--bg-panel); color: var(--fg); }
