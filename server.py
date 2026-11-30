@@ -310,6 +310,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not ctype.startswith("image/"):
                     return self._json(415, {"error": "not an image"})
                 data = r.read(MAX_DOWNLOAD + 1)
+        except urllib.error.HTTPError as e:
+            # An HTTPError is also the open response: close it, or the socket leaks.
+            e.close()
+            return self._json(502, {"error": "fetch failed", "detail": "HTTP %d" % e.code})
         except (urllib.error.URLError, OSError, ValueError) as e:
             return self._json(502, {"error": "fetch failed", "detail": str(e)})
         if len(data) > MAX_DOWNLOAD:

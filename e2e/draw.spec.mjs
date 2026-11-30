@@ -34,9 +34,14 @@ async function drag(page, x0, y0, x1, y1, { steps = 8, shift = false } = {}) {
 async function boardWithTwoItems(page, pinboard) {
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
+  // Each drop is waited on for ITS OWN item before the next is dropped. A drop finishes
+  // asynchronously (an image loads for its size; an HTML page does not), so waiting only for
+  // the total to reach two lets the second drop's item land first in the model, and every
+  // caller that takes `[id]` would get the wrong item.
   await dropFiles(page, [CHECKER], { x: 170, y: 210 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
   await dropFiles(page, [{ name: 'widget.html', mimeType: 'text/html', buffer: readFileSync(new URL('../test/fixtures/widget.html', import.meta.url)) }], { x: 820, y: 360 });
-  await page.waitForFunction(() => document.querySelectorAll('.item').length === 2, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 2, null, { timeout: 10000 });
   await page.mouse.click(40, 700);
   return itemIds(page);
 }
