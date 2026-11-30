@@ -15,7 +15,7 @@ mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = [];
 let ctx_boardZoomBefore = null, ctx_interactCanvasBefore = null, ctx_selection = null, ctx_selection2 = null, ctx_selection3 = null, ctx_shieldTop = null, ctx_spanTexts = null;
-let ctx_noTextHint = null, ctx_textLayer = null, ctx_interactCanvasAfter = null, ctx_aspect = null;
+let ctx_noTextHint = null, ctx_textLayer = null, ctx_interactCanvasAfter = null, ctx_aspect = null, ctx_alt = null;
 let ctx_hlBoxes0 = null, ctx_hl = null, ctx_hl2 = null, ctx_hlBefore = null, ctx_hlAfter = null, ctx_hlAlign = null, ctx_hlOnPage3 = null, ctx_hlAfterDelete = null, ctx_hlAfterUndo = null, ctx_hlHide = null, ctx_hlAfterReload = null, ctx_hlReloadAlign = null, ctx_hlSaved = null;
 
 const proj = join(out, 'project');
@@ -280,6 +280,32 @@ async function dragSelectSpan(idx = 0) {
   return boxes;
 }
 
+// ---- Alt-hold: the modifier must do what INTERACT does for a PDF (build the text
+// layer AND unlock the ancestor user-select chain), without touching persistent state.
+await page.evaluate(() => document.getElementById('app').__pinboard.board.setInteracted(null));
+await page.evaluate(() => window.getSelection().removeAllRanges());
+await checkpoint('15-alt-hold-selects', 'Hold Alt over the PDF and drag from inside line 1 to the end of line 2: is that text selected (blue), exactly as it would be in INTERACT?', 'selection spans 2 lines, mode still BOARD', async () => {
+  await page.keyboard.down('Alt');
+  const c = await pageCentre();
+  await page.mouse.move(c.x + c.w * 0.5, c.y + c.h * 0.5); await sleep(350);
+  const S = await page.evaluate(() => [...document.querySelectorAll('.item-pdf .textLayer span')].map((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }));
+  ctx_alt = { spans: S.length, dataInteract: await page.evaluate(() => document.documentElement.dataset.interact), bodyUS: await page.evaluate(() => getComputedStyle(document.body).userSelect) };
+  if (S.length < 2) throw new Error('Alt-hold did not build the text layer: spans=' + S.length);
+  // This fixture has two lines per page: drag from inside line 1 to the end of line 2.
+  await page.mouse.move(S[0].x + 30, S[0].y + S[0].h / 2); await page.mouse.down(); await page.mouse.move(S[1].x + S[1].w - 30, S[1].y + S[1].h / 2, { steps: 20 }); await page.mouse.up(); await sleep(80);
+  ctx_alt.selected = await page.evaluate(() => window.getSelection().toString());
+  ctx_alt.lines = ctx_alt.selected.split('\n').filter(Boolean).length;
+  ctx_alt.mode = await page.evaluate(() => document.querySelector('.status-mode').textContent);
+  if (ctx_alt.lines < 2) throw new Error('Alt-hold drag selected ' + ctx_alt.lines + ' lines: ' + JSON.stringify(ctx_alt.selected));
+});
+await checkpoint('15b-alt-release-restores', 'Release Alt: is the text layer gone and the shield back (the item is "behind glass" again)?', 'spans 0, shield auto, data-interact 0', async () => {
+  await page.keyboard.up('Alt'); await sleep(300);
+  ctx_alt.after = await page.evaluate(() => { const w = document.querySelector('.item'); return { spans: document.querySelectorAll('.item-pdf .textLayer span').length, shieldPE: getComputedStyle(w.querySelector('.item-shield')).pointerEvents, wrapInteract: w.classList.contains('interact'), dataInteract: document.documentElement.dataset.interact, mode: document.querySelector('.status-mode').textContent }; });
+  const a = ctx_alt.after;
+  if (a.spans !== 0 || a.shieldPE !== 'auto' || a.wrapInteract || a.dataInteract !== '0') throw new Error('Alt release did not restore BOARD: ' + JSON.stringify(a));
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+});
+
 await checkpoint('20-hl-enter-interact', 'Double-click the PDF (page 2): does the badge read INTERACT with the amber outline?', 'INTERACT', async () => {
   // Reset the camera so the page fits and geometry is predictable for the resize test.
   await page.evaluate(() => { const { board } = document.getElementById('app').__pinboard; board.camera.x = 0; board.camera.y = 0; board.camera.scale = 1; board.applyCamera(); });
@@ -406,6 +432,7 @@ for (const r of report) {
 }
 console.log(`  boardZoom canvas before=${JSON.stringify(ctx_boardZoomBefore)} | interact canvas before=${JSON.stringify(ctx_interactCanvasBefore)}`);
 console.log(`  HL: color=${ctx_hl?.color} added=${ctx_hl?.highlights.length} then=${ctx_hl2?.highlights.length} onPage3=${ctx_hlOnPage3} afterDelete=${ctx_hlAfterDelete?.highlights.length} afterUndo=${ctx_hlAfterUndo?.highlights.length} hide: hidden=${ctx_hlHide?.hidden} n=${ctx_hlHide?.highlights.length} afterReload=${ctx_hlAfterReload?.highlights.length} saved=${JSON.stringify(ctx_hlSaved)}`);
+console.log(`  ALT: ${JSON.stringify(ctx_alt)}`);
 console.log(`  TEXT noTextHint=${JSON.stringify(ctx_noTextHint)} textLayer=${JSON.stringify(ctx_textLayer)}`);
 console.log(`  HL after reload: boxes=${JSON.stringify(ctx_hlAfterReload?.boxes)} align=${JSON.stringify(ctx_hlReloadAlign)}`);
 console.log(`  HL box0 vs span0: box=${JSON.stringify(ctx_hl?.boxes[0])} span=${JSON.stringify(ctx_hlBoxes0?.[0])}`);

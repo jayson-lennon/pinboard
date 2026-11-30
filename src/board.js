@@ -159,6 +159,12 @@ export class Board {
     const on = this.isInteract(item);
     w.classList.toggle('interact', on);
     this.views.get(item.id)?.setInteract?.(on);
+    // Alt-hold (hoverInteract) must unlock the SAME ancestor chain as persistent
+    // INTERACT: Blink will not let a span re-enable selection under a
+    // user-select:none body, and the chain is keyed on html[data-interact]. Without
+    // this the text layer was built on Alt but nothing could be selected.
+    const any = !!this.interacted || !!this.hoverInteract;
+    document.documentElement.dataset.interact = any ? '1' : '0';
   }
 
   onItemEnter(e, item) {
@@ -224,7 +230,7 @@ export class Board {
     this.interacted = id;
     // Text selection inside an interacted item needs the whole ancestor chain to be
     // user-select:text (see styles.css); flag it on <html> while any item is interacted.
-    document.documentElement.dataset.interact = id ? '1' : '0';
+    document.documentElement.dataset.interact = (id || this.hoverInteract) ? '1' : '0';
     if (prev) this.updateInteractClass(prev);
     const next = id && this.itemById(id);
     if (next) this.updateInteractClass(next);
@@ -353,11 +359,14 @@ export class Board {
     }
     if (e.button !== 0) return;
     if (this.tool !== 'select') return;
-    // A press inside an interacted item belongs to the item's content, not the board.
-    // (The wrapper's own pointerdown returns early for interacted items WITHOUT
-    // stopping propagation, so the event still reaches here — exit INTERACT only
-    // when the press is genuinely on empty board.)
-    if (e.target.closest?.('.item.interact') && !this.modifierHeld(e)) return;
+    // A press inside an interacted item belongs to the item's content, not the board —
+    // whether it is interacted persistently (double-click) or because the modifier is
+    // held over it (Alt). The wrapper's own pointerdown returns early for interacted
+    // items WITHOUT stopping propagation, so the event still reaches here; exit
+    // INTERACT / start a pan only when the press is genuinely on empty board. (The
+    // old `&& !modifierHeld` clause turned every Alt+drag into a board pan, which is
+    // why Alt could never select text.)
+    if (e.target.closest?.('.item.interact')) return;
     // Empty board click: clear selection and persistent interact.
     this.setInteracted(null);
     this.selected.clear();
