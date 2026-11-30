@@ -8,3 +8,4 @@ board.json.*
 .DS_Store
 __pycache__/
 *.pyc
+.plans/
