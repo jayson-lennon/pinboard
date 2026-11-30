@@ -68,9 +68,17 @@ class Handler(SimpleHTTPRequestHandler):
     # ---- routing ----
     def do_GET(self):
         parsed = urlparse(self.path)
-        if parsed.path in ("/", ""):
+        path = urlparse(self.path).path
+        if path in ("/", ""):
             return self._serve_file(os.path.join(BUILD, "index.html"))
-        return self._serve_file(self.translate_path(parsed.path))
+        # Project files (media/, board.json) win; otherwise look in build/ so that
+        # index.html can reference ./bundle.js, ./styles.css and the pdf.js worker.
+        local = self.translate_path(path)
+        if not os.path.isfile(local) and not os.path.isdir(local):
+            candidate = os.path.join(BUILD, path.lstrip("/"))
+            if os.path.isfile(candidate) and self._inside_project(candidate):
+                local = candidate
+        return self._serve_file(local)
 
     def do_HEAD(self):
         self.do_GET()

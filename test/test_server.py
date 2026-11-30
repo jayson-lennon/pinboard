@@ -98,6 +98,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.get("/media/nope.bin")[0], 404)
         self.assertEqual(self.get("/build/missing.js")[0], 404)
 
+    def test_build_assets_served_at_root(self):
+        with open(os.path.join(self.tmp, "build", "bundle.js"), "w") as f:
+            f.write("export {}")
+        status, headers, body = self.get("/bundle.js")
+        self.assertEqual(status, 200)
+        self.assertIn(b"export", body)
+        # project files win over build/ for the same name
+        with open(os.path.join(self.tmp, "bundle.js"), "w") as f:
+            f.write("root wins")
+        self.assertEqual(self.get("/bundle.js")[2], b"root wins")
+
     def test_mjs_is_javascript(self):
         with open(os.path.join(self.tmp, "build", "x.mjs"), "w") as f:
             f.write("export const x = 1;")
