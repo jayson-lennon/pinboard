@@ -259,3 +259,30 @@ body {
   content: ''; position: absolute; left: 50%; top: -14px; width: 1.5px; height: 14px;
   background: var(--amber); transform: translateX(-50%);
 }
+
+/* ---------- drawing layer (Konva) ----------
+   Top-level, above items (#item-layer z 1) and below chrome (z 20+). Never CSS-transformed:
+   the camera is applied to the Konva layer inside it. pointer-events toggled by draw.js. */
+#draw-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+#draw-layer .konvajs-content { position: absolute; }
+
+/* toolbar extras: color swatches + stroke width */
+.tool-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: #2a2e38; }
+.swatches { display: flex; gap: 3px; align-items: center; padding: 0 4px; }
+.swatch {
+  width: 16px; height: 16px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
+}
+.swatch.active { border-color: #fff; }
+.swatch-custom { position: relative; overflow: hidden; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+.swatch-custom input { position: absolute; inset: -8px; opacity: 0; cursor: pointer; }
+.width-btn {
+  border: 0; background: transparent; color: var(--fg-dim); font: inherit; cursor: pointer;
+  padding: 4px 7px; border-radius: 6px; display: flex; align-items: center;
+}
+.width-btn:hover, .width-btn.active { background: var(--bg-panel-2); color: var(--fg); }
+.width-btn i { display: block; border-radius: 2px; background: currentColor; }

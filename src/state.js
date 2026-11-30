@@ -9,8 +9,9 @@
 // }
 // Item: { id, type: 'pdf'|'image'|'video'|'html', src, x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end) }
-// Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [[x,y],...] }
-//   line/arrow/rect/ellipse use exactly two points (start corner, end corner).
+// Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [x0,y0,x1,y1,...] }
+//   points is a flat array (Konva's native form). line/arrow/rect/ellipse use exactly
+//   two points: start corner, end corner.
 
 let nextId = 1;
 export function resetIds(n = 1) { nextId = n; }
@@ -65,11 +66,14 @@ export function normalizeItem(it) {
 
 export function normalizeStroke(s) {
   if (!s || typeof s !== 'object' || !STROKE_TOOLS.includes(s.tool)) return null;
-  const pts = Array.isArray(s.points)
-    ? s.points.filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
-      .map((p) => [Number(p[0]), Number(p[1])])
-    : [];
-  if (pts.length < 2) return null;
+  // points is a flat [x0, y0, x1, y1, ...] array (Konva's native form). Accept the
+  // older [[x,y],...] pair form too so a hand-edited file still loads.
+  let pts = [];
+  if (Array.isArray(s.points)) {
+    const flat = s.points.length && Array.isArray(s.points[0]) ? s.points.flat() : s.points;
+    pts = flat.map(Number).filter(Number.isFinite);
+  }
+  if (pts.length < 4 || pts.length % 2) return null;
   return {
     id: typeof s.id === 'string' && s.id ? s.id : uid('st'),
     tool: s.tool,

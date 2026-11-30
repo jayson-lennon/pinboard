@@ -51,18 +51,26 @@ test('normalizeItem video marks: end before start is dropped', () => {
 
 test('normalizeStroke rejects unknown tools and <2 points', () => {
   assert.equal(normalizeStroke({ tool: 'spray', points: [[0, 0], [1, 1]] }), null);
-  assert.equal(normalizeStroke({ tool: 'line', points: [[0, 0]] }), null);
-  assert.equal(normalizeStroke({ tool: 'line', points: [[0, 0], ['x', 1]] }), null);
+  assert.equal(normalizeStroke({ tool: 'line', points: [0, 0] }), null);
+  assert.equal(normalizeStroke({ tool: 'line', points: [0, 0, 1] }), null);   // odd length
+  assert.equal(normalizeStroke({ tool: 'line', points: [0, 0, 'x', 1] }), null);
   assert.equal(normalizeStroke(null), null);
   const s = normalizeStroke({ tool: 'arrow', points: [[0, 0], [1, 1]], color: '#fff', width: 0.1 });
   assert.equal(s.width, 0.5);
+});
+
+test('normalizeStroke accepts both flat and pair-form points', () => {
+  const a = normalizeStroke({ tool: 'line', points: [1, 2, 3, 4] });
+  const b = normalizeStroke({ tool: 'line', points: [[1, 2], [3, 4]] });
+  assert.deepEqual(a.points, [1, 2, 3, 4]);
+  assert.deepEqual(b.points, [1, 2, 3, 4]);
 });
 
 test('serialize → normalize round-trips every field', () => {
   const b = emptyBoard('left');
   b.tabs[0].items.push({ id: 'a', type: 'pdf', src: 'media/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 });
   b.tabs[0].items.push({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 });
-  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [[1, 2], [3, 4], [5, 6]] });
+  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
   b.tabs.push(makeTab('Second'));
   b.currentTab = 1;
   const back = normalize(JSON.parse(serialize(b)));

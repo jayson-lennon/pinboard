@@ -5,11 +5,12 @@ import { eventToKey, isTextInput, lookup } from './keymap.js';
 import { CONFIG } from './keys.js';
 import { Shell } from './tabs.js';
 import { Board } from './board.js';
+import { DrawLayer } from './draw.js';
 import { importFiles } from './import.js';
 
 const app = document.getElementById('app');
 const store = new Store();
-let shell, board;
+let shell, board, draw;
 
 // ---------- persistence ----------
 let saveTimer = null;
@@ -61,10 +62,18 @@ function deleteTab(i) {
 // ---------- tools / mode ----------
 function setTool(tool) {
   board.setTool(tool);
+  draw.setTool(tool);
   const drawing = tool !== 'select';
   shell.setMode(drawing ? 'DRAW' : (board.interacted ? 'INTERACT' : 'BOARD'), drawing ? tool : null);
-  app.style.setProperty('--stroke', CONFIG.defaultColor);
   document.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+}
+function setColor(color) {
+  draw.setColor(color);
+  shell.setActiveColor(color);
+}
+function setWidth(w) {
+  draw.setWidth(w);
+  shell.setActiveWidth(w);
 }
 
 // ---------- item actions ----------
@@ -152,7 +161,12 @@ async function main() {
   } catch { /* start empty */ }
   shell = new Shell(store, { onSelectTab: selectTab, onNewTab: newTab, onDeleteTab: deleteTab });
   board = new Board(store, shell);
+  draw = new DrawLayer(store, shell, board, document.getElementById('draw-layer'));
   app.addEventListener('pinboard:tool', (e) => setTool(e.detail.tool));
+  app.addEventListener('pinboard:color', (e) => setColor(e.detail.color));
+  app.addEventListener('pinboard:width', (e) => setWidth(e.detail.width));
+  setColor(CONFIG.defaultColor);
+  setWidth(CONFIG.defaultWidth);
   document.addEventListener('keydown', onKeydown);
   document.addEventListener('keyup', onKeyup);
   app.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
@@ -164,6 +178,6 @@ async function main() {
   store.on((kind) => { if (kind === 'camera') store.dirty = true; });
   setTool('select');
   shell.toast('pinboard ready');
-  app.__pinboard = { shell, store, board, setTool }; // test hook
+  app.__pinboard = { shell, store, board, draw, setTool, setColor, setWidth }; // test hook
 }
 main();

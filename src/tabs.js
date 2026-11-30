@@ -217,13 +217,59 @@ export class Shell {
   // ---------- toolbar ----------
   buildToolbar() {
     this.toolbar.innerHTML = '';
-    this.toolbar.appendChild(makeToolButton('v', 'Select', 'V'));
-    this.toolbar.appendChild(makeToolButton('p', 'Pen', 'P'));
-    this.toolbar.appendChild(makeToolButton('l', 'Line', 'L'));
-    this.toolbar.appendChild(makeToolButton('a', 'Arrow', 'A'));
-    this.toolbar.appendChild(makeToolButton('r', 'Rect', 'R'));
-    this.toolbar.appendChild(makeToolButton('o', 'Ellipse', 'O'));
-    this.toolbar.appendChild(makeToolButton('e', 'Eraser', 'E'));
+    this.toolbar.appendChild(makeToolButton('select', 'Select', 'V'));
+    this.toolbar.appendChild(makeToolButton('freehand', 'Pen', 'P'));
+    this.toolbar.appendChild(makeToolButton('line', 'Line', 'L'));
+    this.toolbar.appendChild(makeToolButton('arrow', 'Arrow', 'A'));
+    this.toolbar.appendChild(makeToolButton('rect', 'Rect', 'R'));
+    this.toolbar.appendChild(makeToolButton('ellipse', 'Ellipse', 'O'));
+    this.toolbar.appendChild(makeToolButton('eraser', 'Eraser', 'E'));
+    this.toolbar.appendChild(sep());
+    const swatches = document.createElement('div');
+    swatches.className = 'swatches';
+    for (const c of CONFIG.palette) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'swatch' + (c === CONFIG.defaultColor ? ' active' : '');
+      b.style.background = c;
+      b.title = c;
+      b.dataset.color = c;
+      b.addEventListener('click', () => this.toolbar.dispatchEvent(new CustomEvent('pinboard:color', { bubbles: true, detail: { color: c } })));
+      swatches.appendChild(b);
+    }
+    const custom = document.createElement('label');
+    custom.className = 'swatch swatch-custom';
+    custom.title = 'Custom color';
+    const inp = document.createElement('input');
+    inp.type = 'color';
+    inp.value = CONFIG.defaultColor;
+    inp.addEventListener('input', () => this.toolbar.dispatchEvent(new CustomEvent('pinboard:color', { bubbles: true, detail: { color: inp.value } })));
+    custom.appendChild(inp);
+    swatches.appendChild(custom);
+    this.toolbar.appendChild(swatches);
+    this.toolbar.appendChild(sep());
+    for (const w of [2, 4, 8, 14]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'width-btn' + (w === CONFIG.defaultWidth ? ' active' : '');
+      b.dataset.width = String(w);
+      b.title = `Stroke width ${w}`;
+      const bar = document.createElement('i');
+      bar.style.width = '18px';
+      bar.style.height = `${Math.min(10, w)}px`;
+      b.appendChild(bar);
+      b.addEventListener('click', () => this.toolbar.dispatchEvent(new CustomEvent('pinboard:width', { bubbles: true, detail: { width: w } })));
+      this.toolbar.appendChild(b);
+    }
+  }
+
+  setActiveColor(color) {
+    this.toolbar.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s.dataset.color === color));
+    document.documentElement.style.setProperty('--stroke', color);
+  }
+
+  setActiveWidth(w) {
+    this.toolbar.querySelectorAll('.width-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.width) === w));
   }
 
   // ---------- toasts ----------
@@ -234,6 +280,12 @@ export class Shell {
     this.toasts.appendChild(el);
     setTimeout(() => el.remove(), ms);
   }
+}
+
+function sep() {
+  const d = document.createElement('div');
+  d.className = 'tool-sep';
+  return d;
 }
 
 function makeToolButton(tool, label, key) {
