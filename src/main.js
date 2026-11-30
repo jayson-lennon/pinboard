@@ -1,5 +1,5 @@
 // pinboard bootstrap: load the board, build shell + board, route keys, import files.
-import { Store, makeTab, normalize, serialize } from './state.js';
+import { Store, makeTab, normalize, serialize, uid } from './state.js';
 import { BINDINGS } from './bindings.js';
 import { eventToKey, isTextInput, lookup } from './keymap.js';
 import { CONFIG } from './keys.js';
@@ -50,6 +50,36 @@ function newTab() {
   const b = store.board;
   b.tabs.splice(b.currentTab + 1, 0, makeTab(`Tab ${b.tabs.length + 1}`));
   selectTab(b.currentTab + 1);
+}
+// Deep-copy the current tab — same items (new ids), strokes (new ids), camera, and
+// the name with " (copy)" — inserted right after itself and selected. Undoable like
+// every other board change. Ids are re-generated so undo/redo on one copy can never
+// touch the other's arrays, and highlights (Phase 5) ride along inside each item.
+function duplicateTab() {
+  const b = store.board;
+  const i = b.currentTab;
+  const copy = structuredClone(b.tabs[i]);
+  copy.id = uid('tab');
+  copy.name = uniqueTabName(`${b.tabs[i].name} (copy)`);
+  for (const it of copy.items) it.id = uid('it');
+  for (const s of copy.strokes) s.id = uid('st');
+  b.tabs.splice(i + 1, 0, copy);
+  selectTab(i + 1);
+  store.history.push({
+    label: 'duplicate tab',
+    undo: () => { const k = b.tabs.indexOf(copy); if (k >= 0) b.tabs.splice(k, 1); if (b.currentTab >= b.tabs.length) b.currentTab = b.tabs.length - 1; store.emit('tab'); store.emit('change', { label: 'undo duplicate tab' }); },
+    redo: () => { b.tabs.splice(i + 1, 0, copy); b.currentTab = i + 1; store.emit('tab'); store.emit('change', { label: 'redo duplicate tab' }); },
+  });
+  shell.toast(`Duplicated "${b.tabs[i].name}"`);
+  scheduleSave();
+}
+// "<name> (copy)", or " (copy 2)", " (copy 3)"… when that name is already taken.
+function uniqueTabName(base) {
+  const names = new Set(store.board.tabs.map((t) => t.name));
+  if (!names.has(base)) return base;
+  let n = 2;
+  while (names.has(`${base} ${n}`)) n += 1;
+  return `${base} ${n}`;
 }
 function deleteTab(i) {
   const b = store.board;
@@ -130,6 +160,7 @@ const ALWAYS_KEYS = {
   v: () => setTool('select'), p: () => setTool('freehand'), l: () => setTool('line'),
   a: () => setTool('arrow'), r: () => setTool('rect'), o: () => setTool('ellipse'), e: () => setTool('eraser'),
   n: newTab, f2: () => shell.renameCurrent(),
+  'ctrl+shift+d': duplicateTab,
   pageup: () => selectTab(store.board.currentTab - 1),
   pagedown: () => selectTab(store.board.currentTab + 1),
   'shift+delete': () => deleteTab(store.board.currentTab),

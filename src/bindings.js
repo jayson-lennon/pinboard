@@ -19,6 +19,7 @@ export const BINDINGS = [
 
   // Tabs
   { keys: ['n'], desc: 'New tab (inserted after the current tab)', when: 'always' },
+  { keys: ['ctrl+shift+d'], desc: 'Duplicate the current tab (items, strokes and camera; inserted after it)', when: 'always' },
   { keys: ['f2'], desc: 'Rename the current tab', when: 'always' },
   { keys: ['pageup'], desc: 'Previous tab', when: 'always' },
   { keys: ['pagedown'], desc: 'Next tab', when: 'always' },

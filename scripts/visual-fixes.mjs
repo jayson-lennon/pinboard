@@ -37,7 +37,8 @@ page.on('console', (m) => { if (m.type() === 'error' && !/404/.test(m.text())) c
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
 
 async function shot(name) {
-  const file = join(out, `${String(report.length + 1).padStart(2, '0')}-${name}.png`);
+  // Checkpoint names already start with their number ("3-ghost-check…"); don't double it.
+  const file = join(out, `${name.replace(/^(\d+)-/, (_, n) => n.padStart(2, '0') + '-')}.png`);
   await page.screenshot({ path: file });
   return file;
 }
@@ -68,6 +69,9 @@ const facts = () => page.evaluate(() => {
     })),
     items: store.tab.items.map((i) => ({ id: i.id, type: i.type, x: Math.round(i.x), y: Math.round(i.y), w: Math.round(i.w), h: Math.round(i.h), rot: Math.round(i.rotation) })),
     history: store.history.stack.map((c) => c.label),
+    tabs: store.board.tabs.map((t) => ({ name: t.name, items: t.items.length, strokes: t.strokes.length, cam: { ...t.camera } })),
+    boardBg: (() => { const s = getComputedStyle(document.getElementById('board')); return { size: s.backgroundSize, pos: s.backgroundPosition, image: s.backgroundImage.slice(0, 40) }; })(),
+    replay: (() => { const b = document.querySelector('.item-video-replay'); return b ? { display: getComputedStyle(b).display, playing: b.classList.contains('playing') } : null; })(),
   };
 });
 async function checkpoint(name, question, expected, actions) {
@@ -161,6 +165,34 @@ await checkpoint('10-dedupe-second-drop', 'Is there now a SECOND checkerboard it
     const imgs = store.tab.items.filter((i) => i.type === 'image');
     return { imgs: imgs.map((i) => i.src), n: imgs.length };
   });
+});
+
+await checkpoint('11-replay-visible-when-paused', 'Does the video item show a small round ⟳ replay button in its TOP-LEFT corner? (The video is paused.)', 'replay display=block, paused', async () => {
+  await page.keyboard.press('PageDown');
+  await sleep(900);
+});
+
+await checkpoint('12-replay-hidden-when-playing', 'After clicking the ⟳ button: is the video PLAYING (timecode advancing) and is the ⟳ button GONE?', 'replay display=none, playing', async () => {
+  const f = await facts();
+  const v = f.items.find((i) => i.type === 'video');
+  await page.mouse.click(v.x + 19, v.y + 19); // button centre: left 6 + 13
+  await sleep(400);
+});
+
+await checkpoint('13-duplicate-tab', 'Does the rail now show THREE tabs, the active one named "... (copy)"? Is the video still on screen (the copy)?', '3 tabs, active name ends with (copy), same item count', async () => {
+  await page.keyboard.press('Control+Shift+d');
+});
+
+await checkpoint('14-undo-duplicate-tab', 'After Ctrl+Z: does the rail show TWO tabs again with no "(copy)" tab?', '2 tabs', async () => {
+  await page.keyboard.press('Control+z');
+});
+
+await checkpoint('15-grid-scales-with-camera', 'Are the grid lines on the board background DIAGONAL (running at 45 degrees, bottom-left to top-right) rather than a square lattice?', 'bg size == 60*scale', async () => {
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.up('Control');
+  await sleep(200);
 });
 
 writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, serverLog, ctx_dedupe }, null, 2));

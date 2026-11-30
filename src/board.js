@@ -18,6 +18,7 @@ import * as pdfView from './items/pdf.js';
 import { placeholder } from './items/common.js';
 
 const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView };
+const GRID_PITCH = 60; // board px between diagonal grid lines (must match styles.css .board)
 
 export class Board {
   constructor(store, shell) {
@@ -370,7 +371,7 @@ export class Board {
     this.layer.style.transform = `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.camera.scale})`;
     this.layer.style.transformOrigin = '0 0';
     this.host.style.backgroundPosition = `${this.camera.x}px ${this.camera.y}px`;
-    this.host.style.backgroundSize = `${40 * this.camera.scale}px ${40 * this.camera.scale}px`;
+    this.host.style.backgroundSize = `${GRID_PITCH * this.camera.scale}px ${GRID_PITCH * this.camera.scale}px`;
   }
 
   persistCamera() {

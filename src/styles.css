@@ -35,10 +35,12 @@ body {
   position: absolute;
   inset: 0;
   background-color: var(--bg);
-  background-image:
-    linear-gradient(var(--bg-grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
-  background-size: 40px 40px;
+  /* Single 45° line pattern, 60 px pitch (perpendicular distance between lines).
+     The tile is square so the angle stays true; board.js sets background-size to
+     60 * camera.scale and background-position to the camera translate, so the grid
+     pans and zooms with the board exactly as the old square grid did. */
+  background-image: repeating-linear-gradient(45deg, var(--bg-grid) 0 1px, transparent 1px 60px);
+  background-size: 60px 60px;
 }
 
 /* ---------- chrome: rail, status strip, toolbar ----------
@@ -213,7 +215,18 @@ body {
   border-radius: 3px;
   background: #0d0e11;
 }
-.item-image, .item-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.item-video-wrap { position: absolute; inset: 0; }
+.item-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* Replay button: top-left overlay on the video, a sibling of the <video> (never part
+   of native controls). Shown whenever paused; the 'playing' class hides it. Hit area
+   is kept small so it never blocks the video surface in INTERACT. */
+.item-video-replay {
+  position: absolute; left: 6px; top: 6px; width: 26px; height: 26px; z-index: 1;
+  border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff;
+  font: 15px/26px var(--font); text-align: center; padding: 0; cursor: pointer;
+}
+.item-video-replay:hover { background: rgba(0, 0, 0, 0.8); }
+.item-video-replay.playing { display: none; }
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 .item-pdf { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; }
 .item-pdf-canvas { display: block; }
@@ -241,6 +254,12 @@ body {
   cursor: move;
 }
 .item.interact .item-shield { pointer-events: none; }
+/* The video replay button must be clickable in BOARD mode too, where the shield sits
+   above it. Cut a top-left notch out of the shield's hit area (clip-path governs
+   hit-testing) so the button is reachable; everything else on the item still drags. */
+.item-video > .item-shield {
+  clip-path: polygon(0 32px, 32px 32px, 32px 0, 100% 0, 100% 100%, 0 100%);
+}
 .item.interact .item-content { outline: 2px solid var(--amber); outline-offset: -2px; }
 .item.interact { cursor: default; }
 
