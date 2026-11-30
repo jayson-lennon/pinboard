@@ -2,7 +2,8 @@
 // own key rows (a PDF's page keys, a video's mark keys) — collected from the registry, so
 // this file names no type.
 import { Board } from './board.js';
-import { types } from '../items/index.js';
+import { types, byName } from '../items/index.js';
+import { mountBoardToolbar } from './toolbar.js';
 import { bindRows } from './keys.js';
 import { cascade } from './geometry.js';
 
@@ -22,11 +23,15 @@ export function activate(host) {
     '[': () => board.reorder(-1),
     ']': () => board.reorder(1),
     s: () => board.toggleSpotlight(),
+    't': () => board.addBlank(byName('note')),
   });
   // Every type's own rows, bound to the board's context.
   for (const t of types()) for (const k of t.keys) rows.push({ slice: t.type, keys: k.keys, desc: k.desc, when: k.when, run: (e) => k.run(ctx, e) });
 
   host.attachRows(rows);
+  // The board's own toolbar slot: creation actions. One button, no tool. The shell renders it
+  // in registration order, before the draw slice's tools.
+  host.registerSlot('board', (toolbar) => mountBoardToolbar(toolbar, { onNote: () => board.addBlank(byName('note')) }));
   // The draw slice owns the tools. It publishes the active tool through the 'tool' cell and
   // the board follows it: a non-select tool clears the selection (draw on top of items).
   // The board in turn publishes 'interacted' so the draw slice can compute the mode a tool

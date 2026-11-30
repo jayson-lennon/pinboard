@@ -91,6 +91,22 @@
           "rotation": 0
         },
         {
+          "id": "it_a7",
+          "type": "note",
+          "src": "",
+          "x": 5,
+          "y": 6,
+          "w": 320,
+          "h": 48,
+          "rotation": 0,
+          "text": "A note",
+          "color": "#1b1d22",
+          "fontSize": 16,
+          "font": "sans",
+          "bold": false,
+          "italic": false
+        },
+        {
           "id": "it_a6",
           "type": "text",
           "src": "media/hello.py",

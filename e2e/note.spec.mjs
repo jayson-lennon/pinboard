@@ -1,0 +1,774 @@
+// Note items: created on the board (never imported), edited in place, resized like a text
+// object, formatted from a mini toolbar, and persisted in board.json.
+import { test, expect, selectItem, dropFiles, waitForSavedBoard } from './fixture.mjs';
+import { readFileSync } from 'node:fs';
+
+// A note item as the app writes it. `extra` overrides any field.
+const NOTE = (extra = {}) => ({
+  id: 'n1', type: 'note', src: '', x: 100, y: 100, w: 320, h: 48, rotation: 0,
+  text: 'Hello', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false, ...extra,
+});
+
+const seedNote = (pinboard, extra = {}, board = {}) => pinboard.seedBoard([{ name: 'T', items: [NOTE(extra)] }], board);
+
+// The live note item from the model, through the app's one test hook.
+const note = (page) => page.evaluate(() => {
+  const it = document.getElementById('app').__pinboard.store.tab.items[0];
+  const { text, color, fontSize, font, bold, italic, x, y, w, h, rotation, src, type } = it;
+  return { text, color, fontSize, font, bold, italic, x, y, w, h, rotation, src, type };
+});
+const wrapper = (page) => page.locator('.item[data-id="n1"]');
+const input = (page) => page.locator('.item[data-id="n1"] .item-note-input');
+// The text layer (not the wrapper: it also holds the invisible measuring probe's copy).
+const textEl = (page) => page.locator('.item[data-id="n1"] .item-note-layer');
+const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent ?? '');
+const activeTool = (page) => page.evaluate(() => document.querySelector('.tool-btn.active')?.dataset.tool ?? null);
+
+async function openWithNote(page, pinboard, extra, board) {
+  seedNote(pinboard, extra, board);
+  await pinboard.openPage();
+  await expect(wrapper(page)).toHaveCount(1);
+}
+
+// Double-click the note's shield (the board's INTERACT gesture).
+async function dblclickNote(page) {
+  await wrapper(page).locator('.item-shield').dblclick({ force: true, position: { x: 20, y: 20 } });
+}
+
+// Click empty board, well away from the seeded note (100..420 × 100..148).
+async function clickAway(page) {
+  await page.mouse.click(900, 650);
+}
+
+// The screen point of a grip: the centre of its box.
+async function gripPoint(page, name) {
+  const box = await page.locator(`.item[data-id="n1"] .grip-${name}`).boundingBox();
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+async function dragMouse(page, from, to) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+// ---------- editing ----------
+
+test('a note renders its text and is not editing', async ({ page, pinboard }) => {
+  // Given a board holding one note with the text "Hello".
+  await openWithNote(page, pinboard);
+
+  // When the page has loaded.
+  const shown = await textEl(page).textContent();
+
+  // Then the text is on the board and no editor is open.
+  expect(shown).toBe('Hello');
+  await expect(input(page)).toHaveCount(0);
+});
+
+test('an empty note shows a placeholder and an empty text in the model', async ({ page, pinboard }) => {
+  // Given a board holding one note with no text.
+  await openWithNote(page, pinboard, { text: '' });
+
+  // When reading what is shown and what is stored.
+  const shown = await textEl(page).textContent();
+  const stored = (await note(page)).text;
+
+  // Then the placeholder is on the board and the model's text is empty.
+  expect(shown).toBe('Type a note');
+  expect(stored).toBe('');
+});
+
+test('double-clicking a note opens an editor and enters INTERACT', async ({ page, pinboard }) => {
+  // Given a board holding one note.
+  await openWithNote(page, pinboard);
+
+  // When double-clicking the note.
+  await dblclickNote(page);
+
+  // Then an editor is open, the item is interacted, and the badge reads INTERACT.
+  await expect(input(page)).toHaveCount(1);
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+  expect(await mode(page)).toBe('INTERACT');
+});
+
+test('typing in the editor writes the text into the model', async ({ page, pinboard }) => {
+  // Given a note open for editing.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('');
+
+  // When typing "hello".
+  await page.keyboard.type('hello');
+
+  // Then the model's text is "hello".
+  expect((await note(page)).text).toBe('hello');
+  // And the editor shows it.
+  await expect(input(page)).toHaveValue('hello');
+});
+
+test('clicking empty board leaves the editor and keeps the text', async ({ page, pinboard }) => {
+  // Given a note open for editing with new text typed.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('kept');
+
+  // When clicking empty board.
+  await clickAway(page);
+
+  // Then the editor is closed, the text is kept, and the badge reads BOARD.
+  await expect(input(page)).toHaveCount(0);
+  expect((await note(page)).text).toBe('kept');
+  expect(await mode(page)).toBe('BOARD');
+});
+
+test('Escape leaves the editor and keeps the note selected', async ({ page, pinboard }) => {
+  // Given a note open for editing with new text typed.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('after escape');
+
+  // When pressing Escape.
+  await page.keyboard.press('Escape');
+
+  // Then the editor is closed, the note is still selected, and the text is kept.
+  await expect(input(page)).toHaveCount(0);
+  await expect(wrapper(page)).toHaveClass(/\bselected\b/);
+  expect((await note(page)).text).toBe('after escape');
+  expect(await mode(page)).toBe('BOARD');
+});
+
+test('a single click drags a note without opening an editor', async ({ page, pinboard }) => {
+  // Given a board holding one note at (100, 100).
+  await openWithNote(page, pinboard);
+
+  // When dragging the note by its shield 50px right and 20px down.
+  await dragMouse(page, { x: 150, y: 120 }, { x: 200, y: 140 });
+
+  // Then the note moved and no editor opened.
+  const n = await note(page);
+  expect(Math.round(n.x)).toBe(150);
+  expect(Math.round(n.y)).toBe(120);
+  await expect(input(page)).toHaveCount(0);
+});
+
+test('undo after an editing session restores the previous text', async ({ page, pinboard }) => {
+  // Given a note whose text was "Hello" and was edited to "changed", editing closed.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('changed');
+  await clickAway(page);
+
+  // When pressing Ctrl+Z.
+  await page.keyboard.press('Control+z');
+
+  // Then the model's text is "Hello" again and the board shows it.
+  expect((await note(page)).text).toBe('Hello');
+  await expect(textEl(page)).toHaveText('Hello');
+});
+
+test('redo after undoing an editing session restores the edited text', async ({ page, pinboard }) => {
+  // Given an editing session undone.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('changed');
+  await clickAway(page);
+  await page.keyboard.press('Control+z');
+
+  // When pressing Ctrl+Shift+Z.
+  await page.keyboard.press('Control+Shift+z');
+
+  // Then the model's text is "changed" again.
+  expect((await note(page)).text).toBe('changed');
+  // And the note shows it.
+  await expect(textEl(page)).toHaveText('changed');
+});
+
+test('one editing session is one history entry', async ({ page, pinboard }) => {
+  // Given a note edited over several input events.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('');
+  await page.keyboard.type('abc');
+  await page.keyboard.type('def');
+  await clickAway(page);
+
+  // When reading the history's size.
+  const size = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.stack.length);
+
+  // Then exactly one entry was recorded for the whole session.
+  expect(size).toBe(1);
+});
+
+test('keys typed in the editor never switch tools', async ({ page, pinboard }) => {
+  // Given a note open for editing with the select tool active.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+
+  // When typing the tool letters.
+  await page.keyboard.type('vpetlar');
+
+  // Then the text holds them and the select tool is still active.
+  expect((await note(page)).text).toBe('Hellovpetlar');
+  expect(await activeTool(page)).toBe('select');
+});
+
+test('the box grows to fit the text typed', async ({ page, pinboard }) => {
+  // Given a note open for editing whose box is one line tall.
+  await openWithNote(page, pinboard, { w: 120, text: 'one' });
+  await dblclickNote(page);
+  const before = (await note(page)).h;
+
+  // When typing enough to wrap to several lines.
+  await input(page).fill('one two three four five six seven eight nine ten eleven twelve');
+
+  // Then the box is taller than before and the wrapper's height follows the model.
+  const after = (await note(page)).h;
+  expect(after).toBeGreaterThan(before);
+  expect(await page.evaluate(() => document.querySelector('.item[data-id="n1"]').style.height)).toBe(`${after}px`);
+});
+
+// ---------- corner grips: font and box scale together ----------
+
+test('dragging a corner grip scales the font with the box', async ({ page, pinboard }) => {
+  // Given a selected note 320 wide at 16px.
+  await openWithNote(page, pinboard, { w: 320, h: 48, fontSize: 16 });
+  await selectItem(page, 'n1');
+  const from = await gripPoint(page, 'se');
+
+  // When dragging the south-east grip 160px further out.
+  await dragMouse(page, from, { x: from.x + 160, y: from.y + 24 });
+
+  // Then the box grew, the font grew by the same factor as the width, and the ratio is kept.
+  const n = await note(page);
+  const k = n.w / 320;
+  expect(k).toBeGreaterThan(1.3);
+  expect(n.fontSize / 16).toBeCloseTo(k, 0);
+  expect(n.h / n.w).toBeCloseTo(48 / 320, 0);
+  // And the rendered box and font are the scaled ones.
+  const r = await box(page);
+  expect(r.w / 320).toBeCloseTo(k, 0);
+  expect(r.fontSize / 16).toBeCloseTo(k, 0);
+});
+
+test('the re-flowed height wins over the proportional one after a corner drag', async ({ page, pinboard }) => {
+  // Given a selected note with one line of text whose stored box is taller than the text needs.
+  await openWithNote(page, pinboard, { w: 320, h: 200, fontSize: 16, text: 'one line' });
+  await selectItem(page, 'n1');
+  const from = await gripPoint(page, 'se');
+
+  // When dragging the south-east grip 80px wider.
+  await dragMouse(page, from, { x: from.x + 80, y: from.y + 50 });
+
+  // Then the height is the text's own height at the new size, not the proportional one.
+  const n = await note(page);
+  expect(n.h).toBeLessThan(120);
+  expect(await page.evaluate(() => document.querySelector('.item[data-id="n1"] .item-note-layer').style.fontSize)).toBe(`${n.fontSize}px`);
+});
+
+test('undo after a corner drag restores the box and the font together', async ({ page, pinboard }) => {
+  // Given a note that was corner-dragged wider.
+  await openWithNote(page, pinboard, { w: 320, h: 48, fontSize: 16 });
+  await selectItem(page, 'n1');
+  const from = await gripPoint(page, 'se');
+  await dragMouse(page, from, { x: from.x + 120, y: from.y + 18 });
+
+  // When pressing Ctrl+Z.
+  await page.keyboard.press('Control+z');
+
+  // Then width, height and font size are back to the seeded values.
+  const n = await note(page);
+  expect(n.w).toBeCloseTo(320, 0);
+  expect(n.fontSize).toBeCloseTo(16, 1);
+  // And the rendered box and font are the originals (the height is the text's measured one).
+  const r = await box(page);
+  expect(r.w).toBeCloseTo(320, 0);
+  expect(r.fontSize).toBeCloseTo(16, 1);
+});
+
+test('the rotation grip still rotates a note', async ({ page, pinboard }) => {
+  // Given a selected note.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  const from = await gripPoint(page, 'rotate');
+
+  // When dragging the rotation grip well to the right.
+  await dragMouse(page, from, { x: from.x + 120, y: from.y + 20 });
+
+  // Then the note's rotation changed.
+  expect(Math.abs((await note(page)).rotation)).toBeGreaterThan(10);
+  // And the wrapper is rendered rotated.
+  expect(await wrapper(page).evaluate((el) => el.style.transform)).toMatch(/rotate\(/);
+});
+
+// ---------- the right-edge grip: width only, the text re-wraps ----------
+
+test('dragging the right-edge grip widens the note and the text re-wraps to fewer lines', async ({ page, pinboard }) => {
+  // Given a selected note 120 wide whose text wraps to several lines.
+  await openWithNote(page, pinboard, { w: 120, h: 48, fontSize: 16, text: 'one two three four five six seven eight' });
+  await selectItem(page, 'n1');
+  const tall = (await note(page)).h;
+  const from = await gripPoint(page, 'e');
+
+  // When dragging the right-edge grip 300px further right.
+  await dragMouse(page, from, { x: from.x + 300, y: from.y });
+
+  // Then the width grew, the font and the left edge are untouched, and the box is shorter.
+  const n = await note(page);
+  expect(n.w).toBeGreaterThan(380);
+  expect(n.fontSize).toBe(16);
+  expect(n.x).toBe(100);
+  expect(n.y).toBe(100);
+  expect(n.h).toBeLessThan(tall);
+  // And the rendered box is wider and shorter at the same font.
+  const r = await box(page);
+  expect(r.w).toBeGreaterThan(380);
+  expect(r.h).toBeLessThan(tall);
+  expect(r.fontSize).toBe(16);
+});
+
+test('undo after an edge drag restores the width', async ({ page, pinboard }) => {
+  // Given a note that was edge-dragged wider.
+  await openWithNote(page, pinboard, { w: 120, h: 48, text: 'one two three' });
+  await selectItem(page, 'n1');
+  const from = await gripPoint(page, 'e');
+  await dragMouse(page, from, { x: from.x + 200, y: from.y });
+
+  // When pressing Ctrl+Z.
+  await page.keyboard.press('Control+z');
+
+  // Then the width is back to 120.
+  expect((await note(page)).w).toBeCloseTo(120, 0);
+  // And the rendered box is narrow again.
+  expect((await box(page)).w).toBeCloseTo(120, 0);
+});
+
+test('the right-edge grip on a rotated note widens it without moving its left edge', async ({ page, pinboard }) => {
+  // Given a selected note rotated 45 degrees.
+  await openWithNote(page, pinboard, { rotation: 45, text: 'one two three' });
+  await selectItem(page, 'n1');
+  const before = await note(page);
+  // The top-left corner in board space, from the model (translate + rotate about the centre).
+  const corner = (b) => { const a = (b.rotation * Math.PI) / 180; const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return { x: cx + (-b.w / 2) * Math.cos(a) - (-b.h / 2) * Math.sin(a), y: cy + (-b.w / 2) * Math.sin(a) + (-b.h / 2) * Math.cos(a) }; };
+  const L0 = corner(before);
+  const from = await gripPoint(page, 'e');
+
+  // When dragging the grip along the rotated right edge's normal (down-right at 45 degrees).
+  await dragMouse(page, from, { x: from.x + 100, y: from.y + 100 });
+
+  // Then the width grew, the rotation is still 45, and the top-left corner has not moved —
+  // even though the text re-wrapped and the height changed with it.
+  const after = await note(page);
+  expect(after.w).toBeGreaterThan(before.w + 100);
+  expect(after.rotation).toBe(45);
+  expect(after.h).not.toBe(before.h);
+  const L1 = corner(after);
+  expect(Math.hypot(L1.x - L0.x, L1.y - L0.y)).toBeLessThan(0.01);
+});
+
+// An image dropped onto the board: the other item to compare a note against. Returns its id.
+async function dropImage(page) {
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 900, y: 600 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  return page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+}
+
+test('a note has the right-edge grip and an image does not', async ({ page, pinboard }) => {
+  // Given a board holding a note and a dropped image, with the image selected.
+  await openWithNote(page, pinboard);
+  const img = await dropImage(page);
+  await selectItem(page, img);
+
+  // When reading the grips on the image, then selecting the note and reading its grips.
+  const imgGrips = await page.locator(`.item[data-id="${img}"] .handle`).evaluateAll((els) => els.map((e) => e.dataset.handle).sort());
+  await selectItem(page, 'n1');
+  const noteGrips = await page.locator('.item[data-id="n1"] .handle').evaluateAll((els) => els.map((e) => e.dataset.handle).sort());
+
+  // Then only the note carries the edge grip.
+  expect(imgGrips).toEqual(['ne', 'nw', 'rotate', 'se', 'sw']);
+  expect(noteGrips).toEqual(['e', 'ne', 'nw', 'rotate', 'se', 'sw']);
+});
+
+// ---------- the mini toolbar ----------
+
+const tb = (page) => page.locator('.item[data-id="n1"] .note-toolbar');
+// The rendered box and font, read off the screen: the wrapper's inline size is what the board
+// paints, and the layer's inline font is what the text is set in.
+const box = (page) => page.evaluate(() => {
+  const w = document.querySelector('.item[data-id="n1"]');
+  const l = w.querySelector('.item-note-layer');
+  return { w: parseFloat(w.style.width), h: parseFloat(w.style.height), fontSize: parseFloat(l.style.fontSize) };
+});
+const layerStyle = (page, prop) => page.evaluate((p) => document.querySelector('.item[data-id="n1"] .item-note-layer').style[p], prop);
+
+test('the mini toolbar appears only while a note is the selected item', async ({ page, pinboard }) => {
+  // Given a board holding one note, nothing selected.
+  await openWithNote(page, pinboard);
+  await expect(tb(page)).toHaveCount(0);
+
+  // When selecting the note, then clicking empty board.
+  await selectItem(page, 'n1');
+  await expect(tb(page)).toHaveCount(1);
+  await clickAway(page);
+
+  // Then the toolbar went away with the selection.
+  await expect(tb(page)).toHaveCount(0);
+});
+
+test('the mini toolbar is not offered for an image', async ({ page, pinboard }) => {
+  // Given a board holding a note and a dropped image, with the image selected.
+  await openWithNote(page, pinboard);
+  const img = await dropImage(page);
+  await selectItem(page, img);
+
+  // When looking for a mini toolbar.
+  // Then there is none: it is a note's, not an item-wide thing.
+  await expect(page.locator('.note-toolbar')).toHaveCount(0);
+});
+
+test('the size stepper shows the current size and + steps up the ladder', async ({ page, pinboard }) => {
+  // Given a selected note at 16px.
+  await openWithNote(page, pinboard, { fontSize: 16 });
+  await selectItem(page, 'n1');
+
+  // When reading the stepper, then clicking +.
+  await expect(tb(page).locator('.note-tb-size')).toHaveValue('16');
+  await tb(page).locator('.note-tb-step').nth(1).click();
+
+  // Then the size is the next rung and the stepper shows it.
+  expect((await note(page)).fontSize).toBe(18);
+  await expect(tb(page).locator('.note-tb-size')).toHaveValue('18');
+});
+
+test('the size stepper − steps down the ladder', async ({ page, pinboard }) => {
+  // Given a selected note at 16px.
+  await openWithNote(page, pinboard, { fontSize: 16 });
+  await selectItem(page, 'n1');
+
+  // When clicking −.
+  await tb(page).locator('.note-tb-step').nth(0).click();
+
+  // Then the size is the rung below.
+  expect((await note(page)).fontSize).toBe(14);
+  // And the stepper and the rendered font show 14.
+  await expect(tb(page).locator('.note-tb-size')).toHaveValue('14');
+  expect((await box(page)).fontSize).toBe(14);
+});
+
+test('the size input has no native number spinner', async ({ page, pinboard }) => {
+  // Given a selected note.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+
+  // When reading the size input's appearance.
+  const appearance = await tb(page).locator('.note-tb-size').evaluate((el) => getComputedStyle(el).appearance);
+
+  // Then it is a plain text field (the toolbar's own − / + buttons do the stepping).
+  expect(appearance).toBe('textfield');
+});
+
+test('typing a size into the stepper sets it', async ({ page, pinboard }) => {
+  // Given a selected note.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+
+  // When typing 30 into the stepper and leaving it.
+  await tb(page).locator('.note-tb-size').fill('30');
+  await tb(page).locator('.note-tb-size').press('Enter');
+
+  // Then the size is 30 and the text is rendered at it.
+  expect((await note(page)).fontSize).toBe(30);
+  expect(await layerStyle(page, 'fontSize')).toBe('30px');
+});
+
+test('picking Serif sets the font face and the text is rendered in a serif family', async ({ page, pinboard }) => {
+  // Given a selected note in the default face.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+
+  // When picking Serif.
+  await tb(page).locator('.note-tb-face').selectOption('serif');
+
+  // Then the model says serif and the text layer's font-family names Georgia.
+  expect((await note(page)).font).toBe('serif');
+  expect(await layerStyle(page, 'fontFamily')).toContain('Georgia');
+});
+
+test('clicking a colour swatch sets the colour and the text is rendered in it', async ({ page, pinboard }) => {
+  // Given a selected note.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+
+  // When clicking the #32adee swatch.
+  await tb(page).locator('.note-tb-swatch[data-color="#32adee"]').click();
+
+  // Then the model's colour is it, the swatch is active, and the text layer's colour is it.
+  expect((await note(page)).color).toBe('#32adee');
+  await expect(tb(page).locator('.note-tb-swatch[data-color="#32adee"]')).toHaveClass(/\bactive\b/);
+  // The browser reports a resolved colour as rgb(); compare normalised forms.
+  expect(await layerStyle(page, 'color')).toBe('rgb(50, 173, 238)');
+});
+
+const TOGGLES = [['bold', 'fontWeight', '600'], ['italic', 'fontStyle', 'italic']];
+for (const [field, prop, want] of TOGGLES) {
+  test(`the ${field} toggle sets ${field} and the text is rendered ${field}`, async ({ page, pinboard }) => {
+    // Given a selected note that is not ${field}.
+    await openWithNote(page, pinboard);
+    await selectItem(page, 'n1');
+
+    // When clicking the ${field} toggle.
+    await tb(page).locator(`.note-tb-${field}`).click();
+
+    // Then the model says ${field}, the button is active, and the text layer's ${prop} is ${want}.
+    expect((await note(page))[field]).toBe(true);
+    await expect(tb(page).locator(`.note-tb-${field}`)).toHaveClass(/\bactive\b/);
+    expect(await layerStyle(page, prop)).toBe(want);
+  });
+}
+
+test('undo after a format change restores the previous formatting', async ({ page, pinboard }) => {
+  // Given a note that was made bold.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  await tb(page).locator('.note-tb-bold').click();
+
+  // When pressing Ctrl+Z.
+  await page.keyboard.press('Control+z');
+
+  // Then bold is false again, and the button shows it.
+  expect((await note(page)).bold).toBe(false);
+  await expect(tb(page).locator('.note-tb-bold')).not.toHaveClass(/\bactive\b/);
+});
+
+test('the mini toolbar is shown while the note is being edited', async ({ page, pinboard }) => {
+  // Given a note open for editing.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+
+  // When looking for the toolbar.
+  // Then it is there — formatting is available while editing.
+  await expect(tb(page)).toHaveCount(1);
+});
+
+test('the text is live text, never a scaled element', async ({ page, pinboard }) => {
+  // Given a note at 40px.
+  await openWithNote(page, pinboard, { fontSize: 40 });
+
+  // When reading the computed transform of the text element and its layer.
+  const transforms = await page.evaluate(() => [document.querySelector('.item-note-text'), document.querySelector('.item-note-layer')].map((e) => getComputedStyle(e).transform));
+
+  // Then neither carries a transform: the size is the real font size.
+  expect(transforms).toEqual(['none', 'none']);
+});
+
+// ---------- creating notes ----------
+
+const created = (page) => page.evaluate(() => {
+  const it = document.getElementById('app').__pinboard.store.tab.items[0];
+  return it ? { id: it.id, type: it.type, text: it.text, color: it.color, x: it.x, y: it.y, w: it.w, h: it.h, fontSize: it.fontSize } : null;
+});
+
+test('pressing T on an empty board adds a note at the centre of the view', async ({ page, pinboard }) => {
+  // Given an empty board.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+
+  // When pressing t.
+  await page.keyboard.press('t');
+
+  // Then one note exists, centred on the viewport, with empty text.
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 5000 });
+  const n = await created(page);
+  expect(n.type).toBe('note');
+  expect(n.text).toBe('');
+  const viewport = page.viewportSize();
+  expect(n.x + n.w / 2).toBeCloseTo(viewport.width / 2, 0);
+  expect(n.y + n.h / 2).toBeCloseTo(viewport.height / 2, 0);
+});
+
+test('a newly created note is selected, in editing mode, with its editor focused', async ({ page, pinboard }) => {
+  // Given an empty board.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+
+  // When pressing t.
+  await page.keyboard.press('t');
+
+  // Then the note is interacted, the editor is open and focused, and the badge reads INTERACT.
+  await expect(page.locator('.item.item-note .item-note-input')).toHaveCount(1);
+  await expect(page.locator('.item.item-note')).toHaveClass(/\binteract\b/);
+  expect(await mode(page)).toBe('INTERACT');
+  expect(await page.evaluate(() => document.activeElement?.classList.contains('item-note-input'))).toBe(true);
+});
+
+test('typing into a new note replaces the placeholder', async ({ page, pinboard }) => {
+  // Given a note just created with T.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await page.keyboard.press('t');
+  await expect(page.locator('.item-note-input')).toHaveCount(1);
+
+  // When typing hello.
+  await page.keyboard.type('hello');
+
+  // Then the model holds it.
+  expect((await created(page)).text).toBe('hello');
+});
+
+test('a new note takes the current stroke colour', async ({ page, pinboard }) => {
+  // Given an empty board with the default stroke colour.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+
+  // When pressing t.
+  await page.keyboard.press('t');
+
+  // Then the note's colour is the stroke colour.
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 5000 });
+  expect((await created(page)).color).toBe('#ff3b30');
+  // And the editor (the note is in editing mode) is rendered in it.
+  expect(await page.locator('.item-note-input').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(255, 59, 48)');
+});
+
+test('clicking the Note button adds a note', async ({ page, pinboard }) => {
+  // Given an empty board.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+
+  // When clicking the Note button in the toolbar.
+  await page.locator('#toolbar .tool-btn[data-action="note"]').click();
+
+  // Then one note exists and is in editing mode.
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 5000 });
+  expect((await created(page)).type).toBe('note');
+  await expect(page.locator('.item-note-input')).toHaveCount(1);
+});
+
+test('the Note button is an action, not a tool', async ({ page, pinboard }) => {
+  // Given a board.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+
+  // When reading the Note button and the active tool after pressing t.
+  const btn = page.locator('#toolbar .tool-btn[data-action="note"]');
+  expect(await btn.getAttribute('data-tool')).toBeNull();
+  await page.keyboard.press('t');
+
+  // Then the button is not marked active and the select tool still is.
+  await expect(btn).not.toHaveClass(/\bactive\b/);
+  expect(await activeTool(page)).toBe('select');
+});
+
+// ---------- persistence and the item verbs ----------
+
+const allItems = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => ({ id: i.id, type: i.type, text: i.text, color: i.color, fontSize: i.fontSize, font: i.font, bold: i.bold, italic: i.italic, src: i.src })));
+
+test('an edited and formatted note is saved to board.json with every field and no file', async ({ page, pinboard }) => {
+  // Given a note edited and formatted.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('saved text');
+  await clickAway(page);
+  await selectItem(page, 'n1');
+  await tb(page).locator('.note-tb-bold').click();
+  await tb(page).locator('.note-tb-face').selectOption('mono');
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
+
+  // When the board has been saved with the change.
+  await waitForSavedBoard(pinboard, beforeSave);
+  const saved = pinboard.savedBoard().tabs[0].items[0];
+
+  // Then every note field is there, and the item has no file.
+  expect(saved.text).toBe('saved text');
+  expect(saved.bold).toBe(true);
+  expect(saved.font).toBe('mono');
+  expect(saved.fontSize).toBe(16);
+  expect(saved.color).toBe('#1b1d22');
+  expect(saved.italic).toBe(false);
+  expect(saved.src).toBe('');
+});
+
+test('a saved note reloads with its text and formatting', async ({ page, pinboard }) => {
+  // Given a board.json holding a formatted note.
+  pinboard.seedBoard([{ name: 'T', items: [NOTE({ text: 'from disk', fontSize: 24, font: 'serif', bold: true, color: '#34c759' })] }]);
+
+  // When opening the page.
+  await pinboard.openPage();
+
+  // Then the model holds exactly what was on disk, and the text is rendered with it.
+  const n = await note(page);
+  expect(n.text).toBe('from disk');
+  expect(n.fontSize).toBe(24);
+  expect(n.font).toBe('serif');
+  expect(n.bold).toBe(true);
+  expect(n.color).toBe('#34c759');
+  expect(await layerStyle(page, 'fontSize')).toBe('24px');
+  expect(await layerStyle(page, 'fontFamily')).toContain('Georgia');
+});
+
+test('duplicating a formatted note copies its text and formatting', async ({ page, pinboard }) => {
+  // Given a selected formatted note.
+  await openWithNote(page, pinboard, { text: 'copy me', fontSize: 20, font: 'mono', bold: true, italic: true, color: '#ffcc00' });
+  await selectItem(page, 'n1');
+
+  // When pressing Ctrl+D.
+  await page.keyboard.press('Control+d');
+
+  // Then there are two notes and the copy carries every field.
+  const items = await allItems(page);
+  expect(items).toHaveLength(2);
+  const copy = items.find((i) => i.id !== 'n1');
+  expect(copy).toMatchObject({ type: 'note', text: 'copy me', fontSize: 20, font: 'mono', bold: true, italic: true, color: '#ffcc00' });
+  // And two notes are on screen.
+  await expect(page.locator('.item.item-note')).toHaveCount(2);
+});
+
+test('deleting a selected note removes it and undo brings it back', async ({ page, pinboard }) => {
+  // Given a selected note with text.
+  await openWithNote(page, pinboard, { text: 'keep me' });
+  await selectItem(page, 'n1');
+
+  // When pressing Delete, then Ctrl+Z.
+  await page.keyboard.press('Delete');
+  expect(await allItems(page)).toHaveLength(0);
+  await expect(page.locator('.item.item-note')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+
+  // Then the note is back with its text.
+  const items = await allItems(page);
+  expect(items).toHaveLength(1);
+  expect(items[0].text).toBe('keep me');
+  await expect(textEl(page)).toHaveText('keep me');
+});
+
+test('undo after creating a note removes it', async ({ page, pinboard }) => {
+  // Given a note created with T.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await page.keyboard.press('t');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 5000 });
+  await page.keyboard.press('Escape');
+
+  // When pressing Ctrl+Z.
+  await page.keyboard.press('Control+z');
+
+  // Then the board is empty again.
+  expect(await allItems(page)).toHaveLength(0);
+  await expect(page.locator('.item.item-note')).toHaveCount(0);
+});
+
+test('the stepper shows the font size a corner drag produced', async ({ page, pinboard }) => {
+  // Given a selected note at 16px.
+  await openWithNote(page, pinboard, { w: 320, h: 48, fontSize: 16 });
+  await selectItem(page, 'n1');
+  const from = await gripPoint(page, 'se');
+
+  // When dragging the south-east grip 160px wider.
+  await dragMouse(page, from, { x: from.x + 160, y: from.y + 24 });
+
+  // Then the stepper shows the new size, which is the model's.
+  const size = (await note(page)).fontSize;
+  await expect(tb(page).locator('.note-tb-size')).toHaveValue(String(Math.round(size * 10) / 10));
+  expect(size).toBeGreaterThan(20);
+});

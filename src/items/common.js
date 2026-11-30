@@ -2,7 +2,7 @@
 // the content element. A view must never throw because of a bad file — it renders
 // a placeholder instead (Decision Rules).
 
-export const TYPE_LABEL = { pdf: 'PDF', image: 'Image', video: 'Video', html: 'HTML', markdown: 'Markdown', text: 'Text', link: 'Link' };
+export const TYPE_LABEL = { pdf: 'PDF', image: 'Image', video: 'Video', html: 'HTML', markdown: 'Markdown', text: 'Text', link: 'Link', note: 'Note' };
 
 export function placeholder(item, title, hint = '') {
   const el = document.createElement('div');

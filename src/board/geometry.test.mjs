@@ -3,7 +3,7 @@
 // No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP } from './geometry.js';
+import { snapshot, resize, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -25,6 +25,44 @@ test('snapshot is detached from the item', () => {
   // Then the snapshot still holds the old position
   assert.equal(s.x, 100);
   ITEM.x = 100;
+});
+
+test('snapshot with extra keys carries the geometry and those fields', () => {
+  // Given an item with a fontSize and an extra-keys list naming it.
+  const it = { ...ITEM, fontSize: 20 };
+
+  // When snapshotting with the extra keys.
+  const s = snapshot(it, ['fontSize']);
+
+  // Then the five transform fields and fontSize are present.
+  assert.equal(s.fontSize, 20);
+  assert.equal(Object.keys(s).length, 6);
+  for (const k of ['x', 'y', 'w', 'h', 'rotation']) assert.equal(s[k], it[k]);
+});
+
+test('snapshot with extra keys is detached from the item', () => {
+  // Given an item and a snapshot that carries an extra field.
+  const it = { ...ITEM, fontSize: 20 };
+  const s = snapshot(it, ['fontSize']);
+
+  // When the item changes afterwards.
+  it.fontSize = 40;
+  it.x = 999;
+
+  // Then the snapshot still holds the old values.
+  assert.equal(s.fontSize, 20);
+  assert.equal(s.x, ITEM.x);
+});
+
+test('snapshot with no extra keys is exactly the five transform fields', () => {
+  // Given an item that happens to carry more fields.
+  const it = { ...ITEM, fontSize: 20, text: 'x' };
+
+  // When snapshotting without extra keys.
+  const s = snapshot(it);
+
+  // Then only the transform fields come back.
+  assert.deepEqual(Object.keys(s), ['x', 'y', 'w', 'h', 'rotation']);
 });
 
 // ---------- resize: proportional ----------
@@ -88,6 +126,112 @@ test('resize does not mutate the item', () => {
   resize(ITEM, 'se', 50, 25, 2);
   // Then the item is unchanged
   assert.deepEqual(snapshot(ITEM), { x: 100, y: 200, w: 400, h: 200, rotation: 30 });
+});
+
+// ---------- resizeWidth: the right-edge grip ----------
+
+const BOX = { x: 100, y: 120, w: 320, h: 48, rotation: 0 };
+// The world position of the box's left-edge midpoint under the CSS transform
+// translate(x, y) rotate(θ) with transform-origin at the centre.
+const leftMid = (b) => {
+  const a = (b.rotation * Math.PI) / 180;
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  return { x: cx + (-b.w / 2) * Math.cos(a), y: cy + (-b.w / 2) * Math.sin(a) };
+};
+const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-9;
+
+test('an un-rotated edge drag widens by the horizontal travel only', () => {
+  // Given an un-rotated box and a pointer that moved 100 right and 40 down.
+  // When computing the edge resize.
+  const r = resizeWidth(BOX, { x: 420, y: 144 }, { x: 520, y: 184 });
+
+  // Then the width grew by 100, the height and x, y are untouched.
+  assert.equal(r.w, 420);
+  assert.equal(r.h, 48);
+  assert.equal(r.x, 100);
+  assert.equal(r.y, 120);
+});
+
+test('an edge drag on a 90-degree box widens by the VERTICAL travel', () => {
+  // Given a box rotated 90 degrees (its own x-axis points down the board) and a pointer that moved 60 down.
+  // When computing the edge resize.
+  const r = resizeWidth({ ...BOX, rotation: 90 }, { x: 100, y: 100 }, { x: 100, y: 160 });
+
+  // Then the width grew by 60.
+  assert.equal(r.w, 380);
+});
+
+test('an edge drag on a 45-degree box uses the travel projected on the box axis', () => {
+  // Given a box rotated 45 degrees and a pointer that moved 100 right and 100 down.
+  // When computing the edge resize.
+  const r = resizeWidth({ ...BOX, rotation: 45 }, { x: 0, y: 0 }, { x: 100, y: 100 });
+
+  // Then the width grew by the projection, 100·cos45 + 100·sin45 ≈ 141.42.
+  assert.ok(Math.abs(r.w - (320 + Math.SQRT2 * 100)) < 1e-9);
+});
+
+test('an edge drag never shrinks the width below the minimum', () => {
+  // Given a box 320 wide and a pointer dragged 500 back along its axis.
+  // When computing the edge resize.
+  const r = resizeWidth(BOX, { x: 420, y: 144 }, { x: -80, y: 144 });
+
+  // Then the width clamps at 16.
+  assert.equal(r.w, 16);
+});
+
+for (const deg of [0, 45, 90, 200]) {
+  test(`an edge drag keeps the left edge still for a ${deg}-degree box`, () => {
+    // Given a box rotated ${deg} degrees, and its left-edge midpoint.
+    const b = { ...BOX, rotation: deg };
+    const before = leftMid(b);
+
+    // When widening it by 100 along its own axis.
+    const a = (deg * Math.PI) / 180;
+    const r = resizeWidth(b, { x: 0, y: 0 }, { x: 100 * Math.cos(a), y: 100 * Math.sin(a) });
+
+    // Then the width grew by 100 and the left-edge midpoint has not moved (the result carries
+    // no rotation of its own: the box keeps the one it had).
+    assert.ok(Math.abs(r.w - 420) < 1e-9);
+    assert.ok(near(leftMid({ ...r, rotation: deg }), before), `left edge moved: ${JSON.stringify(leftMid({ ...r, rotation: deg }))} vs ${JSON.stringify(before)}`);
+  });
+}
+
+test('the edge resize leaves the height alone', () => {
+  // Given a box 48 tall.
+  // When resizing its edge by any amount.
+  const r = resizeWidth(BOX, { x: 420, y: 144 }, { x: 520, y: 144 });
+
+  // Then the height is still 48.
+  assert.equal(r.h, 48);
+});
+
+const TL = (b) => { const a = (b.rotation * Math.PI) / 180; const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return { x: cx + (-b.w / 2) * Math.cos(a) - (-b.h / 2) * Math.sin(a), y: cy + (-b.w / 2) * Math.sin(a) + (-b.h / 2) * Math.cos(a) }; };
+
+test('anchorTopLeft keeps the top-left corner fixed when the height changes under rotation', () => {
+  // Given a 45-degree box, its top-left corner, and a new height for the same width.
+  const b = { x: 100, y: 100, w: 320, h: 251, rotation: 45 };
+  const T = TL(b);
+
+  // When the box grows to 351 tall and x, y are re-solved for the anchor.
+  const r = anchorTopLeft({ ...b, h: 351 }, T);
+
+  // Then the top-left corner has not moved, and the size and rotation are as given.
+  assert.ok(near(TL(r), T));
+  assert.equal(r.h, 351);
+  assert.equal(r.w, 320);
+  assert.equal(r.rotation, 45);
+});
+
+test('an un-rotated box re-anchored after a height change keeps x and y', () => {
+  // Given an un-rotated box 48 tall and its top-left corner.
+  const T = topLeftCorner(BOX);
+
+  // When the box grows to 142 tall and x, y are re-solved.
+  const r = anchorTopLeft({ ...BOX, h: 142 }, T);
+
+  // Then x and y are the original ones: an un-rotated note grows downward from a fixed top.
+  assert.ok(near({ x: r.x, y: r.y }, { x: 100, y: 120 }));
+  assert.ok(near(T, { x: 100, y: 120 }));
 });
 
 // ---------- rotation ----------

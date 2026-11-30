@@ -16,9 +16,12 @@
 import { Camera } from '../core/camera.js';
 import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
+import { normalizeItem } from '../core/state.js';
 import { mountView as mountItem, isFileSrc } from '../items/index.js';
 import * as ops from './items.js';
-import { snapshot, resize as resizeGeometry, rotation, modifierHeld } from './geometry.js';
+import { snapshot, resize as resizeGeometry, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld } from './geometry.js';
+
+const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
 export class Board {
   constructor(host) {
@@ -38,6 +41,7 @@ export class Board {
     this.grid = new GridLayer(this.dom, () => getComputedStyle(this.dom).getPropertyValue('--bg-grid').trim());
     this.grid.setAngle(CONFIG.gridAngle);
     this._onResize = () => this.grid.resize();
+    this.pendingEdit = null;   // item id to put straight into editing once its view has mounted
     window.addEventListener('resize', this._onResize);
 
     this.pointer = { down: false, mode: null, start: null, item: null, handle: null, moved: false };
@@ -174,7 +178,15 @@ export class Board {
 
   async mountView(item, w) {
     const content = w.querySelector('.item-content');
-    const view = await mountItem(item, { devicePixelRatio: window.devicePixelRatio, board: this });
+    const view = await mountItem(item, {
+      devicePixelRatio: window.devicePixelRatio,
+      board: this,
+      // A view whose content has its own height (a note's text) reports it here; the board
+      // applies it to the model with NO emit — a normalisation, like the mount-time `fit`.
+      onFit: (it, fit) => this.applyFit(it, fit),
+      // Leave INTERACT for one item while keeping it selected (a note's Escape key).
+      exitInteract: (it) => this.exitInteract(it),
+    });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
     content.appendChild(view.el);
@@ -185,16 +197,101 @@ export class Board {
     // it makes no history entry and does not mark the board dirty (every emit does both),
     // so the next real change is what persists it. The width guard drops a correction that
     // raced a resize while the view was still mounting: a stale fit is simply discarded.
-    if (view.fit && item.w === view.fit.w) {
-      Object.assign(item, view.fit);
-      this.styleWrapper(w, item, this.store.tab.items.indexOf(item));
-    }
+    // A just-created item was centred on its nominal size; if its content's real height differs
+    // (an empty note is shorter than its default box), re-centre it on the real one so it lands
+    // where the user expects — before the pending edit opens.
+    if (this.pendingEdit === item.id) { this._centreOn = item.h; this.applyFit(item, view.fit); if (item.h !== this._centreOn) item.y += (this._centreOn - item.h) / 2; this._centreOn = null; }
+    else this.applyFit(item, view.fit);
     // The view may finish mounting AFTER a double-click set INTERACT (video/pdf/iframe
     // mounts are async), so re-apply the interact state now that the view exists.
     this.updateInteractClass(item);
+    // A just-created item (a note from `T`) goes straight into editing, now that its view exists.
+    if (this.pendingEdit === item.id) {
+      this.pendingEdit = null;
+      this.enterEdit(item, { selectAll: true });
+    }
   }
 
   wrapperFor(it) { return this.layer.querySelector(`:scope > .item[data-id="${it.id}"]`); }
+
+  // Apply a view-reported box correction ({ w, h }) to the model and the wrapper, with no
+  // emit. The width guard drops a report that raced a resize (a stale fit is discarded).
+  applyFit(item, fit) {
+    if (!fit || item.w !== fit.w) return false;
+    if (Math.abs((fit.h ?? item.h) - item.h) < 0.5) return false;
+    // A view whose width is set independently (a note) keeps its TOP-LEFT CORNER where it is
+    // when the content height changes under rotation: the box rotates about its centre, so a
+    // height change alone would slide it. Re-solve x, y from the corner.
+    const anchor = this.views.get(item.id)?.wantsEdgeGrip ? topLeftCorner(item) : null;
+    item.h = fit.h;
+    if (anchor) Object.assign(item, anchorTopLeft(item, anchor));
+    const w = this.wrapperFor(item);
+    if (w) this.styleWrapper(w, item, this.store.tab.items.indexOf(item));
+    this.renderSelection();
+    return true;
+  }
+
+  // The API a view's mini toolbar receives: read the item, write a patch (one history entry
+  // per control use), and the colour palette (the stroke palette — one palette for both).
+  toolbarApi(item) {
+    return {
+      get: () => item,
+      set: (patch) => this.patchItem(item, patch),
+      palette: () => CONFIG.palette,
+    };
+  }
+
+  // Apply a formatting patch from a view's toolbar: ONE history entry per control use, the
+  // view refreshed on undo/redo too, and a change emitted so it persists.
+  patchItem(item, patch) {
+    const before = {};
+    for (const k of Object.keys(patch)) before[k] = item[k];
+    const after = { ...patch };
+    const view = this.views.get(item.id);
+    const apply = (values) => { Object.assign(item, values); view?.refresh?.(); this.host.emit('change'); this.render(); };
+    this.store.history.push({ label: 'format note', undo: () => apply(before), redo: () => apply(after) });
+    apply(after);
+  }
+
+  // Put `item` into editing: persistent INTERACT (the shield drops, the view's setInteract(true)
+  // opens its editor), selected, mode INTERACT.
+  enterEdit(item, opts) {
+    this.selected = new Set([item.id]);
+    // Order matters: the view must receive the options with its FIRST setInteract(true) — a
+    // view ignores a second "enter" while already editing — so pass them before the state
+    // change propagates, by telling the view first and then letting the board's own
+    // propagation (setInteracted → updateInteractClass) confirm the class and the mode.
+    this.views.get(item.id)?.setInteract?.(true, opts);
+    this.setInteracted(item.id);
+    this.render();
+    this.updateInteractClass(item);
+    this.host.setMode('INTERACT');
+  }
+
+  // Create a blank item of a type that is made on the board (a note), at the viewport centre,
+  // straight into editing. The type supplies its size and defaults; the board supplies the
+  // place and the model's normalisation. Works in any tool, exactly like a file drop.
+  addBlank(type) {
+    const record = { type: type.type, src: '', x: 0, y: 0, rotation: 0, ...type.initialSize(), ...type.defaults() };
+    // A note takes the current stroke colour (one palette for strokes and notes): the draw
+    // slice publishes it as the --stroke CSS variable on <html>.
+    const stroke = getComputedStyle(document.documentElement).getPropertyValue('--stroke').trim();
+    if (stroke && /^#[0-9a-f]{6}$/i.test(stroke)) record.color = stroke.toLowerCase();
+    const item = normalizeItem(record);
+    if (!item) return null;
+    const centre = this.camera.toBoard(window.innerWidth / 2, window.innerHeight / 2);
+    item.x = centre.x - item.w / 2; item.y = centre.y - item.h / 2;
+    this.pendingEdit = item.id;
+    return this.add(item);
+  }
+
+  // End persistent INTERACT for `item`, keeping it selected. The view is told through the
+  // normal path (setInteracted → updateInteractClass → view.setInteract(false)).
+  exitInteract(item) {
+    if (this.interacted !== item.id) return;
+    this.setInteracted(null);
+    this.host.setMode('BOARD');
+  }
 
   styleWrapper(w, item, idx) {
     w.style.transform = `translate(${item.x}px, ${item.y}px) rotate(${item.rotation}deg)`;
@@ -267,6 +364,30 @@ export class Board {
     rot.dataset.handle = 'rotate';
     rot.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, 'rotate'));
     h.appendChild(rot);
+    // A view whose width is set independently of its height (a note: the text re-wraps) asks for
+    // a right-edge midpoint grip. Opt-in per view; every other item has the four corners only.
+    if (this.views.get(item.id)?.wantsEdgeGrip) {
+      const edge = document.createElement('div');
+      edge.className = 'handle grip-e';
+      edge.dataset.handle = 'e';
+      edge.addEventListener('pointerdown', (ev) => this.onHandleDown(ev, item, 'e'));
+      h.appendChild(edge);
+    }
+    // A view may offer a mini toolbar for the selected item (a note's formatting). Built once
+    // per mount; placing it here, above the grips, shows it only while this item is the one
+    // selected. It floats above the note and rotates with it, like the grips.
+    const toolbar = this.views.get(item.id)?.toolbar;
+    if (toolbar) {
+      const el = toolbar(this.toolbarApi(item));
+      h.appendChild(el);
+      w.appendChild(h);
+      // The toolbar floats above the note; when that would put it under the app's own toolbar
+      // (which spans the top of the window and sits above the board), flip it below the note.
+      // The threshold is the chrome's real bottom edge, not a hard-coded number.
+      const chromeBottom = document.getElementById('toolbar')?.getBoundingClientRect().bottom ?? 0;
+      el.classList.toggle('below', el.getBoundingClientRect().top < chromeBottom + 4);
+      return;
+    }
     w.appendChild(h);
   }
 
@@ -383,7 +504,9 @@ export class Board {
     const b = this.camera.toBoard(e.clientX, e.clientY);
     this.pointer = {
       down: true, handle, item, moved: false,
-      start: { ...b, item: snapshot(item) },
+      // The pointer-down snapshot carries the view's own grip fields (a note's fontSize) so a
+      // drag is always recomputed from the same start, and so applyGrip can read them.
+      start: { ...b, item: snapshot(item, this.views.get(item.id)?.fields) },
       pointerId: e.pointerId,
     };
     // Pointer capture would swallow the second click of a double-click, so capture
@@ -397,13 +520,21 @@ export class Board {
     const b = this.camera.toBoard(e.clientX, e.clientY);
     const dx = b.x - p.start.x, dy = b.y - p.start.y;
     if (!p.moved && Math.hypot(dx, dy) * this.camera.scale < 3) return;
-    if (!p.moved) { p.moved = true; p.before = snapshot(p.item); this.dom.setPointerCapture?.(p.pointerId); }
     const it = p.item;
+    const view = this.views.get(it.id);
+    if (!p.moved) { p.moved = true; p.before = snapshot(it, view?.fields); this.dom.setPointerCapture?.(p.pointerId); }
     if (!p.handle) { it.x = p.start.item.x + dx; it.y = p.start.item.y + dy; }
     else if (p.handle === 'rotate') {
       it.rotation = rotation(p.start.item, p.start, b, e.shiftKey);
+    } else if (view?.applyGrip) {
+      // A view with its own grip behaviour (a note: corner = font scale, edge = width) applies
+      // the drag itself, always from the pointer-down snapshot so nothing accumulates. For a
+      // corner the board still supplies the proportional geometry, so that math has one home.
+      const aspect = p.start.item.w / p.start.item.h;
+      const corner = CORNERS.includes(p.handle) ? resizeGeometry(p.start.item, p.handle, dx, dy, aspect) : null;
+      const edge = p.handle === 'e' ? resizeWidth(p.start.item, p.start, b) : null;
+      view.applyGrip(p.handle, { dx, dy, from: p.start, to: b, corner, edge }, p.start.item, it);
     } else {
-      const view = this.views.get(it.id);
       const aspect = view?.aspect || p.start.item.w / p.start.item.h;
       Object.assign(it, resizeGeometry(p.start.item, p.handle, dx, dy, aspect));
     }
@@ -431,7 +562,7 @@ export class Board {
     this.pointer.down = false;
     this.dom.classList.remove('dragging');
     if (p.moved) {
-      const after = snapshot(p.item);
+      const after = snapshot(p.item, this.views.get(p.item.id)?.fields);
       const before = p.before;
       const item = p.item;
       this.store.history.push({
