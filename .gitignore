@@ -9,4 +9,5 @@ board.json.*
 __pycache__/
 *.pyc
 .plans/
+*.tmp
 .visual/

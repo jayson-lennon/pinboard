@@ -115,6 +115,32 @@ test('a 500×1000 image is scaled down to 240×480 (the height is the limiting s
   assert.deepEqual(size, { w: 240, h: 480 });
 });
 
+// ---------- fitToAspect: the box a file's own shape calls for ----------
+//
+// One test per case. The expected value is spelled out rather than derived, so a change to
+// the tolerance or the degenerate-aspect guard shows up as a failing case.
+
+const ASPECT = 320 / 200;
+
+const FIT_CASES = [
+  { name: 'a 320×240 box for a 320×200 file', w: 320, h: 240, aspect: ASPECT, want: { w: 320, h: 200 } },
+  { name: 'a 640×400 box that already matches', w: 640, h: 400, aspect: ASPECT, want: null },
+  { name: 'a 320×200.4 box within a pixel of matching', w: 320, h: 200.4, aspect: ASPECT, want: null },
+  { name: 'a zero aspect (a zero-width file)', w: 320, h: 240, aspect: 0, want: null },
+  { name: 'an infinite aspect (a zero-height file)', w: 320, h: 240, aspect: Infinity, want: null },
+];
+
+for (const c of FIT_CASES) {
+  test(`fitToAspect returns ${c.want ? `${c.want.w}×${c.want.h}` : 'null'} for ${c.name}`, () => {
+    // Given ${c.name}.
+    // When asking for the box the file's aspect calls for.
+    const fit = image.fitToAspect(c.w, c.h, c.aspect);
+
+    // Then it is ${c.want ? `${c.want.w}×${c.want.h}` : 'null'}.
+    assert.deepEqual(fit, c.want);
+  });
+}
+
 // ---------- per-type fields ----------
 
 test('normalize adds no fields to an image', () => {

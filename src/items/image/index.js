@@ -21,6 +21,16 @@ export function initialSize(naturalWidth, naturalHeight) {
   return { w: Math.round(w * k), h: Math.round(h * k) };
 }
 
+// The box an image should have: its current width, and the height that gives the file's
+// aspect. Returns null when the box already matches within one pixel of height, or when the
+// aspect is not a finite positive number (a zero-width or zero-height file). Unrounded on
+// purpose: a rounded height would leave a sub-pixel sliver under the image's `fill`.
+export function fitToAspect(w, h, aspect) {
+  if (!(Number.isFinite(aspect) && aspect > 0) || !(w > 0)) return null;
+  const want = w / aspect;
+  return Math.abs(want - h) < 1 ? null : { w, h: want };
+}
+
 // A new item of this type from an imported file: the image is loaded once to read its
 // natural size. A file that fails to load gets the fallback size, not an error.
 export async function create(src) {
@@ -36,11 +46,16 @@ export async function mount(item) {
   img.src = mediaUrl(item.src);
   img.draggable = false;
   img.alt = item.src;
+  const aspect = natural.naturalWidth / natural.naturalHeight;
   return {
     el: img,
-    aspect: natural.naturalWidth / natural.naturalHeight,
+    aspect,
     naturalWidth: natural.naturalWidth,
     naturalHeight: natural.naturalHeight,
+    // The box the file's own shape calls for, or null when the stored one already matches.
+    // Reported, not applied: the board owns the model and decides what a `fit` means — the
+    // view never writes to the item it was handed.
+    fit: fitToAspect(item.w, item.h, aspect),
     destroy() { img.removeAttribute('src'); },
   };
 }

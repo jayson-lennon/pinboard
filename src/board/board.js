@@ -141,6 +141,16 @@ export class Board {
     content.innerHTML = '';
     content.appendChild(view.el);
     this.views.set(item.id, view);
+    // A view may report that the stored box disagrees with its content's own shape (an
+    // image whose h does not match its file's aspect). Apply it straight to the model and
+    // re-style this one wrapper — with NO emit. It is a normalisation, not a user change:
+    // it makes no history entry and does not mark the board dirty (every emit does both),
+    // so the next real change is what persists it. The width guard drops a correction that
+    // raced a resize while the view was still mounting: a stale fit is simply discarded.
+    if (view.fit && item.w === view.fit.w) {
+      Object.assign(item, view.fit);
+      this.styleWrapper(w, item, this.store.tab.items.indexOf(item));
+    }
     // The view may finish mounting AFTER a double-click set INTERACT (video/pdf/iframe
     // mounts are async), so re-apply the interact state now that the view exists.
     this.updateInteractClass(item);

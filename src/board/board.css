@@ -127,6 +127,11 @@
 
 .item-video { width: 100%; height: 100%; object-fit: contain; display: block; }
 
+/* An image fills its box edge to edge. The box is kept at the file's own aspect (the
+   image type reports a `fit` on mount when the stored h disagrees), so `fill` is a
+   proportional scale: the whole picture, never clipped, never letterboxed. */
+.item-image { width: 100%; height: 100%; object-fit: fill; display: block; }
+
 /* Replay button: top-left overlay on the video, a sibling of the <video> (never part
    of native controls). Shown whenever paused; the 'playing' class hides it. Hit area
    is kept small so it never blocks the video surface in INTERACT. */

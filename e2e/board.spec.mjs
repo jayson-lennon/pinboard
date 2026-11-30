@@ -1,7 +1,7 @@
 // The board: dropping every item type, the PDF page counter, drag, aspect-locked resize,
 // INTERACT on double-click, panning over an interacted item, zoom, and the whole thing
 // surviving a reload. Model facts come from store.tab.items; screen facts from the DOM.
-import { test, expect, dropFiles, selectItem } from './fixture.mjs';
+import { test, expect, dropFiles, selectItem, waitForSave } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
@@ -394,4 +394,103 @@ test('INTERACT is not persisted: a reload comes back in BOARD', async ({ page, p
   expect(await mode(page)).toBe('BOARD');
   expect(await page.evaluate(() => document.documentElement.dataset.interact)).toBe('0');
   expect(await page.locator('.item.interact').count()).toBe(0);
+});
+
+// ---------- images: fill the box, box takes the file's shape ----------
+
+// Seed a board whose one image is stored with the WRONG shape (320×240 for a 320×200
+// file), placed off-origin and rotated. The file is put in media/ through the app's own
+// front door (a drop), because a seeded board only writes board.json and a spec never
+// spells an on-disk path: drop, read the src the app assigned, seed, reload. Resolves the
+// seeded board's item.
+async function seedMismatchedImage(page, pinboard) {
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [CHECKER], { x: 400, y: 300 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  const src = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].src);
+  // The drop marked the board dirty and scheduled a debounced save, and a reload also
+  // flushes a dirty board on pagehide. Either would land AFTER a seed and clobber it with
+  // the dropped item, so let that save finish first: the page is then clean, and nothing
+  // is pending to overwrite the board we seed.
+  await waitForSave(page);
+  const item = { id: 'img_mismatch', type: 'image', src, x: 120, y: 80, w: 320, h: 240, rotation: -7.5 };
+  pinboard.seedBoard([{ name: 'T', items: [item] }]);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
+  // The correction lands after an async image load, which is after the boot hook exists.
+  await page.waitForFunction(() => {
+    const it = document.getElementById('app').__pinboard.store.tab.items[0];
+    return !!it && Math.abs(it.h - 200) < 1;
+  }, null, { timeout: 10000 });
+  // Boot itself dirties the board once (the themes slice writes the resolved theme back and
+  // emits a change) and its debounced save clears the flag about a second later. That is not
+  // the correction — it happens for a board with no image at all — so let it settle before
+  // any test reads the dirty flag or the undo stack, or it would be reading boot's transient.
+  await waitForSave(page);
+  return item;
+}
+
+const seededItem = (page) => page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items[0]; return { w: it.w, h: it.h, x: it.x, y: it.y }; });
+
+test('a dropped image fills its box: the img is the same size as its wrapper', async ({ page, pinboard }) => {
+  // Given four dropped items
+  const its = await dropFour(page, pinboard);
+  const img = its.find((i) => i.type === 'image');
+  // When the img and its wrapper are measured
+  const wrap = await box(page, img.id);
+  const inner = await page.locator(`.item[data-id="${img.id}"] img.item-image`).boundingBox();
+  // Then the img is exactly the wrapper's size — the whole picture, nothing clipped
+  expect(Math.abs(inner.width - wrap.width)).toBeLessThan(0.5);
+  expect(Math.abs(inner.height - wrap.height)).toBeLessThan(0.5);
+});
+
+test('a stored image whose box has the wrong shape is corrected on load to the file\'s proportions', async ({ page, pinboard }) => {
+  // Given a board seeded with a 320×240 box for a 320×200 file, placed off-origin and rotated
+  const seeded = await seedMismatchedImage(page, pinboard);
+  // When the corrected item is read back
+  const it = await seededItem(page);
+  // Then its height is the file's, its width and position are untouched
+  expect(it.h).toBeCloseTo(200, 0);
+  expect(it.w).toBe(320);
+  expect(it.x).toBe(seeded.x);
+  expect(it.y).toBe(seeded.y);
+});
+
+test('correcting an image box on load does not mark the board dirty', async ({ page, pinboard }) => {
+  // Given a board seeded with a mismatched image box, corrected on load
+  await seedMismatchedImage(page, pinboard);
+  // When the store's dirty flag is read
+  const dirty = await page.evaluate(() => document.getElementById('app').__pinboard.store.dirty);
+  // Then the board is not dirty — the correction is a normalisation, not a change
+  expect(dirty).toBe(false);
+});
+
+test('correcting an image box on load records no history entry', async ({ page, pinboard }) => {
+  // Given a board seeded with a mismatched image box, corrected on load
+  await seedMismatchedImage(page, pinboard);
+  // When the undo stack is read
+  const canUndo = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo);
+  // Then there is nothing to undo
+  expect(canUndo).toBe(false);
+});
+
+test('a grip drag on a corrected image keeps the file\'s aspect and the img still fills the wrapper', async ({ page, pinboard }) => {
+  // Given a corrected image box at the file's 1.6:1, selected so its grips are rendered
+  await seedMismatchedImage(page, pinboard);
+  const id = 'img_mismatch';
+  const before = await seededItem(page);
+  expect(before.w / before.h).toBeCloseTo(1.6, 2);
+  await selectItem(page, id);
+  // When the SE grip is dragged down-right by (80, 50)
+  const grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 80, grip.y + grip.height / 2 + 50, { steps: 6 });
+  // Then the item grew, is still 1.6:1, and the img is still the wrapper's size
+  const after = await seededItem(page);
+  expect(after.w).toBeGreaterThan(before.w);
+  expect(after.w / after.h).toBeCloseTo(1.6, 2);
+  const wrap = await box(page, id);
+  const inner = await page.locator(`.item[data-id="${id}"] img.item-image`).boundingBox();
+  expect(Math.abs(inner.width - wrap.width)).toBeLessThan(0.5);
+  expect(Math.abs(inner.height - wrap.height)).toBeLessThan(0.5);
 });
