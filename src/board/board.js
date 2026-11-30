@@ -16,6 +16,7 @@
 import { Camera } from '../core/camera.js';
 import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
+import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-glide.js';
 import { normalizeItem } from '../core/state.js';
 import { mountView as mountItem, isFileSrc } from '../items/index.js';
 import * as ops from './items.js';
@@ -45,6 +46,10 @@ export class Board {
     window.addEventListener('resize', this._onResize);
 
     this.pointer = { down: false, mode: null, start: null, item: null, handle: null, moved: false };
+    // The running wheel-zoom glide, and the one animation frame it has pending. The glide
+    // itself is pure maths (core/zoom-glide.js); this loop applies one frame at a time.
+    this.zoom = null;
+    this.zoomRaf = 0;
     // Which half of the palette pair a new doc frame should show first, and the pair itself.
     // The themes slice sets both before the first item mounts; the defaults only exist so a
     // frame can never be built without a pair.
@@ -60,6 +65,9 @@ export class Board {
   // ---------- lifecycle ----------
   onStore(kind) {
     if (kind === 'tab') {
+      // A zoom glide belongs to the tab being left; the camera is replaced on the next
+      // line, so there is nothing to land. Drop it before anything can fire at the new tab.
+      this.dropZoom();
       this.camera = new Camera(this.store.tab.camera);
       this.setSpotlight(false);
       this.selected.clear(); this.interacted = null; this.hoverInteract = null;
@@ -595,6 +603,9 @@ export class Board {
   }
 
   onBoardDown(e) {
+    // A pan starting mid-zoom lands the glide at its target first, so the drag starts from
+    // a camera that is not still moving.
+    this.finishZoom();
     if (e.button === 1) { // middle mouse: pan anywhere, including over items
       e.preventDefault();
       this.panPointer = e.pointerId; this.panLast = { x: e.clientX, y: e.clientY };
@@ -619,24 +630,90 @@ export class Board {
     this.dom.setPointerCapture(e.pointerId);
   }
 
+  // Every wheel path but the last is instant, so each one lands any running zoom glide at
+  // its target first: two things must never move the camera at once.
   onWheel(e) {
     e.preventDefault();
     if (e.shiftKey && !e.ctrlKey) {
       // Shift+wheel: horizontal scroll
+      this.finishZoom();
       this.camera.pan(e.deltaY * (e.deltaMode ? 40 : 1), 0);
     } else if (e.ctrlKey) {
       // Trackpad pinch arrives as ctrl+wheel; zoom around the cursor.
+      this.finishZoom();
       this.camera.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01));
     } else if (Math.abs(e.deltaX) > 0 && e.deltaMode === 0 && !e.shiftKey) {
       // Two-finger pan: use both axes, don't zoom
+      this.finishZoom();
       this.camera.pan(-e.deltaX, -e.deltaY);
     } else {
-      // ~1.1× per 100px wheel notch; clamps handle the rest.
-      const dy = e.deltaMode ? e.deltaY * 40 : e.deltaY;
-      this.camera.zoomAt(e.clientX, e.clientY, Math.exp(-dy * 0.0015));
+      // Plain wheel: a notch is one large step, so it is eased over CONFIG.zoomDuration
+      // around the cursor (core/zoom-glide.js) rather than landing at once. startZoom owns
+      // the apply and publish for this event.
+      this.startZoom(e.clientX, e.clientY, e.deltaMode ? e.deltaY * 40 : e.deltaY);
+      return;
     }
     this.applyCamera();
     this.persistCamera();
+  }
+
+  // ---------- wheel zoom glide ----------
+  // A plain-wheel notch lands here. A notch mid-glide EXTENDS the glide toward the new
+  // target instead of restarting it (see extendGlide), so fast spinning stays continuous.
+  // When no glide comes out — duration 0, or a factor the clamp turned into no motion —
+  // the notch is applied at once, exactly as the instant path did.
+  startZoom(sx, sy, dy) {
+    const factor = Math.exp(-dy * 0.0015);
+    const duration = CONFIG.zoomDuration;
+    const now = performance.now();
+    let next = null;
+    if (this.zoom && !glideDone(this.zoom, now)) {
+      next = extendGlide(this.zoom, this.camera.serialize(), sx, sy, factor, now, duration);
+    } else {
+      // A glide whose clock ran out but whose last frame is still pending: land it first.
+      if (this.zoom) this.finishZoom();
+      next = createGlide(this.camera, sx, sy, factor, now, duration);
+    }
+    if (!next) {
+      this.camera.zoomAt(sx, sy, factor);
+      this.applyCamera();
+      this.persistCamera();
+      return;
+    }
+    this.zoom = next;
+    if (!this.zoomRaf) this.zoomRaf = requestAnimationFrame((t) => this.zoomFrame(t));
+  }
+
+  // One frame of the glide: sample the camera, apply it, and publish it on the same path a
+  // pan move takes, so the draw layer and the grid follow frame by frame. Stops for good
+  // on the frame that reaches the target.
+  zoomFrame(now) {
+    this.zoomRaf = 0;
+    if (!this.zoom) return;   // dropped between schedule and frame (a tab switch)
+    const s = sampleGlide(this.zoom, now);
+    this.camera.x = s.x; this.camera.y = s.y; this.camera.scale = s.scale;
+    this.applyCamera();
+    this.persistCamera();
+    if (glideDone(this.zoom, now)) this.zoom = null;
+    else this.zoomRaf = requestAnimationFrame((t) => this.zoomFrame(t));
+  }
+
+  // Land a running glide at its target: the one door every other camera change goes
+  // through before it applies itself.
+  finishZoom() {
+    if (!this.zoom) return;
+    const t = this.zoom.target;
+    this.dropZoom();
+    this.camera.x = t.x; this.camera.y = t.y; this.camera.scale = t.scale;
+    this.applyCamera();
+    this.persistCamera();
+  }
+
+  // Stop the glide without touching the camera. Only a tab switch wants this: the camera
+  // is replaced on the very next line, so there is nothing to land.
+  dropZoom() {
+    if (this.zoomRaf) { cancelAnimationFrame(this.zoomRaf); this.zoomRaf = 0; }
+    this.zoom = null;
   }
 
   applyCamera() {
