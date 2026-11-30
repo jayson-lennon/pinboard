@@ -70,3 +70,15 @@ export function lookup(bindings, key, scope = 'always') {
   if (!key) return null;
   return bindings.find((b) => b.keys.includes(key) && (b.when === 'always' || b.when === scope)) || null;
 }
+
+// Pretty-print a key name for humans: ctrl+shift+z → Ctrl+Shift+Z, arrowleft → ←.
+// Shared by the README generator (scripts/check_keybinds.mjs) and the shortcuts popup, so
+// the two can never spell a key differently.
+export function prettyKey(k) {
+  const arrows = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', pageup: 'Page Up', pagedown: 'Page Down' };
+  return k.split('+').map((p) => {
+    if (arrows[p]) return arrows[p];
+    if (p.length === 1) return p.toUpperCase();
+    return p.charAt(0).toUpperCase() + p.slice(1);
+  }).join('+');
+}

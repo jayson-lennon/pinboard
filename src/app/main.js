@@ -34,6 +34,17 @@ async function main() {
     if (isTextInput(e.target)) return;
     const key = eventToKey(e);
     if (!key) return;
+    // While the shortcuts popup is open it is modal: only the two chords that close it reach
+    // the rows, and every other key is swallowed with preventDefault so neither a slice nor
+    // the browser acts on it (a stray Delete must not remove a tab while the user reads help).
+    // The cell exposes a getter — like 'selection' — because the state changes at runtime.
+    if (host.cell('helpOpen')?.get()) {
+      const closes = key === 'shift+/' || key === 'escape';
+      const row = closes ? host.rows().find((r) => r.keys.includes(key) && r.when === 'always') : null;
+      e.preventDefault();
+      if (row?.run) row.run(e);
+      return;
+    }
     const scope = host.cell('selection').size() ? 'items' : 'always';
     // Shift is a constraint modifier (nudge 10px, etc.): "shift+arrowdown" falls back to
     // the plain "arrowdown" binding and the handler reads e.shiftKey. Only when the
