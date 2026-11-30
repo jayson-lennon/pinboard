@@ -230,22 +230,18 @@ the browser console rather than breaking the app.
 
 | Key | Action |
 |---|---|
-| `V` | Select tool (return to item manipulation) |
-| `P` | Freehand pen tool |
-| `L` | Line tool |
-| `A` | Arrow tool |
-| `R` | Rectangle tool |
-| `O` | Ellipse tool |
-| `E` | Eraser tool (click a stroke to delete it) |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Shift+Z` | Redo |
+| `Ctrl+Y` | Redo |
 | `N` | New tab (inserted after the current tab) |
 | `Ctrl+Shift+D` | Duplicate the current tab (items, strokes and camera; inserted after it) |
 | `F2` | Rename the current tab |
 | `Page Up` | Previous tab |
 | `Page Down` | Next tab |
 | `Shift+Delete` | Delete the current tab (asks for confirmation) |
-| `I` | Add file… (opens a file picker; files are copied into media/) |
-| `Delete` | Delete the selected item(s) |
-| `Backspace` | Delete the selected item(s) |
+| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
+| `Shift+/ / Escape` | Show keyboard shortcuts (Escape or ? closes) |
+| `Delete / Backspace` | Delete the selected item(s) |
 | `Ctrl+D` | Duplicate the selected item(s) |
 | `←` | Nudge the selected item(s) left by 1px (Shift: 10px) |
 | `→` | Nudge the selected item(s) right by 1px (Shift: 10px) |
@@ -254,15 +250,19 @@ the browser console rather than breaking the app.
 | `[` | Send the selected item(s) backward one level |
 | `]` | Bring the selected item(s) forward one level |
 | `S` | Spotlight the selected item(s): dim everything else (toggle) |
+| `V` | Select tool (return to item manipulation) |
+| `P` | Freehand pen tool |
+| `L` | Line tool |
+| `A` | Arrow tool |
+| `R` | Rectangle tool |
+| `O` | Ellipse tool |
+| `E` | Eraser tool (click a stroke to delete it) |
+| `I` | Add file… (opens a file picker; files are copied into media/) |
 | `Ctrl+Page Up` | Previous page of the selected PDF |
 | `Ctrl+Page Down` | Next page of the selected PDF |
 | `Home` | Set the video start mark to the current playhead |
 | `End` | Set the video end mark to the current playhead |
 | `Shift+Home` | Clear the video start/end marks |
-| `Ctrl+Z` | Undo |
-| `Ctrl+Shift+Z` | Redo |
-| `Ctrl+Y` | Redo |
-| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
 sideways · double-click an item = interact · hold `Alt` over an item = interact while held.

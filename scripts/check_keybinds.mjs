@@ -6,19 +6,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BINDINGS } from '../src/app/bindings.js';
+import { prettyKey } from '../src/core/keymap.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readmePath = join(root, 'README.md');
-
-// Pretty-print a key name for humans: ctrl+shift+z → Ctrl+Shift+Z, arrowleft → ←
-export function prettyKey(k) {
-  const arrows = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', pageup: 'Page Up', pagedown: 'Page Down' };
-  return k.split('+').map((p) => {
-    if (arrows[p]) return arrows[p];
-    if (p.length === 1) return p.toUpperCase();
-    return p.charAt(0).toUpperCase() + p.slice(1);
-  }).join('+');
-}
 
 export function tableRows(bindings = BINDINGS) {
   const rows = [];
@@ -40,7 +31,10 @@ export function parseReadme(md) {
   for (const line of section.split('\n')) {
     const m = line.match(/^\|\s*`([^`]+)`\s*\|\s*(.+?)\s*\|\s*$/);
     if (!m) continue;
-    for (const raw of m[1].split('/')) {
+    // Alternatives are joined by " / " (tableRows writes exactly that). Only a slash with
+    // whitespace on both sides separates them: a key may itself BE '/' (Shift+/ is ?), and a
+    // bare split would shred `Shift+/ / Escape` into `Shift+`, `` and `Escape`.
+    for (const raw of m[1].split(/\s+\/\s+/)) {
       keys.set(raw.trim(), m[2].trim());
     }
   }

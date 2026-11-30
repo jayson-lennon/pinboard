@@ -110,8 +110,54 @@
 
 #app[data-hidden="1"][data-reveal="1"] .toolbar { transform: translate(-50%, 0); opacity: 1; }
 
-/* Chrome (rail, status, toolbar, toasts) is never selectable, interact or not. */
-.rail, .status, .toolbar, .toasts, .tab, .toast { user-select: none; -webkit-user-select: none; }
+/* Chrome (rail, status, toolbar, toasts, help) is never selectable, interact or not. */
+.rail, .status, .toolbar, .toasts, .tab, .toast, .help-backdrop { user-select: none; -webkit-user-select: none; }
+
+
+/* ---------- shortcuts popup ----------
+   A backdrop over the whole viewport (above chrome at z 20–21 and toasts at z 30) so a click
+   anywhere outside the panel closes it and never reaches the board. Colours are theme
+   variables only: the popup follows light and dark with no rule of its own. */
+.help-backdrop {
+  position: absolute; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.help-panel {
+  max-width: 560px; width: calc(100% - 2 * var(--edge)); max-height: 85vh; overflow-y: auto;
+  background: var(--bg-panel); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 6px 24px var(--shadow);
+  padding: 14px 18px 12px;
+}
+
+.help-title { margin: 0 0 6px; font-size: 15px; }
+
+.help-section {
+  margin: 12px 0 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--fg-dim);
+}
+
+.help-row { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; }
+
+.help-keys { flex: 0 0 150px; display: flex; flex-wrap: wrap; gap: 3px; align-items: baseline; }
+
+.help-key {
+  font: 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--bg-panel-2); color: var(--fg);
+  border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px;
+  padding: 3px 5px; white-space: nowrap;
+}
+
+.help-desc { flex: 1; min-width: 0; }
+
+.help-note { font-size: 11px; font-style: italic; color: var(--fg-dim); white-space: nowrap; }
+
+.help-foot {
+  margin: 12px 0 0; padding-top: 8px; border-top: 1px solid var(--border);
+  font-size: 11px; color: var(--fg-dim);
+}
 
 
 /* toolbar extras: color swatches + stroke width */
