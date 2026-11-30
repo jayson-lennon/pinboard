@@ -64,3 +64,52 @@ Every departure from `.plans/pinboard/plan.md`, logged at the moment it happened
 - Why: The installed Playwright 1.65 expects Chromium build 1255; the machine has 1254 cached and `/usr/bin/chromium` (156). Downloading a browser is a network fetch at dev time.
 - Resolution: The drivers use `CHROME_PATH` (default `/usr/bin/chromium`) when present and fall back to Playwright's own browser otherwise. Playwright remains dev-only and is never shipped.
 - Spec changed: no
+
+## D-10: Tab-switch ghost — the contract's mechanism was backwards
+- When: Fixes unit (b18cc9e)
+- What diverged: §6 Traps "Tab-switch ordering … `render()` only deletes wrappers by iterating `this.views` — which `teardown()` just emptied — so the old tab's fresh wrappers are orphaned"
+- Why: The observable bug was exactly as described (the previous tab stayed on screen), but the stated cause was not. Tracing the real sequence showed `selectTab` emitted `'tab'` **before** flipping `currentTab`, so `board.onStore('tab')` ran `teardown()` + `render()` against the **old** tab and re-created its wrappers; the following `'change'` → `render()` then had no reason to remove them because they were live in `this.views`.
+- Resolution: Flip `currentTab` first (the actual fix), and keep a belt-and-braces sweep in `render()` that drops any `:scope > .item` whose id is not in the current tab. Driver: DOM count == model count on every switch, including a rapid triple-switch with an async-mounted video.
+- Spec changed: no
+
+## D-11: INTERACT never reached the view — cause was a missing call, not an empty map
+- When: Fixes unit (b18cc9e)
+- What diverged: §6 Traps "`mountView` is async; interact state is applied before the view exists … `views` is empty"
+- Why: A handler trace showed `updateInteractClass` was **never called** at all on double-click: `onItemDblClick` set `this.interacted` and called `render()`, but `render()` only toggles a CSS class. `mountView` already re-applied interact state after async mounts (the code the trap asked for was already there). The view's `setInteract(true)` simply had no caller.
+- Resolution: `setInteracted(id)` is the single place persistent interact changes; it notifies the previous and the next view. Every exit path (empty-board click, selecting another item, delete) goes through it. Driver: `video.controls === true` after double-click; mode kept after a single click inside the item; `false` + BOARD on empty-board click.
+- Spec changed: no
+
+## D-12: The hash lookup is a GET, not a POST
+- When: Dedupe unit (6fa16c2)
+- What diverged: nothing in the end state; records a wrong turn during the unit
+- Why: The contract specifies `GET /import?hash=`. I first routed the lookup through the existing `POST /import` handler with an empty body. `urllib` sends no `Content-Length` for an empty body, and the keep-alive connection deadlocked in tests (three hung, 120s). The stack dump showed the server blocked in `_body()`.
+- Resolution: Reverted to the contract: `GET /import?hash=<sha256>` is handled in `do_GET` and never reads a body. A `POST /import` with a body (and any hash on the query) is always a normal upload. Lesson: when the contract is specific about a transport detail, there is usually a reason.
+- Spec changed: no
+
+## D-13: "No selectable text" hint is at the top of the page
+- When: PDF unit (bd128cd), found by the image-model pass
+- What diverged: §2 "A page with no extractable text (scanned PDF) shows a one-line hint in INTERACT" — position unspecified; first draft put it at the bottom
+- Why: A tall page extends below the viewport, so a bottom-anchored hint was off-screen (image model: "cannot be seen"). This is the D-3 lesson — a bottom-anchored label on a tall page — repeated.
+- Resolution: The hint sits top-centre, just under the page controls, and is always in frame when the page's top is visible. Re-verified by the image model.
+- Spec changed: no
+
+## D-14: `H` is one binding with two jobs, not two bindings
+- When: Highlights unit (b556b24)
+- What diverged: §2 Final inventory "`src/bindings.js` + ctrl+shift+d, + h (when: 'selection')"
+- Why: `lookup()` returns the first entry whose `when` matches, and `'always'` matches every scope, so an `items`-scoped `h` listed after the `always` hide entry is unreachable dead code. Worse, `check_keybinds` dedupes by key and reported "32 keys agree" — a false pass that hid the dead entry. The contract's own tiebreak already said hide wins on conflict.
+- Resolution: One `h` binding (`when: 'always'`) documented with both behaviours; `main.js` tries the highlight first and falls through to hide when there is no selection inside an interacted PDF. The README row carries the same combined description so the cross-check is exact.
+- Spec changed: yes — §2 inventory: there is no separate `when: 'selection'` binding; the single `H` binding does both.
+
+## D-15: Click-to-remove a highlight is hit-tested on the wrap, not the highlight layer
+- When: Highlights unit (b556b24)
+- What diverged: §2 "Clicking a highlight in INTERACT deletes it" — mechanism unspecified; first draft put the listener on the highlight layer
+- Why: The text layer (`z-index: 2`) sits **above** the highlight layer (`z-index: 1`) by design (text must stay selectable), so a click on a highlighted word lands on a transparent text span and the highlight layer never sees it. The highlight layer is `pointer-events: none` at all times.
+- Resolution: One `pointerdown` listener on the PDF wrap hit-tests the click against the page-space rects (the same math the view already uses to draw them). This also surfaced a plain control-flow bug: the listener had been written after `return api`, so it never ran — `no-unreachable` is not in the project's lint rule set, so nothing flagged it.
+- Spec changed: no
+
+## D-16: A de-dupe cache miss is `200 {"path": null}`, not a 404
+- When: Phase 6 regression run; fixes Phase 2 (6fa16c2)
+- What diverged: §2 "server.py /import?hash=<sha256> returns the existing media path when a file with that hash exists" — status for a miss was unspecified; the first implementation answered `404 {"error": "no such file"}`.
+- Why: Chromium reports **every** 404 response as a console error. A first-time import is by definition a miss, so each new file emitted one — the `visual-board` driver (which imports four files) reported `console errors: 4`. The "0 console errors" gate caught it; a miss is an ordinary answer, not a missing resource.
+- Resolution: `200 {"path": "media/…"}` on a hit, `200 {"path": null}` on a miss, `400` only for a malformed hash. Client treats a falsy path as a miss. Two tests renamed (`…miss_is_200_null`) and the symlink test strengthened: it now asserts the outside-of-`media/` target is reported as *not found*, not just "some error".
+- Spec changed: no

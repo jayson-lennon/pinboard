@@ -40,6 +40,7 @@ If the port is taken, the server says so and suggests the next one.
 ## Tabs
 
 - **Add a tab:** press `N`. The new tab goes right after the current one.
+- **Duplicate a tab:** `Ctrl+Shift+D`. Copies everything on it — items, drawings, camera — into a new tab right after it, named "… (copy)". Handy for building several beats from the same material; the copy is fully independent (flip the copy to a different PDF page, highlight something else).
 - **Switch:** click a tab, or `Page Up` / `Page Down`.
 - **Rename:** double-click the tab's name, or press `F2`.
 - **Reorder:** drag a tab to a new position.
@@ -54,14 +55,20 @@ clipboard, or press `I` to pick files. A copy of every file is placed in the pro
 
 | You add | You get |
 |---|---|
-| PDF | One page of the PDF. The page counter is in its top-right corner. |
+| PDF | One page of the PDF, with `‹ n / N ›` page controls in its top-right corner. |
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
 
+Adding a file that is already in the project (same bytes) doesn't store a second copy —
+the new item simply points at the existing one.
+
 To put the same PDF on the board at several pages, add it several times (or duplicate
-an item with `Ctrl+D`) and change the page on each copy: select it, then
-`Ctrl+Page Up` / `Ctrl+Page Down`.
+an item with `Ctrl+D`) and change the page on each copy. Every PDF has `‹ n / N ›`
+page controls in its top-right corner: click `‹` / `›` to step, or click the `n / N`
+text, type a page number and press `Enter` (`Esc` cancels). With a PDF selected you
+can also use `Ctrl+Page Up` / `Ctrl+Page Down`. Inside an interacted PDF, the mouse
+wheel turns pages.
 
 ## Working with items
 
@@ -90,6 +97,17 @@ inside an item:
 `Alt` is the default. Some Linux window managers grab `Alt+drag` for moving windows;
 if that happens, change the key in `src/keys.js` (`interactModifier`) and rebuild.
 
+### PDF: select and highlight text
+
+Double-click a PDF to enter `INTERACT`. Its text becomes real, selectable text: drag
+over it with the cursor and copy as usual. A scanned page with no text layer says so.
+
+To highlight: select some text and press `H`. The highlight is drawn in your current
+pen colour and stays on its words when the item is resized, moved, rotated or zoomed.
+Click a highlight (while the PDF is interacted) to remove it. Both adding and removing
+are in the undo history. Highlights belong to the item, so a duplicated tab or item
+starts with its own copy.
+
 ## Video: play a range
 
 Videos use their **native controls** (click to play, drag the scrubber) once you're in
@@ -102,6 +120,9 @@ Videos use their **native controls** (click to play, drag the scrubber) once you
    the end mark.
 
 Scrubbing on its own never changes the marks. `Shift+Home` clears them.
+
+A small `⟳` button sits in the video's top-left corner whenever it is paused (in both
+`BOARD` and `INTERACT`). Click it to jump back to the start mark and play.
 
 ## Drawing
 

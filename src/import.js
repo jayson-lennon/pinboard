@@ -34,7 +34,8 @@ export async function upload(file) {
   try {
     const hash = await sha256(file);
     const r = await fetch(`import?hash=${hash}`); // GET: lookup only, no body
-    if (r.ok) existing = (await r.json()).path;
+    // 200 {"path": "media/…"} on a hit; 200 {"path": null} on a miss (not an error).
+    if (r.ok) existing = (await r.json()).path || null;
   } catch { /* fall through to upload */ }
   if (existing) return existing;
   const r = await fetch(`import?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });

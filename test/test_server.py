@@ -233,16 +233,20 @@ class ServerTest(unittest.TestCase):
 
     def test_hash_lookup_hit(self):
         status, _, body = self._lookup(self._sha(b"unique-dedupe-bytes"))
-        self.assertEqual(status, 404)  # nothing there yet
+        self.assertEqual(status, 200)  # nothing there yet: a miss is 200 + null, not 404
+        self.assertIsNone(json.loads(body)["path"])
         status, _, body = self.post("/import?name=dedupe-hit.txt", b"unique-dedupe-bytes")
         self.assertEqual(json.loads(body)["path"], "media/dedupe-hit.txt")
         status, _, body = self._lookup(self._sha(b"unique-dedupe-bytes"))
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["path"], "media/dedupe-hit.txt")
 
-    def test_hash_lookup_miss_is_404(self):
+    def test_hash_lookup_miss_is_200_null(self):
+        # Chromium logs every 404 as a console error; a first-time import is always a
+        # miss, so a miss must not be a 404 or every import looks like a failure.
         status, _, body = self._lookup(self._sha(b"never-imported" * 5))
-        self.assertEqual(status, 404)
+        self.assertEqual(status, 200)
+        self.assertIsNone(json.loads(body)["path"])
 
     def test_hash_lookup_rejects_bad_hash(self):
         # Malformed digests are a 400, never a scan. (Encoded: a raw quote/space would
@@ -280,7 +284,9 @@ class ServerTest(unittest.TestCase):
             self.skipTest("symlinks not supported")
         try:
             status, _, body = self._lookup(digest)
-            self.assertEqual(status, 404)
+            self.assertEqual(status, 200)
+            # The symlink's target is outside media/, so it is simply not a match.
+            self.assertIsNone(json.loads(body)["path"])
             self.assertNotIn(b"board.json", body)
         finally:
             os.unlink(link)
@@ -292,7 +298,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(json.loads(body)["path"], "media/collide (1).bin")
         # And the de-dupe lookup finds the FIRST one for "AAA" and nothing for "CCC".
         self.assertEqual(json.loads(self._lookup(self._sha(b"AAA"))[2])["path"], "media/collide.bin")
-        self.assertEqual(self._lookup(self._sha(b"CCC"))[0], 404)
+        self.assertIsNone(json.loads(self._lookup(self._sha(b"CCC"))[2])["path"])
 
 
 if __name__ == "__main__":

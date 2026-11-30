@@ -47,3 +47,11 @@ Entries are added or amended **only with human approval**.
 - (ui) The tab rail is the show's order: tabs are renamed, dragged to reorder, and navigated with keys; each tab restores its own camera. BECAUSE: the user's rundown is the vertical tab bar, not a separate list.
 - (build) The front end is vanilla JS bundled with esbuild; the only runtime npm dependencies are `konva` and `pdfjs-dist`. BECAUSE: no React, no CDN, no runtime network fetches.
 - (build) `AGENTS.md` defines the `lint` and `test` roles that gate completion. BECAUSE: the done-gate requires zero-warning lint and test runs.
+- (items) A PDF item renders one pdf.js page with a text layer in INTERACT mode and stores highlights as page-space rectangles per item. BECAUSE: the user highlights different pages of the same PDF on different tabs, so highlights must belong to the item, not the file.
+- (items) Dropping a file whose bytes already exist in `media/` references the existing copy instead of writing a new file. BECAUSE: the same PDF is used across tabs and duplicate files on disk serve no purpose.
+- (items) Item rotation pivots about the item's centre; `x, y` remain the top-left corner in board space. BECAUSE: the user expects items to spin in place, and keeping `x, y` semantics stops existing boards from jumping.
+- (ui) The tab rail supports duplicating the current tab with `Ctrl+Shift+D`, inserting the copy after itself. BECAUSE: the user builds several beats from the same material.
+- (ui) The board grid is a single 45° diagonal pattern with a 60 px pitch. BECAUSE: the user wanted a less busy, drafting-style background.
+- (ui) Video items show a replay button in the top-left whenever paused that restarts from the start mark. BECAUSE: the user replays marked ranges during recording and native controls offer no replay.
+- (keys) `H` creates a highlight when text is selected in a PDF and toggles hide-for-recording otherwise. BECAUSE: the user wanted a key for highlighting without adding a toolbar button.
+- (arch) A tab switch shows only the new tab's items in the same frame; INTERACT hands real events to the item and a click inside an interacted item keeps the mode. BECAUSE: both were defects that made the board feel broken during recording.

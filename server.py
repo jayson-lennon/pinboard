@@ -9,8 +9,8 @@ Endpoints:
   GET  <path>                -> static file from the project folder, with HTTP Range support
   POST /save                 -> write board.json atomically (body: the JSON text)
   POST /import?name=<file>   -> write the body into media/<file>, returns {"path": "media/<file>"}
-  GET  /import?hash=<sha256> -> if a file with that hash exists in media/, returns
-                               {"path": "media/<file>"}; 404 otherwise (client uploads)
+  GET  /import?hash=<sha256> -> {"path": "media/..."} if a file with that hash is in
+                               media/, else {"path": null} (200 either way; 400 for a bad hash).
 
 Run from the project folder:  python3 server.py [--port N] [--dir DIR]
                                   python3 server.py 9000        (bare port also accepted)
@@ -206,9 +206,9 @@ class Handler(SimpleHTTPRequestHandler):
         digest = (qs.get("hash") or [""])[0].strip().lower()
         if not HASH_RE.match(digest):
             return self._json(400, {"error": "bad hash"})
+        # A miss is an ordinary answer, not an error: 200 with a null path. (A 404 here
+        # would make the browser log a console error for every first-time import.)
         rel = _find_by_hash(digest)
-        if rel is None:
-            return self._json(404, {"error": "no such file"})
         return self._json(200, {"path": rel})
 
     # ---- POST /import: store an uploaded file under media/ ----
