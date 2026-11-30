@@ -65,6 +65,11 @@ export class Board {
     for (const [id, v] of this.views) {
       if (!live.has(id)) { v.destroy?.(); this.views.delete(id); this.layer.querySelector(`[data-id="${id}"]`)?.remove(); }
     }
+    // Belt and braces for the tab-switch ghost: drop any wrapper whose id is not in
+    // the current tab, even if no view is registered for it (async mounts).
+    for (const w of this.layer.querySelectorAll(':scope > .item')) {
+      if (!live.has(w.dataset.id)) w.remove();
+    }
     items.forEach((item, idx) => {
       let w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
       if (!w) { w = this.makeWrapper(item); this.layer.appendChild(w); this.mountView(item, w); }
@@ -99,6 +104,8 @@ export class Board {
     content.innerHTML = '';
     content.appendChild(view.el);
     this.views.set(item.id, view);
+    // The view may finish mounting AFTER a double-click set INTERACT (video/pdf/iframe
+    // mounts are async), so re-apply the interact state now that the view exists.
     this.updateInteractClass(item);
   }
 
@@ -161,9 +168,14 @@ export class Board {
   onItemDblClick(e, item) {
     e.preventDefault();
     if (this.tool !== 'select') return;
-    this.interacted = this.interacted === item.id ? null : item.id;
+    const was = this.isInteract(item);
+    this.setInteracted(this.interacted === item.id ? null : item.id);
     this.selected = new Set([item.id]);
     this.render();
+    // render() only toggles the CSS class; setInteracted() tells the view (native
+    // controls, text layer, shield drop). For async mounts the view may not exist
+    // yet, so updateInteractClass is also re-run at the end of mountView.
+    if (was !== this.isInteract(item)) this.updateInteractClass(item);
     this.shell.setMode(this.interacted ? 'INTERACT' : 'BOARD');
   }
 
@@ -199,8 +211,18 @@ export class Board {
     if (this.modifierHeld(e) && !this.interacted) { this.hoverInteract = item.id; this.updateInteractClass(item); return; }
     e.stopPropagation();
     const id = item.id;
-    if (!this.selected.has(id)) { this.selected = new Set([id]); this.interacted = null; this.render(); }
+    if (!this.selected.has(id)) { this.selected = new Set([id]); this.setInteracted(null); this.render(); }
     this.beginDrag(e, item, null);
+  }
+
+  // Single place that changes persistent interact and tells the old + new views.
+  setInteracted(id) {
+    if (this.interacted === id) return;
+    const prev = this.interacted && this.itemById(this.interacted);
+    this.interacted = id;
+    if (prev) this.updateInteractClass(prev);
+    const next = id && this.itemById(id);
+    if (next) this.updateInteractClass(next);
   }
 
   onHandleDown(e, item, handle) {
@@ -310,8 +332,13 @@ export class Board {
     }
     if (e.button !== 0) return;
     if (this.tool !== 'select') return;
+    // A press inside an interacted item belongs to the item's content, not the board.
+    // (The wrapper's own pointerdown returns early for interacted items WITHOUT
+    // stopping propagation, so the event still reaches here — exit INTERACT only
+    // when the press is genuinely on empty board.)
+    if (e.target.closest?.('.item.interact') && !this.modifierHeld(e)) return;
     // Empty board click: clear selection and persistent interact.
-    this.interacted = null;
+    this.setInteracted(null);
     this.selected.clear();
     this.render();
     this.shell.setMode('BOARD');
@@ -377,7 +404,7 @@ export class Board {
     });
     for (const r of removed) { const i = items.indexOf(r); if (i >= 0) items.splice(i, 1); }
     this.selected.clear();
-    this.interacted = null;
+    this.setInteracted(null);
     this.store.emit('change', { label: 'delete' });
   }
 

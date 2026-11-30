@@ -201,7 +201,10 @@ body {
 .item {
   position: absolute;
   left: 0; top: 0;
-  transform-origin: 0 0;
+  /* Rotation pivots on the item's centre (matches the rotation-grip drag math in
+     board.js, which measures the angle about x+w/2, y+h/2). translate() is applied
+     first, so x/y still mean the top-left corner in board space. */
+  transform-origin: 50% 50%;
   box-sizing: border-box;
 }
 .item-content {

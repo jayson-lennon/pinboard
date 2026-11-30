@@ -37,8 +37,12 @@ window.addEventListener('pagehide', saveOnUnload);
 function selectTab(i) {
   const b = store.board;
   if (i < 0 || i >= b.tabs.length || b.currentTab === i) return;
-  store.emit('tab', { from: b.currentTab, to: i }); // board persists camera + teardown
+  const from = b.currentTab;
+  // Flip the index BEFORE emitting: 'tab' makes the board teardown + re-render from
+  // store.tab, which must already be the NEW tab or the old tab's wrappers get
+  // re-created and orphaned (the "ghost" that stayed on screen after a switch).
   b.currentTab = i;
+  store.emit('tab', { from, to: i }); // board persists camera + teardown
   store.emit('change', { label: 'select tab' });
   scheduleSave();
 }
