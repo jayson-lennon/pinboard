@@ -191,6 +191,46 @@
 
 .item.interact { cursor: default; }
 
+/* The filename chip sits OUTSIDE the item, flush to its top-left corner and wholly above
+   its top edge, so it never covers the content. The shield is inset:0 — the item's own box
+   — so it never covers the chip, and the pushpin stays clickable in BOARD mode with no
+   notch. Shown while the item is interacted (persistent or modifier-held: both land the
+   same .interact class on the wrapper) and always once pinned. */
+.item-filename {
+  position: absolute; left: 0; bottom: 100%;
+  z-index: 3;
+  display: none; align-items: center; gap: 4px;
+  max-width: 100%;
+  margin: 0 0 3px 0; padding: 2px 8px 2px 3px;
+  border: 1px solid var(--border); border-radius: 3px;
+  background: var(--bg-panel); color: var(--fg);
+  font: 11px/16px var(--font);
+  box-shadow: 0 1px 3px var(--shadow);
+  pointer-events: auto;
+}
+.item.interact .item-filename,
+.item.pinned .item-filename { display: flex; }
+/* An item with no file has nothing to name. */
+.item-filename.no-file { display: none; }
+
+.item-filename-name {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-width: 0;
+  pointer-events: none;
+}
+
+/* The pushpin, to the left of the name. A pin that is in reads as filled and amber. */
+.item-pin {
+  flex: none;
+  width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 3px;
+  background: none; color: var(--fg-dim);
+  font: 11px/16px var(--font); text-align: center;
+  cursor: pointer;
+}
+.item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
+.item-pin[aria-pressed="true"] { color: var(--amber); }
+
 
 /* selection frame + handles (uniform across item types) */
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }

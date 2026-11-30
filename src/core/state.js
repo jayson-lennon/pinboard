@@ -126,7 +126,9 @@ export function normalizeItem(it) {
   const type = typeByName(it.type);
   if (!type) return null;
   // Base geometry first, then the type's own fields in the type's order — this is the
-  // on-disk key order and the byte-identity test pins it.
+  // on-disk key order and the byte-identity test pins it. `pinned` is a base field because
+  // it is about the board's filename chip, not about the file, so no type owns it; it is
+  // read strictly, so junk in a hand-edited board loads as unpinned.
   return {
     id: typeof it.id === 'string' && it.id ? it.id : uid('it'),
     type: it.type,
@@ -136,6 +138,7 @@ export function normalizeItem(it) {
     w: Math.max(1, num(it.w, 100)),
     h: Math.max(1, num(it.h, 100)),
     rotation: num(it.rotation, 0),
+    pinned: it.pinned === true,
     ...type.normalize(it, normalizeHighlight),
   };
 }
@@ -236,6 +239,9 @@ export function serialize(board) {
         const type = typeByName(it.type);
         return {
           id: it.id, type: it.type, src: it.src, x: it.x, y: it.y, w: it.w, h: it.h, rotation: it.rotation,
+          // Written only when true: an unpinned board must stay byte-identical to one saved
+          // before the field existed.
+          ...(it.pinned ? { pinned: true } : {}),
           ...(type ? type.serialize(it) : {}),
         };
       }),

@@ -6,6 +6,8 @@
 //     .item-content  (the view's element: img / video / iframe / pdf)
 //     .item-shield   (transparent; intercepts pointer events so the board can pan/drag)
 //     .item-handles  (only on the selected item)
+//     .item-filename (outside the box, above its top-left corner: the file's name and a
+//                    pushpin; shown while the item is interacted, or always once pinned)
 //
 // Coordinate rule: the wrapper's transform is `translate(x,y) rotate(deg)` in board px;
 // the layer's transform is the camera. Pointer → board coords via camera.toBoard().
@@ -127,13 +129,33 @@ export class Board {
     content.className = 'item-content';
     const shield = document.createElement('div');
     shield.className = 'item-shield';
-    w.append(content, shield);
+    const chip = this.makeFilenameChip(item);
+    w.append(content, shield, chip);
     w.addEventListener('pointerdown', (e) => this.onItemPointerDown(e, item));
     w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
     w.addEventListener('pointerenter', (e) => this.onItemEnter(e, item));
     w.addEventListener('pointerleave', () => this.onItemLeave(item));
     w.addEventListener('contextmenu', (e) => e.preventDefault());
     return w;
+  }
+
+  // The filename chip: the file's name with a pushpin to its left. Built once per wrapper,
+  // with the pushpin's own handlers bound here; styleWrapper keeps the chip's text and
+  // pinned state in step with the model. The pushpin must swallow the press itself: with
+  // the interact modifier held, onItemPointerDown would otherwise start a drag from it,
+  // and a double-click on it would toggle INTERACT.
+  makeFilenameChip(item) {
+    const chip = document.createElement('div');
+    chip.className = 'item-filename';
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'item-pin';
+    const name = document.createElement('span');
+    name.className = 'item-filename-name';
+    chip.append(pin, name);
+    for (const type of ['pointerdown', 'dblclick']) pin.addEventListener(type, (e) => e.stopPropagation());
+    pin.addEventListener('click', (e) => { e.stopPropagation(); this.togglePin(item); });
+    return chip;
   }
 
   async mountView(item, w) {
@@ -167,6 +189,43 @@ export class Board {
     w.style.zIndex = String(idx + 1);
     w.classList.toggle('selected', this.selected.has(item.id));
     w.classList.toggle('interact', this.isInteract(item));
+    // The chip is refreshed here, on every render, so undo/redo and a duplicate come out
+    // right with no separate wiring: the model is the only source of its text and state.
+    this.styleFilenameChip(w, item);
+  }
+
+  // The file's name, without its folder: the chip shows `lib.rs`, never `media/lib.rs`.
+  styleFilenameChip(w, item) {
+    const chip = w.querySelector('.item-filename');
+    if (!chip) return;
+    const name = item.src ? item.src.split('/').pop() : '';
+    const label = chip.querySelector('.item-filename-name');
+    const pin = chip.querySelector('.item-pin');
+    if (label.textContent !== name) {
+      label.textContent = name;
+      chip.title = name;
+    }
+    chip.classList.toggle('no-file', !name);
+    const pinned = !!item.pinned;
+    w.classList.toggle('pinned', pinned);
+    pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    pin.title = pinned ? 'Unpin the file name' : 'Keep the file name shown after leaving interact';
+  }
+
+  // Pin or unpin one item's filename chip. The pin is a model field, so this is a normal
+  // change: one history entry (undo restores the previous pin), and emit marks the board
+  // dirty so the pin is saved with it.
+  togglePin(item) {
+    const before = !!item.pinned;
+    const after = !before;
+    const apply = (on) => {
+      item.pinned = on;
+      const w = this.wrapperFor(item);
+      if (w) this.styleFilenameChip(w, item);
+    };
+    apply(after);
+    this.store.history.push({ label: 'filename pin', undo: () => apply(before), redo: () => apply(after) });
+    this.host.emit('change');
   }
 
   renderSelection() {

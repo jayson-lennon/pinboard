@@ -565,6 +565,96 @@ test('serialize → normalize round-trips a board with every field intact', () =
   assert.deepEqual(back, b);
 });
 
+// ---------- serialize: the pinned flag (the filename chip's pin) ----------
+
+// An item built through normalizeItem so it has the shape every real item has.
+const textWith = (fields) => normalizeItem({ id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, ...fields });
+// The one item of a board written to disk, as a parsed object.
+const savedItem = (item) => JSON.parse(serialize(boardWith(item))).tabs[0].items[0];
+
+test('normalizeItem loads an item with no pinned field as unpinned', () => {
+  // Given a raw item that says nothing about a pin.
+  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100 };
+
+  // When normalising it.
+  const item = normalizeItem(raw);
+
+  // Then it is unpinned, so a board saved before the field existed loads exactly as before.
+  assert.equal(item.pinned, false);
+});
+
+test('normalizeItem keeps a pinned item pinned', () => {
+  // Given a raw item that is pinned.
+  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, pinned: true };
+
+  // When normalising it.
+  const item = normalizeItem(raw);
+
+  // Then it stays pinned.
+  assert.equal(item.pinned, true);
+});
+
+// Junk a hand-edited board could carry in the field. Only the boolean true pins an item.
+const PIN_JUNK = [['the string "1"', '1'], ['the number 1', 1], ['null', null], ['the string "true"', 'true'], ['an empty object', {}]];
+
+for (const [what, value] of PIN_JUNK) {
+  test(`normalizeItem loads ${what} in the pinned field as unpinned`, () => {
+    // Given a raw item whose pinned field holds ${what}.
+    const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, pinned: value };
+
+    // When normalising it.
+    const item = normalizeItem(raw);
+
+    // Then it is unpinned — junk in loads the default.
+    assert.equal(item.pinned, false);
+  });
+}
+
+test('serialize writes no pinned key for an unpinned item, so an existing board stays byte-identical', () => {
+  // Given an unpinned item built the way the app builds one.
+  const item = textWith({});
+
+  // When writing it to disk.
+  const saved = savedItem(item);
+
+  // Then the key is absent, not written as false.
+  assert.equal('pinned' in saved, false);
+});
+
+test('serialize writes pinned: true for a pinned item', () => {
+  // Given a pinned item built the way the app builds one.
+  const item = textWith({ pinned: true });
+
+  // When writing it to disk.
+  const saved = savedItem(item);
+
+  // Then the key is present and true.
+  assert.equal(saved.pinned, true);
+});
+
+test('serialize → normalize round-trips a pinned item still pinned', () => {
+  // Given a board holding one pinned item.
+  const b = boardWith(textWith({ pinned: true }));
+
+  // When writing it to disk and loading it again.
+  const back = normalize(JSON.parse(serialize(b)));
+
+  // Then the item that came back is pinned.
+  assert.equal(back.tabs[0].items[0].pinned, true);
+});
+
+test('serialize places the pinned key after rotation and before the type’s own fields', () => {
+  // Given a pinned PDF item, which has its own fields after the geometry.
+  const item = normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, pinned: true });
+
+  // When writing it to disk and reading the key order back.
+  const keys = Object.keys(savedItem(item));
+
+  // Then pinned sits with the base fields, ahead of the type's page field.
+  assert.ok(keys.indexOf('pinned') > keys.indexOf('rotation'), 'pinned follows rotation');
+  assert.ok(keys.indexOf('pinned') < keys.indexOf('page'), 'pinned precedes the type’s own fields');
+});
+
 // ---------- History ----------
 
 test('History: undo on an empty history returns false', () => {
