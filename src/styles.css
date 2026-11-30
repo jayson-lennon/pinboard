@@ -239,8 +239,10 @@ body {
    pdf_viewer.css (which is NOT bundled): invisible spans positioned over the words.
    pointer-events: none on the container with spans opted back in, so the empty parts of
    the page never become a drag target and the shield can still be dropped correctly. */
+/* Outer box we own: sits over the CANVAS (not the wrapper, which may be letterboxed). */
+.item-pdf-textbox { position: absolute; z-index: 2; pointer-events: none; overflow: hidden; }
 .item-pdf .textLayer {
-  position: absolute; inset: 0; z-index: 2;
+  position: absolute; inset: 0;
   text-align: initial; line-height: 1; overflow: clip; opacity: 1;
   transform-origin: 0 0; caret-color: CanvasText;
   -webkit-text-size-adjust: none; text-size-adjust: none;

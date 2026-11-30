@@ -270,23 +270,39 @@ export class Board {
     }
     this.styleWrapper(this.wrapperFor(it), it, this.store.tab.items.indexOf(it));
     this.renderSelection();
+    // Keep the content crisp while a resize is in progress (not only at pointer-up).
+    // Throttle to one re-render per frame: PDF/video re-renders are not free.
+    if (p.handle && p.handle !== 'rotate') this.resizeRenderFrame(p.item);
   }
 
-  resize(it, handle, dx, dy, lockAspect) {
+  resizeRenderFrame(item) {
+    if (this._resizeRaf) return;
+    this._resizeRaf = requestAnimationFrame(() => {
+      this._resizeRaf = null;
+      if (!this.pointer.down) return;
+      this.views.get(item.id)?.resize?.();
+    });
+  }
+
+  // Corner-grip resize is ALWAYS proportional (the user never wants non-uniform
+  // scaling, and a non-uniform PDF item letterboxes its canvas, which used to slide
+  // the highlights off their words). The aspect is the item's own at pointer-down, or
+  // the view's intrinsic aspect (a PDF page's) when it has one. `lockAspect` is kept
+  // in the signature for callers/history but has no effect: proportional is the only
+  // mode. The dominant drag axis drives the size so a near-vertical drag still grows
+  // the item instead of pinning it to a tiny width.
+  resize(it, handle, dx, dy, _lockAspect) {
     const s = this.pointer.start.item;
     const view = this.views.get(it.id);
-    const aspect = lockAspect ? (view?.aspect || s.w / s.h) : null;
-    let x = s.x, y = s.y, w = s.w, h = s.h;
+    const aspect = view?.aspect || s.w / s.h;
     const hz = handle.includes('w'), vt = handle.includes('n');
-    if (hz) { x = s.x + dx; w = s.w - dx; }
-    else { w = s.w + dx; }
-    if (vt) { y = s.y + dy; h = s.h - dy; }
-    else { h = s.h + dy; }
-    if (aspect) h = w / aspect;
-    if (w < 16) { w = 16; }
-    if (h < 16) { h = 16; }
-    if (hz) x = s.x + s.w - w;
-    if (vt) y = s.y + s.h - h;
+    // Which corner is fixed: the one opposite the grip.
+    const w0 = Math.abs(dx) >= Math.abs(dy) ? s.w + (hz ? -dx : dx) : (s.h + (vt ? -dy : dy)) * aspect;
+    let w = Math.max(16, w0);
+    let h = Math.max(16 / aspect, w / aspect);
+    w = h * aspect;
+    const x = hz ? s.x + s.w - w : s.x;
+    const y = vt ? s.y + s.h - h : s.y;
     it.x = x; it.y = y; it.w = w; it.h = h;
   }
 

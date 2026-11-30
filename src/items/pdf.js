@@ -100,10 +100,12 @@ export async function mount(item, ctx = {}) {
       // Only a selection that actually lives in this item's text layer counts.
       if (!tl || !tl.contains(range.commonAncestorContainer)) return [];
       const pageBox = canvas.getBoundingClientRect();
-      // Origin = where the page is on screen (a position, safe to measure). The factor
-      // is the render scale itself, never a measured width: on a fresh mount the wrapper
-      // may not be laid out yet and clientWidth/rect.width can read 0.
-      return rectsFromSelection(range.getClientRects(), { x: pageBox.left, y: pageBox.top }, renderScale);
+      // clientRects and pageBox are SCREEN px; #item-layer carries the camera as a CSS
+      // transform, so screen = CSS * camera.scale. Convert to CSS px by also dividing by
+      // the camera scale, THEN by the render scale (CSS px per page unit). Missing the
+      // camera factor made every rect wrong at any zoom other than 100%.
+      const cam = ctx.board?.camera?.scale || 1;
+      return rectsFromSelection(range.getClientRects(), { x: pageBox.left, y: pageBox.top }, renderScale * cam);
     },
     addHighlight(id, color) {
       const rects = api.selectionRects();
@@ -134,6 +136,7 @@ export async function mount(item, ctx = {}) {
   let textLayerScale = '';
   let renderSeq = 0;
   let renderScale = 1;        // CSS px per page unit for the current render (NOT a DOM read)
+  let pendingLayerBox = null; // canvas box within the wrapper; applied to the text layer when built
 
   // ---- page controls: ‹ n / N › ----
   const controls = document.createElement('div');
@@ -231,8 +234,20 @@ export async function mount(item, ctx = {}) {
     renderScale = scale; // CSS px per page unit; canvas.style.width = viewport0 * scale
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
-    canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
-    canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+    const cssW = Math.floor(viewport.width / dpr), cssH = Math.floor(viewport.height / dpr);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+    // Overlay layers (highlights, text) sit over the CANVAS box, not the wrapper: the
+    // wrapper is `place-items: center` and may have a different aspect (hand-edited
+    // board.json), in which case the canvas is letterboxed and the wrapper origin and
+    // the canvas origin differ. Page-unit rects are relative to the canvas.
+    // Letterbox offset = canvas origin within the wrapper. The wrapper is the CSS
+    // origin (canvas.style.width/height are set above, so this needs no layout read).
+    const padX = Math.max(0, (item.w - cssW) / 2), padY = Math.max(0, (item.h - cssH) / 2);
+    const box = { left: padX, top: padY, width: cssW, height: cssH };
+    // Highlight layer: an explicit box over the canvas (we own this element entirely).
+    Object.assign(hlLayer.style, { left: `${box.left}px`, top: `${box.top}px`, right: 'auto', bottom: 'auto', width: `${box.width}px`, height: `${box.height}px` });
+    pendingLayerBox = box;
     syncControls();
     renderTask = page.render({ canvasContext: canvas.getContext('2d'), canvas, viewport });
     try { await renderTask.promise; } catch { /* cancelled */ }
@@ -266,7 +281,9 @@ export async function mount(item, ctx = {}) {
   }
   function highlightAtPagePoint(clientX, clientY) {
     const box = canvas.getBoundingClientRect();
-    const k = 1 / renderScale; // page units per CSS px
+    // clientX/box are SCREEN px; the camera transform scales the layer. Page units per
+    // screen px = 1 / (renderScale * camera.scale).
+    const k = 1 / (renderScale * (ctx.board?.camera?.scale || 1));
     const px = (clientX - box.left) * k, py = (clientY - box.top) * k;
     // A small pad (2 page units) keeps thin lines clickable.
     return highlightAt(Array.isArray(item.highlights) ? item.highlights : [], api.page, px, py, 2);
@@ -277,7 +294,7 @@ export async function mount(item, ctx = {}) {
     textLayer = null;
     textLayerPage = 0;
     textLayerScale = '';
-    wrap.querySelector('.textLayer')?.remove();
+    wrap.querySelector('.item-pdf-textbox')?.remove();
     wrap.querySelector('.item-pdf-nohint')?.remove();
   }
 
@@ -285,12 +302,21 @@ export async function mount(item, ctx = {}) {
     // Reuse the current layer when it is already for this page and this size.
     if (textLayer && textLayerPage === api.page && textLayerScale === scaleKey(viewport)) return;
     removeTextLayer();
+    // An OUTER box we own, placed over the canvas (not the wrapper: the wrapper may
+    // be letterboxed with a different aspect). pdf.js's TextLayer constructor rewrites
+    // its own container's inset/width/height, so it lives INSIDE this box with inset:0.
+    // render() always sets pendingLayerBox before building; the fallback only guards order.
+    const box = pendingLayerBox || { left: 0, top: 0, width: item.w, height: item.h };
+    const outer = document.createElement('div');
+    outer.className = 'item-pdf-textbox';
+    Object.assign(outer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
     const container = document.createElement('div');
     container.className = 'textLayer';
-    // pdf.js positions spans in device pixels (viewport.scale * dpr) and sizes the
-    // container from --total-scale-factor; set it to the SAME scale the canvas used.
+    // pdf.js positions spans in device pixels (viewport.scale * dpr); undo it with a
+    // scale from the box's origin so spans line up with the canvas 1:1 in CSS px.
     container.style.setProperty('--total-scale-factor', String(viewport.scale));
     container.style.transform = `scale(${1 / dpr})`;
+    outer.appendChild(container);
     try {
       textLayer = new pdfjsLib.TextLayer({
         textContentSource: page.streamTextContent(),
@@ -299,7 +325,7 @@ export async function mount(item, ctx = {}) {
       });
       textLayerPage = api.page;
       textLayerScale = scaleKey(viewport);
-      wrap.appendChild(container);
+      wrap.appendChild(outer);
       await textLayer.render();
     } catch (e) {
       console.error('pinboard: pdf text layer failed', e);
@@ -312,7 +338,7 @@ export async function mount(item, ctx = {}) {
       const hint = document.createElement('div');
       hint.className = 'item-pdf-nohint';
       hint.textContent = 'No selectable text on this page.';
-      wrap.appendChild(hint);
+      outer.appendChild(hint);
     }
   }
   function scaleKey(vp) { return `${vp.width}x${vp.height}`; }

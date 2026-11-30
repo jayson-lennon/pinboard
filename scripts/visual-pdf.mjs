@@ -15,7 +15,7 @@ mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = [];
 let ctx_boardZoomBefore = null, ctx_interactCanvasBefore = null, ctx_selection = null, ctx_selection2 = null, ctx_selection3 = null, ctx_shieldTop = null, ctx_spanTexts = null;
-let ctx_noTextHint = null, ctx_textLayer = null, ctx_interactCanvasAfter = null;
+let ctx_noTextHint = null, ctx_textLayer = null, ctx_interactCanvasAfter = null, ctx_aspect = null;
 let ctx_hlBoxes0 = null, ctx_hl = null, ctx_hl2 = null, ctx_hlBefore = null, ctx_hlAfter = null, ctx_hlAlign = null, ctx_hlOnPage3 = null, ctx_hlAfterDelete = null, ctx_hlAfterUndo = null, ctx_hlHide = null, ctx_hlAfterReload = null, ctx_hlReloadAlign = null, ctx_hlSaved = null;
 
 const proj = join(out, 'project');
@@ -303,27 +303,36 @@ await checkpoint('22-hl-second-line', 'Select the SECOND sentence and press H: a
   ctx_hl2 = await hlFacts();
 });
 
-await checkpoint('23-hl-survives-resize', 'The PDF has been made LARGER (resized): do the highlights STRETCH with the page and still sit exactly on their sentences?', 'boxes scale up, same count, still on spans', async () => {
+await checkpoint('23-hl-survives-resize', 'The PDF was resized by dragging a corner grip (NO Shift): is it still the same shape (not squashed), and do the highlights STRETCH with the page and still sit exactly on their sentences?', 'aspect preserved; boxes scale up, same count, dx <= 1 from spans', async () => {
   ctx_hlBefore = await hlFacts();
-  // Resize through the model + view (the item's bottom-right grip is below the viewport
-  // here; the grip drag itself is covered by the board driver). Then compare each
-  // highlight box with the text span it covers.
-  await page.evaluate(() => {
-    const { store, board } = document.getElementById('app').__pinboard;
-    const it = store.tab.items.find((i) => i.type === 'pdf');
-    it.w = Math.round(it.w * 1.25); it.h = Math.round(it.h * 1.25);
-    board.styleWrapper(board.wrapperFor(it), it, 0);
-    return board.views.get(it.id).resize();
-  });
+  // REAL grip drag, no Shift — the gesture that used to squash the item and slide the
+  // highlights off. (Resizing via the model hid that bug; this must not.)
+  await page.evaluate(() => { const { board } = document.getElementById('app').__pinboard; board.setInteracted(null); board.camera.scale = 0.55; board.camera.x = 10; board.camera.y = 10; board.applyCamera(); });
+  await sleep(150);
+  const c0 = await pageCentre();
+  await page.mouse.click(c0.x + c0.w * 0.5, c0.y + c0.h * 0.5);   // select → grips
+  await sleep(120);
+  const aspectBefore = await page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf'); return it.w / it.h; });
+  const grip = await page.evaluate(() => { const g = document.querySelector('.handle.grip-se'); const r = g.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  // Drag mostly DOWNWARD: before the fix this changed the aspect (w tracked dx, h tracked dy).
+  await page.mouse.move(grip.x, grip.y); await page.mouse.down();
+  await page.mouse.move(grip.x + 30, grip.y + 170, { steps: 24 }); await page.mouse.up();
+  await sleep(500);
+  const aspectAfter = await page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf'); return it.w / it.h; });
+  ctx_aspect = { before: +aspectBefore.toFixed(4), after: +aspectAfter.toFixed(4) };
+  if (Math.abs(aspectAfter - aspectBefore) / aspectBefore > 0.005) throw new Error(`aspect changed on plain grip drag: ${aspectBefore.toFixed(4)} -> ${aspectAfter.toFixed(4)}`);
+  // Back to INTERACT so the text layer exists, and compare each box with its span.
+  const c1 = await pageCentre();
+  await page.mouse.dblclick(c1.x + c1.w * 0.5, c1.y + c1.h * 0.3);
   await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
   await sleep(300);
   ctx_hlAfter = await hlFacts();
-  // Alignment fact: every highlight box must overlap a text span (same top, same height ±2).
   ctx_hlAlign = await page.evaluate(() => {
-    const spans = [...document.querySelectorAll('.item-pdf .textLayer span')].map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
-    const boxes = [...document.querySelectorAll('.item-pdf-highlight')].map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
-    return boxes.map((b) => { const m = spans.find((sp) => Math.abs(sp.y - b.y) <= 2); return { box: b, span: m || null, dx: m ? b.x - sp_x(m) : null }; function sp_x(sp) { return sp.x; } });
+    const spans = [...document.querySelectorAll('.item-pdf .textLayer span')].map((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    const boxes = [...document.querySelectorAll('.item-pdf-highlight')].map((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    return boxes.map((b) => { const m = spans.find((sp) => Math.abs(sp.y - b.y) <= 3); return { box: { x: +b.x.toFixed(1), y: +b.y.toFixed(1), w: +b.w.toFixed(1) }, dx: m ? +(b.x - m.x).toFixed(1) : null, dw: m ? +(b.w - m.w).toFixed(1) : null }; });
   });
+  if (ctx_hlAlign.some((a) => a.dx === null || Math.abs(a.dx) > 1)) throw new Error('highlight off its span after grip resize: ' + JSON.stringify(ctx_hlAlign));
 });
 
 await checkpoint('24-hl-survives-page-flip', 'Click › to go to page 3 then ‹ back to page 2: are both highlights still drawn on page 2 (and none on page 3)?', '2 on page 2, 0 on page 3', async () => {
@@ -400,6 +409,7 @@ console.log(`  HL: color=${ctx_hl?.color} added=${ctx_hl?.highlights.length} the
 console.log(`  TEXT noTextHint=${JSON.stringify(ctx_noTextHint)} textLayer=${JSON.stringify(ctx_textLayer)}`);
 console.log(`  HL after reload: boxes=${JSON.stringify(ctx_hlAfterReload?.boxes)} align=${JSON.stringify(ctx_hlReloadAlign)}`);
 console.log(`  HL box0 vs span0: box=${JSON.stringify(ctx_hl?.boxes[0])} span=${JSON.stringify(ctx_hlBoxes0?.[0])}`);
+console.log(`  HL aspect before/after grip drag: ${JSON.stringify(ctx_aspect)}`);
 console.log(`  HL align after resize: ${JSON.stringify(ctx_hlAlign)}`);
 console.log(`  HL resize before=${JSON.stringify(ctx_hlBefore?.boxes)} after=${JSON.stringify(ctx_hlAfter?.boxes)}`);
 console.log(`  selection1="${ctx_selection}"\n  selection2="${ctx_selection2}"\n  selection3(board)=${JSON.stringify(ctx_selection3)}\n  spanTexts=${JSON.stringify(ctx_spanTexts)}\n  shield=${JSON.stringify(ctx_shieldTop)}`);
