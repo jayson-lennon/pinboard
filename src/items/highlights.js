@@ -96,6 +96,62 @@ export function highlightAt(highlights, page, px, py, pad) {
   return null;
 }
 
+// Snap selection rects to their LINE boxes so a highlight covers the whole line, like a
+// real highlighter, instead of a thin band on the glyphs. Each rect keeps its own
+// horizontal extent (partial lines stay partial) but takes the vertical extent of the
+// line it sits on. With line heights = the line pitch, consecutive highlighted lines
+// form one continuous band with no gaps between them.
+//   rects      page-space selection rects (from rectsFromSelection)
+//   lineBoxes  page-space [x, y, w, h] of every text line on the page, h = line pitch
+// A rect is assigned to the line whose vertical band overlaps it the most.
+export function expandToLineBoxes(rects, lineBoxes) {
+  if (!lineBoxes?.length) return rects.map((r) => [...r]);
+  const out = [];
+  for (const r of rects) {
+    const top = r[1], bottom = r[1] + r[3];
+    let best = null, bestOverlap = 0;
+    for (const lb of lineBoxes) {
+      const lt = lb[1], lbBottom = lb[1] + lb[3];
+      const overlap = Math.min(bottom, lbBottom) - Math.max(top, lt);
+      if (overlap > bestOverlap) { bestOverlap = overlap; best = lb; }
+    }
+    if (!best) { out.push([...r]); continue; }
+    // Keep the glyph box's horizontal extent; vertical = the line box, but never let the
+    // highlight start below the glyph's top (ascenders live above it).
+    out.push([r[0], best[1], r[2], best[3]]);
+  }
+  return mergeLines(out);
+}
+
+// Page-space line boxes from the text layer's spans. Each span's own box is the ink box;
+// a line's full height is the pitch to the next line (last line: its ink height + the
+// average gap). Pure over arrays so it is testable; the view feeds it span rects.
+export function lineBoxesFromSpans(spans) {
+  const sorted = [...spans].sort((a, b) => a[1] - b[1]);
+  const lines = [];
+  for (const sp of sorted) {
+    const last = lines[lines.length - 1];
+    // Same line: vertical overlap with the line built so far.
+    if (last && Math.min(last[1] + last[3], sp[1] + sp[3]) - Math.max(last[1], sp[1]) > 0) {
+      const x0 = Math.min(last[0], sp[0]); const x1 = Math.max(last[0] + last[2], sp[0] + sp[2]);
+      last[0] = x0; last[2] = x1 - x0;
+      last[1] = Math.min(last[1], sp[1]); last[3] = Math.max(last[1] + last[3], sp[1] + sp[3]) - last[1];
+    } else lines.push([...sp]);
+  }
+  // Height = pitch to the next line's top, so consecutive highlighted lines meet with no
+  // gap. But a line followed by a BLANK line (paragraph break) must not paint the blank
+  // line: cap the box at 1.45× the ink height (an 11px line → ~16px, enough for a 14px
+  // pitch, not for a 40px paragraph gap). The last line gets the average pitch, capped.
+  const pitches = [];
+  for (let i = 1; i < lines.length; i++) pitches.push(lines[i][1] - lines[i - 1][1]);
+  const pitch = pitches.length ? pitches.reduce((a, b) => a + b, 0) / pitches.length : lines[0]?.[3] || 0;
+  const cap = (l) => Math.round(l[3] * 1.45 * 100) / 100;
+  return lines.map((l, i) => {
+    const want = i < lines.length - 1 ? lines[i + 1][1] - l[1] : Math.max(pitch, l[3]);
+    return [l[0], l[1], l[2], Math.min(want, cap(l))];
+  });
+}
+
 // A new highlight record. `id` is supplied by the caller (state.js uid) to keep this
 // module free of imports and randomness.
 export function makeHighlight({ id, page, color, rects }) {

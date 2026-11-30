@@ -11,7 +11,7 @@
 // and the board pans/zooms/drags over the item as over any other.
 import * as pdfjsLib from 'pdfjs-dist';
 import { mediaUrl, placeholder } from './common.js';
-import { highlightAt, makeHighlight, rectsFromSelection } from './highlights.js';
+import { expandToLineBoxes, highlightAt, lineBoxesFromSpans, makeHighlight, rectsFromSelection } from './highlights.js';
 
 const WORKER_SRC = new URL('./pdf.worker.min.mjs', document.baseURI).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = WORKER_SRC;
@@ -105,7 +105,14 @@ export async function mount(item, ctx = {}) {
       // the camera scale, THEN by the render scale (CSS px per page unit). Missing the
       // camera factor made every rect wrong at any zoom other than 100%.
       const cam = ctx.board?.camera?.scale || 1;
-      return rectsFromSelection(range.getClientRects(), { x: pageBox.left, y: pageBox.top }, renderScale * cam);
+      const k = renderScale * cam; // page units per screen px
+      const selRects = rectsFromSelection(range.getClientRects(), { x: pageBox.left, y: pageBox.top }, k);
+      // Snap to line boxes: the highlight covers the whole line (pitch-high), so
+      // consecutive lines form one band with no gaps. Line boxes come from the spans.
+      const spanRects = [...tl.querySelectorAll('span')]
+        .filter((sp) => sp.textContent.length)
+        .map((sp) => { const r = sp.getBoundingClientRect(); return [(r.left - pageBox.left) / k, (r.top - pageBox.top) / k, r.width / k, r.height / k]; });
+      return expandToLineBoxes(selRects, lineBoxesFromSpans(spanRects));
     },
     addHighlight(id, color) {
       const rects = api.selectionRects();

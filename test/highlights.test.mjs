@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cloneHighlights, discardNarrow, highlightAt, hitTest, makeHighlight, mergeLines, rectToCss, rectToPage, rectsFromSelection,
+  cloneHighlights, discardNarrow, expandToLineBoxes, highlightAt, hitTest, lineBoxesFromSpans, makeHighlight, mergeLines, rectToCss, rectToPage, rectsFromSelection,
 } from '../src/items/highlights.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
@@ -118,4 +118,47 @@ test('cloneHighlights deep-copies rects and assigns fresh ids', () => {
   copy[0].rects[0][0] = 999;
   assert.equal(src[0].rects[0][0], 1, 'source must not share arrays with the clone');
   assert.deepEqual(cloneHighlights(undefined, () => 'z'), []);
+});
+
+// ---- line boxes (highlights cover the whole line, no gaps between lines) ----
+test('lineBoxesFromSpans gives each line the pitch to the next line as its height', () => {
+  // 11px ink on a 14px pitch, three lines.
+  const spans = [[72, 100, 300, 11], [72, 114, 290, 11], [72, 128, 280, 11]];
+  const boxes = lineBoxesFromSpans(spans);
+  assert.deepStrictEqual(boxes, [[72, 100, 300, 14], [72, 114, 290, 14], [72, 128, 280, 14]]);
+});
+test('lineBoxesFromSpans joins spans on the same line horizontally', () => {
+  const boxes = lineBoxesFromSpans([[72, 100, 150, 11], [222, 100, 150, 11], [72, 114, 200, 11]]);
+  assert.deepStrictEqual(boxes.slice(0, 1), [[72, 100, 300, 14]]);
+});
+test('expandToLineBoxes keeps the horizontal extent and takes the line height', () => {
+  const boxes = [[72, 100, 300, 14], [72, 114, 290, 14], [72, 128, 280, 14]];
+  // A partial run on line 2 (ink box) → same x/w, line 2's y/h.
+  assert.deepStrictEqual(expandToLineBoxes([[120, 115, 100, 11]], boxes), [[120, 114, 100, 14]]);
+});
+test('expandToLineBoxes makes consecutive highlighted lines a continuous band', () => {
+  const boxes = [[72, 100, 300, 14], [72, 114, 290, 14], [72, 128, 280, 14]];
+  const out = expandToLineBoxes([[80, 101, 200, 11], [72, 115, 290, 11], [72, 129, 100, 11]], boxes);
+  assert.deepStrictEqual(out, [[80, 100, 200, 14], [72, 114, 290, 14], [72, 128, 100, 14]]);
+  // No vertical gap between neighbours: each bottom meets the next top.
+  for (let i = 1; i < out.length; i++) assert.strictEqual(out[i - 1][1] + out[i - 1][3], out[i][1]);
+});
+test('expandToLineBoxes assigns a rect to the line it overlaps most', () => {
+  const boxes = [[72, 100, 300, 14], [72, 114, 290, 14]];
+  // A rect straddling the boundary but mostly on line 1 → line 1.
+  assert.deepStrictEqual(expandToLineBoxes([[72, 108, 50, 8]], boxes), [[72, 100, 50, 14]]);
+});
+test('expandToLineBoxes is a no-op copy without line boxes', () => {
+  assert.deepStrictEqual(expandToLineBoxes([[1, 2, 3, 4]], []), [[1, 2, 3, 4]]);
+});
+test('lineBoxesFromSpans does not paint the blank line after a paragraph break', () => {
+  // Two sentences a paragraph apart (pitch 40) on 11px ink: the first box is capped at
+  // 1.45× the ink (~16), not 40 — a highlighter must not paint the empty line below.
+  const boxes = lineBoxesFromSpans([[72, 100, 300, 11], [72, 140, 200, 11]]);
+  assert.strictEqual(boxes[0][3], 15.95);
+  assert.strictEqual(boxes[1][3], 15.95);
+});
+test('lineBoxesFromSpans still closes the gap on a normal 14px pitch', () => {
+  const boxes = lineBoxesFromSpans([[72, 100, 300, 11], [72, 114, 290, 11]]);
+  assert.strictEqual(boxes[0][3], 14); // pitch (<= 1.45 × 11 = 15.95)
 });
