@@ -10,3 +10,4 @@
 - Add help popup.
 - Can now paste URLs, images from web, and file paths.
 - Add filename chip to imported items.
+- Add text notes
