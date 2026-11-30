@@ -1,0 +1,314 @@
+// Unit tests for the board's pure item operations on the model: add, remove, duplicate,
+// nudge, reorder. Each op records one history entry and leaves the DOM alone. A fake type
+// (with a `copy` hook) stands in for a real one so these tests never load the registry.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Store } from '../core/state.js';
+import * as ops from './items.js';
+
+// An item-shaped object the ops accept: the type's normalize is what Store would run, but
+// the ops only ever read id/x/y and push/splice — a plain object with an id is enough.
+const item = (id, x = 0, y = 0, extra = {}) => ({ id, type: 'fake', src: 's', x, y, w: 100, h: 100, rotation: 0, ...extra });
+
+// A store whose current tab holds the given items.
+const storeWith = (...items) => {
+  const s = new Store();
+  s.tab.items.push(...items);
+  return s;
+};
+
+// A type whose copy() regenerates an inner id, like the PDF's highlight ids.
+// Like the real PDF hook, it leaves an item with no inner list alone.
+
+// ---------- add ----------
+
+test('add puts the item on the current tab', () => {
+  // Given an empty store and an item
+  const s = new Store();
+  // When it is added
+  ops.add(s, item('a'));
+  // Then the tab holds it
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a']);
+});
+
+test('add gives an id-less item an id', () => {
+  // Given an item with no id
+  const s = new Store();
+  // When it is added
+  const r = ops.add(s, { type: 'fake', x: 0, y: 0 });
+  // Then it has an id
+  assert.ok(r.id);
+});
+
+test('add records a history entry', () => {
+  // Given an empty store
+  const s = new Store();
+  // When an item is added
+  ops.add(s, item('a'));
+  // Then there is one thing to undo
+  assert.equal(s.history.canUndo, true);
+});
+
+test('undoing an add removes the item', () => {
+  // Given an added item
+  const s = storeWith();
+  ops.add(s, item('a'));
+  // When undo is called
+  s.history.undo();
+  // Then the tab is empty
+  assert.deepEqual(s.tab.items, []);
+});
+
+test('redoing an undone add puts it back', () => {
+  // Given an added item that was undone
+  const s = storeWith();
+  ops.add(s, item('a'));
+  s.history.undo();
+  // When redo is called
+  s.history.redo();
+  // Then the item is back
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a']);
+});
+
+// ---------- remove ----------
+
+test('remove takes the selected items off the tab', () => {
+  // Given two items, one selected
+  const s = storeWith(item('a'), item('b'));
+  // When the selected one is removed
+  ops.remove(s, new Set(['a']));
+  // Then only the other remains
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['b']);
+});
+
+test('remove with nothing selected changes nothing', () => {
+  // Given two items and an empty selection
+  const s = storeWith(item('a'), item('b'));
+  // When remove is called
+  ops.remove(s, new Set());
+  // Then both items remain
+  assert.equal(s.tab.items.length, 2);
+});
+
+test('remove records a history entry', () => {
+  // Given one item
+  const s = storeWith(item('a'));
+  // When it is removed
+  ops.remove(s, new Set(['a']));
+  // Then there is one thing to undo
+  assert.equal(s.history.canUndo, true);
+});
+
+test('undoing a remove puts the items back', () => {
+  // Given two removed items
+  const s = storeWith(item('a'), item('b'));
+  ops.remove(s, new Set(['a', 'b']));
+  // When undo is called
+  s.history.undo();
+  // Then both are back
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b']);
+});
+
+test('redoing a remove takes them away again', () => {
+  // Given two removed items that were undone
+  const s = storeWith(item('a'), item('b'));
+  ops.remove(s, new Set(['a', 'b']));
+  s.history.undo();
+  // When redo is called
+  s.history.redo();
+  // Then the tab is empty
+  assert.deepEqual(s.tab.items, []);
+});
+
+// ---------- duplicate ----------
+
+test('duplicate copies each selected item', () => {
+  // Given two items, both selected
+  const s = storeWith(item('a'), item('b'));
+  // When duplicated
+  const copies = ops.duplicate(s, new Set(['a', 'b']));
+  // Then the tab holds four items and two copies were returned
+  assert.equal(s.tab.items.length, 4);
+  assert.equal(copies.length, 2);
+});
+
+test('a duplicate gets a fresh id', () => {
+  // Given one item
+  const s = storeWith(item('a'));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then its id differs from the original's
+  assert.notEqual(c.id, 'a');
+});
+
+test('a duplicate is offset by 24px so it can be seen', () => {
+  // Given one item at (10, 20)
+  const s = storeWith(item('a', 10, 20));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then the copy sits at (34, 44)
+  assert.equal(c.x, 34);
+  assert.equal(c.y, 44);
+});
+
+test('a duplicate does not mutate the original', () => {
+  // Given one item at (10, 20)
+  const s = storeWith(item('a', 10, 20));
+  // When duplicated
+  ops.duplicate(s, new Set(['a']));
+  // Then the original is still at (10, 20)
+  assert.equal(s.tab.items[0].x, 10);
+  assert.equal(s.tab.items[0].y, 20);
+});
+
+test(`a type with a copy hook gets to regenerate inner ids (a PDF's highlights)`, () => {
+  // Given a PDF item with two highlights whose ids must not be shared (D-23)
+  const hl = (id) => ({ id, pageIndex: 0, quadPoints: [0, 0, 1, 0, 1, 1, 0, 1], rect: [0, 0, 1, 1], rotation: 0, outlines: [], color: [255, 0, 0], opacity: 1, thickness: 1, deleted: false });
+  const s = storeWith(item('a', 0, 0, { type: 'pdf', highlights: [hl('hl_1'), hl('hl_2')] }));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then every highlight on the copy has a fresh id
+  const ids = c.highlights.map((h) => h.id);
+  assert.ok(!ids.includes('hl_1') && !ids.includes('hl_2'));
+});
+
+test('a type without a copy hook is copied as-is', () => {
+  // Given an image item (no copy hook) carrying extra data
+  const s = storeWith(item('a', 0, 0, { type: 'image', inner: ['h1'] }));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then the extra data is carried over unchanged
+  assert.deepEqual(c.inner, ['h1']);
+});
+
+test('duplicate records a history entry', () => {
+  // Given one item
+  const s = storeWith(item('a'));
+  // When duplicated
+  ops.duplicate(s, new Set(['a']));
+  // Then there is one thing to undo
+  assert.equal(s.history.canUndo, true);
+});
+
+test('undoing a duplicate removes the copy and leaves the original', () => {
+  // Given a duplicated item
+  const s = storeWith(item('a'));
+  ops.duplicate(s, new Set(['a']));
+  // When undo is called
+  s.history.undo();
+  // Then only the original remains
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a']);
+});
+
+// ---------- nudge ----------
+
+test('nudge moves each selected item by the delta', () => {
+  // Given one item at (0, 0)
+  const s = storeWith(item('a'));
+  // When nudged by (5, -3)
+  ops.nudge(s, new Set(['a']), 5, -3);
+  // Then it is at (5, -3)
+  assert.equal(s.tab.items[0].x, 5);
+  assert.equal(s.tab.items[0].y, -3);
+});
+
+test('nudge leaves unselected items alone', () => {
+  // Given two items, one selected
+  const s = storeWith(item('a'), item('b', 50, 50));
+  // When the selected one is nudged
+  ops.nudge(s, new Set(['a']), 10, 10);
+  // Then the other has not moved
+  assert.equal(s.tab.items[1].x, 50);
+  assert.equal(s.tab.items[1].y, 50);
+});
+
+test('undoing a nudge restores the position', () => {
+  // Given a nudged item
+  const s = storeWith(item('a'));
+  ops.nudge(s, new Set(['a']), 10, 10);
+  // When undo is called
+  s.history.undo();
+  // Then it is back at the origin
+  assert.equal(s.tab.items[0].x, 0);
+  assert.equal(s.tab.items[0].y, 0);
+});
+
+test('redoing a nudge applies it again', () => {
+  // Given a nudged item that was undone
+  const s = storeWith(item('a'));
+  ops.nudge(s, new Set(['a']), 10, 10);
+  s.history.undo();
+  // When redo is called
+  s.history.redo();
+  // Then it is at (10, 10) again
+  assert.equal(s.tab.items[0].x, 10);
+  assert.equal(s.tab.items[0].y, 10);
+});
+
+test('nudge with nothing selected records no history', () => {
+  // Given an item and an empty selection
+  const s = storeWith(item('a'));
+  // When nudge is called
+  ops.nudge(s, new Set(), 10, 10);
+  // Then nothing is undoable
+  assert.equal(s.history.canUndo, false);
+});
+
+// ---------- reorder ----------
+
+test('reorder forward swaps an item with the one above it', () => {
+  // Given three items in order a, b, c
+  const s = storeWith(item('a'), item('b'), item('c'));
+  // When b is brought forward
+  ops.reorder(s, 'b', 1);
+  // Then the order is a, c, b
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'c', 'b']);
+});
+
+test('reorder backward swaps an item with the one below it', () => {
+  // Given three items in order a, b, c
+  const s = storeWith(item('a'), item('b'), item('c'));
+  // When b is sent backward
+  ops.reorder(s, 'b', -1);
+  // Then the order is b, a, c
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['b', 'a', 'c']);
+});
+
+test('reorder at the top returns false and changes nothing', () => {
+  // Given three items
+  const s = storeWith(item('a'), item('b'), item('c'));
+  // When c is brought forward
+  const r = ops.reorder(s, 'c', 1);
+  // Then it reports false and the order is unchanged
+  assert.equal(r, false);
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b', 'c']);
+});
+
+test('reorder at the bottom returns false and changes nothing', () => {
+  // Given three items
+  const s = storeWith(item('a'), item('b'), item('c'));
+  // When a is sent backward
+  const r = ops.reorder(s, 'a', -1);
+  // Then it reports false and the order is unchanged
+  assert.equal(r, false);
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b', 'c']);
+});
+
+test('reorder of an unknown id returns false', () => {
+  // Given three items
+  const s = storeWith(item('a'), item('b'), item('c'));
+  // When an id not on the board is reordered
+  const r = ops.reorder(s, 'zzz', 1);
+  // Then it reports false
+  assert.equal(r, false);
+});
+
+test('undoing a reorder restores the order', () => {
+  // Given a reordered pair
+  const s = storeWith(item('a'), item('b'));
+  ops.reorder(s, 'b', -1);
+  // When undo is called
+  s.history.undo();
+  // Then the order is a, b again
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b']);
+});

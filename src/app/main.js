@@ -1,0 +1,57 @@
+// The composition root. This is the one file that reads index.html, builds the host, loads
+// the board, runs the boot list, and binds app's own key rows (undo, redo). It names no
+// tool, no item type, no theme mode, and holds no handler for either: those belong to the
+// slices, which contribute them through host.
+import { Store, normalize } from '../core/state.js';
+import { eventToKey, isTextInput, lookup } from '../core/keymap.js';
+import { Host } from './host.js';
+import { activateAll } from './bootstrap.js';
+import { APP_ROWS } from './bindings.js';
+
+const app = document.getElementById('app');
+
+async function main() {
+  const store = new Store();
+  // The server answers 204 when no board exists yet (fresh project); start empty then.
+  try {
+    const r = await fetch('board.json', { cache: 'no-store' });
+    if (r.status === 200) store.board = normalize(await r.json());
+  } catch { /* start empty */ }
+
+  const host = new Host(store);
+  const handles = await activateAll(host);
+
+  // ---------- app's own rows: undo / redo (one stack for strokes and items) ----------
+  const undo = () => { if (store.history.undo()) host.emit('change'); };
+  const redo = () => { if (store.history.redo()) host.emit('change'); };
+  const APP_RUN = { 'ctrl+z': undo, 'ctrl+shift+z': redo, 'ctrl+y': redo };
+  host.attachRows(APP_ROWS.map((r) => ({ ...r, run: APP_RUN[r.keys[0]] })));
+
+  // ---------- key dispatch: one lookup over every slice's rows ----------
+  // The scope is 'items' while something is selected (the board publishes that).
+  host.registerCell('selection', { size: () => handles.board.selected.size });
+  const onKeydown = (e) => {
+    if (isTextInput(e.target)) return;
+    const key = eventToKey(e);
+    if (!key) return;
+    const scope = host.cell('selection').size() ? 'items' : 'always';
+    // Shift is a constraint modifier (nudge 10px, etc.): "shift+arrowdown" falls back to
+    // the plain "arrowdown" binding and the handler reads e.shiftKey. Only when the
+    // shift-chord itself is not a binding (shift+delete / shift+home are real bindings).
+    const plain = key.startsWith('shift+') ? key.slice(6) : key;
+    const rows = host.rows();
+    const useKey = lookup(rows, key, scope) ? key : (lookup(rows, plain, scope) ? plain : null);
+    if (!useKey) return;
+    const row = lookup(rows, useKey, scope);
+    if (row?.run) { e.preventDefault(); row.run(e); }
+  };
+  document.addEventListener('keydown', onKeydown);
+
+  handles.draw.setTool('select');
+  host.toast('pinboard ready');
+
+  // Test hook: the e2e specs read board state and drive slices through this one object.
+  app.__pinboard = { ...handles, store, host, setTool: (t) => handles.draw.setTool(t) };
+}
+
+main();

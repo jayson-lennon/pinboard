@@ -1,0 +1,44 @@
+// The boot list: every slice's activate, once, in order. Each call carries the constraint
+// that forces its position. Nothing else in production code calls activate.
+//
+// The order is a dependency order, top down: what a slice PUBLISHES must exist before the
+// slice that READS it activates.
+import * as persist from './persist.js';
+import * as themes from '../themes/index.js';
+import * as shell from '../shell/index.js';
+import * as board from '../board/index.js';
+import * as draw from '../draw/index.js';
+import * as importer from '../import/index.js';
+
+export async function activateAll(host) {
+  // 1. Persistence first. It listens to the store for 'change'/'camera' and schedules the
+  //    save; board.persistCamera() emits 'camera' during ITS activate and relies on a
+  //    listener already being registered (Trap 4 in the contract).
+  persist.installPersistence(host);
+
+  // 2. Themes before anything is BUILT: the saved look is on screen for the very first
+  //    paint (no dark-then-light flash), and the grid's first draw already reads the right
+  //    colour. Discovery is async; the app waits on it.
+  await themes.activate(host);
+
+  // 3. The shell renders the rail/status/toolbar and installs the toaster. It must exist
+  //    before any slice calls host.toast() (board's key actions do).
+  const shellHandles = shell.activate(host);
+
+  // 4. The board publishes the camera, 'interacted' and 'add' cells that draw and import
+  //    read. It subscribes to onMode/onTheme, which only fire later, so it is safe here.
+  const boardHandle = board.activate(host);
+
+  // 5. Draw reads the camera cell at construction (applyCamera) and registers its toolbar
+  //    slot. It owns setTool and calls host.setMode — the board's onMode listener is
+  //    already attached (step 4), so the first tool switch reaches it.
+  const drawHandle = draw.activate(host);
+
+  // 6. Import reads the 'add' cell on every drop; the board registered it in step 4.
+  const importHandles = importer.activate(host);
+
+  // The shell renders every registered slot now that all slices have had their turn.
+  shellHandles.toolbar.render(host);
+
+  return { shell: shellHandles, board: boardHandle, draw: drawHandle, import: importHandles };
+}

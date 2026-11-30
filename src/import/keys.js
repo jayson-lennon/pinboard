@@ -1,0 +1,8 @@
+// The import slice's key rows, as pure data. Imports nothing, so app/bindings.js can read
+// it from Node for the README check.
+export const KEY_ROWS = [
+  { slice: 'import', keys: ['i'], when: 'always', desc: 'Add file… (opens a file picker; files are copied into media/)' },
+];
+
+// The rows bound to a live import slice.
+export const bindRows = (openPicker) => KEY_ROWS.map((r) => ({ ...r, run: () => openPicker() }));

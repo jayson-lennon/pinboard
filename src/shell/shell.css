@@ -1,0 +1,118 @@
+/* // The shell slice: #app, the tab rail, the status strip, the toolbar container, toasts, hide-for-recording. */
+
+
+#app { position: fixed; inset: 0; overflow: hidden; }
+
+
+/* ---------- chrome: rail, status strip, toolbar ----------
+   Chrome floats over the board. data-rail-side decides the edge; data-hidden="1"
+   slides chrome off-screen; data-reveal="1" slides it back while the pointer is near. */
+
+#app[data-rail-side="left"]  { --rail-left: 0px; --rail-right: auto; --rail-sign: -1; }
+
+#app[data-rail-side="right"] { --rail-left: auto; --rail-right: 0px; --rail-sign: 1; }
+
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.tab:hover { background: var(--bg-panel-2); color: var(--fg); }
+
+.tab.active { background: var(--accent); color: var(--on-accent); }
+
+.tab-num { font-size: 10px; opacity: 0.7; min-width: 14px; text-align: right; }
+
+.tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+
+.tab-close {
+  border: 0; background: transparent; color: inherit; opacity: 0.55;
+  font-size: 14px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 4px;
+}
+
+.tab-close:hover { opacity: 1; background: var(--bg-panel-2); }
+
+.tab-rename {
+  flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--accent); border-radius: 4px; padding: 1px 4px; outline: none;
+}
+
+.tab.drop-before { box-shadow: 0 -2px 0 0 var(--amber); }
+
+.tab.drop-after  { box-shadow: 0  2px 0 0 var(--amber); }
+
+.tab-add {
+  margin-top: auto; border: 1px dashed var(--border); background: transparent; color: var(--fg-dim);
+  border-radius: 7px; padding: 6px; cursor: pointer; font-size: 15px; line-height: 1;
+}
+
+.tab-add:hover { color: var(--fg); border-color: var(--fg-dim); }
+
+.status-mode {
+  grid-area: mode;
+  font-weight: 700; padding: 1px 7px; border-radius: 4px;
+  background: var(--item-bg); color: var(--fg);
+}
+
+.status-mode[data-mode="INTERACT"] { background: var(--amber); color: var(--on-amber); }
+
+.status-mode[data-mode="DRAW"] { background: var(--stroke, #ff3b30); color: var(--on-accent); }
+
+.status-mod { grid-area: mod; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
+
+.status-tab { grid-area: tab; color: var(--fg); overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+
+.status-pos { grid-area: pos; color: var(--fg-dim); font-variant-numeric: tabular-nums; align-self: center; }
+
+.tool-btn {
+  border: 0; background: transparent; color: var(--fg-dim); font: inherit;
+  padding: 5px 9px; border-radius: 6px; cursor: pointer;
+}
+
+.tool-btn:hover { background: var(--bg-panel-2); color: var(--fg); }
+
+.tool-btn.active { background: var(--accent); color: var(--on-accent); }
+
+
+/* toasts */
+.toasts {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 30; pointer-events: none;
+}
+
+.toast {
+  background: var(--bg-panel); color: var(--fg); padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--border); font-size: 12px; box-shadow: 0 4px 14px var(--shadow);
+}
+
+
+/* ---------- hide-for-recording ---------- */
+#app[data-hidden="1"] .rail,
+#app[data-hidden="1"] .status {
+  transform: translateX(calc(var(--rail-sign) * (var(--rail-w) + var(--edge) + 4px)));
+  opacity: 0;
+}
+
+#app[data-hidden="1"] .toolbar { transform: translate(-50%, calc(-100% - var(--edge) - 4px)); opacity: 0; }
+
+#app[data-hidden="1"][data-reveal="1"] .rail,
+#app[data-hidden="1"][data-reveal="1"] .status {
+  transform: translateX(0); opacity: 1;
+}
+
+#app[data-hidden="1"][data-reveal="1"] .toolbar { transform: translate(-50%, 0); opacity: 1; }
+
+/* Chrome (rail, status, toolbar, toasts) is never selectable, interact or not. */
+.rail, .status, .toolbar, .toasts, .tab, .toast { user-select: none; -webkit-user-select: none; }
+
+
+/* toolbar extras: color swatches + stroke width */
+.tool-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--border); }

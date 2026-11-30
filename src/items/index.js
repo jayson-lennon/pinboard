@@ -1,0 +1,63 @@
+// The item registry. One line per item type, most-specific first.
+//
+// This is the only place item types are listed. core/state.js derives the type list from it,
+// import/ asks it which type a dropped file is, and board/ mounts a type's view through it.
+// It names no behaviour: everything a type knows lives in its own directory.
+//
+// ORDER MATTERS where extension tables overlap: `.md` is in both the markdown and the text
+// tables, and forFile() returns the FIRST match, so markdown precedes text. A new type that
+// overlaps an existing one's extensions goes before it.
+import * as markdown from './markdown/index.js';
+import * as text from './text/index.js';
+import * as pdf from './pdf/index.js';
+import * as image from './image/index.js';
+import * as video from './video/index.js';
+import * as html from './html/index.js';
+
+const TYPES = [markdown, text, pdf, image, video, html];
+
+import { placeholder } from './common.js';
+import { uid } from '../core/ids.js';
+
+// Every item type, in registry order.
+export function types() { return TYPES; }
+
+// The type whose contract matches this file, or null when no type wants it. Extension
+// match first (in registry order), then MIME type. Files with no useful extension are
+// known by name (`Dockerfile`). A browser-reported "text/plain" with an unknown extension
+// is NOT imported: it could be anything, and an unknown file should be ignored rather than
+// guessed at — so no type's mime() claims a bare text/plain.
+export function forFile(file) {
+  const name = file?.name || '';
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (!name.includes('.')) {
+    const byName = TYPES.find((t) => t.matchesName?.(name.toLowerCase()));
+    if (byName) return byName;
+  }
+  return TYPES.find((t) => t.extensions.includes(ext))
+      || TYPES.find((t) => t.mime(file))
+      || null;
+}
+
+// The type contract named `type`, or null for an unknown name.
+export function byName(type) { return TYPES.find((t) => t.type === type) || null; }
+
+// Give an item copy fresh ids: a new item id, and — through the item's own type — fresh
+// ids for anything inside it that is keyed on replay (a PDF's highlights: the viewer's
+// replay replaces editors BY ID, so a shared id would make undo on the copy hit the
+// original — D-23). The type's `copy(item)` does the inside work; a type without one is
+// copied as-is. This is the only place an item is copied, board duplicate and tab duplicate
+// both go through it.
+export function freshCopy(item) {
+  const c = { ...structuredClone(item), id: uid('it') };
+  const type = byName(item.type);
+  return type?.copy ? type.copy(c) : c;
+}
+
+// Mount an item's view. An unknown type is not an error: it renders the placeholder, so the
+// board never needs to know a type name, nor what to do when one is missing.
+export function mountView(item, ctx) {
+  const type = byName(item.type);
+  if (!type) return { el: placeholder(item, 'Unknown type'), destroy() {} };
+  return type.mount(item, ctx);
+}

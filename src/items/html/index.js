@@ -1,0 +1,39 @@
+// HTML item: a local HTML file rendered live in an iframe, scripts enabled.
+// The iframe is always shielded by the board (shield is a sibling the board adds).
+//
+// The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
+import { mediaUrl, placeholder } from '../common.js';
+
+export const type = 'html';
+export const extensions = ['html', 'htm'];
+export const keys = [];
+
+export const mime = (file) => file?.type === 'text/html';
+
+// An HTML item carries no fields beyond the shared geometry.
+export const normalize = () => ({});
+export const serialize = () => ({});
+
+export const initialSize = () => ({ w: 960, h: 640 });
+
+// A new item of this type from an imported file: a fixed size. The model's normalize fills
+// in every other default, so import never learns them.
+export const create = () => initialSize();
+
+export function mount(item) {
+  if (!item.src) return { el: placeholder(item, 'HTML'), destroy() {} };
+  const frame = document.createElement('iframe');
+  frame.className = 'item-html';
+  frame.src = mediaUrl(item.src);
+  // Same-origin + scripts are both required for a SingleFile capture to run. Note:
+  // with both flags a page can technically escape its sandbox; pinboard only loads
+  // files the user placed in media/, so this is accepted (see DIVERGENCES.md).
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+  frame.setAttribute('tabindex', '-1');
+  return {
+    el: frame,
+    kind: 'html',
+    setInteract(on) { frame.tabIndex = on ? 0 : -1; },
+    destroy() { frame.removeAttribute('src'); frame.src = 'about:blank'; },
+  };
+}

@@ -1,0 +1,397 @@
+// The board: dropping every item type, the PDF page counter, drag, aspect-locked resize,
+// INTERACT on double-click, panning over an interacted item, zoom, and the whole thing
+// surviving a reload. Model facts come from store.tab.items; screen facts from the DOM.
+import { test, expect, dropFiles, selectItem } from './fixture.mjs';
+import { readFileSync } from 'node:fs';
+
+const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
+const PDF = fx('two-pages.pdf', 'application/pdf');
+const CHECKER = fx('checker.png', 'image/png');
+const VIDEO = fx('six-seconds.mp4', 'video/mp4');
+const HTML = fx('widget.html', 'text/html');
+
+const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent ?? '');
+const items = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => ({ id: i.id, type: i.type, x: i.x, y: i.y, w: i.w, h: i.h, page: i.page })));
+const byType = async (page, type) => (await items(page)).find((i) => i.type === type);
+const camera = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
+const box = (page, id) => page.locator('.item[data-id="' + id + '"]').boundingBox();
+
+async function drag(page, x0, y0, x1, y1, { steps = 8, button = 'left', shift = false } = {}) {
+  await page.mouse.move(x0, y0);
+  if (shift) await page.keyboard.down('Shift');
+  await page.mouse.down({ button });
+  await page.mouse.move(x1, y1, { steps });
+  await page.mouse.up({ button });
+  if (shift) await page.keyboard.up('Shift');
+  await page.waitForTimeout(150);
+}
+
+// Drop the four types at non-overlapping spots (1280x800). Resolves the item list.
+async function dropFour(page, pinboard) {
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [PDF], { x: 40, y: 80 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  await dropFiles(page, [VIDEO], { x: 700, y: 80 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 2, null, { timeout: 10000 });
+  await dropFiles(page, [CHECKER], { x: 700, y: 460 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 3, null, { timeout: 10000 });
+  await dropFiles(page, [HTML], { x: 700, y: 470 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 4, null, { timeout: 10000 });
+  await page.waitForTimeout(500);
+  return items(page);
+}
+
+// ---------- dropping ----------
+
+test('dropping a PDF, a video, an image and an HTML page creates four items of those types', async ({ page, pinboard }) => {
+  // Given an empty board
+  // When the four files are dropped
+  const its = await dropFour(page, pinboard);
+  // Then there are four items, one of each type, in drop order
+  expect(its.map((i) => i.type)).toEqual(['pdf', 'video', 'image', 'html']);
+});
+
+test('every dropped item is on screen at its drop point', async ({ page, pinboard }) => {
+  // Given four dropped items
+  const its = await dropFour(page, pinboard);
+  // When each wrapper's screen box is read
+  const boxes = [];
+  for (const it of its) boxes.push([it.type, await box(page, it.id)]);
+  // Then every wrapper has a positive size and sits at its drop point
+  for (const [type, b] of boxes) {
+    expect(b, type).not.toBeNull();
+    expect(b.width, type).toBeGreaterThan(50);
+    expect(b.height, type).toBeGreaterThan(50);
+  }
+  expect(boxes.find(([t]) => t === 'pdf')[1].x).toBe(40);
+  expect(boxes.find(([t]) => t === 'video')[1].x).toBe(700);
+});
+
+test('each dropped item renders its own kind of content', async ({ page, pinboard }) => {
+  // Given four dropped items
+  const its = await dropFour(page, pinboard);
+  // When each wrapper's content is inspected
+  const kinds = await page.evaluate((ids) => ids.map((id) => { const w = document.querySelector('.item[data-id="' + id + '"]'); return { pdf: !!w.querySelector('iframe.item-pdf-frame'), video: !!w.querySelector('video'), img: !!w.querySelector('img'), html: !!w.querySelector('iframe:not(.item-pdf-frame)') }; }), its.map((i) => i.id));
+  // Then the PDF has the viewer, the video a video element, the image an img, the HTML an iframe
+  expect(kinds[0].pdf).toBe(true);
+  expect(kinds[1].video).toBe(true);
+  expect(kinds[2].img).toBe(true);
+  expect(kinds[3].html).toBe(true);
+});
+
+test('the last item dropped is the selected one and sits on top', async ({ page, pinboard }) => {
+  // Given four dropped items
+  const its = await dropFour(page, pinboard);
+  // When the selection and z-order are read
+  const selected = await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected]);
+  const z = await page.evaluate((ids) => ids.map((id) => +document.querySelector('.item[data-id="' + id + '"]').style.zIndex), its.map((i) => i.id));
+  // Then only the HTML (last dropped) is selected and has the highest z
+  expect(selected).toEqual([its[3].id]);
+  expect(Math.max(...z)).toBe(z[3]);
+});
+
+test('a dropped file is copied into media/ and the item references that path', async ({ page, pinboard }) => {
+  // Given a dropped image
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [CHECKER], { x: 300, y: 300 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  // When the item's src is read, and that path is fetched from the project
+  const src = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].src);
+  const res = await page.request.get(new URL(src, pinboard.baseUrl).href);
+  // Then the src is under media/ and the file is served from there with the dropped bytes
+  expect(src.startsWith('media/')).toBe(true);
+  expect(res.status()).toBe(200);
+  expect((await res.body()).length).toBe(CHECKER.buffer.length);
+});
+
+// ---------- PDF page ----------
+
+test('the PDF item shows a page counter and can be sent to another page', async ({ page, pinboard }) => {
+  // Given a dropped two-page PDF
+  await dropFour(page, pinboard);
+  const pdf = await byType(page, 'pdf');
+  // When its view is sent to page 2
+  await page.evaluate((id) => document.getElementById('app').__pinboard.board.views.get(id).setPage(2), pdf.id);
+  await page.waitForTimeout(400);
+  // Then the model records page 2 and the viewer is on page 2
+  const after = await byType(page, 'pdf');
+  expect(after.page).toBe(2);
+  const shown = await page.evaluate(() => { const f = document.querySelector('iframe.item-pdf-frame'); return f.contentWindow.PDFViewerApplication.pdfViewer.currentPageNumber; });
+  expect(shown).toBe(2);
+});
+
+// ---------- move and resize ----------
+
+test('dragging a selected item moves it by the drag distance', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  await dropFour(page, pinboard);
+  const before = await byType(page, 'html');
+  // When it is dragged by (+120, +60)
+  const b = await box(page, before.id);
+  await drag(page, b.x + 60, b.y + 50, b.x + 60 + 120, b.y + 50 + 60);
+  // Then its model position moved by that amount and nothing else did
+  const after = await byType(page, 'html');
+  expect(after.x - before.x).toBe(120);
+  expect(after.y - before.y).toBe(60);
+  const video = await byType(page, 'video');
+  expect(video.x).toBe(700);
+});
+
+test('a tiny drag on a selected item does not move it', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  await dropFour(page, pinboard);
+  const before = await byType(page, 'html');
+  // When it is pressed and released without moving
+  const b = await box(page, before.id);
+  await page.mouse.move(b.x + 60, b.y + 50);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  // Then its position is unchanged
+  const after = await byType(page, 'html');
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+});
+
+test('a NW-grip drag with Shift enlarges the item and keeps its aspect ratio', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected at 960x640
+  await dropFour(page, pinboard);
+  const before = await byType(page, 'html');
+  expect(before.w / before.h).toBeCloseTo(1.5, 2);
+  // When the NW grip is dragged up-left by (-90, -60) with Shift held (resize is ratio-locked regardless; Shift is tested for its own sake)
+  const grip = await page.locator('.item[data-id="' + before.id + '"] [data-handle="nw"]').boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 - 90, grip.y + grip.height / 2 - 60, { shift: true, steps: 6 });
+  // Then the item is larger and still 1.5:1, and it is still selected
+  const after = await byType(page, 'html');
+  expect(after.w).toBeGreaterThan(before.w);
+  expect(after.h).toBeGreaterThan(before.h);
+  expect(after.w / after.h).toBeCloseTo(1.5, 2);
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.board.selected.size)).toBe(1);
+});
+
+test('a plain NW-grip drag also keeps the aspect ratio: resize is always ratio-locked', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected at 1.5:1
+  await dropFour(page, pinboard);
+  const before = await byType(page, 'html');
+  // When the NW grip is dragged left only (-120, 0), with no Shift
+  const grip = await page.locator('.item[data-id="' + before.id + '"] [data-handle="nw"]').boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 - 120, grip.y + grip.height / 2, { steps: 6 });
+  // Then the item grew, still 1.5:1 (the height follows the width), and its SE corner stayed put
+  const after = await byType(page, 'html');
+  expect(after.w).toBeGreaterThan(before.w);
+  expect(after.h).toBeGreaterThan(before.h);
+  expect(after.w / after.h).toBeCloseTo(1.5, 2);
+  expect(after.x + after.w).toBeCloseTo(before.x + before.w, 0);
+  expect(after.y + after.h).toBeCloseTo(before.y + before.h, 0);
+});
+
+test('Delete removes the selected item', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  const its = await dropFour(page, pinboard);
+  // When Delete is pressed
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(150);
+  // Then three items remain and the HTML one is gone
+  const after = await items(page);
+  expect(after.length).toBe(3);
+  expect(after.some((i) => i.id === its[3].id)).toBe(false);
+  expect(await page.locator('.item[data-id="' + its[3].id + '"]').count()).toBe(0);
+});
+
+test('clicking an unselected item selects it and deselects the others', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  const its = await dropFour(page, pinboard);
+  // When the video is clicked
+  await selectItem(page, its[1].id);
+  // Then only the video is selected
+  expect(await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected])).toEqual([its[1].id]);
+  await expect(page.locator('.item[data-id="' + its[1].id + '"]')).toHaveClass(/selected/);
+  await expect(page.locator('.item[data-id="' + its[3].id + '"]')).not.toHaveClass(/selected/);
+});
+
+test('clicking empty board clears the selection', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  await dropFour(page, pinboard);
+  // When empty board is clicked
+  await page.mouse.click(10, 400); // left of the PDF (x 40..652): the one empty strip with four items down
+  await page.waitForTimeout(150);
+  // Then nothing is selected
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.board.selected.size)).toBe(0);
+});
+
+// ---------- interact ----------
+
+test('double-clicking an item enters INTERACT with an amber badge and an amber outline', async ({ page, pinboard }) => {
+  // Given four dropped items in BOARD mode
+  await dropFour(page, pinboard);
+  const html = await byType(page, 'html');
+  // When the HTML item is double-clicked
+  const b = await box(page, html.id);
+  await page.mouse.dblclick(b.x + 60, b.y + 50);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  // Then the badge reads INTERACT on amber, and the item carries the interact class
+  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  await expect(page.locator('.status-mode')).toHaveAttribute('data-mode', 'INTERACT');
+  const badge = await page.locator('.status-mode').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const amber = await page.evaluate(() => { const p = document.createElement('div'); p.style.outlineColor = 'var(--amber)'; document.body.append(p); const c = getComputedStyle(p).outlineColor; p.remove(); return c; });
+  expect(badge).toBe(amber);
+  await expect(page.locator('.item[data-id="' + html.id + '"]')).toHaveClass(/interact/);
+});
+
+test('in INTERACT the item content takes the pointer instead of the shield', async ({ page, pinboard }) => {
+  // Given the HTML item in INTERACT
+  await dropFour(page, pinboard);
+  const html = await byType(page, 'html');
+  const b = await box(page, html.id);
+  await page.mouse.dblclick(b.x + 60, b.y + 50);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  // When the element at the item's top-left is asked for
+  const hit = await page.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y); return { shield: !!el?.classList?.contains('item-shield'), inside: !!el?.closest?.('.item.interact') }; }, { x: b.x + 60, y: b.y + 50 });
+  // Then it is not the shield, and it is inside the interacted item
+  expect(hit.shield).toBe(false);
+  expect(hit.inside).toBe(true);
+});
+
+test('an empty-board click leaves INTERACT and the badge returns to BOARD', async ({ page, pinboard }) => {
+  // Given the HTML item in INTERACT
+  await dropFour(page, pinboard);
+  const html = await byType(page, 'html');
+  const b = await box(page, html.id);
+  await page.mouse.dblclick(b.x + 60, b.y + 50);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  // When empty board is clicked
+  await page.mouse.click(10, 400); // left of the PDF (x 40..652): the one empty strip with four items down
+  await page.waitForTimeout(200);
+  // Then the badge is BOARD and the flag is cleared
+  await expect(page.locator('.status-mode')).toHaveText('BOARD');
+  expect(await page.evaluate(() => document.documentElement.dataset.interact)).toBe('0');
+});
+
+// ---------- camera ----------
+
+test('middle-dragging over an item pans the camera and moves every item together', async ({ page, pinboard }) => {
+  // Given four dropped items
+  const its = await dropFour(page, pinboard);
+  const before = await camera(page);
+  const boxesBefore = [];
+  for (const it of its) boxesBefore.push([it.type, await box(page, it.id)]);
+  // When the board is middle-dragged by (-100, -60) starting over the video
+  const vb = boxesBefore.find(([t]) => t === 'video')[1];
+  await drag(page, vb.x + 40, vb.y + 40, vb.x + 40 - 100, vb.y + 40 - 60, { button: 'middle', steps: 6 });
+  // Then the camera moved by that delta and every item's screen box moved with it
+  const after = await camera(page);
+  expect(after.x - before.x).toBe(-100);
+  expect(after.y - before.y).toBe(-60);
+  for (const [type, b] of boxesBefore) {
+    const now = await box(page, its.find((i) => i.type === type).id);
+    expect(now.x - b.x, type).toBe(-100);
+    expect(now.y - b.y, type).toBe(-60);
+  }
+  // And the model positions are untouched (pan moves the camera, not the items)
+  for (const it of await items(page)) {
+    const was = its.find((i) => i.id === it.id);
+    expect(it.x).toBe(was.x);
+    expect(it.y).toBe(was.y);
+  }
+});
+
+test('panning keeps an interacted item in INTERACT', async ({ page, pinboard }) => {
+  // Given the HTML item in INTERACT
+  await dropFour(page, pinboard);
+  const html = await byType(page, 'html');
+  const b = await box(page, html.id);
+  await page.mouse.dblclick(b.x + 60, b.y + 50);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  const video = await byType(page, 'video');
+  const vb = await box(page, video.id);
+  // When the board is middle-dragged
+  await drag(page, vb.x + 40, vb.y + 40, vb.x - 60, vb.y - 20, { button: 'middle', steps: 6 });
+  // Then the badge still reads INTERACT and the item keeps its outline
+  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  await expect(page.locator('.item[data-id="' + html.id + '"]')).toHaveClass(/interact/);
+});
+
+test('wheeling up over the board zooms in', async ({ page, pinboard }) => {
+  // Given four dropped items at 1x
+  await dropFour(page, pinboard);
+  const before = await camera(page);
+  expect(before.scale).toBe(1);
+  // When the wheel is scrolled up three notches at the centre
+  await page.mouse.move(640, 400);
+  for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+  await page.waitForTimeout(200);
+  // Then the camera scale is above 1
+  const after = await camera(page);
+  expect(after.scale).toBeGreaterThan(1);
+});
+
+test('zooming enlarges every item on screen without changing its model size', async ({ page, pinboard }) => {
+  // Given four dropped items at 1x
+  const its = await dropFour(page, pinboard);
+  const widths = [];
+  for (const it of its) widths.push((await box(page, it.id)).width);
+  // When the board is zoomed in
+  await page.mouse.move(640, 400);
+  for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+  await page.waitForTimeout(200);
+  // Then every item's screen width grew, and no model width changed
+  const scale = (await camera(page)).scale;
+  for (let k = 0; k < its.length; k++) {
+    expect((await box(page, its[k].id)).width).toBeGreaterThan(widths[k]);
+    expect((await box(page, its[k].id)).width / widths[k]).toBeCloseTo(scale, 1);
+  }
+  for (const it of await items(page)) expect(it.w).toBe(its.find((i) => i.id === it.id).w);
+});
+
+// ---------- persistence ----------
+
+test('after a reload the items, the PDF page and the camera are exactly what was saved', async ({ page, pinboard }) => {
+  // Given four items, the PDF on page 2, the HTML item moved, and the board zoomed
+  const its = await dropFour(page, pinboard);
+  await page.evaluate((id) => document.getElementById('app').__pinboard.board.views.get(id).setPage(2), its[0].id);
+  const html = await byType(page, 'html');
+  const b = await box(page, html.id);
+  await drag(page, b.x + 60, b.y + 50, b.x + 60 + 120, b.y + 50 + 60);
+  await page.mouse.click(10, 400); // left of the PDF (x 40..652): the one empty strip with four items down
+  await page.mouse.move(640, 400);
+  for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+  const before = { items: await items(page), camera: await camera(page), page: (await byType(page, 'pdf')).page };
+  expect(before.page).toBe(2);
+  expect(before.camera.scale).toBeGreaterThan(1);
+  // When the save fires and the page reloads
+  await page.waitForTimeout(1500);
+  const saved = pinboard.savedBoard();
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.status-mode');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 4, null, { timeout: 10000 });
+  await page.waitForTimeout(300);
+  // Then the model matches what was on screen, the PDF is still on page 2, and the mode is BOARD
+  const after = { items: await items(page), camera: await camera(page), page: (await byType(page, 'pdf')).page };
+  expect(after.items.map((i) => [i.type, i.x, i.y, i.w, i.h])).toEqual(before.items.map((i) => [i.type, i.x, i.y, i.w, i.h]));
+  expect(after.page).toBe(2);
+  expect(after.camera.scale).toBeCloseTo(before.camera.scale, 5);
+  expect(after.camera.x).toBeCloseTo(before.camera.x, 0);
+  expect(await mode(page)).toBe('BOARD');
+  // And board.json holds the same item positions
+  expect(saved.tabs[0].items.map((i) => [i.type, i.x, i.y])).toEqual(before.items.map((i) => [i.type, i.x, i.y]));
+});
+
+test('INTERACT is not persisted: a reload comes back in BOARD', async ({ page, pinboard }) => {
+  // Given the HTML item in INTERACT, then saved
+  await dropFour(page, pinboard);
+  const html = await byType(page, 'html');
+  const b = await box(page, html.id);
+  await page.mouse.dblclick(b.x + 60, b.y + 50);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  await page.waitForTimeout(1500);
+  // When the page reloads
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.status-mode');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 4, null, { timeout: 10000 });
+  // Then the badge is BOARD and nothing is interacted
+  expect(await mode(page)).toBe('BOARD');
+  expect(await page.evaluate(() => document.documentElement.dataset.interact)).toBe('0');
+  expect(await page.locator('.item.interact').count()).toBe(0);
+});
