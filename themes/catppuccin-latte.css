@@ -1,0 +1,21 @@
+/* theme name=Catppuccin Latte mode=light tm=catppuccin-latte */
+/* Catppuccin's lightest flavour. Item content uses the `catppuccin-latte` TextMate theme and
+   the chrome is drawn from its palette: the latte base, mantle and crust for the board and
+   panels, lavender text, the catppuccin blue as accent and its peach/rose as amber.
+   Every theme must define the complete set below (build.mjs refuses an incomplete one). */
+
+[data-theme="catppuccin-latte"] {
+  --bg: #eff1f5;
+  --bg-grid: #dce0e8;
+  --bg-panel: #ffffff;
+  --bg-panel-2: #e6e9ef;
+  --fg: #4c4f69;
+  --fg-dim: #6c6f85;
+  --accent: #1e66f5;
+  --amber: #df8e1d;
+  --border: #ccd0da;
+  --shadow: rgba(76, 79, 105, 0.14);
+  --on-accent: #ffffff;
+  --on-amber: #4c4f69;
+  --item-bg: #ffffff;
+}

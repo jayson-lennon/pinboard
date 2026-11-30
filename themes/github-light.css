@@ -1,0 +1,21 @@
+/* theme name=GitHub Light mode=light tm=github-light */
+/* GitHub's light palette. Item content (code, markdown) is highlighted with the `github-light`
+   TextMate theme, and the chrome takes its colours from the same palette so the whole app
+   reads as one piece: board = GitHub's page grey, panels white, accent = GitHub blue.
+   Every theme must define the complete set below (build.mjs refuses an incomplete one). */
+
+[data-theme="github-light"] {
+  --bg: #f6f8fa;
+  --bg-grid: #e4e8ee;
+  --bg-panel: #ffffff;
+  --bg-panel-2: #eaedf2;
+  --fg: #1f2328;
+  --fg-dim: #656d76;
+  --accent: #0969da;
+  --amber: #bf8700;
+  --border: #d0d7de;
+  --shadow: rgba(140, 149, 159, 0.2);
+  --on-accent: #ffffff;
+  --on-amber: #1f2328;
+  --item-bg: #ffffff;
+}

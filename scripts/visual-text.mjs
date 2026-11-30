@@ -269,6 +269,56 @@ await checkpoint('11-drop-in-theme-no-rebuild', 'After writing a new theme file 
 });
 const boardAfter11 = JSON.parse(readFileSync(join(proj, 'board.json'), 'utf8'));
 
+// ---- 12: SWITCHING BETWEEN THE SHIPPED THEMES ----------------------------------------------
+// Four extra themes ship so a user can try switching: two light, two dark, each naming a
+// different TextMate palette. Walk every one of them through the real picker and the real mode
+// toggle and record, per theme, the --bg the chrome applied and the palette the code panel
+// painted. Each theme must apply AND paint its OWN tm= — including two themes of the SAME mode
+// (the case that was once hard-wired).
+const SHIPPED = [
+  // slotPaint = what the <pre> shows in that theme's own mode: Shiki's inline light `color:`
+  // (the palette FOREGROUND) for a light theme, its --shiki-dark-bg for a dark one.
+  { id: 'github-light', mode: 'light', bg: '#f6f8fa', slotPaint: '#24292e' },    // tm=github-light
+  { id: 'catppuccin-latte', mode: 'light', bg: '#eff1f5', slotPaint: '#4c4f69' }, // tm=catppuccin-latte
+  { id: 'github-dark', mode: 'dark', bg: '#0d1117', slotPaint: '#24292e' },      // tm=github-dark
+  { id: 'catppuccin-mocha', mode: 'dark', bg: '#1e1e2e', slotPaint: '#1e1e2e' }, // tm=catppuccin-mocha
+];
+const setMode = async (want) => {
+  for (let i = 0; i < 3; i++) {
+    const cur = await page.evaluate(() => ({ t: document.documentElement.dataset.theme, btn: document.querySelector('.mode-btn')?.textContent || '' }));
+    const isDark = /dark/.test(cur.btn) && !/system/.test(cur.btn);
+    const isLight = /light/.test(cur.btn) && !/system/.test(cur.btn);
+    if ((want === 'dark' && isDark) || (want === 'light' && isLight)) return;
+    await page.click('.mode-btn');
+    await sleep(300);
+  }
+  throw new Error(`could not reach explicit ${want} mode`);
+};
+const readDoc = () => page.evaluate(() => {
+  const { store, board } = document.getElementById('app').__pinboard;
+  const py = store.tab.items.find((i) => i.type === 'text');
+  const f = board.views.get(py.id)?.el;
+  const pre = f?.contentDocument?.querySelector('pre.shiki, .shiki');
+  return {
+    dataTheme: document.documentElement.dataset.theme,
+    bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+    link: document.getElementById('theme-css')?.getAttribute('href') ?? null,
+    preDarkVar: pre?.style.getPropertyValue('--shiki-dark-bg').trim() ?? null,
+    preLightColor: pre?.style.color ?? null,
+  };
+});
+const ctx_sweep = [];
+await checkpoint('12-switch-shipped-themes', 'The four extra shipped themes (GitHub Light, Catppuccin Latte, GitHub Dark, Catppuccin Mocha) were each selected in turn through the picker. For the LAST one (Catppuccin Mocha): is the whole app a dark blue-purple with lavender text and a blue accent, and are the code panels the same dark blue-purple?', 'each theme applies and paints its own tm=', async () => {
+  for (const th of SHIPPED) {
+    await setMode(th.mode);
+    await page.selectOption('.theme-select', th.id);
+    await page.waitForFunction((id) => document.documentElement.dataset.theme === id, th.id, { timeout: 4000 });
+    await sleep(450); // let the palette chunk load and the frames re-render
+    ctx_sweep.push({ id: th.id, ...(await readDoc()) });
+  }
+  await sleep(saveDelay + 300);
+});
+
 await checkpoint('10-interact-scroll', 'After double-clicking the markdown item: does the badge read INTERACT (amber), does the item get an amber outline, and can the wheel scroll its content (the heading has moved up / out of view)?', 'INTERACT, scrollable', async () => {
   const f = await facts(); const m = byType(f, 'markdown');
   await page.mouse.dblclick(m.x + m.w / 2, m.y + m.h / 2);
@@ -280,7 +330,7 @@ await checkpoint('10-interact-scroll', 'After double-clicking the markdown item:
 });
 
 const finalBoard = JSON.parse(readFileSync(join(proj, 'board.json'), 'utf8'));
-writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, offLocalhost, requests: requests.map((u) => new URL(u).pathname), serverLog, board: finalBoard, lightPixels, ctx_lightUnderSystem: ctx_lightUnderSystem?.dataTheme ?? null, ctx_scrollTop }, null, 2));
+writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, offLocalhost, requests: requests.map((u) => new URL(u).pathname), serverLog, board: finalBoard, lightPixels, ctx_lightUnderSystem: ctx_lightUnderSystem?.dataTheme ?? null, ctx_scrollTop, sweep: ctx_sweep }, null, 2));
 await browser.close();
 server.kill();
 
@@ -336,7 +386,14 @@ if (f8) {
   check(f8.dataTheme === 'dark' && f8.boardMode === 'system', '8: and back to dark; mode is system');
   check(f8.items.filter((i) => i.frameMode).every((i) => i.frameMode === 'dark'), '8: doc frames followed the OS flip');
 }
-if (f9) check(f9.themeOptions.length >= 1 && f9.themeOptions.every((o) => o.startsWith('dark:')), `9: picker lists the dark themes only (${f9.themeOptions})`);
+if (f9) {
+  // Every option must be a DARK theme (the app is in dark mode here) and none may be light.
+  const DARK_IDS = ['dark', 'github-dark', 'catppuccin-mocha'];
+  const LIGHT_IDS = ['light', 'github-light', 'catppuccin-latte'];
+  const ids = f9.themeOptions.map((o) => o.split(':')[0]);
+  check(ids.length >= 1 && ids.every((i) => DARK_IDS.includes(i)), `9: picker lists only dark-mode themes (${f9.themeOptions})`);
+  check(!ids.some((i) => LIGHT_IDS.includes(i)), `9: no light theme leaks into the dark picker (${f9.themeOptions})`);
+}
 if (f10) check(ctx_scrollTop > 0, `10: the markdown frame scrolled in INTERACT (scrollY=${ctx_scrollTop})`);
 if (f11) {
   // The end-user path: a theme file dropped into build/themes/ of the RUNNING project, no rebuild.
@@ -359,6 +416,28 @@ if (f11) {
   // The markdown panel is prose: its colours come from the same Monokai palette now.
   const md11 = byType(f11, 'markdown');
   check(md11?.preDarkVar === '#272822', `11: the markdown panel's fence follows tm=monokai too (--shiki-dark-bg=${md11?.preDarkVar})`);
+}
+if (ctx_sweep.length) {
+  const hex = (h) => h?.toLowerCase().replace(/^#/, '');
+  const rgbHex = (c) => { const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(c || ''); return m ? [m[1], m[2], m[3]].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null; };
+  // The palette a theme names shows in ITS OWN slot: the light colour for a light theme, the
+  // dark variable for a dark theme. (Each frame carries both halves so the toggle can flip.)
+  const painted = (x, mode) => mode === 'light' ? rgbHex(x.preLightColor) : hex(x.preDarkVar);
+  for (const th of SHIPPED) {
+    const got = ctx_sweep.find((x) => x.id === th.id);
+    check(!!got, `12: ${th.id} was reached`);
+    if (!got) continue;
+    check(hex(got.bg) === th.bg.replace('#', ''), `12: ${th.id} applies its own --bg (${got.bg})`);
+    check(painted(got, th.mode) === th.slotPaint.replace('#', ''), `12: ${th.id}'s code panel paints its own tm= palette in its slot (${th.mode}: ${painted(got, th.mode)})`);
+    check(got.link === `themes/${th.id}.css`, `12: ${th.id} links its own stylesheet (${got.link})`);
+  }
+// The SAME-MODE switch is the case that was once hard-wired: two dark themes, two light
+  // themes, each pair naming a different palette — the panel background must differ within each.
+  const at = (id) => ctx_sweep.find((x) => x.id === id);
+  const gl = rgbHex(at('github-light')?.preLightColor), cl = rgbHex(at('catppuccin-latte')?.preLightColor);
+  const gd = hex(at('github-dark')?.preDarkVar), cm = hex(at('catppuccin-mocha')?.preDarkVar);
+  check(gl !== cl, `12: the two LIGHT themes paint different palettes (${gl} vs ${cl})`);
+  check(gd !== cm, `12: the two DARK themes paint different palettes (${gd} vs ${cm})`);
 }
 check(offLocalhost.length === 0, `network: no off-localhost requests (${offLocalhost.slice(0, 3).join(', ')})`);
 check(consoleErrors.length === 0, `console: no errors (${consoleErrors.slice(0, 3).join(' | ')})`);

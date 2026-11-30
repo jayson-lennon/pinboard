@@ -1,0 +1,21 @@
+/* theme name=GitHub Dark mode=dark tm=github-dark */
+/* GitHub's dark palette. Item content uses the `github-dark` TextMate theme and the chrome
+   follows it: GitHub's dark canvas and panel greys, the off-white foreground, and GitHub's
+   darker blue as the accent (the light theme's blue is too dim on this background).
+   Every theme must define the complete set below (build.mjs refuses an incomplete one). */
+
+[data-theme="github-dark"] {
+  --bg: #0d1117;
+  --bg-grid: #1b2230;
+  --bg-panel: #161b22;
+  --bg-panel-2: #1c2129;
+  --fg: #e6edf3;
+  --fg-dim: #8b949e;
+  --accent: #58a6ff;
+  --amber: #d29922;
+  --border: #30363d;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --on-accent: #0d1117;
+  --on-amber: #0d1117;
+  --item-bg: #010409;
+}

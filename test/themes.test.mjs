@@ -170,6 +170,34 @@ test('discover() asks the server for the listing fresh (cache:no-store) so a dro
 });
 
 // ---------- Themes registry: resolve() with a fake matchMedia ----------
+// Regression: with several themes installed, the DEFAULT theme must win over one that merely
+// sorts first, whenever the saved theme doesn't fit the current mode. Before this, adding
+// "catppuccin-mocha" made a fresh board boot into it instead of Dark (alphabetical order).
+test('resolve(): the default theme beats an alphabetically-earlier one when the saved theme does not fit the mode', () => {
+  const many = [
+    { id: 'catppuccin-mocha', name: 'Catppuccin', mode: 'dark', file: 'a.css', tm: 'x' },
+    { id: 'dark', name: 'Dark', mode: 'dark', file: 'dark.css', tm: 'x' },
+    { id: 'github-dark', name: 'GitHub', mode: 'dark', file: 'g.css', tm: 'x' },
+    { id: 'catppuccin-latte', name: 'Catppuccin', mode: 'light', file: 'b.css', tm: 'x' },
+    { id: 'light', name: 'Light', mode: 'light', file: 'light.css', tm: 'x' },
+  ];
+  // OS is LIGHT, saved theme is the dark default: it doesn't fit, so the LIGHT default wins
+  // over the alphabetically-earlier 'catppuccin-latte'. (The other half of the regression.)
+  const lightOs = new Themes(many, { matchMedia: () => fakeMM(false) });
+  assert.equal(lightOs.resolve('system', 'dark').id, 'light', 'light OS: the light default, not catppuccin-latte');
+  // OS is DARK, saved theme 'light' doesn't fit: the default 'dark' fits, so it wins over the
+  // alphabetically-earlier 'catppuccin-mocha'. This is the regression.
+  const darkOs = new Themes(many, { matchMedia: () => fakeMM(true) });
+  assert.equal(darkOs.resolve('system', 'light').id, 'dark', 'dark OS: the default, not catppuccin-mocha');
+  // Explicit dark mode with a missing saved theme: still the default.
+  assert.equal(darkOs.resolve('dark', 'nope').id, 'dark');
+  // A saved theme that DOES fit always wins, default or not.
+  assert.equal(darkOs.resolve('dark', 'github-dark').id, 'github-dark');
+  // Without the default installed, the first of the mode is the fallback (unchanged behaviour).
+  const noDefault = new Themes(many.filter((t) => t.id !== 'dark'), { matchMedia: () => fakeMM(true) });
+  assert.equal(noDefault.resolve('system', 'light').id, 'catppuccin-mocha');
+});
+
 
 const RECORDS = [
   { id: 'dark', name: 'Dark', mode: 'dark', file: 'dark.css', tm: 'sonokai' },

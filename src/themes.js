@@ -86,6 +86,13 @@ export class Themes {
     const want = mode === 'light' || mode === 'dark' ? mode : this.systemMode();
     const pref = preferred && this.get(preferred);
     if (pref && pref.mode === want) return pref;
+    // The saved theme doesn't fit this mode (e.g. a saved dark theme under a light OS). Prefer
+    // that mode's DEFAULT theme — the one literally named 'light' or 'dark' — before falling
+    // back to whichever theme of the mode happens to sort first. Otherwise merely installing
+    // another theme would silently change the look (adding "catppuccin-latte" made a light
+    // board boot into it instead of Light).
+    const def = this.get(want);
+    if (def && def.mode === want) return def;
     return this.ofMode(want)[0] || this.fallback();
   }
 

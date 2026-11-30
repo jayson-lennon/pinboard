@@ -178,7 +178,10 @@ At the right end of the toolbar are two controls:
   system. In *system* mode the app follows your OS's light/dark setting, and changes
   the moment the OS does.
 - **Theme picker.** Lists the installed themes for the current mode (in system mode,
-  for the scheme the OS is currently using). Two are installed: **Dark** and **Light**.
+  for the scheme the OS is currently using). Six are installed: **Dark** and **Light** (the
+  defaults), plus **GitHub Dark**, **GitHub Light**, **Catppuccin Mocha** and **Catppuccin
+  Latte** — so you can try switching between two themes of the same mode. Each theme's code
+  and markdown colours follow its own palette (GitHub's, Catppuccin's, …).
 
 The whole app follows — the rail, status strip, toolbar, board grid, selection handles
 and the document items. Your choice is saved in `board.json` with the rest of the board,
