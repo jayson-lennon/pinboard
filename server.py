@@ -50,7 +50,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # client navigated away (sendBeacon on unload) — the work is done
 
     def _not_found(self):
         self._json(404, {"error": "not found"})
@@ -148,7 +151,10 @@ class Handler(SimpleHTTPRequestHandler):
                 chunk = f.read(min(65536, remaining))
                 if not chunk:
                     break
-                self.wfile.write(chunk)
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    return  # client aborted the request (seek, navigation)
                 remaining -= len(chunk)
 
     # ---- POST /save: atomic write of board.json ----

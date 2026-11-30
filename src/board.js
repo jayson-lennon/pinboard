@@ -1,0 +1,429 @@
+// Board: camera (pan/zoom), item layer, selection, handles, interaction shield.
+//
+// DOM per item (all inside #item-layer, which carries the camera CSS transform):
+//   .item (wrapper: position + rotation via CSS transform; width/height = item.w/h)
+//     .item-content  (the view's element: img / video / iframe / pdf)
+//     .item-shield   (transparent; intercepts pointer events so the board can pan/drag)
+//     .item-handles  (only on the selected item)
+//
+// Coordinate rule: the wrapper's transform is `translate(x,y) rotate(deg)` in board px;
+// the layer's transform is the camera. Pointer → board coords via camera.toBoard().
+import { Camera } from './camera.js';
+import { uid } from './state.js';
+import { CONFIG } from './keys.js';
+import * as imageView from './items/image.js';
+import * as videoView from './items/video.js';
+import * as htmlView from './items/html.js';
+import * as pdfView from './items/pdf.js';
+import { placeholder } from './items/common.js';
+
+const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView };
+
+export class Board {
+  constructor(store, shell) {
+    this.store = store;
+    this.shell = shell;
+    this.layer = document.getElementById('item-layer');
+    this.host = document.getElementById('board');
+    this.camera = new Camera(store.tab.camera);
+    this.views = new Map();     // item.id -> view
+    this.selected = new Set();  // item ids
+    this.interacted = null;     // item id with persistent interact (double-click)
+    this.hoverInteract = null;  // item id while modifier held over it
+    this.tool = 'select';
+    this.modifier = CONFIG.interactModifier;
+
+    this.pointer = { down: false, mode: null, start: null, item: null, handle: null, moved: false };
+    this.bind();
+    store.on((kind, extra) => this.onStore(kind, extra));
+    this.render();
+  }
+
+  // ---------- lifecycle ----------
+  onStore(kind, extra) {
+    if (kind === 'tab') { this.camera = new Camera(this.store.tab.camera); this.selected.clear(); this.interacted = null; this.hoverInteract = null; this.teardown(); this.render(); this.applyCamera(); return; }
+    if (kind === 'change') { this.render(); }
+    if (extra?.label === 'select tab') this.shell.setMode('BOARD');
+  }
+
+  teardown() {
+    for (const v of this.views.values()) v.destroy?.();
+    this.views.clear();
+    this.layer.innerHTML = '';
+  }
+
+  setTool(tool) {
+    this.tool = tool;
+    this.host.dataset.tool = tool;
+    if (tool !== 'select') this.clearSelection();
+  }
+
+  // ---------- rendering ----------
+  render() {
+    const items = this.store.tab.items;
+    const live = new Set(items.map((i) => i.id));
+    for (const [id, v] of this.views) {
+      if (!live.has(id)) { v.destroy?.(); this.views.delete(id); this.layer.querySelector(`[data-id="${id}"]`)?.remove(); }
+    }
+    items.forEach((item, idx) => {
+      let w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
+      if (!w) { w = this.makeWrapper(item); this.layer.appendChild(w); this.mountView(item, w); }
+      this.styleWrapper(w, item, idx);
+    });
+    this.renderSelection();
+  }
+
+  makeWrapper(item) {
+    const w = document.createElement('div');
+    w.className = `item item-${item.type}`;
+    w.dataset.id = item.id;
+    const content = document.createElement('div');
+    content.className = 'item-content';
+    const shield = document.createElement('div');
+    shield.className = 'item-shield';
+    w.append(content, shield);
+    w.addEventListener('pointerdown', (e) => this.onItemPointerDown(e, item));
+    w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
+    w.addEventListener('pointerenter', (e) => this.onItemEnter(e, item));
+    w.addEventListener('pointerleave', () => this.onItemLeave(item));
+    w.addEventListener('contextmenu', (e) => e.preventDefault());
+    return w;
+  }
+
+  async mountView(item, w) {
+    const content = w.querySelector('.item-content');
+    const mod = VIEWS[item.type];
+    if (!mod) { content.appendChild(placeholder(item, 'Unknown type')); return; }
+    const view = await mod.mount(item, { devicePixelRatio: window.devicePixelRatio, board: this });
+    if (!w.isConnected) { view.destroy?.(); return; }
+    content.innerHTML = '';
+    content.appendChild(view.el);
+    this.views.set(item.id, view);
+    this.updateInteractClass(item);
+  }
+
+  styleWrapper(w, item, idx) {
+    w.style.transform = `translate(${item.x}px, ${item.y}px) rotate(${item.rotation}deg)`;
+    w.style.width = `${item.w}px`;
+    w.style.height = `${item.h}px`;
+    w.style.zIndex = String(idx + 1);
+    w.classList.toggle('selected', this.selected.has(item.id));
+    w.classList.toggle('interact', this.isInteract(item));
+  }
+
+  renderSelection() {
+    this.layer.querySelectorAll('.item-handles').forEach((n) => n.remove());
+    if (this.selected.size !== 1) return;
+    const item = this.itemById([...this.selected][0]);
+    if (!item) return;
+    const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
+    const h = document.createElement('div');
+    h.className = 'item-handles';
+    for (const name of ['nw', 'ne', 'sw', 'se']) {
+      const g = document.createElement('div');
+      g.className = `handle grip-${name}`;
+      g.dataset.handle = name;
+      g.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, name));
+      h.appendChild(g);
+    }
+    const rot = document.createElement('div');
+    rot.className = 'handle grip-rotate';
+    rot.dataset.handle = 'rotate';
+    rot.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, 'rotate'));
+    h.appendChild(rot);
+    w.appendChild(h);
+  }
+
+  // ---------- shield / interact ----------
+  modifierHeld(e) {
+    const m = this.modifier;
+    return (m === 'alt' && e.altKey) || (m === 'ctrl' && e.ctrlKey) || (m === 'shift' && e.shiftKey) || (m === 'meta' && e.metaKey);
+  }
+
+  isInteract(item) {
+    return this.interacted === item.id || this.hoverInteract === item.id;
+  }
+
+  updateInteractClass(item) {
+    const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
+    if (!w) return;
+    const on = this.isInteract(item);
+    w.classList.toggle('interact', on);
+    this.views.get(item.id)?.setInteract?.(on);
+  }
+
+  onItemEnter(e, item) {
+    if (this.modifierHeld(e)) { this.hoverInteract = item.id; this.updateInteractClass(item); }
+  }
+  onItemLeave(item) {
+    if (this.hoverInteract === item.id) { this.hoverInteract = null; this.updateInteractClass(item); }
+  }
+  onItemDblClick(e, item) {
+    e.preventDefault();
+    if (this.tool !== 'select') return;
+    this.interacted = this.interacted === item.id ? null : item.id;
+    this.selected = new Set([item.id]);
+    this.render();
+    this.shell.setMode(this.interacted ? 'INTERACT' : 'BOARD');
+  }
+
+  // Called by main.js on every keydown/keyup so Alt-hold is tracked even when the
+  // pointer has not moved.
+  syncModifier(e) {
+    const held = this.modifierHeld(e);
+    const under = this.layer.querySelector(':hover .item, .item:hover');
+    const id = under?.dataset.id;
+    const want = held && id ? id : null;
+    if (want !== this.hoverInteract) {
+      const prev = this.hoverInteract && this.itemById(this.hoverInteract);
+      this.hoverInteract = want;
+      if (prev) this.updateInteractClass(prev);
+      if (want) this.updateInteractClass(this.itemById(want));
+    }
+  }
+
+  // ---------- selection ----------
+  itemById(id) { return this.store.tab.items.find((i) => i.id === id); }
+  selectedItem() { return this.selected.size === 1 ? this.itemById([...this.selected][0]) : null; }
+  clearSelection() { if (this.selected.size) { this.selected.clear(); this.render(); } }
+
+  // ---------- pointer: items ----------
+  onItemPointerDown(e, item) {
+    if (this.tool !== 'select' || e.button !== 0) return;   // middle/right → board pan
+    // In interact mode (persistent, or modifier held over this item) the content gets
+    // real events — but the shield is still above the content, so route by toggling CSS
+    // pointer-events (see styles: .item.interact .item-shield { pointer-events: none }).
+    // Here: if this item is interacted and the modifier is NOT held, do nothing.
+    if (this.interacted === item.id && !this.modifierHeld(e)) return;
+    // Alt+click (modifier held) while NOT interacted: drop the shield for this item.
+    if (this.modifierHeld(e) && !this.interacted) { this.hoverInteract = item.id; this.updateInteractClass(item); return; }
+    e.stopPropagation();
+    const id = item.id;
+    if (!this.selected.has(id)) { this.selected = new Set([id]); this.interacted = null; this.render(); }
+    this.beginDrag(e, item, null);
+  }
+
+  onHandleDown(e, item, handle) {
+    if (this.tool !== 'select') return;
+    e.stopPropagation();
+    e.preventDefault();
+    this.beginDrag(e, item, handle);
+  }
+
+  beginDrag(e, item, handle) {
+    const b = this.camera.toBoard(e.clientX, e.clientY);
+    this.pointer = {
+      down: true, handle, item, moved: false,
+      start: { ...b, item: { ...item } },
+      pointerId: e.pointerId,
+    };
+    // Pointer capture would swallow the second click of a double-click, so capture
+    // lazily: on first real movement (see onPointerMove).
+    this.host.classList.add('dragging');
+  }
+
+  onPointerMove(e) {
+    if (!this.pointer.down) return;
+    const p = this.pointer;
+    const b = this.camera.toBoard(e.clientX, e.clientY);
+    const dx = b.x - p.start.x, dy = b.y - p.start.y;
+    if (!p.moved && Math.hypot(dx, dy) * this.camera.scale < 3) return;
+    if (!p.moved) { p.moved = true; p.before = snapshot(p.item); this.host.setPointerCapture?.(p.pointerId); }
+    const it = p.item;
+    if (!p.handle) { it.x = p.start.item.x + dx; it.y = p.start.item.y + dy; }
+    else if (p.handle === 'rotate') {
+      const cx = p.start.item.x + p.start.item.w / 2, cy = p.start.item.y + p.start.item.h / 2;
+      const a0 = Math.atan2(p.start.y - cy, p.start.x - cx);
+      const a1 = Math.atan2(b.y - cy, b.x - cx);
+      let rot = p.start.item.rotation + (a1 - a0) * 180 / Math.PI;
+      if (e.shiftKey) rot = Math.round(rot / 15) * 15;
+      it.rotation = rot;
+    } else {
+      this.resize(it, p.handle, dx, dy, e.shiftKey);
+    }
+    this.styleWrapper(this.wrapperFor(it), it, this.store.tab.items.indexOf(it));
+    this.renderSelection();
+  }
+
+  resize(it, handle, dx, dy, lockAspect) {
+    const s = this.pointer.start.item;
+    const view = this.views.get(it.id);
+    const aspect = lockAspect ? (view?.aspect || s.w / s.h) : null;
+    let x = s.x, y = s.y, w = s.w, h = s.h;
+    const hz = handle.includes('w'), vt = handle.includes('n');
+    if (hz) { x = s.x + dx; w = s.w - dx; }
+    else { w = s.w + dx; }
+    if (vt) { y = s.y + dy; h = s.h - dy; }
+    else { h = s.h + dy; }
+    if (aspect) h = w / aspect;
+    if (w < 16) { w = 16; }
+    if (h < 16) { h = 16; }
+    if (hz) x = s.x + s.w - w;
+    if (vt) y = s.y + s.h - h;
+    it.x = x; it.y = y; it.w = w; it.h = h;
+  }
+
+  wrapperFor(it) { return this.layer.querySelector(`:scope > .item[data-id="${it.id}"]`); }
+
+  onPointerUp(e) {
+    if (this.panPointer != null) { this.panPointer = null; this.persistCamera(); if (!this.pointer.down) return; }
+    if (!this.pointer.down) return;
+    const p = this.pointer;
+    this.pointer.down = false;
+    this.host.classList.remove('dragging');
+    if (p.moved) {
+      const after = snapshot(p.item);
+      const before = p.before;
+      this.store.history.push({
+        label: p.handle ? 'resize/rotate' : 'move',
+        undo: () => Object.assign(p.item, before),
+        redo: () => Object.assign(p.item, after),
+      });
+      this.store.emit('change', { label: 'transform' });
+      this.views.get(p.item.id)?.resize?.();
+    }
+  }
+
+  // ---------- pointer: board (pan / middle-drag / empty click) ----------
+  bind() {
+    this.host.addEventListener('pointerdown', (e) => this.onBoardDown(e));
+    this.host.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    this.host.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    this.host.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    this.host.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    this.host.addEventListener('pointermove', (e) => {
+      if (this.panPointer != null) {
+        this.camera.pan(e.clientX - this.panLast.x, e.clientY - this.panLast.y);
+        this.panLast = { x: e.clientX, y: e.clientY };
+        this.applyCamera();
+      }
+    });
+    this.applyCamera();
+  }
+
+  onBoardDown(e) {
+    if (e.button === 1) { // middle mouse: pan anywhere, including over items
+      e.preventDefault();
+      this.panPointer = e.pointerId; this.panLast = { x: e.clientX, y: e.clientY };
+      this.host.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (this.tool !== 'select') return;
+    // Empty board click: clear selection and persistent interact.
+    this.interacted = null;
+    this.selected.clear();
+    this.render();
+    this.shell.setMode('BOARD');
+    this.panPointer = e.pointerId; this.panLast = { x: e.clientX, y: e.clientY };
+    this.host.setPointerCapture(e.pointerId);
+  }
+
+  onWheel(e) {
+    e.preventDefault();
+    if (e.shiftKey && !e.ctrlKey) {
+      // Shift+wheel: horizontal scroll
+      this.camera.pan(e.deltaY * (e.deltaMode ? 40 : 1), 0);
+    } else if (e.ctrlKey) {
+      // Trackpad pinch arrives as ctrl+wheel; zoom around the cursor.
+      this.camera.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01));
+    } else if (Math.abs(e.deltaX) > 0 && e.deltaMode === 0 && !e.shiftKey) {
+      // Two-finger pan: use both axes, don't zoom
+      this.camera.pan(-e.deltaX, -e.deltaY);
+    } else {
+      // ~1.1× per 100px wheel notch; clamps handle the rest.
+      const dy = e.deltaMode ? e.deltaY * 40 : e.deltaY;
+      this.camera.zoomAt(e.clientX, e.clientY, Math.exp(-dy * 0.0015));
+    }
+    this.applyCamera();
+    this.persistCamera();
+  }
+
+  applyCamera() {
+    this.layer.style.transform = `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.camera.scale})`;
+    this.layer.style.transformOrigin = '0 0';
+    this.host.style.backgroundPosition = `${this.camera.x}px ${this.camera.y}px`;
+    this.host.style.backgroundSize = `${40 * this.camera.scale}px ${40 * this.camera.scale}px`;
+  }
+
+  persistCamera() {
+    Object.assign(this.store.tab.camera, this.camera.serialize());
+    this.store.dirty = true;
+    this.store.emit('camera');
+  }
+
+  // ---------- item operations (called by main.js keys / drop) ----------
+  add(item) {
+    item.id = item.id || uid('it');
+    this.store.tab.items.push(item);
+    this.store.history.push({
+      label: 'add item',
+      undo: () => { const i = this.store.tab.items.indexOf(item); if (i >= 0) this.store.tab.items.splice(i, 1); },
+      redo: () => { this.store.tab.items.push(item); },
+    });
+    this.selected = new Set([item.id]);
+    this.store.emit('change', { label: 'add' });
+    return item;
+  }
+
+  deleteSelected() {
+    const items = this.store.tab.items;
+    const removed = items.filter((i) => this.selected.has(i.id));
+    if (!removed.length) return;
+    this.store.history.push({
+      label: 'delete',
+      undo: () => { items.push(...removed); },
+      redo: () => { for (const r of removed) { const i = items.indexOf(r); if (i >= 0) items.splice(i, 1); } },
+    });
+    for (const r of removed) { const i = items.indexOf(r); if (i >= 0) items.splice(i, 1); }
+    this.selected.clear();
+    this.interacted = null;
+    this.store.emit('change', { label: 'delete' });
+  }
+
+  duplicateSelected() {
+    const items = this.store.tab.items;
+    const copies = [];
+    for (const id of [...this.selected]) {
+      const it = this.itemById(id);
+      if (!it) continue;
+      const c = { ...it, id: uid('it'), x: it.x + 24, y: it.y + 24 };
+      items.push(c); copies.push(c);
+    }
+    if (!copies.length) return;
+    this.store.history.push({
+      label: 'duplicate',
+      undo: () => { for (const c of copies) { const i = items.indexOf(c); if (i >= 0) items.splice(i, 1); } },
+      redo: () => { items.push(...copies); },
+    });
+    this.selected = new Set(copies.map((c) => c.id));
+    this.store.emit('change', { label: 'duplicate' });
+  }
+
+  nudge(dx, dy) {
+    const moved = this.store.tab.items.filter((i) => this.selected.has(i.id));
+    if (!moved.length) return;
+    const before = moved.map((i) => ({ i, x: i.x, y: i.y }));
+    for (const it of moved) { it.x += dx; it.y += dy; }
+    this.store.history.push({
+      label: 'nudge',
+      undo: () => { for (const b of before) { b.i.x = b.x; b.i.y = b.y; } },
+      redo: () => { for (const b of before) { b.i.x = b.x + dx; b.i.y = b.y + dy; } },
+    });
+    this.store.emit('change', { label: 'nudge' });
+  }
+
+  reorder(dir) {
+    const items = this.store.tab.items;
+    const id = [...this.selected][0];
+    const i = items.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const j = i + dir;
+    if (j < 0 || j >= items.length) return;
+    [items[i], items[j]] = [items[j], items[i]];
+    this.store.history.push({ label: 'z-order', undo: () => { [items[i], items[j]] = [items[j], items[i]]; }, redo: () => { [items[i], items[j]] = [items[j], items[i]]; } });
+    this.store.emit('change', { label: 'z-order' });
+  }
+}
+
+function snapshot(item) { return { x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }; }

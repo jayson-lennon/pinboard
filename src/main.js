@@ -1,20 +1,15 @@
-// pinboard bootstrap: load the board, build the shell, route keys.
+// pinboard bootstrap: load the board, build shell + board, route keys, import files.
 import { Store, makeTab, normalize, serialize } from './state.js';
 import { BINDINGS } from './bindings.js';
 import { eventToKey, isTextInput, lookup } from './keymap.js';
+import { CONFIG } from './keys.js';
 import { Shell } from './tabs.js';
+import { Board } from './board.js';
+import { importFiles } from './import.js';
 
 const app = document.getElementById('app');
 const store = new Store();
-let shell;
-
-async function loadBoard() {
-  try {
-    const r = await fetch('board.json', { cache: 'no-store' });
-    if (r.ok) return await r.json();
-  } catch { /* no board yet */ }
-  return null;
-}
+let shell, board;
 
 // ---------- persistence ----------
 let saveTimer = null;
@@ -26,10 +21,9 @@ async function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
   store.dirty = false;
-  const body = serialize(store.board);
   try {
-    await fetch('save', { method: 'POST', body, headers: { 'Content-Type': 'application/json' } });
-  } catch { /* retry on next change */ }
+    await fetch('save', { method: 'POST', body: serialize(store.board), headers: { 'Content-Type': 'application/json' } });
+  } catch { store.dirty = true; }
 }
 function saveOnUnload() {
   if (!store.dirty) return;
@@ -37,73 +31,139 @@ function saveOnUnload() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveOnUnload(); });
 window.addEventListener('pagehide', saveOnUnload);
-window.addEventListener('beforeunload', saveOnUnload);
 
-// ---------- tab operations (lives here until board.js needs them) ----------
+// ---------- tabs ----------
 function selectTab(i) {
   const b = store.board;
-  if (i < 0 || i >= b.tabs.length) return;
-  if (b.currentTab === i) return;
-  saveNow(); // persist the outgoing tab's camera before switching
-  store.board.currentTab = i;
+  if (i < 0 || i >= b.tabs.length || b.currentTab === i) return;
+  store.emit('tab', { from: b.currentTab, to: i }); // board persists camera + teardown
+  b.currentTab = i;
   store.emit('change', { label: 'select tab' });
+  scheduleSave();
 }
 function newTab() {
   const b = store.board;
-  const t = makeTab(`Tab ${b.tabs.length + 1}`);
-  b.tabs.splice(b.currentTab + 1, 0, t);
-  store.board.currentTab = b.currentTab + 1;
-  store.emit('change', { label: 'new tab' });
-  scheduleSave();
+  b.tabs.splice(b.currentTab + 1, 0, makeTab(`Tab ${b.tabs.length + 1}`));
+  selectTab(b.currentTab + 1);
 }
 function deleteTab(i) {
   const b = store.board;
   if (b.tabs.length <= 1) { shell.toast('At least one tab is required'); return; }
   if (!confirm(`Delete tab "${b.tabs[i].name}"?`)) return;
   b.tabs.splice(i, 1);
-  if (store.board.currentTab >= b.tabs.length) store.board.currentTab = b.tabs.length - 1;
-  else if (i < store.board.currentTab) store.board.currentTab -= 1;
+  if (b.currentTab >= b.tabs.length) b.currentTab = b.tabs.length - 1;
+  else if (i < b.currentTab) b.currentTab -= 1;
+  store.emit('tab');
   store.emit('change', { label: 'delete tab' });
   scheduleSave();
 }
 
-// ---------- keys ----------
-function onKeydown(e) {
-  if (isTextInput(e.target)) return;
-  const key = eventToKey(e);
-  if (!key) return;
-  const scope = 'always';
-  const b = lookup(BINDINGS, key, scope);
-  if (!b) return;
-  const actions = {
-    v: () => setTool('select'), p: () => setTool('freehand'), l: () => setTool('line'),
-    a: () => setTool('arrow'), r: () => setTool('rect'), o: () => setTool('ellipse'), e: () => setTool('eraser'),
-    n: newTab, f2: () => shell.renameCurrent(),
-    pageup: () => selectTab(store.board.currentTab - 1), pagedown: () => selectTab(store.board.currentTab + 1),
-    'shift+delete': () => deleteTab(store.board.currentTab),
-    'ctrl+z': undo, 'ctrl+shift+z': redo, 'ctrl+y': redo, h: () => shell.toggleHidden(),
-  };
-  const fn = actions[key];
-  if (fn) { e.preventDefault(); fn(); }
-}
+// ---------- tools / mode ----------
 function setTool(tool) {
+  board.setTool(tool);
   const drawing = tool !== 'select';
-  shell.setMode(drawing ? 'DRAW' : 'BOARD', drawing ? tool : null);
+  shell.setMode(drawing ? 'DRAW' : (board.interacted ? 'INTERACT' : 'BOARD'), drawing ? tool : null);
+  app.style.setProperty('--stroke', CONFIG.defaultColor);
   document.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
 }
+
+// ---------- item actions ----------
+function selectedVideo() {
+  const it = board.selectedItem();
+  if (!it || it.type !== 'video') return null;
+  return board.views.get(it.id);
+}
+function videoMark(which) {
+  const v = selectedVideo();
+  if (!v) { shell.toast('Select a video item first'); return; }
+  const t = v.mark(which);
+  store.emit('change', { label: 'video mark' });
+  shell.toast(`${which} mark: ${t.toFixed(2)}s`);
+}
+const ITEM_KEYS = {
+  delete: () => board.deleteSelected(),
+  backspace: () => board.deleteSelected(),
+  'ctrl+d': () => board.duplicateSelected(),
+  arrowleft: (e) => board.nudge(e.shiftKey ? -10 : -1, 0),
+  arrowright: (e) => board.nudge(e.shiftKey ? 10 : 1, 0),
+  arrowup: (e) => board.nudge(0, e.shiftKey ? -10 : -1),
+  arrowdown: (e) => board.nudge(0, e.shiftKey ? 10 : 1),
+  '[': () => board.reorder(-1),
+  ']': () => board.reorder(1),
+  home: () => videoMark('start'),
+  end: () => videoMark('end'),
+  'shift+home': () => { const v = selectedVideo(); if (v) { v.clearMarks(); store.emit('change', { label: 'clear marks' }); } },
+};
+const ALWAYS_KEYS = {
+  v: () => setTool('select'), p: () => setTool('freehand'), l: () => setTool('line'),
+  a: () => setTool('arrow'), r: () => setTool('rect'), o: () => setTool('ellipse'), e: () => setTool('eraser'),
+  n: newTab, f2: () => shell.renameCurrent(),
+  pageup: () => selectTab(store.board.currentTab - 1),
+  pagedown: () => selectTab(store.board.currentTab + 1),
+  'shift+delete': () => deleteTab(store.board.currentTab),
+  'ctrl+z': undo, 'ctrl+shift+z': redo, 'ctrl+y': redo,
+  h: () => shell.toggleHidden(),
+  i: () => document.getElementById('file-input').click(),
+};
 function undo() { if (store.history.undo()) store.emit('change', { label: 'undo' }); }
 function redo() { if (store.history.redo()) store.emit('change', { label: 'redo' }); }
 
+function onKeydown(e) {
+  if (isTextInput(e.target)) return;
+  board.syncModifier(e);
+  const key = eventToKey(e);
+  if (!key) return;
+  const b = lookup(BINDINGS, key, board.selected.size ? 'items' : 'always');
+  if (!b) return;
+  const fn = ALWAYS_KEYS[key] || ITEM_KEYS[key];
+  if (fn) { e.preventDefault(); fn(e); }
+}
+function onKeyup(e) { if (!isTextInput(e.target)) board.syncModifier(e); }
+
+// ---------- import: drop / paste / picker ----------
+async function addFiles(files, at) {
+  for (const f of files) {
+    const info = await importFiles([f]);
+    for (const it of info) {
+      const { x, y } = at || board.camera.toBoard(innerWidth / 2, innerHeight / 2);
+      board.add({ ...it, x, y });
+    }
+  }
+  scheduleSave();
+}
+function onDrop(e) {
+  if (!e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  const files = [...e.dataTransfer.files];
+  addFiles(files, board.camera.toBoard(e.clientX, e.clientY));
+}
+function onPaste(e) {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(files);
+}
+
 // ---------- boot ----------
 async function main() {
-  const raw = await loadBoard();
-  if (raw) store.board = normalize(raw);
+  try {
+    const r = await fetch('board.json', { cache: 'no-store' });
+    if (r.ok) store.board = normalize(await r.json());
+  } catch { /* start empty */ }
   shell = new Shell(store, { onSelectTab: selectTab, onNewTab: newTab, onDeleteTab: deleteTab });
+  board = new Board(store, shell);
   app.addEventListener('pinboard:tool', (e) => setTool(e.detail.tool));
   document.addEventListener('keydown', onKeydown);
-  store.on((kind) => { if (kind === 'change') scheduleSave(); });
+  document.addEventListener('keyup', onKeyup);
+  app.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+  app.addEventListener('drop', onDrop);
+  document.addEventListener('paste', onPaste);
+  document.getElementById('file-input').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  store.on((kind) => { if (kind === 'change' || kind === 'camera') scheduleSave(); });
+  // camera changes emit 'camera' (not 'change'); make sure they reach disk.
+  store.on((kind) => { if (kind === 'camera') store.dirty = true; });
   setTool('select');
   shell.toast('pinboard ready');
-  app.__pinboard = { shell, store, setTool }; // test hook
+  app.__pinboard = { shell, store, board, setTool }; // test hook
 }
 main();

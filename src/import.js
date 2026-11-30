@@ -1,0 +1,50 @@
+// Import files: POST each to /import (copied into media/), then describe the item to create.
+import { pageSize } from './items/pdf.js';
+import { initialSize } from './items/image.js';
+import { loadImage } from './items/common.js';
+
+const EXT = {
+  pdf: ['pdf'],
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp'],
+  video: ['mp4', 'webm', 'mov', 'm4v', 'ogv'],
+  html: ['html', 'htm'],
+};
+
+export function typeForFile(file) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  for (const [type, exts] of Object.entries(EXT)) if (exts.includes(ext)) return type;
+  if (file.type === 'application/pdf') return 'pdf';
+  if (file.type.startsWith('image/')) return 'image';
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type === 'text/html') return 'html';
+  return null;
+}
+
+export async function upload(file) {
+  const r = await fetch(`import?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+  if (!r.ok) throw new Error(`import failed (${r.status})`);
+  return (await r.json()).path; // "media/<name>"
+}
+
+// Returns an array of item records (without x/y) for the files that imported OK.
+export async function importFiles(files) {
+  const out = [];
+  for (const file of files) {
+    const type = typeForFile(file);
+    if (!type) continue;
+    let src;
+    try { src = await upload(file); } catch { continue; }
+    let size = { w: 480, h: 320 };
+    if (type === 'pdf') { const p = await pageSize(src); size = { w: p.w, h: p.h }; }
+    else if (type === 'image') {
+      const img = await loadImage(src);
+      size = initialSize(img?.naturalWidth, img?.naturalHeight);
+    } else if (type === 'video') size = { w: 640, h: 360 };
+    else if (type === 'html') size = { w: 960, h: 640 };
+    const item = { id: undefined, type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0 };
+    if (type === 'pdf') item.page = 1;
+    if (type === 'video') { item.start = 0; item.end = null; }
+    out.push(item);
+  }
+  return out;
+}
