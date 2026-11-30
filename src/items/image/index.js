@@ -38,6 +38,19 @@ export async function create(src) {
   return initialSize(img?.naturalWidth, img?.naturalHeight);
 }
 
+// The first <img src="…"> address in pasted HTML that is an http(s) URL, or null. A web "copy
+// image" puts the picture on the clipboard as HTML with no file bytes, so the server has to
+// fetch it; a data: URL or a relative path is not something to download, and an <img> that
+// carries one is skipped in favour of a later <img> that carries a real address.
+export function fromHtml(html) {
+  const re = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
+  for (const m of (typeof html === 'string' ? html : '').matchAll(re)) {
+    const src = m[1].trim();
+    if (/^https?:\/\/\S+$/i.test(src)) return src;
+  }
+  return null;
+}
+
 export async function mount(item) {
   const natural = await loadImage(item.src);
   if (!natural) return { el: placeholder(item, 'Image', 'File not found in media/'), destroy() {} };

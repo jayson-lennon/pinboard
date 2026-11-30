@@ -23,3 +23,19 @@ export async function upload(file) {
   if (!r.ok) throw new Error(`import failed (${r.status})`);
   return (await r.json()).path; // "media/<name>"
 }
+
+// Copy a LOCAL file into media/ by its path. The browser cannot read an arbitrary path, so the
+// server does the copy; a missing file, a directory, or a relative path is a non-OK reply.
+export async function importByPath(path) {
+  const r = await fetch(`import?path=${encodeURIComponent(path)}`, { method: 'POST' });
+  if (!r.ok) throw new Error(`import by path failed (${r.status})`);
+  return (await r.json()).path;
+}
+
+// Download a remote image into media/. Only an http(s) URL that replies with an image is
+// accepted; anything else is a non-OK reply.
+export async function importByUrl(url) {
+  const r = await fetch(`import?url=${encodeURIComponent(url)}`, { method: 'POST' });
+  if (!r.ok) throw new Error(`import by url failed (${r.status})`);
+  return (await r.json()).path;
+}

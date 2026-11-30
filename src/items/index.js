@@ -13,8 +13,9 @@ import * as pdf from './pdf/index.js';
 import * as image from './image/index.js';
 import * as video from './video/index.js';
 import * as html from './html/index.js';
+import * as link from './link/index.js';
 
-const TYPES = [markdown, text, pdf, image, video, html];
+const TYPES = [markdown, text, pdf, image, video, html, link];
 
 import { placeholder } from './common.js';
 import { uid } from '../core/ids.js';
@@ -37,6 +38,28 @@ export function forFile(file) {
   return TYPES.find((t) => t.extensions.includes(ext))
       || TYPES.find((t) => t.mime(file))
       || null;
+}
+
+// The type whose contract wants this clipboard TEXT (a link for a bare http(s) URL), or null
+// when none does. Asks each type's optional `fromText` in registry order and returns
+// { type, value } — what the type recognised stays the type's business, so a caller never
+// learns what a link "looks like".
+export function forText(text) {
+  for (const t of TYPES) {
+    const v = t.fromText?.(text);
+    if (v) return { type: t, value: v };
+  }
+  return null;
+}
+
+// The type whose contract wants this clipboard HTML (an image for an <img src>), or null.
+// Asks each type's optional `fromHtml` in registry order; returns { type, value }.
+export function forHtml(html) {
+  for (const t of TYPES) {
+    const v = t.fromHtml?.(html);
+    if (v) return { type: t, value: v };
+  }
+  return null;
 }
 
 // The type contract named `type`, or null for an unknown name.

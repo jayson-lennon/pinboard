@@ -9,6 +9,10 @@ Endpoints:
   GET  <path>                -> static file from the project folder, with HTTP Range support
   POST /save                 -> write board.json atomically (body: the JSON text)
   POST /import?name=<file>   -> write the body into media/<file>, returns {"path": "media/<file>"}
+  POST /import?path=<path>   -> copy a LOCAL file (absolute, or ~) into media/ — a path pasted
+                               from a file manager; 404 if missing, 400 if not a regular file
+  POST /import?url=<url>     -> download a remote http(s) IMAGE into media/ — the address in
+                               pasted HTML; 415 if not an image, 502 if it cannot be fetched
   GET  /import?hash=<sha256> -> {"path": "media/..."} if a file with that hash is in
                                media/, else {"path": null} (200 either way; 400 for a bad hash).
 
@@ -22,8 +26,11 @@ import json
 import mimetypes
 import os
 import re
+import stat
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -34,6 +41,13 @@ BOARD = os.path.join(PROJECT, "board.json")
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+# A remote image larger than this is refused rather than written into the project.
+MAX_DOWNLOAD = 50 * 1024 * 1024
+# The file extension a downloaded image gets when its URL carries none.
+IMAGE_EXT = {
+    "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+    "image/avif": ".avif", "image/svg+xml": ".svg", "image/bmp": ".bmp",
+}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -225,14 +239,28 @@ class Handler(SimpleHTTPRequestHandler):
         rel = _find_by_hash(digest)
         return self._json(200, {"path": rel})
 
-    # ---- POST /import: store an uploaded file under media/ ----
+    # ---- POST /import: get bytes into media/ — uploaded, a local path, or a remote image ----
     def _import(self, parsed):
-        qs = parse_qs(parsed.query)
-        name = unquote((qs.get("name") or [""])[0])
+        # keep_blank_values so an empty ?path= or ?url= still picks its own branch (and gets
+        # that branch's "missing" answer) rather than falling through to the upload.
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        if "path" in qs:
+            return self._import_path(unquote((qs["path"] or [""])[0]))
+        if "url" in qs:
+            return self._import_url(unquote((qs["url"] or [""])[0]))
+        # An upload: the body IS the bytes.
+        written = self._write_media(unquote((qs.get("name") or [""])[0]), self._body())
+        if written is None:
+            return self._json(400, {"error": "missing filename"})
+        self._json(200, {"path": written[0], "bytes": written[1]})
+
+    # Write `data` under media/ as `name`, sanitised, a collision getting " (n)". Returns
+    # (project-relative path, byte count), or None when the name sanitises to nothing.
+    def _write_media(self, name, data):
         name = os.path.basename(name.replace("\\", "/"))   # drop any path components
         name = SAFE_NAME.sub("_", name).strip(" .")
         if not name:
-            return self._json(400, {"error": "missing filename"})
+            return None
         os.makedirs(MEDIA, exist_ok=True)
         final = os.path.join(MEDIA, name)
         stem, ext = os.path.splitext(name)
@@ -240,14 +268,74 @@ class Handler(SimpleHTTPRequestHandler):
         while os.path.exists(final):
             final = os.path.join(MEDIA, "%s (%d)%s" % (stem, i, ext))
             i += 1
-        body = self._body()
         with open(final, "wb") as f:
-            f.write(body)
-        rel = os.path.relpath(final, PROJECT).replace(os.sep, "/")
-        self._json(200, {"path": rel, "bytes": len(body)})
+            f.write(data)
+        return os.path.relpath(final, PROJECT).replace(os.sep, "/"), len(data)
+
+    # A file path pasted from a file manager. The browser cannot read a local path, so the
+    # server copies the file on its behalf. Only a regular file is taken: a missing path is
+    # 404 and anything else (a directory, a relative path) is 400, so the browser treats a
+    # failed path as plain text and never shows an item for it.
+    def _import_path(self, path):
+        if not path:
+            return self._json(400, {"error": "missing path"})
+        full = os.path.expanduser(path)
+        if not os.path.isabs(full):
+            return self._json(400, {"error": "path must be absolute"})
+        try:
+            st = os.stat(full)
+        except OSError:
+            return self._json(404, {"error": "not found"})
+        if not stat.S_ISREG(st.st_mode):
+            return self._json(400, {"error": "not a regular file"})
+        try:
+            with open(full, "rb") as f:
+                data = f.read()
+        except OSError:
+            return self._json(404, {"error": "not found"})
+        written = self._write_media(os.path.basename(full), data)
+        if written is None:
+            return self._json(400, {"error": "missing filename"})
+        self._json(200, {"path": written[0], "bytes": written[1]})
+
+    # A remote image named in pasted HTML, fetched once at paste time so the board never needs
+    # the network again. Only http(s) is fetched and only an image reply is kept.
+    def _import_url(self, url):
+        if not url.lower().startswith(("http://", "https://")):
+            return self._json(400, {"error": "unsupported scheme"})
+        req = urllib.request.Request(url, headers={"User-Agent": "pinboard", "Accept": "image/*"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if not ctype.startswith("image/"):
+                    return self._json(415, {"error": "not an image"})
+                data = r.read(MAX_DOWNLOAD + 1)
+        except urllib.error.HTTPError as e:
+            # An HTTPError is also the open response: close it, or the socket leaks.
+            e.close()
+            return self._json(502, {"error": "fetch failed", "detail": "HTTP %d" % e.code})
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            return self._json(502, {"error": "fetch failed", "detail": str(e)})
+        if len(data) > MAX_DOWNLOAD:
+            return self._json(413, {"error": "too large"})
+        written = self._write_media(_url_filename(url, ctype), data)
+        if written is None:
+            return self._json(400, {"error": "missing filename"})
+        self._json(200, {"path": written[0], "bytes": written[1]})
 
 
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _url_filename(url, ctype):
+    """The media/ file name for a downloaded image: the URL's last path segment (query and
+    fragment dropped, sanitised), with the MIME type's extension appended when the segment has
+    none — so the registry matches it by extension exactly as it would a dropped file."""
+    seg = os.path.basename(urlparse(url).path) or "image"
+    seg = SAFE_NAME.sub("_", seg).strip(" .") or "image"
+    if not os.path.splitext(seg)[1]:
+        seg += IMAGE_EXT.get(ctype, ".img")
+    return seg
 
 
 def _find_by_hash(digest):

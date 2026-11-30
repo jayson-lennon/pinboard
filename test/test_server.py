@@ -14,6 +14,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -330,6 +331,195 @@ class ServerTest(unittest.TestCase):
         # And the de-dupe lookup finds the FIRST one for "AAA" and nothing for "CCC".
         self.assertEqual(json.loads(self._lookup(self._sha(b"AAA"))[2])["path"], "media/collide.bin")
         self.assertIsNone(json.loads(self._lookup(self._sha(b"CCC"))[2])["path"])
+
+    # ---- /import?path= : a file path pasted from a file manager ----
+
+    def test_import_path_copies_a_local_file_into_media(self):
+        # A file OUTSIDE media/ (here, the project root) is copied in by its path.
+        with open(os.path.join(self.tmp, "pasted-note.txt"), "w") as f:
+            f.write("hello from a path")
+        status, _, body = self.post("/import?path=" + urllib.parse.quote(os.path.join(self.tmp, "pasted-note.txt")), b"")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/pasted-note.txt")
+        self.assertEqual(self.read("media/pasted-note.txt"), b"hello from a path")
+        # The original is untouched: the file is copied, never moved.
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "pasted-note.txt")))
+
+    def test_import_path_expands_a_leading_tilde(self):
+        with open(os.path.join(self.tmp, "tilde-file.txt"), "w") as f:
+            f.write("home")
+        real = os.path.expanduser
+        os.path.expanduser = lambda p: os.path.join(self.tmp, "tilde-file.txt") if p.startswith("~") else real(p)
+        try:
+            status, _, body = self.post("/import?path=" + urllib.parse.quote("~/tilde-file.txt"), b"")
+        finally:
+            os.path.expanduser = real
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/tilde-file.txt")
+
+    def test_import_path_missing_is_404(self):
+        status, _, body = self.post("/import?path=" + urllib.parse.quote("/nonexistent/dir/file.txt"), b"")
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body)["error"], "not found")
+
+    def test_import_path_directory_is_400(self):
+        os.makedirs(os.path.join(self.tmp, "a-directory"), exist_ok=True)
+        status, _, body = self.post("/import?path=" + urllib.parse.quote(os.path.join(self.tmp, "a-directory")), b"")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "not a regular file")
+
+    def test_import_path_relative_is_400(self):
+        status, _, body = self.post("/import?path=relative/file.txt", b"")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "path must be absolute")
+
+    def test_import_path_empty_is_400(self):
+        status, _, body = self.post("/import?path=", b"")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "missing path")
+
+
+class ImportUrlTest(unittest.TestCase):
+    """POST /import?url= : a remote image fetched into media/ at paste time.
+
+    A tiny image server on a free port stands in for the web, so no test touches the network.
+    """
+
+    PNG = b"\x89PNG fake but labelled"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="pinboard-url-test-")
+        cls.old_cwd = os.getcwd()
+        os.chdir(cls.tmp)
+        os.makedirs("build")
+        os.makedirs("media")
+
+        import server
+        cls.server_mod = server
+        server.PROJECT = os.path.realpath(cls.tmp)
+        server.BUILD = os.path.join(server.PROJECT, "build")
+        server.MEDIA = os.path.join(server.PROJECT, "media")
+
+        # The "web": replies are chosen by path. /pic.png is an image; /page is HTML;
+        # /big.png claims an image type but is larger than MAX_DOWNLOAD.
+        class Web(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/pic.png"):
+                    self._reply("image/png", cls.PNG)
+                elif self.path.startswith("/noext"):
+                    self._reply("image/jpeg", b"\xff\xd8 jpeg")
+                elif self.path.startswith("/page"):
+                    self._reply("text/html", b"<html>not an image</html>")
+                elif self.path.startswith("/big.png"):
+                    self._reply("image/png", b"\x00" * (server.MAX_DOWNLOAD + 10))
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+            def _reply(self, ctype, data):
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        cls.web = ThreadingHTTPServer(("127.0.0.1", 0), Web)
+        cls.web_port = cls.web.server_address[1]
+        cls.web_thread = threading.Thread(target=cls.web.serve_forever, daemon=True)
+        cls.web_thread.start()
+
+        cls.port = free_port()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", cls.port), server.Handler)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.web.shutdown()
+        cls.web.server_close()
+        os.chdir(cls.old_cwd)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def post(self, path):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            e.close()
+            return e.code, body
+
+    def read(self, rel):
+        with open(os.path.join(self.tmp, rel), "rb") as f:
+            return f.read()
+
+    def url(self, path="/"):
+        return "http://127.0.0.1:%d%s" % (self.web_port, path)
+
+    def test_import_url_downloads_an_image_into_media(self):
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/pic.png")))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/pic.png")
+        self.assertEqual(self.read("media/pic.png"), self.PNG)
+
+    def test_import_url_strips_the_query_string_from_the_name(self):
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/pic.png?c=ex-abc_123&x=1")))
+        self.assertEqual(status, 200)
+        name = json.loads(body)["path"]
+        # Same segment as the first test, so it is collision-suffixed — but never carries "?".
+        self.assertTrue(name.startswith("media/pic"), name)
+        self.assertNotIn("?", name)
+        self.assertNotIn("c=ex", name)
+
+    def test_import_url_adds_the_mime_extension_when_the_url_has_none(self):
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/noext?id=7")))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/noext.jpg")
+
+    def test_import_url_rejects_an_html_reply_with_415(self):
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/page")))
+        self.assertEqual(status, 415)
+        self.assertEqual(json.loads(body)["error"], "not an image")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "media", "page")))
+
+    def test_import_url_rejects_a_non_http_scheme_with_400(self):
+        for bad in ("file:///etc/passwd", "ftp://example.com/x.png", "gopher://x"):
+            status, body = self.post("/import?url=" + urllib.parse.quote(bad))
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(json.loads(body)["error"], "unsupported scheme", bad)
+
+    def test_import_url_unreachable_is_502(self):
+        # A port that was free a moment ago and is now closed: nothing listens there.
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+        s.close()
+        status, body = self.post("/import?url=" + urllib.parse.quote("http://127.0.0.1:%d/x.png" % dead))
+        self.assertEqual(status, 502)
+        self.assertEqual(json.loads(body)["error"], "fetch failed")
+
+    def test_import_url_404_is_502(self):
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/missing.png")))
+        self.assertEqual(status, 502)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "media", "missing.png")))
+
+    def test_import_url_refuses_an_oversized_image_with_413(self):
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/big.png")))
+        self.assertEqual(status, 413)
+        self.assertEqual(json.loads(body)["error"], "too large")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "media", "big.png")))
+
+    def test_import_url_empty_is_400(self):
+        status, body = self.post("/import?url=")
+        self.assertEqual(status, 400)
 
 
 if __name__ == "__main__":
