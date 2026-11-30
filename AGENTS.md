@@ -114,7 +114,12 @@ When implementing features, locate each concern by convention rather than hardco
 **Adding an item type:**
 
 1. **Create the directory** `src/items/<type>/` with an `index.js` that is pure at import (it must import in Node with no `document`/`window`). `mount` is the only DOM-touching export.
-2. **Add one line to the registry** in `src/items/index.js`, most-specific first. Nothing else changes: `state.js`, `board/`, and `import/` derive everything from the registry.
+2. **Add one line to the registry** in `src/items/index.js`, most-specific first. `state.js`, `board/`, and `import/` derive the type list from the registry.
+3. **Check the paste importer.** Paste is the one input that is not a file, and it is type-blind by design: `src/import/index.js` asks the registry, never a type, and the registry asks each type's optional hooks. A type made from a **file** is already covered — `forFile` matches it by extension or MIME, and a dropped, picked, or path-pasted file all go through it. A type that should also come from **clipboard text or HTML** must answer one of the two clipboard hooks itself, or pasting it does nothing:
+   - `fromText(text)` — claim clipboard text (a link claims one bare `http(s)` URL); return the recognised value, or `null`.
+   - `fromHtml(html)` — claim clipboard HTML (an image claims the first `<img src>` with an `http(s)` address); return the value, or `null`.
+
+   The resolution order is fixed — image file, then HTML, then text — and one paste makes at most one item, so a new hook must not claim a form an earlier type already wants. Cover the hook with a unit test beside the type, and the whole paste with a spec in `e2e/paste.spec.mjs`.
 
 **Adding a keybind to an existing slice:**
 
