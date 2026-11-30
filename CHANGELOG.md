@@ -5,3 +5,4 @@
 - Image attachments now scale instead of tile.
 - Drawings now move in realtime with the camera.
 - Add "spotlight" feature that dims everything except the selected item.
+- Make sidebar resizable + swap edges
