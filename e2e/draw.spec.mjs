@@ -1,7 +1,8 @@
-// Drawing: the tools, every stroke shape, strokes above items, the eraser, and the ONE
-// undo stack shared by strokes and item changes. The model (store.tab.strokes) is the
-// source of truth for what was drawn; the DOM proves it is on screen.
-import { test, expect, setTool, dropFiles, waitForSavedBoard } from './fixture.mjs';
+// Drawing: the tools, every stroke shape, strokes above items, the eraser, strokes dimming
+// with the spotlight, and the ONE undo stack shared by strokes and item changes. The model
+// (store.tab.strokes) is the source of truth for what was drawn; the DOM proves it is on
+// screen.
+import { test, expect, setTool, dropFiles, waitForSavedBoard, press, selectItem } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
@@ -15,6 +16,8 @@ const itemXIs = (page, id, x, eq) => page.waitForFunction(({ id, x, eq }) => { c
 const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent);
 const stageListens = (page) => page.evaluate(() => document.getElementById('draw-layer').style.pointerEvents);
 const itemIds = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.id));
+// The Konva layer's opacity (1 = strokes at full strength, 0.25 = dimmed by the spotlight).
+const layerOpacity = (page) => page.evaluate(() => document.getElementById('app').__pinboard.draw.layer.opacity());
 
 async function drag(page, x0, y0, x1, y1, { steps = 8, shift = false } = {}) {
   await page.mouse.move(x0, y0);
@@ -423,4 +426,35 @@ test('wheel-panning moves the stroke layer with the canvas', async ({ page, pinb
   expect(after.scale).not.toBe(before.scale);
   expect(pos.x).toBe(after.x);
   expect(pos.y).toBe(after.y);
+});
+
+// ---------- spotlight: every stroke dims with it ----------
+
+test('S dims every stroke to a quarter along with the items', async ({ page, pinboard }) => {
+  // Given an arrow stroke over an item, the select tool back, and the item selected
+  const [id] = await boardWithTwoItems(page, pinboard);
+  await setTool(page, 'a');
+  await drag(page, 220, 260, 1000, 560);
+  await setTool(page, 'v');
+  await selectItem(page, id);
+  expect(await layerOpacity(page)).toBe(1);
+  // When S is pressed
+  await press(page, 's');
+  // Then the stroke layer drops to a quarter
+  await expect.poll(() => layerOpacity(page)).toBe(0.25);
+});
+
+test('S pressed again restores every stroke to full opacity', async ({ page, pinboard }) => {
+  // Given an arrow stroke and the spotlight on
+  const [id] = await boardWithTwoItems(page, pinboard);
+  await setTool(page, 'a');
+  await drag(page, 220, 260, 1000, 560);
+  await setTool(page, 'v');
+  await selectItem(page, id);
+  await press(page, 's');
+  await expect.poll(() => layerOpacity(page)).toBe(0.25);
+  // When S is pressed again
+  await press(page, 's');
+  // Then the stroke layer is back to 1
+  await expect.poll(() => layerOpacity(page)).toBe(1);
 });

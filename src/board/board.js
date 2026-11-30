@@ -29,6 +29,7 @@ export class Board {
     this.selected = new Set();  // item ids
     this.interacted = null;     // item id with persistent interact (double-click)
     this.hoverInteract = null;  // item id while modifier held over it
+    this.spotlight = false;     // screen state, like INTERACT: never written to the store
     this.tool = 'select';
     this.modifier = CONFIG.interactModifier;
     // The grid canvas sits behind the item layer and is redrawn from the camera.
@@ -54,6 +55,7 @@ export class Board {
   onStore(kind) {
     if (kind === 'tab') {
       this.camera = new Camera(this.store.tab.camera);
+      this.setSpotlight(false);
       this.selected.clear(); this.interacted = null; this.hoverInteract = null;
       this.teardown(); this.render(); this.applyCamera();
       this.host.setMode('BOARD');
@@ -246,7 +248,22 @@ export class Board {
   itemById(id) { return this.store.tab.items.find((i) => i.id === id); }
   selectedItem() { return this.selected.size === 1 ? this.itemById([...this.selected][0]) : null; }
   view(id) { return this.views.get(id); }
-  clearSelection() { if (this.selected.size) { this.selected.clear(); this.render(); } }
+  clearSelection() { if (this.selected.size) { this.setSpotlight(false); this.selected.clear(); this.render(); } }
+
+  // ---------- spotlight ----------
+  // The single place the spotlight changes. Screen state only, like INTERACT: nothing is
+  // emitted, so the board is never marked dirty and no save is scheduled. Turning it on
+  // needs a selection (the lit item); turning it off always works. The flag drives one
+  // class on the item layer (the stylesheet dims every .item that is not .selected) and
+  // is published through the host so the draw slice dims its stroke layer.
+  setSpotlight(on) {
+    if (on && this.selected.size === 0) return;
+    if (on === this.spotlight) return;
+    this.spotlight = on;
+    this.layer.classList.toggle('spotlight', on);
+    this.host.setSpotlight(on);
+  }
+  toggleSpotlight() { this.setSpotlight(!this.spotlight); }
 
   // ---------- pointer: items ----------
   onItemPointerDown(e, item) {
@@ -383,8 +400,9 @@ export class Board {
     // items WITHOUT stopping propagation, so the event still reaches here; exit
     // INTERACT / start a pan only when the press is genuinely on empty board.
     if (e.target.closest?.('.item.interact')) return;
-    // Empty board click: clear selection and persistent interact.
+    // Empty board click: clear selection, spotlight, and persistent interact.
     this.setInteracted(null);
+    this.setSpotlight(false);
     this.selected.clear();
     this.render();
     this.host.setMode('BOARD');
@@ -459,7 +477,7 @@ export class Board {
   }
 
   add(item) { const r = ops.add(this.store, item); this.selected = new Set([r.id]); this.host.emit('change'); return r; }
-  deleteSelected() { ops.remove(this.store, this.selected); this.selected.clear(); this.setInteracted(null); this.host.emit('change'); }
+  deleteSelected() { ops.remove(this.store, this.selected); this.selected.clear(); this.setSpotlight(false); this.setInteracted(null); this.host.emit('change'); }
   duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.selected = new Set(copies.map((c) => c.id)); this.host.emit('change'); }
   nudge(dx, dy) { ops.nudge(this.store, this.selected, dx, dy); this.host.emit('change'); }
   reorder(dir) { ops.reorder(this.store, [...this.selected][0], dir); this.host.emit('change'); }

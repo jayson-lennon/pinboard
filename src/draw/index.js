@@ -51,6 +51,11 @@ export class DrawLayer {
       if (kind === 'camera') { this.applyCamera(); return; }
       if (kind === 'change') this.rebuild();
     });
+
+    // The board publishes the spotlight (dim everything but the selected item). Strokes are
+    // one Konva layer, so the whole layer dims together; no stroke geometry is consulted.
+    // Set on the LAYER, never per node: rebuild() recreates every node on each change.
+    host.onSpotlight((on) => { this.layer.opacity(on ? 0.25 : 1); this.layer.batchDraw(); });
   }
 
   resize() {

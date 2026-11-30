@@ -20,6 +20,7 @@ export function activate(host) {
     arrowdown: (e) => board.nudge(0, e.shiftKey ? 10 : 1),
     '[': () => board.reorder(-1),
     ']': () => board.reorder(1),
+    s: () => board.toggleSpotlight(),
   });
   // Every type's own rows, bound to the board's context.
   for (const t of types()) for (const k of t.keys) rows.push({ slice: t.type, keys: k.keys, desc: k.desc, when: k.when, run: (e) => k.run(ctx, e) });
@@ -30,6 +31,9 @@ export function activate(host) {
   // The board in turn publishes 'interacted' so the draw slice can compute the mode a tool
   // switch lands in (INTERACT survives a return to the select tool).
   host.registerCell('interacted', { get: () => board.interacted });
+  // The spotlight (dim all but the selected item). Screen state: published through the host,
+  // never the store, so toggling it marks nothing dirty and schedules no save.
+  host.registerCell('spotlight', { get: () => board.spotlight });
   // The live camera object itself (it is replaced on tab switch, so a getter, not a snapshot).
   host.registerCell('camera', { get: () => board.camera });
   // Placing a new item: `at` is a SCREEN point (a drop) or null (paste / picker → the

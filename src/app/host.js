@@ -9,6 +9,8 @@
 //   attachRows(rows)                       keybinds as data ({ slice, keys, desc, when, run })
 //   registerSlot(name, mount)              a toolbar slot the shell renders; mount(toolbarEl)
 //   setMode(mode, tool) / onMode(fn)       BOARD | INTERACT | DRAW, with the active tool
+//   setSpotlight(on) / onSpotlight(fn)     the board dims all but the selected item; the draw
+//                                          slice dims its stroke layer to match (screen state)
 //   onTheme(fn)                            the themes slice publishes each theme/mode change:
 //                                          fn(themeId, modeOfTheme, userMode, palettePair)
 //   toast(text)                            a transient message in the shell's toast area
@@ -25,6 +27,8 @@ export class Host {
     this._rows = [];
     this._slots = new Map();      // name -> mount(toolbarEl)
     this._modeListeners = new Set();
+    this._spotlightListeners = new Set();
+    this._spotlight = false;     // screen state: true while the board dims all but the selection
     this._themeListeners = new Set();
     this._theme = null;           // the latest published theme facts, replayed to late subscribers
     this._toastFn = null;
@@ -67,6 +71,17 @@ export class Host {
   get mode() { return this._mode.mode; }
   get tool() { return this._mode.tool; }
   onMode(fn) { this._modeListeners.add(fn); return () => this._modeListeners.delete(fn); }
+
+  // ---------- spotlight (published by the board; the draw slice dims its stroke layer) ----------
+  // Screen state, not board state: it is never emitted on the store. The latest value is
+  // remembered and replayed to a late subscriber, so the draw layer (which activates after
+  // the board) always starts consistent with the board.
+  setSpotlight(on) { this._spotlight = !!on; for (const fn of this._spotlightListeners) fn(this._spotlight); }
+  onSpotlight(fn) {
+    this._spotlightListeners.add(fn);
+    fn(this._spotlight);
+    return () => this._spotlightListeners.delete(fn);
+  }
 
   // ---------- theme (published by the themes slice; read by any) ----------
   // Themes apply BEFORE the slices that read them are built (so the first paint is already
