@@ -456,6 +456,18 @@ test('the size stepper − steps down the ladder', async ({ page, pinboard }) =>
   expect((await box(page)).fontSize).toBe(14);
 });
 
+test('the size input has no native number spinner', async ({ page, pinboard }) => {
+  // Given a selected note.
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+
+  // When reading the size input's appearance.
+  const appearance = await tb(page).locator('.note-tb-size').evaluate((el) => getComputedStyle(el).appearance);
+
+  // Then it is a plain text field (the toolbar's own − / + buttons do the stepping).
+  expect(appearance).toBe('textfield');
+});
+
 test('typing a size into the stepper sets it', async ({ page, pinboard }) => {
   // Given a selected note.
   await openWithNote(page, pinboard);

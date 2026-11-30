@@ -415,6 +415,12 @@
 .item-note .note-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 
 .item-note .note-tb-size { width: 44px; text-align: center; padding: 0 2px; cursor: text; }
+/* No native number spinner: the toolbar has its own − / + buttons, and Firefox draws one
+   whenever appearance is left at auto. `appearance: textfield` is the standard; Chromium
+   needs the two pseudo-elements hidden as well. */
+.item-note .note-tb-size { appearance: textfield; -moz-appearance: textfield; }
+.item-note .note-tb-size::-webkit-inner-spin-button,
+.item-note .note-tb-size::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
 .item-note .note-tb-step { width: 22px; padding: 0; }
 
