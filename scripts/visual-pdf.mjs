@@ -349,8 +349,11 @@ await checkpoint('29-hl-persist-reload', 'Reload the page: is the remaining high
   await page.waitForFunction(() => [...document.querySelectorAll('.item-pdf-highlight')].some((el) => el.getBoundingClientRect().width > 100), null, { timeout: 10000 });
   ctx_hlAfterReload = await hlFacts();
   // Enter INTERACT so the text layer exists and the box can be compared with its span.
-  const c = await pageCentre();
-  await page.mouse.dblclick(c.x + c.w * 0.5, c.y + c.h * 0.3);
+  // Click inside the highlight box itself (guaranteed over the item). The canvas centre
+  // is NOT safe here: the camera is restored from board.json after reload, and after the
+  // earlier move/resize checkpoints the centre can land under the tab-rail overlay.
+  const b = ctx_hlAfterReload.boxes[0];
+  await page.mouse.dblclick(b.x + 24, b.y + b.h / 2);
   await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
   ctx_hlReloadAlign = await page.evaluate(() => {
     const b = document.querySelector('.item-pdf-highlight').getBoundingClientRect();
