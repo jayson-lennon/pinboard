@@ -97,6 +97,104 @@ test('a link item is clickable only in INTERACT: the shield covers it until the 
   expect(hit).toBe(true);
 });
 
+// ---------- the card is the size of its address ----------
+
+const cardBox = (page, id) => page.locator(`.item[data-id="${id}"]`).boundingBox();
+
+test('a short address makes a narrow card, no wider than it needs to be', async ({ page, pinboard }) => {
+  // Given an empty board
+  await openPage(pinboard);
+  // When a short URL is pasted
+  await pasteClipboard(page, { text: 'https://x.dev' });
+  await waitCount(page, 1);
+  // Then the card is at the minimum width and only one line tall — not a fixed 480×160 card
+  const [it] = await items(page);
+  const box = await cardBox(page, it.id);
+  expect(Math.round(box.width)).toBe(160);
+  expect(box.height).toBeLessThan(60);
+});
+
+test('a long address makes a card at the maximum width that wraps and grows taller', async ({ page, pinboard }) => {
+  // Given an empty board
+  await openPage(pinboard);
+  // When a URL far longer than one line is pasted
+  const long = 'https://example.com/' + 'a-very-long-path-segment/'.repeat(12);
+  await pasteClipboard(page, { text: long });
+  await waitCount(page, 1);
+  // Then the card is exactly the maximum width, and taller than one line because the text wraps
+  const [it] = await items(page);
+  const box = await cardBox(page, it.id);
+  expect(Math.round(box.width)).toBe(480);
+  expect(box.height).toBeGreaterThan(60);
+  // And the whole address is on the card, wrapped, not clipped
+  await expect(page.locator(`.item[data-id="${it.id}"] a.item-link-url`)).toHaveText(long);
+});
+
+test('the card shows a globe before the address', async ({ page, pinboard }) => {
+  // Given a pasted link
+  await openPage(pinboard);
+  await pasteClipboard(page, { text: 'https://example.com' });
+  await waitCount(page, 1);
+  // When the card's content is read
+  const [it] = await items(page);
+  const card = page.locator(`.item[data-id="${it.id}"] .item-link`);
+  // Then a globe comes first, and the address follows it
+  await expect(card.locator('.item-link-icon')).toHaveText('🌐');
+  await expect(card.locator('a.item-link-url')).toHaveText('https://example.com');
+  const [first, second] = await card.evaluate((el) => [el.firstChild.className, el.lastChild.className]);
+  expect(first).toContain('item-link-icon');
+  expect(second).toContain('item-link-url');
+});
+
+test('a wrapped address keeps every line beside the globe, not under it', async ({ page, pinboard }) => {
+  // Given a long address pasted, so its card wraps to several lines
+  await openPage(pinboard);
+  await pasteClipboard(page, { text: 'https://example.com/' + 'a-very-long-path-segment/'.repeat(12) });
+  await waitCount(page, 1);
+  // When the left edge of every rendered line of the address is read against the card
+  const [it] = await items(page);
+  const geom = await page.evaluate((id) => {
+    const card = document.querySelector(`.item[data-id="${id}"] .item-link`);
+    const a = card.querySelector('a.item-link-url');
+    const icon = card.querySelector('.item-link-icon').getBoundingClientRect();
+    const cb = card.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(a);
+    const rects = [...range.getClientRects()].filter((r) => r.width > 1);
+    return {
+      lineLefts: [...new Set(rects.map((r) => Math.round(r.left - cb.left)))],
+      iconRight: Math.round(icon.right - cb.left),
+      firstLineTop: Math.round(Math.min(...rects.map((r) => r.top)) - cb.top),
+      iconTop: Math.round(icon.top - cb.top),
+      lines: new Set(rects.map((r) => Math.round(r.top))).size,
+      lastLineBottom: Math.round(Math.max(...rects.map((r) => r.bottom)) - cb.top),
+      cardH: Math.round(cb.height),
+    };
+  }, it.id);
+  // Then every line starts at one x, clear of the globe, and the first line is beside it
+  expect(geom.lines).toBeGreaterThan(1);
+  expect(new Set(geom.lineLefts).size).toBe(1);
+  expect(geom.lineLefts[0]).toBeGreaterThanOrEqual(geom.iconRight + 4);
+  expect(geom.firstLineTop).toBe(geom.iconTop);
+  // And the card is tall enough to hold the last line: nothing is clipped
+  expect(geom.cardH).toBeGreaterThanOrEqual(geom.lastLineBottom);
+});
+
+test('a link card, once made, keeps its box across a reload', async ({ page, pinboard }) => {
+  // Given a short link whose card was sized to its address, saved
+  const before = JSON.stringify(pinboard.savedBoard());
+  await openPage(pinboard);
+  await pasteClipboard(page, { text: 'https://x.dev' });
+  await waitCount(page, 1);
+  await waitForSavedBoard(pinboard, before);
+  const [it] = await items(page);
+  // When the page is reloaded
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
+  // Then the card is the same box — the size was fixed at creation and is not re-derived
+  const box = await cardBox(page, it.id);
+  expect(Math.round(box.width)).toBe(160);
+});
+
 // ---------- a file path ----------
 
 test('pasting the path of an existing file imports it like a drop', async ({ page, pinboard }) => {

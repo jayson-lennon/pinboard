@@ -70,7 +70,7 @@ Anything else on the clipboard is left alone.
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
-| Web address (pasted) | The URL as a link. Double-click it (or hold `Alt`) and click to open it in a new browser tab. |
+| Web address (pasted) | A small card — 🌐 and the URL, sized to the address (up to 480 px wide; longer ones wrap). Double-click it (or hold `Alt`) and click to open it in a new browser tab. |
 | Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
 | Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
 | Code & config (`.py`, `.js`, `.ts`, `.rs`, `.go`, `.c`, `.json`, `.yml`, `.toml`, `.sql`, `Dockerfile`, `Makefile`…) | The file in monospace with syntax highlighting. An extension that isn't on the list still opens — as plain text. |

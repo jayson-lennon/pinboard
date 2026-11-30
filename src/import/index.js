@@ -101,14 +101,12 @@ export function activate(host) {
       return;
     }
 
-    // Plain text: a URL, else a file path, else nothing.
+    // Plain text: a URL, else a file path, else nothing. A URL is placed like the HTML
+    // image: the type's own create() sizes the new item from what it recognised.
     const hit = forText(form.text);
     if (hit) {
       e.preventDefault();
-      const size = hit.type.initialSize();
-      const item = normalizeItem({ type: hit.type.type, src: hit.value, x: 0, y: 0, w: size.w, h: size.h, rotation: 0 });
-      if (item) host.cell('add')({ ...item }, null);
-      host.emit('change');
+      await place(hit.type, hit.value);
       return;
     }
     const path = form.text.trim();

@@ -5,6 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as link from './index.js';
 
+// fitWidth's DOM-free icon advance, so the arithmetic below is exact.
+const ICON_W = 16;
+const PAD = 24;
+
 const F = (name, type = '') => ({ name, type });
 
 // ---------- the contract ----------
@@ -141,4 +145,42 @@ test('fromText tolerates a missing value', () => {
 
   // Then it answers null rather than throwing.
   assert.equal(v, null);
+});
+
+// ---------- fitWidth: the card's width from the address's text width ----------
+
+test('a short address gets the minimum width, not a sliver', () => {
+  // Given an address only a few characters wide.
+  // When fitting the card's width.
+  const w = link.fitWidth(20);
+
+  // Then the card is the minimum width, so the icon, a few characters and the grips fit.
+  assert.equal(w, link.MIN_WIDTH);
+});
+
+test('a medium address gets exactly its own width: padding, icon and text', () => {
+  // Given an address 200px wide on one line.
+  // When fitting the card's width.
+  const w = link.fitWidth(200);
+
+  // Then the card is padding + icon + text, to the pixel.
+  assert.equal(w, PAD + ICON_W + 200);
+});
+
+test('a long address is capped at the maximum width and wraps instead', () => {
+  // Given an address far wider than any card should be.
+  // When fitting the card's width.
+  const w = link.fitWidth(5000);
+
+  // Then the card is the maximum width, and nothing more.
+  assert.equal(w, link.MAX_WIDTH);
+});
+
+test('a width between the bounds is rounded, never fractional', () => {
+  // Given an address whose fitted width lands on a fraction.
+  // When fitting the card's width.
+  const w = link.fitWidth(199.4);
+
+  // Then it is a whole number of pixels.
+  assert.equal(Number.isInteger(w), true);
 });
