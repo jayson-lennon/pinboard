@@ -1,7 +1,7 @@
 // Document items (markdown, code, plain text), the placeholder for an unreadable file, the
 // sandbox, and the theme system: the mode toggle, persistence, system-follows-OS, the picker,
 // and a theme dropped into the live project.
-import { test, expect, dropFiles, holdAltOver, releaseAlt, selectItem, waitForSavedBoard } from './fixture.mjs';
+import { test, expect, dropFiles, holdAltOver, releaseAlt, selectItem, waitForSavedBoard, pasteClipboard } from './fixture.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -386,6 +386,20 @@ test('holding the interact modifier over a code item shows the chip, and releasi
   await releaseAlt(page);
   await page.mouse.move(5, 5);
   await expect(page.locator(CHIP)).toBeHidden();
+});
+
+test('a pasted link item shows no filename chip, even in INTERACT, because its src is an address not a file', async ({ page, pinboard }) => {
+  // Given a link item pasted from a URL whose last path segment looks like a file name
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await pasteClipboard(page, { text: 'https://example.com/docs/setup.rs' });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  // When the link item is put in INTERACT
+  await enterInteract(page);
+  // Then no chip is visible: the board names files, and a link is not one
+  await expect(page.locator('.item')).toHaveClass(/item-link/);
+  await expect(page.locator('.item-filename')).toBeHidden();
+  await expect(page.locator('.item-filename-name')).toHaveText('');
 });
 
 test('the chip sits outside the item, wholly above its top edge and flush to its left', async ({ page, pinboard }) => {

@@ -25,8 +25,14 @@ export const test = base.extend({
     h.removeProject(dir);
   }, { scope: 'worker' }],
 
+  // The console errors ONE test declares it expects (a test that deliberately makes the server
+  // answer 4xx/5xx to a browser fetch, which Chromium logs). Default: none — every other test
+  // stays strict. `test.describe.configure` cannot carry it, so a spec sets it through the
+  // `allowConsoleError` fixture: `test.use({ allowConsoleError: ['404'] })` in a describe block.
+  allowConsoleError: [async ({}, use) => { await use([]); }, { option: true }],
+
   // A fresh context + page per test, with the console/pageerror gate attached.
-  page: async ({ browser }, use) => {
+  page: async ({ browser, allowConsoleError }, use) => {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     const errors = [];
@@ -34,8 +40,10 @@ export const test = base.extend({
     page.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
     await use(page);
     await context.close();
-    // The gate: a printed error is not a test result. Any error fails THIS test.
-    expect(errors, 'page errors / console.error during the test').toEqual([]);
+    // The gate: a printed error is not a test result. Any error fails THIS test — except the
+    // ones this test named in advance and why.
+    const unexpected = errors.filter((e) => !allowConsoleError.some((frag) => e.includes(frag)));
+    expect(unexpected, 'page errors / console.error during the test').toEqual([]);
   },
 
   // What a spec drives the app through: the project, the URL, and the setup verbs.
@@ -102,6 +110,25 @@ export async function dropFiles(page, files, at = { x: 640, y: 400 }) {
     return dt;
   }, specs);
   await page.dispatchEvent('#app', 'drop', { dataTransfer: data, clientX: at.x, clientY: at.y });
+}
+
+// Paste a clipboard. `text` and `html` are strings; `files` is [{ name, mimeType, buffer }].
+// Builds a DataTransfer carrying exactly those forms and dispatches a cancelable `paste` on
+// `target` (a selector; the document body by default, so no text field has focus).
+export async function pasteClipboard(page, { text, html, files = [], target } = {}) {
+  const specs = files.map((f) => ({ name: f.name, mimeType: f.mimeType, b64: f.buffer.toString('base64') }));
+  const where = target ? `document.querySelector(${JSON.stringify(target)})` : 'document.body';
+  await page.evaluate(([t, h, list, w]) => {
+    const dt = new DataTransfer();
+    if (t) dt.setData('text/plain', t);
+    if (h) dt.setData('text/html', h);
+    for (const s of list) {
+      const bytes = Uint8Array.from(atob(s.b64), (c) => c.charCodeAt(0));
+      dt.items.add(new File([bytes], s.name, { type: s.mimeType }));
+    }
+    const el = eval(w);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [text || '', html || '', specs, where]);
 }
 
 // Wait for the debounced save (1 s) to have written a board.json that differs from

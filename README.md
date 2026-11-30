@@ -50,9 +50,19 @@ If the port is taken, the server says so and suggests the next one.
 
 ## Adding material
 
-Drop files from your file manager anywhere onto the board, paste an image from the
-clipboard, or press `I` to pick files. A copy of every file is placed in the project's
-`media/` folder — the original is never touched.
+Drop files from your file manager anywhere onto the board, paste from the clipboard, or
+press `I` to pick files. A copy of every file is placed in the project's `media/` folder —
+the original is never touched.
+
+The clipboard can hold any of these, and one paste makes one item:
+
+- **an image file** — a screenshot, or "Copy image" in an editor;
+- **an image copied from a web page** — it arrives as HTML, so the server fetches the picture
+  into `media/` once, and the board works offline afterwards;
+- **a web address** (`http://` or `https://`) — it becomes a link item;
+- **the path of a file** (absolute, or starting with `~`) — copied in exactly as if dropped.
+
+Anything else on the clipboard is left alone.
 
 | You add | You get |
 |---|---|
@@ -60,6 +70,7 @@ clipboard, or press `I` to pick files. A copy of every file is placed in the pro
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
+| Web address (pasted) | A small card — 🌐 and the URL, sized to the address (up to 480 px wide; longer ones wrap). Double-click it (or hold `Alt`) and click to open it in a new browser tab. |
 | Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
 | Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
 | Code & config (`.py`, `.js`, `.ts`, `.rs`, `.go`, `.c`, `.json`, `.yml`, `.toml`, `.sql`, `Dockerfile`, `Makefile`…) | The file in monospace with syntax highlighting. An extension that isn't on the list still opens — as plain text. |
@@ -241,22 +252,18 @@ the browser console rather than breaking the app.
 
 | Key | Action |
 |---|---|
-| `V` | Select tool (return to item manipulation) |
-| `P` | Freehand pen tool |
-| `L` | Line tool |
-| `A` | Arrow tool |
-| `R` | Rectangle tool |
-| `O` | Ellipse tool |
-| `E` | Eraser tool (click a stroke to delete it) |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Shift+Z` | Redo |
+| `Ctrl+Y` | Redo |
 | `N` | New tab (inserted after the current tab) |
 | `Ctrl+Shift+D` | Duplicate the current tab (items, strokes and camera; inserted after it) |
 | `F2` | Rename the current tab |
 | `Page Up` | Previous tab |
 | `Page Down` | Next tab |
 | `Shift+Delete` | Delete the current tab (asks for confirmation) |
-| `I` | Add file… (opens a file picker; files are copied into media/) |
-| `Delete` | Delete the selected item(s) |
-| `Backspace` | Delete the selected item(s) |
+| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
+| `Shift+/ / Escape` | Show keyboard shortcuts (Escape or ? closes) |
+| `Delete / Backspace` | Delete the selected item(s) |
 | `Ctrl+D` | Duplicate the selected item(s) |
 | `←` | Nudge the selected item(s) left by 1px (Shift: 10px) |
 | `→` | Nudge the selected item(s) right by 1px (Shift: 10px) |
@@ -265,16 +272,20 @@ the browser console rather than breaking the app.
 | `[` | Send the selected item(s) backward one level |
 | `]` | Bring the selected item(s) forward one level |
 | `S` | Spotlight the selected item(s): dim everything else (toggle) |
+| `V` | Select tool (return to item manipulation) |
+| `P` | Freehand pen tool |
+| `L` | Line tool |
+| `A` | Arrow tool |
+| `R` | Rectangle tool |
+| `O` | Ellipse tool |
+| `E` | Eraser tool (click a stroke to delete it) |
+| `K` | Toggle the laser pointer (a trailing cursor; clicks pass through) |
+| `I` | Add file… (opens a file picker; files are copied into media/) |
 | `Ctrl+Page Up` | Previous page of the selected PDF |
 | `Ctrl+Page Down` | Next page of the selected PDF |
 | `Home` | Set the video start mark to the current playhead |
 | `End` | Set the video end mark to the current playhead |
 | `Shift+Home` | Clear the video start/end marks |
-| `Ctrl+Z` | Undo |
-| `Ctrl+Shift+Z` | Redo |
-| `Ctrl+Y` | Redo |
-| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
-| `K` | Toggle the laser pointer (a trailing cursor; clicks pass through) |
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
 sideways · double-click an item = interact · hold `Alt` over an item = interact while held ·

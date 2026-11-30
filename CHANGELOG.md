@@ -7,4 +7,6 @@
 - Add "spotlight" feature that dims everything except the selected item.
 - Make sidebar resizable + swap edges
 - Add laser pointer.
+- Add help popup.
+- Can now paste URLs, images from web, and file paths.
 - Add filename chip to imported items.

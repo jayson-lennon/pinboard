@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG, MOD_LABEL } from './keys.js';
-import { eventToKey, isTextInput, lookup } from './keymap.js';
+import { eventToKey, isTextInput, lookup, prettyKey } from './keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -52,6 +52,13 @@ test('a slash resolves to "/"', () => {
   // When it is resolved
   // Then the name is "/"
   assert.equal(eventToKey(ev('/', 'Slash')), '/');
+});
+
+test('? resolves to "shift+/" — Shift stays on a non-letter key', () => {
+  // Given the / key pressed with Shift held (the ? key)
+  // When it is resolved
+  // Then the name keeps its shift modifier, unlike a letter where Shift is only a constraint
+  assert.equal(eventToKey(ev('?', 'Slash', { s: true })), 'shift+/');
 });
 
 test('PageUp resolves to "pageup"', () => {
@@ -260,3 +267,20 @@ test('the default colour is a six-digit hex string', () => {
   // Then it matches
   assert.match(CONFIG.defaultColor, /^#[0-9a-f]{6}$/i);
 });
+
+// One test per (bound name → on-screen spelling). Shared by README and the shortcuts popup.
+const PRETTY = [
+  { k: 'shift+/', want: 'Shift+/' },
+  { k: 'escape', want: 'Escape' },
+  { k: 'ctrl+shift+z', want: 'Ctrl+Shift+Z' },
+  { k: 'arrowleft', want: '←' },
+  { k: 'pageup', want: 'Page Up' },
+];
+for (const { k, want } of PRETTY) {
+  test(`prettyKey spells ${k} as ${want}`, () => {
+    // Given a bound key name
+    // When it is pretty-printed
+    // Then it reads the way a human would type it
+    assert.equal(prettyKey(k), want);
+  });
+}

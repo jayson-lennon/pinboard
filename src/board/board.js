@@ -16,7 +16,7 @@
 import { Camera } from '../core/camera.js';
 import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
-import { mountView as mountItem } from '../items/index.js';
+import { mountView as mountItem, isFileSrc } from '../items/index.js';
 import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, rotation, modifierHeld } from './geometry.js';
 
@@ -209,10 +209,12 @@ export class Board {
   }
 
   // The file's name, without its folder: the chip shows `lib.rs`, never `media/lib.rs`.
+  // Only an item made from a file has a chip: a link's src is its URL, and its last path
+  // segment would read like a file name.
   styleFilenameChip(w, item) {
     const chip = w.querySelector('.item-filename');
     if (!chip) return;
-    const name = item.src ? item.src.split('/').pop() : '';
+    const name = isFileSrc(item.src) ? item.src.split('/').pop() : '';
     const label = chip.querySelector('.item-filename-name');
     const pin = chip.querySelector('.item-pin');
     // The tooltip goes on the visible box, so it appears when the pointer is on what the

@@ -13,8 +13,9 @@ import * as pdf from './pdf/index.js';
 import * as image from './image/index.js';
 import * as video from './video/index.js';
 import * as html from './html/index.js';
+import * as link from './link/index.js';
 
-const TYPES = [markdown, text, pdf, image, video, html];
+const TYPES = [markdown, text, pdf, image, video, html, link];
 
 import { placeholder } from './common.js';
 import { uid } from '../core/ids.js';
@@ -39,8 +40,37 @@ export function forFile(file) {
       || null;
 }
 
+// The type whose contract wants this clipboard TEXT (a link for a bare http(s) URL), or null
+// when none does. Asks each type's optional `fromText` in registry order and returns
+// { type, value } — what the type recognised stays the type's business, so a caller never
+// learns what a link "looks like".
+export function forText(text) {
+  for (const t of TYPES) {
+    const v = t.fromText?.(text);
+    if (v) return { type: t, value: v };
+  }
+  return null;
+}
+
+// The type whose contract wants this clipboard HTML (an image for an <img src>), or null.
+// Asks each type's optional `fromHtml` in registry order; returns { type, value }.
+export function forHtml(html) {
+  for (const t of TYPES) {
+    const v = t.fromHtml?.(html);
+    if (v) return { type: t, value: v };
+  }
+  return null;
+}
+
 // The type contract named `type`, or null for an unknown name.
 export function byName(type) { return TYPES.find((t) => t.type === type) || null; }
+
+// Does an item's `src` name a file in the project rather than an address? Re-exported from
+// common.js because the registry is the one face of `items` other slices may import: the
+// board asks this before it names a file (the filename chip). Every imported file is copied
+// into media/ and referenced by a relative path; a link item's `src` is its URL, whose last
+// path segment would read like a file name.
+export { isFileSrc } from './common.js';
 
 // Give an item copy fresh ids: a new item id, and — through the item's own type — fresh
 // ids for anything inside it that is keyed on replay (a PDF's highlights: the viewer's

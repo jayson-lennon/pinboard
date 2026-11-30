@@ -147,6 +147,37 @@
 
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 
+/* Link item: a globe, then the URL as a link. The shield covers it in BOARD mode like any
+   content, so it is clickable only in INTERACT. The text breaks anywhere so a long URL never
+   overflows the box, and wraps under itself (a hanging indent the width of the icon) rather
+   than under the globe. The box itself is sized to the address when the link is created. */
+.item-link {
+  position: absolute; inset: 0; padding: 12px; font: 13px/1.4 var(--font);
+  background: var(--item-bg); overflow: hidden;
+}
+
+/* The globe is pinned in the card's top-left padding and takes no part in the text flow; the
+   address is a block indented past it, so the first line sits beside the globe AND every
+   wrapped line starts at the same x — under the first line, never under the globe. The
+   indent must clear the icon: 16px glyph plus a 6px gap. */
+.item-link-icon {
+  position: absolute; left: 12px; top: 12px; color: var(--fg-dim); user-select: none;
+  /* Decoration: never a click target. The anchor beneath it spans the indent, so a click on
+     the globe in INTERACT opens the link rather than hitting the icon. */
+  pointer-events: none;
+}
+
+.item-link-url { display: block; padding-left: 22px; color: var(--accent); overflow-wrap: anywhere; }
+
+/* The off-screen element a new link is measured in: the card's typography, out of flow and out
+   of view. It is first laid out at max-content (the address on one line, to read its natural
+   width) and then given the clamped width to read the wrapped height — so it wraps normally
+   and `inset` must not pin it to a viewport-sized box. It exists for one measurement. */
+.item-link-measure {
+  position: absolute; left: -99999px; top: 0; inset: auto; visibility: hidden;
+  width: max-content; height: auto; box-sizing: border-box;
+}
+
 /* PDF item: the pdf.js viewer in an iframe (src/items/pdf.js). Fills the item; the board's
    shield sits above it in BOARD mode like every other item. */
 .item-pdf-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
@@ -214,8 +245,13 @@
 }
 .item.interact .item-filename,
 .item.pinned .item-filename { display: flex; }
-/* An item with no file has nothing to name. */
-.item-filename.no-file { display: none; }
+/* An item with no file has nothing to name, and this must win over the two rules above
+   whatever the item's state: interact, pinned, or both. Each of those is a two-class
+   selector, so a one-class rule here loses on specificity however late it sits in the file.
+   A link item is the case that exposes it: it is not a file, and it can be interacted. */
+.item-filename.no-file,
+.item.interact .item-filename.no-file,
+.item.pinned .item-filename.no-file { display: none; }
 
 /* The visible chip: what the user sees as "the chip". It fills the hover reach above. */
 .item-filename-box {
