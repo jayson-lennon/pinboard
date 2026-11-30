@@ -1,0 +1,6 @@
+/* The laser's cursor rule, carried INTO each iframe item's document by a <link>.
+   A parent rule cannot cross the frame boundary, and an inline <style> is blocked by the
+   pdf.js viewer's own Content-Security-Policy (style-src 'self'). A same-origin stylesheet
+   file is what that policy permits, so this file is served from build/ and linked from
+   every tracked frame. laser.js toggles the link's `disabled` to follow the laser. */
+html, body, * { cursor: none !important; }

@@ -58,6 +58,10 @@ cpSync(join(root, 'vendor/pdfjs'), join(out, 'pdfjs'), { recursive: true });
 // A fresh build/ must not keep a stale viewer; the caller wipes build/ first (see below).
 
 copyFileSync(join(root, 'src/index.html'), join(out, 'index.html'));
+// The laser slice's cursor rule for iframe items: linked (not inlined) from each frame's
+// document, because the pdf.js viewer's CSP forbids inline <style> but permits a same-origin
+// stylesheet file. Served at the root so the <link> is origin-relative from any frame.
+copyFileSync(join(root, 'src/laser/frame-cursor.css'), join(out, 'laser-cursor.css'));
 // Styles: one stylesheet per slice, concatenated in boot order (throws on a cross-slice rule).
 writeFileSync(join(out, 'styles.css'), concatStyles(root));
 

@@ -167,6 +167,16 @@ Press `H`. The rail, status strip, and toolbar slide off-screen. Move the pointe
 the rail's edge (or the top edge) and they slide back out; move away and they
 retract. `H` again to bring them back for good.
 
+## Laser pointer
+
+Press `K`, or click **Laser** in the toolbar, to turn a trailing pointer on: a bright dot
+with a fading tail that follows the mouse and **replaces the cursor** everywhere — over the
+board, the items, the rail and toolbar, and inside an interacted PDF, web page or text item.
+It is for pointing at things in a recording. Clicks pass straight through it (drawing, panning
+and clicking inside items work exactly as before) and nothing about it is saved: it leaves no
+stroke, has no undo entry, and is gone on reload. The colour chip beside the button picks its
+colour. `K` again turns it off.
+
 ## Saving
 
 Everything saves automatically, about a second after each change and whenever you
@@ -263,9 +273,11 @@ the browser console rather than breaking the app.
 | `Ctrl+Shift+Z` | Redo |
 | `Ctrl+Y` | Redo |
 | `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
+| `K` | Toggle the laser pointer (a trailing cursor; clicks pass through) |
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
-sideways · double-click an item = interact · hold `Alt` over an item = interact while held.
+sideways · double-click an item = interact · hold `Alt` over an item = interact while held ·
+with the laser on (`K`) the cursor is hidden and the trail follows the mouse, clicks unchanged.
 
 ## License
 
