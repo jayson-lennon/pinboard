@@ -2,7 +2,7 @@
 // Each checkpoint records DOM facts; screenshots go to .visual/ for the image model.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from './net.mjs';
@@ -13,6 +13,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = [];
+let ctx_dedupe = null;
+let mediaBefore = 0;
 
 const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
@@ -149,9 +151,27 @@ await checkpoint('9-rotate-centre-verify', '(DOM fact) Did the item centre stay 
   // nothing; facts captured
 });
 
-writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, serverLog }, null, 2));
+await checkpoint('10-dedupe-second-drop', 'Is there now a SECOND checkerboard item (offset slightly)? Are both checkerboards visible?', '2 images, same src, media/ count unchanged', async () => {
+  mediaBefore = readdirSync(join(proj, 'media')).length;
+  // Drop the identical file a second time at a different spot.
+  await dropFiles(['/fixtures/checker.png'], 600, 400);
+  await sleep(700);
+  ctx_dedupe = await page.evaluate(() => {
+    const { store } = document.getElementById('app').__pinboard;
+    const imgs = store.tab.items.filter((i) => i.type === 'image');
+    return { imgs: imgs.map((i) => i.src), n: imgs.length };
+  });
+});
+
+writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, serverLog, ctx_dedupe }, null, 2));
 await browser.close();
 server.kill();
+// Dedupe fact: the media/ folder of the temp project must hold exactly the same number
+// of files as before the second drop of an identical file.
+const mediaAfter = readdirSync(join(proj, 'media')).length;
+const sameSrc = ctx_dedupe?.imgs.length === 2 && ctx_dedupe.imgs[0] === ctx_dedupe.imgs[1];
+console.log(`  dedupe: media/ before=${mediaBefore} after=${mediaAfter} items=${ctx_dedupe?.n} sameSrc=${sameSrc}`);
+report.find((r) => r.name === '10-dedupe-second-drop').dedupe = { before: mediaBefore, after: mediaAfter, sameSrc, pass: mediaBefore === mediaAfter && sameSrc };
 console.log(`\n${report.filter((r) => !r.error).length}/${report.length} captured; console errors: ${consoleErrors.length}`);
 // Rotation check: centre before (checkpoint 7 facts) vs after (checkpoint 8 facts).
 {

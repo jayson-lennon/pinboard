@@ -9,12 +9,15 @@ Endpoints:
   GET  <path>                -> static file from the project folder, with HTTP Range support
   POST /save                 -> write board.json atomically (body: the JSON text)
   POST /import?name=<file>   -> write the body into media/<file>, returns {"path": "media/<file>"}
+  GET  /import?hash=<sha256> -> if a file with that hash exists in media/, returns
+                               {"path": "media/<file>"}; 404 otherwise (client uploads)
 
 Run from the project folder:  python3 server.py [--port N] [--dir DIR]
                                   python3 server.py 9000        (bare port also accepted)
 """
 import argparse
 import errno
+import hashlib
 import json
 import mimetypes
 import os
@@ -77,6 +80,13 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", ""):
             return self._serve_file(os.path.join(BUILD, "index.html"))
+        if path == "/import":
+            # De-dupe lookup: GET /import?hash=<sha256> asks "does a file with these bytes
+            # already exist in media/?" so the client can reuse it instead of storing a
+            # duplicate. A miss is a 404 and the client uploads normally. GET has no
+            # body, so this never touches _body() (a POST with an empty body does not
+            # send Content-Length and can deadlock the keep-alive connection).
+            return self._hash_lookup(parsed)
         if path == "/board.json" and not os.path.isfile(BOARD):
             # No board yet (fresh project): answer "no content" rather than a 404 so the
             # browser console stays clean on first load. The client starts empty.
@@ -190,6 +200,17 @@ class Handler(SimpleHTTPRequestHandler):
             raise
         self._json(200, {"ok": True})
 
+    # ---- GET /import?hash=<sha256>: de-dupe lookup (never reads a body) ----
+    def _hash_lookup(self, parsed):
+        qs = parse_qs(parsed.query)
+        digest = (qs.get("hash") or [""])[0].strip().lower()
+        if not HASH_RE.match(digest):
+            return self._json(400, {"error": "bad hash"})
+        rel = _find_by_hash(digest)
+        if rel is None:
+            return self._json(404, {"error": "no such file"})
+        return self._json(200, {"path": rel})
+
     # ---- POST /import: store an uploaded file under media/ ----
     def _import(self, parsed):
         qs = parse_qs(parsed.query)
@@ -210,6 +231,37 @@ class Handler(SimpleHTTPRequestHandler):
             f.write(body)
         rel = os.path.relpath(final, PROJECT).replace(os.sep, "/")
         self._json(200, {"path": rel, "bytes": len(body)})
+
+
+HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _find_by_hash(digest):
+    """Return 'media/<name>' for the first file under media/ whose SHA-256 is `digest`,
+    or None. Scans on demand (no index file); best-effort and never raises for the caller."""
+    if not os.path.isdir(MEDIA):
+        return None
+    try:
+        names = sorted(os.listdir(MEDIA))
+    except OSError:
+        return None
+    for name in names:
+        full = os.path.join(MEDIA, name)
+        try:
+            if not os.path.isfile(full) or os.path.islink(full):
+                continue
+            h = hashlib.sha256()
+            with open(full, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() == digest:
+                rel = os.path.relpath(full, PROJECT).replace(os.sep, "/")
+                # Only ever hand back a path that really lives inside media/.
+                if os.path.commonpath([os.path.realpath(full), os.path.realpath(MEDIA)]) == os.path.realpath(MEDIA):
+                    return rel
+        except OSError:
+            continue
+    return None
 
 
 DEFAULT_PORT = 8765

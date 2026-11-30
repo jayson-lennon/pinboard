@@ -3,6 +3,7 @@
 Run:  python3 -m unittest test_server
 """
 import json
+import hashlib
 import os
 import shutil
 import socket
@@ -219,6 +220,79 @@ class ServerTest(unittest.TestCase):
         self.post("/save", b'{"sentinel": true}')
         self.post("/import?name=../board.json", b"pwn")
         self.assertNotEqual(self.read("board.json"), b"pwn")
+
+    # ---- /import?hash= (de-dupe lookup) ----
+    def _sha(self, data):
+        return hashlib.sha256(data).hexdigest()
+
+    def _lookup(self, digest, body=None):
+        # The lookup is a GET (no body). `body` given → POST (hash must be ignored).
+        if body is None:
+            return self.get("/import?hash=" + digest)
+        return self.post("/import?hash=" + digest, body)
+
+    def test_hash_lookup_hit(self):
+        status, _, body = self._lookup(self._sha(b"unique-dedupe-bytes"))
+        self.assertEqual(status, 404)  # nothing there yet
+        status, _, body = self.post("/import?name=dedupe-hit.txt", b"unique-dedupe-bytes")
+        self.assertEqual(json.loads(body)["path"], "media/dedupe-hit.txt")
+        status, _, body = self._lookup(self._sha(b"unique-dedupe-bytes"))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/dedupe-hit.txt")
+
+    def test_hash_lookup_miss_is_404(self):
+        status, _, body = self._lookup(self._sha(b"never-imported" * 5))
+        self.assertEqual(status, 404)
+
+    def test_hash_lookup_rejects_bad_hash(self):
+        # Malformed digests are a 400, never a scan. (Encoded: a raw quote/space would
+        # make the URL itself invalid before the request is even sent.)
+        for bad in ("zz", "abc" * 30, "'; drop table"):
+            status, _, body = self.get("/import?hash=" + urllib.parse.quote(bad, safe=""))
+            self.assertEqual(status, 400, bad)
+            self.assertIn(b"bad hash", body)
+
+    def test_hash_lookup_accepts_uppercase_hex(self):
+        # Uppercase is a valid spelling of a sha256; it is normalised, then looked up.
+        data = b"upper-case-digest"
+        self.post("/import?name=upper.txt", data)
+        status, _, body = self.get("/import?hash=" + self._sha(data).upper())
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/upper.txt")
+
+    def test_hash_lookup_post_with_body_is_upload(self):
+        # POST /import with a body is a normal upload; any hash on the query is ignored.
+        status, _, body = self.post("/import?hash=" + "0" * 64 + "&name=with-body.txt", b"payload")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/with-body.txt")
+        self.assertEqual(self.read("media/with-body.txt"), b"payload")
+
+    def test_hash_lookup_ignores_symlink_outside_media(self):
+        # A symlink inside media/ pointing at a file OUTSIDE it must never be handed
+        # back, even when its bytes match the requested hash.
+        sentinel = b'{"sentinel": "hash-symlink"}'
+        self.post("/save", sentinel)
+        digest = self._sha(sentinel)
+        link = os.path.join(self.tmp, "media", "sneaky.txt")
+        try:
+            os.symlink(os.path.join(self.tmp, "board.json"), link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks not supported")
+        try:
+            status, _, body = self._lookup(digest)
+            self.assertEqual(status, 404)
+            self.assertNotIn(b"board.json", body)
+        finally:
+            os.unlink(link)
+
+    def test_import_same_name_different_bytes_still_suffixes(self):
+        self.post("/import?name=collide.bin", b"AAA")
+        status, _, body = self.post("/import?name=collide.bin", b"BBB")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/collide (1).bin")
+        # And the de-dupe lookup finds the FIRST one for "AAA" and nothing for "CCC".
+        self.assertEqual(json.loads(self._lookup(self._sha(b"AAA"))[2])["path"], "media/collide.bin")
+        self.assertEqual(self._lookup(self._sha(b"CCC"))[0], 404)
 
 
 if __name__ == "__main__":
