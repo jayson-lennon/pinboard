@@ -1,7 +1,7 @@
 // Drawing: the tools, every stroke shape, strokes above items, the eraser, and the ONE
 // undo stack shared by strokes and item changes. The model (store.tab.strokes) is the
 // source of truth for what was drawn; the DOM proves it is on screen.
-import { test, expect, setTool } from './fixture.mjs';
+import { test, expect, setTool, dropFiles, waitForSave } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
@@ -24,7 +24,6 @@ async function drag(page, x0, y0, x1, y1, { steps = 8, shift = false } = {}) {
 // A board with a checker image at the left and a white HTML page at the right, and the
 // board in BOARD mode. Resolves the two item ids.
 async function boardWithTwoItems(page, pinboard) {
-  const { dropFiles } = await import('./fixture.mjs');
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   await dropFiles(page, [CHECKER], { x: 170, y: 210 });
@@ -385,4 +384,125 @@ test('choosing a width changes the width of the next stroke', async ({ page, pin
   // Then the stroke is 14 wide and the button is marked active
   expect((await strokes(page))[0].width).toBe(14);
   await expect(btn).toHaveClass(/active/);
+});
+
+// ---------- camera ----------
+// The draw layer learns the camera only through the store's 'camera' event, which the board
+// now publishes on every pan move (not only on release). These read the Konva layer's
+// position — the attribute DrawLayer.applyCamera() sets from that event — while the button
+// is still held, which is the only moment the old defect was visible.
+
+const camera = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
+const drawPos = (page) => page.evaluate(() => { const p = document.getElementById('app').__pinboard.draw.layer.position(); return { x: p.x, y: p.y }; });
+const itemLayerTransform = (page) => page.evaluate(() => document.getElementById('item-layer').style.transform);
+const arrowStartOnScreen = (page) => page.evaluate(() => { const c = document.getElementById('app').__pinboard.board.camera; return c.toScreen(220, 260); });
+
+// Pan with the button held: moves the mouse in steps and RETURNS WITHOUT RELEASING, so a
+// test can read mid-drag state. The caller releases with page.mouse.up().
+async function panHeld(page, x0, y0, x1, y1, { steps = 6, button = 'left' } = {}) {
+  await page.mouse.move(x0, y0);
+  await page.mouse.down({ button });
+  await page.mouse.move(x1, y1, { steps });
+  await page.waitForTimeout(50);
+}
+
+// A board with one arrow stroke (start point board 220,260) and the select tool active.
+// (40, 700) is empty board on this viewport: no item, no chrome.
+async function boardWithArrow(page, pinboard) {
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'a');
+  await drag(page, 220, 260, 1000, 560);
+  await setTool(page, 'v');
+  await page.mouse.click(40, 700);
+}
+
+test('mid-pan, the stroke layer\'s position equals the camera\'s', async ({ page, pinboard }) => {
+  // Given a board with one arrow stroke and the select tool
+  await boardWithArrow(page, pinboard);
+  const before = await camera(page);
+  // When empty board is left-panned by (-100, -60) and the button is still held
+  await panHeld(page, 40, 700, -60, 640);
+  // Then the stroke layer sits exactly at the camera, mid-drag
+  const mid = await camera(page);
+  const pos = await drawPos(page);
+  expect(mid.x - before.x).toBe(-100);
+  expect(mid.y - before.y).toBe(-60);
+  expect(pos.x).toBe(mid.x);
+  expect(pos.y).toBe(mid.y);
+  await page.mouse.up();
+});
+
+test('mid-pan, a stroke moves on screen by the pan delta, with the item layer', async ({ page, pinboard }) => {
+  // Given a board with one arrow stroke and the select tool
+  await boardWithArrow(page, pinboard);
+  const startBefore = await arrowStartOnScreen(page);
+  // When empty board is left-panned by (-100, -60) and the button is still held
+  await panHeld(page, 40, 700, -60, 640);
+  // Then the arrow's start moved by exactly the pan delta on screen
+  const startMid = await arrowStartOnScreen(page);
+  expect(startMid.x - startBefore.x).toBe(-100);
+  expect(startMid.y - startBefore.y).toBe(-60);
+  // And the stroke layer and the item layer are both at the camera
+  const cam = await camera(page);
+  const pos = await drawPos(page);
+  expect(pos.x).toBe(cam.x);
+  expect(pos.y).toBe(cam.y);
+  expect(await itemLayerTransform(page)).toContain(`translate(${cam.x}px, ${cam.y}px)`);
+  await page.mouse.up();
+});
+
+test('a middle-drag over an item pans the stroke layer live', async ({ page, pinboard }) => {
+  // Given an image item with an arrow drawn across it, select tool
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [CHECKER], { x: 170, y: 210 });
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 10000 });
+  await setTool(page, 'a');
+  await drag(page, 220, 260, 1000, 560);
+  await setTool(page, 'v');
+  const before = await camera(page);
+  // When the board is middle-dragged from on top of the image by (80, 50), button held
+  await panHeld(page, 210, 250, 290, 300, { button: 'middle' });
+  // Then the camera moved by that delta and the stroke layer is already at it
+  const mid = await camera(page);
+  const pos = await drawPos(page);
+  expect(mid.x - before.x).toBe(80);
+  expect(mid.y - before.y).toBe(50);
+  expect(pos.x).toBe(mid.x);
+  expect(pos.y).toBe(mid.y);
+  await page.mouse.up({ button: 'middle' });
+});
+
+test('after a pan is released the saved camera is the released camera', async ({ page, pinboard }) => {
+  // Given a board with one arrow stroke and the select tool
+  await boardWithArrow(page, pinboard);
+  const before = await camera(page);
+  // When empty board is left-panned by (-100, -60) and released, then the save fires
+  await drag(page, 40, 700, -60, 640, { steps: 6 });
+  await waitForSave(page);
+  // Then board.json holds the released camera and the stroke is still there
+  const released = await camera(page);
+  const model = await page.evaluate(() => ({ ...document.getElementById('app').__pinboard.store.tab.camera }));
+  const saved = pinboard.savedBoard();
+  expect(released.x - before.x).toBe(-100);
+  expect(released.y - before.y).toBe(-60);
+  expect(model).toEqual(released);
+  expect(saved.tabs[0].camera).toEqual(released);
+  expect(saved.tabs[0].strokes.map((s) => s.tool)).toEqual(['arrow']);
+});
+
+test('wheel-panning moves the stroke layer with the canvas', async ({ page, pinboard }) => {
+  // Given a board with one arrow stroke and the select tool
+  await boardWithArrow(page, pinboard);
+  const before = await camera(page);
+  // When the wheel is turned over empty board twice
+  await page.mouse.move(40, 700);
+  for (let i = 0; i < 2; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(40); }
+  // Then the camera zoomed and the stroke layer is at the camera
+  const after = await camera(page);
+  const pos = await drawPos(page);
+  expect(after.scale).not.toBe(before.scale);
+  expect(pos.x).toBe(after.x);
+  expect(pos.y).toBe(after.y);
 });

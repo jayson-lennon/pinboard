@@ -329,7 +329,8 @@ export class Board {
   }
 
   onPointerUp(e) {
-    if (this.panPointer != null) { this.panPointer = null; this.persistCamera(); if (!this.pointer.down) return; }
+    // The pan already published on its last move (see bind), so release only clears the pan.
+    if (this.panPointer != null) { this.panPointer = null; if (!this.pointer.down) return; }
     if (!this.pointer.down) return;
     const p = this.pointer;
     this.pointer.down = false;
@@ -360,6 +361,9 @@ export class Board {
         this.camera.pan(e.clientX - this.panLast.x, e.clientY - this.panLast.y);
         this.panLast = { x: e.clientX, y: e.clientY };
         this.applyCamera();
+        // Publish on every move, like the wheel path: the draw layer follows the camera
+        // only through the 'camera' event, so strokes move with the canvas while panning.
+        this.persistCamera();
       }
     });
   }
