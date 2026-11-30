@@ -4,18 +4,27 @@ import assert from 'node:assert/strict';
 import { push, prune, draw, MAX_POINTS, LIFETIME_MS } from './trail.js';
 import { KEY_ROWS } from './keys.js';
 
-// Records every arc() so a test can read radii, and nothing else matters.
+// Records every arc() and every sub-path's vertices (one entry per beginPath()) so a test
+// can read the shape. The gradients are stubs with the same calls a real one takes.
 const stubContext = () => {
-  const arcs = [];
+  const arcs = [], paths = [];
+  let current = null;
   const g = {
-    arcs,
+    arcs, paths,
     globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: 'butt',
-    clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+    clearRect() {}, closePath() {}, stroke() {}, fill() {},
+    beginPath() { current = []; paths.push(current); },
+    moveTo(x, y) { current.push([x, y]); },
+    lineTo(x, y) { current.push([x, y]); },
     arc(_x, _y, r) { arcs.push(r); },
+    createLinearGradient() { return { addColorStop() {} }; },
     createRadialGradient() { return { addColorStop() {} }; },
   };
   return g;
 };
+// The ribbon is the first sub-path. For a horizontal centreline (y=0) its vertices run along
+// one side tail→head then back along the other head→tail: vertex i and vertex (2n-1-i) are
+// the two sides at point i, and the half-width there is |y|.
 const pts = (n, t0 = 0, step = 10) => {
   const out = [];
   for (let i = 0; i < n; i++) push(out, i * 10, i * 5, t0 + i * step);
@@ -63,15 +72,33 @@ test('draw skips a point that is past its lifetime', () => {
   assert.equal(g.arcs.length, 0);
 });
 
-test('draw makes the head larger than the tail', () => {
-  // Given two fresh points and a recording context
+test('draw makes the head wider than the tail', () => {
+  // Given a horizontal trail of four fresh points and a recording context
   const g = stubContext();
-  const points = [{ x: 0, y: 0, t: 0 }, { x: 10, y: 0, t: 0 }];
+  const points = [{ x: 0, y: 0, t: 0 }, { x: 10, y: 0, t: 0 }, { x: 20, y: 0, t: 0 }, { x: 30, y: 0, t: 0 }];
+  // When drawn at now=0
+  draw(g, points, { color: '#f00', now: 0, w: 100, h: 100, headR: 8, tailR: 2 });
+  // Then the ribbon's half-width at the head (8) exceeds the half-width at the tail (2)
+  const ribbon = g.paths[0];
+  const n = ribbon.length;
+  const headHalf = Math.abs(ribbon[n / 2 - 1][1]);
+  const tailHalf = Math.abs(ribbon[0][1]);
+  assert.equal(headHalf, 8);
+  assert.equal(tailHalf, 2);
+});
+
+test('draw paints the trail as one polygon and no per-point circles', () => {
+  // Given a trail of five fresh points and a recording context
+  const g = stubContext();
+  const points = [{ x: 0, y: 0, t: 0 }, { x: 10, y: 0, t: 0 }, { x: 20, y: 0, t: 0 }, { x: 30, y: 0, t: 0 }, { x: 40, y: 0, t: 0 }];
   // When drawn at now=0
   draw(g, points, { color: '#f00', now: 0, w: 100, h: 100 });
-  // Then the last trail arc (the head) has a larger radius than the first (the tail)
-  // (arcs: tail, head, head-glow(18), head-core(3) — compare the trail's own two)
-  assert.ok(g.arcs[1] > g.arcs[0], `head ${g.arcs[1]} should exceed tail ${g.arcs[0]}`);
+  // Then exactly one arc was drawn (the head's white core) and the path holds the polygon:
+  // two vertices per point, one per side
+  assert.equal(g.arcs.length, 1);
+  assert.equal(g.arcs[0], 3);
+  assert.equal(g.paths.length, 2); // the ribbon, then the head's core
+  assert.equal(g.paths[0].length, 10);
 });
 
 test('the laser key row is pure and well-formed', () => {

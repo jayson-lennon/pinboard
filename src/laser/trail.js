@@ -20,41 +20,63 @@ export function prune(points, now, lifetime = LIFETIME_MS) {
   return points.filter((p) => now - p.t < lifetime);
 }
 
-// Draw the trail. `g` is a 2D context already scaled so 1 unit = 1 CSS px; `w`/`h` are its
-// CSS size for the clear. Nothing is drawn for a point past its lifetime.
+// The radius of the trail at a point, from its rank in the chain: tailR behind, headR at the head.
+export const radiusAt = (i, count, headR, tailR) => (count <= 1 ? headR : tailR + (headR - tailR) * (i / (count - 1)));
+
+// The unit normal to the trail's direction at point i: the perpendicular of the segment
+// through the neighbouring points (previous→next), or the one segment available at either
+// end. A zero-length segment (the mouse did not move) falls back to `fallback`.
+function normalAt(live, i, fallback) {
+  const a = live[Math.max(0, i - 1)];
+  const b = live[Math.min(live.length - 1, i + 1)];
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (!len) return fallback;
+  return { x: -dy / len, y: dx / len };
+}
+
+// Draw the trail as ONE filled polygon: the centreline offset by each point's radius on
+// either side, up one side and back the other, so the trail is a single tapered ribbon. It is
+// filled with a gradient along the centreline that fades from head to tail. Nothing is drawn
+// for points past the lifetime. No per-point circles: a chain of circles looks blotchy where
+// the mouse moves slowly, and a single polygon does not. The head keeps a small white core
+// so the pointer's tip stays legible on any background.
 export function draw(g, points, { color, now, w, h, lifetime = LIFETIME_MS, headR = 8, tailR = 2 }) {
   g.clearRect(0, 0, w, h);
   const live = prune(points, now, lifetime);
   if (!live.length) return 0;
-  g.lineCap = 'round';
-  for (let i = 0; i < live.length; i++) {
-    const p = live[i];
-    const age = (now - p.t) / lifetime;         // 0 fresh … 1 gone
-    const k = (i + 1) / live.length;             // 0 oldest … 1 head
-    const alpha = (1 - age) * k;
-    const r = tailR + (headR - tailR) * k;
-    if (i > 0) {
-      const q = live[i - 1];
-      g.globalAlpha = alpha * 0.6;
-      g.strokeStyle = color;
-      g.lineWidth = r * 1.2;
-      g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(p.x, p.y); g.stroke();
-    }
-    g.globalAlpha = alpha;
+  const n = live.length;
+  // A single point: a dot, not a degenerate polygon.
+  if (n === 1) {
+    g.globalAlpha = 1 - (now - live[0].t) / lifetime;
     g.fillStyle = color;
-    g.beginPath(); g.arc(p.x, p.y, r, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(live[0].x, live[0].y, headR, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
+    return 1;
   }
-  // The head: a soft glow and a white core, so the dot reads on any background.
-  const head = live[live.length - 1];
-  const glow = g.createRadialGradient(head.x, head.y, 0, head.x, head.y, 18);
-  glow.addColorStop(0, color);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  g.globalAlpha = 0.5;
-  g.fillStyle = glow;
-  g.beginPath(); g.arc(head.x, head.y, 18, 0, Math.PI * 2); g.fill();
+  const tail = live[0], head = live[n - 1];
+  const left = [], right = [];
+  let normal = normalAt(live, 0, { x: 0, y: 1 });
+  for (let i = 0; i < n; i++) {
+    normal = normalAt(live, i, normal);
+    const r = radiusAt(i, n, headR, tailR);
+    left.push({ x: live[i].x + normal.x * r, y: live[i].y + normal.y * r });
+    right.push({ x: live[i].x - normal.x * r, y: live[i].y - normal.y * r });
+  }
+  // The fade: the ribbon is coloured along its length, opaque at the head, transparent at the tail.
+  const grad = g.createLinearGradient(tail.x, tail.y, head.x, head.y);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, color);
   g.globalAlpha = 1;
+  g.fillStyle = grad;
+  g.beginPath();
+  g.moveTo(left[0].x, left[0].y);
+  for (let i = 1; i < n; i++) g.lineTo(left[i].x, left[i].y);
+  for (let i = n - 1; i >= 0; i--) g.lineTo(right[i].x, right[i].y);
+  g.closePath();
+  g.fill();
+  // The head: a small white core, so the pointer's tip reads on any background.
   g.fillStyle = '#ffffff';
   g.beginPath(); g.arc(head.x, head.y, 3, 0, Math.PI * 2); g.fill();
-  g.globalAlpha = 1;
-  return live.length;
+  return n;
 }
