@@ -73,6 +73,7 @@ Anything else on the clipboard is left alone.
 | Web address (pasted) | A small card — 🌐 and the URL, sized to the address (up to 480 px wide; longer ones wrap). Double-click it (or hold `Alt`) and click to open it in a new browser tab. |
 | Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
 | Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
+| **Note** (`T`, or the **Note** button) | Editable text that lives in `board.json` — no file. See [Notes](#notes). |
 | Code & config (`.py`, `.js`, `.ts`, `.rs`, `.go`, `.c`, `.json`, `.yml`, `.toml`, `.sql`, `Dockerfile`, `Makefile`…) | The file in monospace with syntax highlighting. An extension that isn't on the list still opens — as plain text. |
 
 Markdown and text files are **read-only**. They are rendered inside a sandboxed frame with
@@ -103,8 +104,32 @@ Click an item to select it — you'll see four corner grips and a round grip abo
 - **Spotlight:** `S` dims every other item and every stroke to a quarter, leaving the
   selected item at full brightness. Press `S` again to restore. Clicking another item moves
   the light to it; clicking empty board or switching tabs turns it off.
+- **Notes:** a note also has a **right-edge midpoint grip** — drag it to change the width only, so the text re-wraps; the height always follows the text. See [Notes](#notes).
 - **Pan the board:** drag empty board, or drag with the middle mouse button anywhere.
 - **Zoom:** mouse wheel. `Shift+wheel` scrolls sideways. Trackpad: two fingers pan, pinch zooms.
+
+## Notes
+
+A note is text you type straight onto the board. It has no file: the text and its formatting
+are fields on the item in `board.json`.
+
+- **Add:** press `T` or click **Note**. The note appears at the centre of the view, already in
+  editing mode — just type. (An empty note shows a faint *Type a note* placeholder.)
+- **Edit:** double-click the note. Click empty board or press `Escape` to finish; the note stays
+  selected.
+- **Move / rotate / stack order:** exactly like every other item.
+- **Resize:** drag a corner grip to scale the text and the box together (the height then re-flows
+  to the text). Drag the **right-edge midpoint grip** to change the width only — a note that
+  wraps to two lines becomes one line once the box is wide enough.
+- **Format:** with the note selected, a mini toolbar floats above it (below, when the note is at
+  the top of the window): font size (− / number / +), font face (sans, serif, mono — generic
+  families, nothing is loaded), colour (the stroke palette, plus a custom picker), bold and
+  italic. It appears only while a note is the selected item.
+- **Delete:** press `Delete` while the note is selected and *not* being edited. (Inside the
+  editor, `Delete` edits text.)
+- **Undo:** one editing session is one undo step; so is each formatting change and each drag.
+
+A new note takes the current stroke colour as its colour. Notes are plain text — no Markdown.
 
 ## Interacting with an item (scrolling a PDF, playing a video, using a web page)
 
@@ -272,6 +297,7 @@ the browser console rather than breaking the app.
 | `[` | Send the selected item(s) backward one level |
 | `]` | Bring the selected item(s) forward one level |
 | `S` | Spotlight the selected item(s): dim everything else (toggle) |
+| `T` | Add a note at the centre of the view (and start editing it) |
 | `V` | Select tool (return to item manipulation) |
 | `P` | Freehand pen tool |
 | `L` | Line tool |

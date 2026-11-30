@@ -14,8 +14,11 @@ import * as image from './image/index.js';
 import * as video from './video/index.js';
 import * as html from './html/index.js';
 import * as link from './link/index.js';
+import * as note from './note/index.js';
 
-const TYPES = [markdown, text, pdf, image, video, html, link];
+// `note` claims no file (no extensions, no MIME), so its position never matters to forFile();
+// last keeps the file types' order intact.
+const TYPES = [markdown, text, pdf, image, video, html, link, note];
 
 import { placeholder } from './common.js';
 import { uid } from '../core/ids.js';

@@ -14,7 +14,13 @@ export function cascade(n) {
 }
 
 // The five transform fields a move/resize/rotate can change. History entries store these.
-export function snapshot(item) { return { x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }; }
+// `extraKeys` adds model fields a view's grip drag also changes (a note's fontSize), so the
+// drag's undo restores them together with the geometry.
+export function snapshot(item, extraKeys = []) {
+  const s = { x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation };
+  for (const k of extraKeys) s[k] = item[k];
+  return s;
+}
 
 // Corner-grip resize is ALWAYS proportional (the user never wants non-uniform scaling, and a
 // non-uniform PDF item letterboxes its canvas, which used to slide the highlights off their
@@ -33,6 +39,53 @@ export function resize(start, handle, dx, dy, aspect) {
   const x = hz ? s.x + s.w - w : s.x;
   const y = vt ? s.y + s.h - h : s.y;
   return { x, y, w, h };
+}
+
+// Edge-grip resize: change only the width, keeping the LEFT EDGE where it is in board space,
+// for an item rotated by `deg`. `from`/`to` are board-space points at pointer-down and now.
+//
+// Two facts make this non-obvious:
+//  1. The width change is the projection of the pointer's travel onto the item's OWN x-axis
+//     (the item may be rotated), not the board's.
+//  2. The wrapper's CSS transform is `translate(x, y) rotate(deg)` with transform-origin at
+//     the CENTRE, so growing `w` with `x, y` held fixed slides the whole box: the centre moves
+//     by dw/2 along the rotated x-axis and the left edge goes with it (38 px for a 45° note
+//     widened by 100 px). So `x, y` are SOLVED from the left edge's midpoint, which stays put:
+//        L = (x + w/2, y + h/2) + R(θ)·(-w/2, 0)
+//        x = L.x - w/2 + (w/2)·cos θ ;  y = L.y - h/2 + (w/2)·sin θ
+// The height is never touched: a view whose height follows its content re-reports it.
+export function resizeWidth(start, from, to, min = 16) {
+  const rad = (start.rotation || 0) * Math.PI / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const dw = (to.x - from.x) * cos + (to.y - from.y) * sin;   // travel along the item's x-axis
+  const w = Math.max(min, start.w + dw);
+  const cx = start.x + start.w / 2, cy = start.y + start.h / 2;   // start centre
+  const L = { x: cx + (-start.w / 2) * cos, y: cy + (-start.w / 2) * sin };   // left-edge midpoint (fixed)
+  return {
+    x: L.x - w / 2 + (w / 2) * cos,
+    y: L.y - start.h / 2 + (w / 2) * sin,
+    w,
+    h: start.h,
+  };
+}
+
+// The world position of a box's TOP-LEFT corner under the CSS transform
+// translate(x, y) rotate(θ) with transform-origin at the centre.
+export function topLeftCorner(box) {
+  const a = (box.rotation || 0) * Math.PI / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  return { x: cx + (-box.w / 2) * c - (-box.h / 2) * s, y: cy + (-box.w / 2) * s + (-box.h / 2) * c };
+}
+
+// Re-solve a box's x, y so its top-left corner sits at `anchor`, for a box whose HEIGHT just
+// changed under rotation (a note re-wrapping): with transform-origin at the centre, a height
+// change alone would slide the box. The corner is the anchor (not the edge's midpoint) so an
+// un-rotated note grows DOWNWARD from a fixed top, as a text object does. w and h are as given.
+export function anchorTopLeft(box, anchor) {
+  const a = (box.rotation || 0) * Math.PI / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  return { ...box, x: anchor.x - box.w / 2 + (box.w / 2) * c - (box.h / 2) * s, y: anchor.y - box.h / 2 + (box.w / 2) * s + (box.h / 2) * c };
 }
 
 // The rotation a rotate-drag produces: the angle swept around the item's centre from the

@@ -312,9 +312,129 @@
 
 .grip-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
 
+/* Right-edge midpoint grip: width only (items whose view asks for it). Rotates with the item. */
+.grip-e { right: -7px; top: 50%; margin-top: -7px; cursor: ew-resize; }
+
 .grip-rotate { left: 50%; top: -26px; margin-left: -7px; background: var(--amber); border-color: var(--on-accent); cursor: grab; }
 
 .item-handles::before {
   content: ''; position: absolute; left: 50%; top: -14px; width: 1.5px; height: 14px;
   background: var(--amber); transform: translateX(-50%);
 }
+
+
+/* Note item: live text at its stored font size (never a CSS scale), wrapping inside the box.
+   The box's height follows the text: the view reports it to the board (the image item's
+   `fit` path). An empty note shows a dim placeholder.
+   .item-note-text is the mounted wrapper and fills the box; .item-note-layer holds the text
+   (or the textarea) and .item-note-probe is an invisible sibling whose height IS the wrapped
+   text's — the layer fills the box, so it cannot be measured itself. */
+.item-note .item-note-text { position: absolute; inset: 0; }
+
+.item-note .item-note-layer,
+.item-note .item-note-probe {
+  position: absolute; left: 0; top: 0;
+  width: 100%; height: 100%;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+  font: 16px/1.35 var(--font);
+}
+
+/* The probe is sized by its content, so its height is the text's own. */
+.item-note .item-note-probe { height: auto; visibility: hidden; pointer-events: none; }
+
+.item-note-text[data-empty="1"] .item-note-layer { color: var(--fg-dim); }
+
+/* Editing (INTERACT): a textarea replaces the static text; it inherits the note's own font. */
+.item-note .item-note-input {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  margin: 0; padding: 6px 8px;
+  border: 0; outline: 0;
+  background: transparent;
+  color: inherit;
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+  font: inherit;
+  caret-color: currentColor;
+}
+
+.item-note .item-note-input::placeholder { color: var(--fg-dim); opacity: 1; }
+
+/* The note's mini toolbar: floats above the note (clearing the rotation grip), shown only
+   while the note is the selected item. Rotates with the item, like the grips. */
+.item-note .note-toolbar {
+  position: absolute;
+  /* Anchored by its BOTTOM edge above the rotation grip (the grip spans -32px..-20px), with
+     6px of air, so the grip stays reachable whatever the toolbar's height. */
+  bottom: calc(100% + 38px); left: 24px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px var(--shadow);
+  color: var(--fg);
+  font: 12px var(--font);
+  white-space: nowrap;
+  cursor: default;
+  /* The handle overlay is pointer-events: none (only the grips take the pointer); the toolbar
+     must take it back or every click falls through to the board. */
+  pointer-events: auto;
+  z-index: 4;
+}
+
+/* Flipped below the note when there is no room above it (the board decides per placement). */
+.item-note .note-toolbar.below { bottom: auto; top: calc(100% + 8px); }
+
+.item-note .note-tb-group { display: inline-flex; align-items: center; gap: 2px; }
+
+.item-note .note-tb-btn,
+.item-note .note-tb-size,
+.item-note .note-tb-face {
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel-2);
+  color: var(--fg);
+  font: 12px var(--font);
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.item-note .note-tb-btn:hover,
+.item-note .note-tb-size:hover,
+.item-note .note-tb-face:hover { background: var(--border); }
+
+.item-note .note-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+.item-note .note-tb-size { width: 44px; text-align: center; padding: 0 2px; cursor: text; }
+
+.item-note .note-tb-step { width: 22px; padding: 0; }
+
+.item-note .note-tb-bold { font-weight: 700; }
+.item-note .note-tb-italic { font-style: italic; }
+
+.item-note .note-tb-swatches { display: inline-flex; align-items: center; gap: 3px; }
+
+.item-note .note-tb-swatch {
+  width: 16px; height: 16px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-block;
+  position: relative;
+  overflow: hidden;
+}
+
+.item-note .note-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+
+.item-note .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
+.item-note .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
