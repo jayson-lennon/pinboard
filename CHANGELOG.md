@@ -7,3 +7,4 @@
 - Add "spotlight" feature that dims everything except the selected item.
 - Make sidebar resizable + swap edges
 - Add laser pointer.
+- Add filename chip to imported items.
