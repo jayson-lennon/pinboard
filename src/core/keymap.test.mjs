@@ -1,7 +1,8 @@
-// Unit tests for keymap resolution and binding-table integrity.
+// Unit tests for the pure key-name resolver and the key config. Nothing here reads the
+// binding table: core is below every slice, and the table is assembled by app from the
+// slices' rows. The binding-integrity tests live in src/app/bindings.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BINDINGS } from '../bindings.js';
 import { CONFIG, MOD_LABEL } from './keys.js';
 import { eventToKey, isTextInput, lookup } from './keymap.js';
 
@@ -9,111 +10,253 @@ const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
 });
 
-test('eventToKey: letters, digits, punctuation, function keys', () => {
+// ---------- eventToKey ----------
+
+test('a letter key resolves to its lower-case name', () => {
+  // Given the A key
+  // When it is resolved
+  // Then the name is "a"
   assert.equal(eventToKey(ev('a', 'KeyA')), 'a');
+});
+
+test('a digit key resolves to the digit', () => {
+  // Given the 5 key
+  // When it is resolved
+  // Then the name is "5"
   assert.equal(eventToKey(ev('5', 'Digit5')), '5');
+});
+
+test('an opening bracket resolves to "["', () => {
+  // Given the [ key
+  // When it is resolved
+  // Then the name is "["
   assert.equal(eventToKey(ev('[', 'BracketLeft')), '[');
+});
+
+test('a closing bracket resolves to "]"', () => {
+  // Given the ] key
+  // When it is resolved
+  // Then the name is "]"
   assert.equal(eventToKey(ev(']', 'BracketRight')), ']');
+});
+
+test('F2 resolves to "f2"', () => {
+  // Given F2
+  // When it is resolved
+  // Then the name is "f2"
   assert.equal(eventToKey(ev('F2', 'F2')), 'f2');
+});
+
+test('a slash resolves to "/"', () => {
+  // Given the / key
+  // When it is resolved
+  // Then the name is "/"
   assert.equal(eventToKey(ev('/', 'Slash')), '/');
+});
+
+test('PageUp resolves to "pageup"', () => {
+  // Given PageUp
+  // When it is resolved
+  // Then the name is "pageup"
   assert.equal(eventToKey(ev('PageUp', 'PageUp')), 'pageup');
+});
+
+test('Home resolves to "home"', () => {
+  // Given Home
+  // When it is resolved
+  // Then the name is "home"
   assert.equal(eventToKey(ev('Home', 'Home')), 'home');
+});
+
+test('Delete resolves to "delete"', () => {
+  // Given Delete
+  // When it is resolved
+  // Then the name is "delete"
   assert.equal(eventToKey(ev('Delete', 'Delete')), 'delete');
+});
+
+test('Backspace resolves to "backspace"', () => {
+  // Given Backspace
+  // When it is resolved
+  // Then the name is "backspace"
   assert.equal(eventToKey(ev('Backspace', 'Backspace')), 'backspace');
 });
 
-test('eventToKey: Shift alone is a constraint, not part of a letter binding', () => {
+test('Shift plus a letter is the plain letter', () => {
+  // Given Shift held with the A key (so e.key is "A")
+  // When it is resolved
+  // Then Shift is dropped and the name is "a" — Shift is a constraint, not part of a letter binding
   assert.equal(eventToKey(ev('A', 'KeyA', { s: 1 })), 'a');
+});
+
+test('Shift plus a shifted punctuation key keeps the shift prefix', () => {
+  // Given Shift held with the [ key (so e.key is "{")
+  // When it is resolved
+  // Then the name is "shift+[" — the physical key is what matters
   assert.equal(eventToKey(ev('{', 'BracketLeft', { s: 1 })), 'shift+[');
 });
 
-test('eventToKey: Ctrl chords keep Shift so Redo is not Undo', () => {
+test('Ctrl plus a letter is "ctrl+<letter>"', () => {
+  // Given Ctrl held with Z
+  // When it is resolved
+  // Then the name is "ctrl+z"
   assert.equal(eventToKey(ev('z', 'KeyZ', { c: 1 })), 'ctrl+z');
+});
+
+test('Ctrl+Shift+Z is kept distinct from Ctrl+Z so Redo is not Undo', () => {
+  // Given Ctrl and Shift held with Z
+  // When it is resolved
+  // Then the name is "ctrl+shift+z"
   assert.equal(eventToKey(ev('Z', 'KeyZ', { c: 1, s: 1 })), 'ctrl+shift+z');
+});
+
+test('Ctrl+Y resolves to "ctrl+y"', () => {
+  // Given Ctrl held with Y
+  // When it is resolved
+  // Then the name is "ctrl+y"
   assert.equal(eventToKey(ev('y', 'KeyY', { c: 1 })), 'ctrl+y');
+});
+
+test('Ctrl+D resolves to "ctrl+d"', () => {
+  // Given Ctrl held with D
+  // When it is resolved
+  // Then the name is "ctrl+d"
   assert.equal(eventToKey(ev('d', 'KeyD', { c: 1 })), 'ctrl+d');
 });
 
-test('eventToKey: ignores bare modifiers and triple-modifier chords', () => {
+test('a bare Shift resolves to nothing', () => {
+  // Given only Shift held
+  // When it is resolved
+  // Then there is no binding name
   assert.equal(eventToKey(ev('Shift', 'ShiftLeft', { s: 1 })), null);
+});
+
+test('a bare Ctrl resolves to nothing', () => {
+  // Given only Ctrl held
+  // When it is resolved
+  // Then there is no binding name
   assert.equal(eventToKey(ev('Control', 'ControlLeft', { c: 1 })), null);
+});
+
+test('a bare Alt resolves to nothing', () => {
+  // Given only Alt held
+  // When it is resolved
+  // Then there is no binding name
   assert.equal(eventToKey(ev('Alt', 'AltLeft', { a: 1 })), null);
+});
+
+test('a three-modifier chord resolves to nothing', () => {
+  // Given Ctrl, Alt and Shift held with X
+  // When it is resolved
+  // Then there is no binding name
   assert.equal(eventToKey(ev('x', 'KeyX', { c: 1, a: 1, s: 1 })), null);
 });
 
-test('eventToKey: Space resolves to "space" (so the unbound check can assert on it)', () => {
+test('Space resolves to "space" so the unbound check can assert on it', () => {
+  // Given the Space key
+  // When it is resolved
+  // Then the name is "space"
   assert.equal(eventToKey(ev(' ', 'Space')), 'space');
 });
 
-test('lookup respects scope', () => {
-  assert.equal(lookup(BINDINGS, 'v').desc, 'Select tool (return to item manipulation)');
-  assert.equal(lookup(BINDINGS, 'delete', 'always'), null);
-  assert.equal(lookup(BINDINGS, 'delete', 'items').when, 'items');
-  assert.equal(lookup(BINDINGS, 'nope'), null);
-  assert.equal(lookup(BINDINGS, ''), null);
+// ---------- isTextInput ----------
+
+test('an INPUT element is a text input', () => {
+  // Given an INPUT element
+  // When it is checked
+  // Then it is a text input
+  assert.equal(isTextInput({ tagName: 'INPUT' }), true);
 });
 
-test('isTextInput flags form fields only', () => {
-  assert.equal(isTextInput({ tagName: 'INPUT' }), true);
+test('a TEXTAREA element is a text input', () => {
+  // Given a TEXTAREA element
+  // When it is checked
+  // Then it is a text input
   assert.equal(isTextInput({ tagName: 'TEXTAREA' }), true);
+});
+
+test('a contentEditable element is a text input', () => {
+  // Given a contentEditable DIV
+  // When it is checked
+  // Then it is a text input
   assert.equal(isTextInput({ tagName: 'DIV', isContentEditable: true }), true);
+});
+
+test('a plain DIV is not a text input', () => {
+  // Given a DIV that is not editable
+  // When it is checked
+  // Then it is not a text input
   assert.equal(isTextInput({ tagName: 'DIV' }), false);
+});
+
+test('no element is not a text input', () => {
+  // Given null
+  // When it is checked
+  // Then it is not a text input
   assert.equal(isTextInput(null), false);
 });
 
-test('bindings: every key is well-formed and uniquely bound', () => {
-  const seen = new Map();
-  for (const b of BINDINGS) {
-    assert.ok(b.desc && b.desc.length > 3, 'binding needs a description');
-    assert.ok(b.when === 'always' || b.when === 'items', `bad scope on ${b.keys}`);
-    for (const k of b.keys) {
-      assert.match(k, /^(?:(?:alt|ctrl|meta|shift)\+)*[a-z0-9_[\];',.\/\\=+-]+$/, `malformed key ${k}`);
-      assert.ok(!seen.has(k), `key ${k} bound twice: "${seen.get(k)}" and "${b.desc}"`);
-      seen.set(k, b.desc);
-    }
-  }
+// ---------- lookup (against a local table: core never reads app's) ----------
+
+const TABLE = [
+  { keys: ['v'], when: 'always', desc: 'Select' },
+  { keys: ['delete'], when: 'items', desc: 'Delete item' },
+];
+
+test('an always-scoped key is found without a scope', () => {
+  // Given a key bound in the always scope
+  // When it is looked up with no scope given
+  // Then it is found
+  assert.equal(lookup(TABLE, 'v').desc, 'Select');
 });
 
-test('bindings: every key can be produced from a KeyboardEvent', () => {
-  // Physical e.code for each non-letter key name we bind.
-  const codeFor = {
-    '[': 'BracketLeft', ']': 'BracketRight',
-    pageup: 'PageUp', pagedown: 'PageDown', home: 'Home', end: 'End',
-    delete: 'Delete', backspace: 'Backspace', f2: 'F2',
-    arrowleft: 'ArrowLeft', arrowright: 'ArrowRight', arrowup: 'ArrowUp', arrowdown: 'ArrowDown',
-  };
-  for (const b of BINDINGS) {
-    for (const k of b.keys) {
-      const parts = k.split('+');
-      const name = parts.pop();
-      const code = codeFor[name] || (/^[a-z]$/.test(name) ? 'Key' + name.toUpperCase() : null);
-      assert.ok(code, `test needs a code for ${name}`);
-      const got = eventToKey(ev(name, code, {
-        c: parts.includes('ctrl'), a: parts.includes('alt'), s: parts.includes('shift'), mm: parts.includes('meta'),
-      }));
-      assert.equal(got, k, `no KeyboardEvent produces ${k}`);
-    }
-  }
+test('an items-scoped key is not found in the always scope', () => {
+  // Given a key bound in the items scope
+  // When it is looked up in the always scope
+  // Then it is not found
+  assert.equal(lookup(TABLE, 'delete', 'always'), null);
 });
 
-test('bindings: Space, Enter, Tab are never bound; Escape only via clear', () => {
-  const all = BINDINGS.flatMap((b) => b.keys);
-  for (const k of all) {
-    assert.ok(!/(^|\+)space$/.test(k), `Space is bound: ${k}`);
-    assert.ok(!/(^|\+)enter$/.test(k), `Enter is bound: ${k}`);
-    assert.ok(!/(^|\+)tab$/.test(k), `Tab is bound: ${k}`);
-  }
+test('an items-scoped key is found in the items scope', () => {
+  // Given a key bound in the items scope
+  // When it is looked up in the items scope
+  // Then it is found
+  assert.equal(lookup(TABLE, 'delete', 'items').when, 'items');
 });
 
-test('bindings: browser-owned chords are never bound', () => {
-  const all = BINDINGS.flatMap((b) => b.keys);
-  for (const k of ['ctrl+p', 'ctrl+f', 'ctrl+w', 'ctrl+t', 'ctrl+n', 'ctrl+r']) {
-    assert.ok(!all.includes(k), `${k} is browser-owned`);
-  }
+test('an unbound key is not found', () => {
+  // Given a key that is not bound
+  // When it is looked up
+  // Then it is not found
+  assert.equal(lookup(TABLE, 'nope'), null);
 });
 
-test('config: interact modifier is valid and labelled', () => {
+test('an empty key name is not found', () => {
+  // Given an empty string
+  // When it is looked up
+  // Then it is not found
+  assert.equal(lookup(TABLE, ''), null);
+});
+
+// ---------- config ----------
+
+test('the configured interact modifier has a label', () => {
+  // Given the configured interact modifier
+  // When its label is read
+  // Then one exists
   assert.ok(MOD_LABEL[CONFIG.interactModifier]);
+});
+
+test('the palette offers at least four colours', () => {
+  // Given the configured palette
+  // When its size is read
+  // Then it is at least 4
   assert.equal(CONFIG.palette.length >= 4, true);
+});
+
+test('the default colour is a six-digit hex string', () => {
+  // Given the configured default colour
+  // When it is matched against the hex form
+  // Then it matches
   assert.match(CONFIG.defaultColor, /^#[0-9a-f]{6}$/i);
 });

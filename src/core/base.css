@@ -1,0 +1,60 @@
+/* // pinboard base: reset, :root fallbacks (equal to themes/sonokai.css value for value), and element defaults. Concatenated first by scripts/build.mjs. */
+
+/* pinboard — a local whiteboard for recording.
+   Layering (bottom → top): board background, items, strokes, chrome (rail/status/toolbar).
+
+   Colour comes from the active THEME: a CSS file in build/themes/, listed by server.py
+   (GET /themes) and applied by src/themes.js as data-theme="<id>" on <html> through a single
+   <link id="theme-css">. The :root block below carries the dark theme's values as the
+   fallback, so a page whose theme link has not loaded yet never renders unstyled; the
+   geometry/typography variables (--edge, --rail-w, …) are global and never themed. */
+
+:root {
+  /* fallback == themes/sonokai.css, the default dark theme (keep in sync; the unit tests assert the two agree) */
+  --bg: #1b1d22;
+  --bg-grid: #282c35;
+  --bg-panel: #121418;
+  --bg-panel-2: #1a1d24;
+  --fg: #e6e8ee;
+  --fg-dim: #8b90a0;
+  --accent: #4f8cff;
+  --amber: #f5a623;
+  --border: #262a33;
+  --shadow: rgba(0, 0, 0, 0.35);
+  --on-accent: #ffffff;
+  --on-amber: #1b1d22;
+  --item-bg: #0d0e11;
+  /* geometry + typography (not themed) */
+  --edge: 10px;
+  --rail-w: 200px;
+  --rail-h: 44px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; margin: 0; }
+
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 var(--font);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Blink does not let a descendant re-enable selection under ANY ancestor with
+   user-select:none (body is none so drags never select chrome). While an item is in
+   INTERACT the whole chain html → body → … → .item must be 'text'. <html> carries
+   data-interact="1" (set by board.js) so this applies only in INTERACT; BOARD stays
+   unselectable. Chrome (rail, status, toolbar) re-asserts none itself below. */
+html[data-interact="1"],
+html[data-interact="1"] body,
+html[data-interact="1"] #app,
+html[data-interact="1"] #board,
+html[data-interact="1"] #item-layer,
+html[data-interact="1"] .item.interact,
+html[data-interact="1"] .item.interact .item-content { user-select: text; -webkit-user-select: text; }

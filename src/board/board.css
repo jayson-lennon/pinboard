@@ -1,0 +1,216 @@
+/* // The board slice: the board surface, the grid canvas, the item layer, items (every type), the shield, selection handles. */
+
+
+/* ---------- board ---------- */
+.board {
+  position: absolute;
+  inset: 0;
+  background-color: var(--bg);
+  /* The grid is a lattice drawn on a viewport-sized canvas behind the item layer
+     (src/grid.js) — a CSS tile cannot repeat a rotated lattice seamlessly at most angles.
+     Only the line colour lives here, and it comes from the active theme (themes/*.css). */
+}
+
+.grid-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+
+.rail {
+  position: absolute;
+  top: var(--edge);
+  bottom: var(--edge);
+  left: var(--rail-left);
+  right: var(--rail-right);
+  width: var(--rail-w);
+  margin-top: calc(var(--rail-h) + var(--edge));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px var(--shadow);
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: transform 220ms ease, opacity 220ms ease;
+  z-index: 20;
+}
+
+
+/* status strip: sits directly above the rail, in the rail's area.
+   Two compact rows: [mode badge] [n / total]  /  [modifier] [tab name] */
+.status {
+  position: absolute;
+  top: var(--edge);
+  left: var(--rail-left);
+  right: var(--rail-right);
+  width: var(--rail-w);
+  height: var(--rail-h);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: "mode mod pos" "tab tab pos";
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 0;
+  padding: 4px 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  z-index: 21;
+  transition: transform 220ms ease, opacity 220ms ease;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+
+/* toolbar */
+.toolbar {
+  position: absolute;
+  top: var(--edge);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px var(--shadow);
+  z-index: 21;
+  transition: transform 220ms ease, opacity 220ms ease;
+}
+
+
+/* ---------- board: item layer + items ---------- */
+#board { touch-action: none; }
+
+#board.dragging { cursor: grabbing; }
+
+
+#item-layer {
+  position: absolute;
+  left: 0; top: 0;
+  width: 0; height: 0;
+  transform-origin: 0 0;
+  z-index: 1;
+}
+
+
+.item {
+  position: absolute;
+  left: 0; top: 0;
+  /* Rotation pivots on the item's centre (matches the rotation-grip drag math in
+     board.js, which measures the angle about x+w/2, y+h/2). translate() is applied
+     first, so x/y still mean the top-left corner in board space. */
+  transform-origin: 50% 50%;
+  box-sizing: border-box;
+}
+
+.item-content {
+  position: absolute; inset: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--item-bg);
+}
+
+.item-video-wrap { position: absolute; inset: 0; }
+
+.item-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* Replay button: top-left overlay on the video, a sibling of the <video> (never part
+   of native controls). Shown whenever paused; the 'playing' class hides it. Hit area
+   is kept small so it never blocks the video surface in INTERACT. */
+.item-video-replay {
+  position: absolute; left: 6px; top: 6px; width: 26px; height: 26px; z-index: 1;
+  border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff;
+  font: 15px/26px var(--font); text-align: center; padding: 0; cursor: pointer;
+}
+
+.item-video-replay:hover { background: rgba(0, 0, 0, 0.8); }
+
+.item-video-replay.playing { display: none; }
+
+.item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+
+/* PDF item: the pdf.js viewer in an iframe (src/items/pdf.js). Fills the item; the board's
+   shield sits above it in BOARD mode like every other item. */
+.item-pdf-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+
+/* Text / markdown items: a sandboxed srcdoc iframe (src/items/docframe.js). Fills the item;
+   its own stylesheet carries the colours so it follows the theme (setDocMode flips data-mode). */
+.item-doc-frame { width: 100%; height: 100%; border: 0; display: block; background: var(--item-bg); }
+
+
+.item-placeholder {
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 4px;
+  align-items: center; justify-content: center; text-align: center; padding: 10px;
+  background: var(--bg-panel-2); color: var(--fg); border: 1px dashed var(--border); font-size: 12px;
+}
+
+.item-placeholder .ph-file { color: var(--fg-dim); font-size: 11px; word-break: break-all; }
+
+.item-placeholder .ph-hint { color: var(--amber); font-size: 11px; }
+
+.item-placeholder .ph-open { color: var(--accent); text-decoration: underline; pointer-events: auto; }
+
+
+/* The shield: transparent, above the content, catches every pointer event so the
+   board can pan/zoom/drag over items. Dropped (pointer-events: none) in interact mode. */
+.item-shield {
+  position: absolute; inset: 0;
+  z-index: 2;
+  background: transparent;
+  cursor: move;
+}
+
+.item.interact .item-shield { pointer-events: none; }
+
+/* The video replay button must be clickable in BOARD mode too, where the shield sits
+   above it. Cut a top-left notch out of the shield's hit area (clip-path governs
+   hit-testing) so the button is reachable; everything else on the item still drags. */
+.item-video > .item-shield {
+  clip-path: polygon(0 32px, 32px 32px, 32px 0, 100% 0, 100% 100%, 0 100%);
+}
+
+.item.interact .item-content { outline: 2px solid var(--amber); outline-offset: -2px; }
+
+.item.interact { cursor: default; }
+
+
+/* selection frame + handles (uniform across item types) */
+.item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }
+
+.item.selected.interact > .item-content { outline-color: var(--amber); }
+
+.item-handles { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+
+.handle {
+  position: absolute; width: 12px; height: 12px; pointer-events: auto;
+  background: var(--on-accent); border: 1.5px solid var(--accent); border-radius: 50%;
+  box-shadow: 0 1px 3px var(--shadow);
+}
+
+.grip-nw { left: -7px; top: -7px; cursor: nwse-resize; }
+
+.grip-ne { right: -7px; top: -7px; cursor: nesw-resize; }
+
+.grip-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+
+.grip-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+
+.grip-rotate { left: 50%; top: -26px; margin-left: -7px; background: var(--amber); border-color: var(--on-accent); cursor: grab; }
+
+.item-handles::before {
+  content: ''; position: absolute; left: 50%; top: -14px; width: 1.5px; height: 14px;
+  background: var(--amber); transform: translateX(-50%);
+}

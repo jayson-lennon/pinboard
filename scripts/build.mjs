@@ -7,6 +7,7 @@ import { cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingThemeVars, parseThemeHeader, themeIdFromFile } from '../src/core/theme-header.js';
+import { concatStyles } from './styles.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'build');
@@ -30,7 +31,7 @@ const tmRegistryNext = readFileSync(join(root, 'scripts/tm-registry.template.js'
 if (tmRegistryNext !== tmRegistryPrev) writeFileSync(tmRegistryPath, tmRegistryNext);
 
 await build({
-  entryPoints: [join(root, 'src/main.js')],
+  entryPoints: [join(root, 'src/app/main.js')],
   bundle: true,
   // Splitting is what lets a `tm=` load one palette chunk on demand instead of inlining all 65.
   splitting: true,
@@ -57,7 +58,8 @@ cpSync(join(root, 'vendor/pdfjs'), join(out, 'pdfjs'), { recursive: true });
 // A fresh build/ must not keep a stale viewer; the caller wipes build/ first (see below).
 
 copyFileSync(join(root, 'src/index.html'), join(out, 'index.html'));
-copyFileSync(join(root, 'src/styles.css'), join(out, 'styles.css'));
+// Styles: one stylesheet per slice, concatenated in boot order (throws on a cross-slice rule).
+writeFileSync(join(out, 'styles.css'), concatStyles(root));
 
 // ---------- themes ----------
 // A theme is a CSS file in themes/ whose leading comment declares name/mode/tm (parsed by

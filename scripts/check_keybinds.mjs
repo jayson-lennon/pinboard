@@ -1,11 +1,11 @@
-// Cross-reference README's keybind table against src/bindings.js.
+// Cross-reference README's keybind table against the assembled bindings (src/app/bindings.js).
 // Fails if either has a key the other lacks, or a description mismatch.
 //
 // Usage: node scripts/check_keybinds.mjs [--print-table]
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BINDINGS } from '../src/bindings.js';
+import { BINDINGS } from '../src/app/bindings.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readmePath = join(root, 'README.md');

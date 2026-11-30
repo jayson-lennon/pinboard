@@ -1,0 +1,321 @@
+// Document items (markdown, code, plain text), the placeholder for an unreadable file, the
+// sandbox, and the theme system: the mode toggle, persistence, system-follows-OS, the picker,
+// and a theme dropped into the live project.
+import { test, expect, dropFiles, waitForSave } from './fixture.mjs';
+import { readFileSync } from 'node:fs';
+
+const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
+const NOTES = fx('notes.md', 'text/markdown');
+const HELLO = fx('hello.py', 'text/x-python');
+const CONFIG = fx('config.json', 'application/json');
+const PLAIN = fx('plain.txt', 'text/plain');
+const LATIN1 = fx('latin1.txt', 'text/plain');
+const SCRIPT = fx('script.md', 'text/markdown');
+
+// A complete drop-in dark theme: the header names its TextMate palette, and the body defines
+// the full variable set. A theme missing any variable is skipped by discovery (themes.js),
+// so the set here must be whole.
+const SEPIA = '/* theme name=Sepia mode=dark tm=monokai */\n[data-theme="sepia"]{\n  --bg:#2b2416;--bg-grid:#3a3122;--bg-panel:#1f1a10;--bg-panel-2:#3a3122;--fg:#e8dcc0;--fg-dim:#9c8f74;--accent:#d9a05b;--amber:#e0b45a;--border:#4a3f2a;--shadow:rgba(0,0,0,.5);--on-accent:#1b1408;--on-amber:#1b1408;--item-bg:#241e13;\n}\n';
+const BROKEN = '/* this file has no theme header so it must be ignored */\n[data-theme="broken"]{ --bg:#f0f; }\n';
+
+const theme = (page) => page.evaluate(() => document.documentElement.dataset.theme);
+const modeBtn = (page) => page.evaluate(() => document.querySelector('.mode-btn')?.textContent ?? '');
+const itemFrames = (page) => page.locator('.item iframe');
+const count = (page) => page.evaluate(() => document.querySelectorAll('.item').length);
+
+// Read the inner DOM of the n-th item's frame (same-origin srcdoc, so contentDocument works).
+const inFrame = (page, n, fn) => page.evaluate(({ n, src }) => { const d = document.querySelectorAll('.item iframe')[n]?.contentDocument; if (!d) return null; return (new Function('d', 'return (' + src + ')(d)'))(d); }, { n, src: fn.toString() });
+
+async function dropAndWait(page, files, want) {
+  await dropFiles(page, files, { x: 200, y: 200 });
+  await page.waitForFunction((want) => document.querySelectorAll('.item').length >= want, want, { timeout: 10000 });
+  await page.waitForTimeout(400);
+}
+
+// ---------- document items ----------
+
+test('a dropped markdown file becomes a document item with its heading, list, table, link and code', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When notes.md is dropped
+  await dropAndWait(page, [NOTES], 1);
+  // Then the frame holds an h1, a list, a 2-column table, a link, and highlighted code
+  const h1 = await inFrame(page, 0, (d) => d.querySelector('h1')?.textContent);
+  expect(h1).toBe('Release notes');
+  expect(await inFrame(page, 0, (d) => d.querySelectorAll('ul li').length)).toBeGreaterThan(0);
+  expect(await inFrame(page, 0, (d) => d.querySelectorAll('table th').length)).toBe(2);
+  expect(await inFrame(page, 0, (d) => d.querySelector('a')?.getAttribute('href'))).toBeTruthy();
+  expect(await inFrame(page, 0, (d) => d.querySelectorAll('pre code .shiki, pre code [class*="shiki"], pre code span[style]').length)).toBeGreaterThan(0);
+});
+
+test('a Python file becomes a code item with syntax colours', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When hello.py is dropped
+  await dropAndWait(page, [HELLO], 1);
+  // Then its frame has more than one coloured span (keywords and strings differ)
+  const colours = await inFrame(page, 0, (d) => new Set([...d.querySelectorAll('pre code span, pre code [style]')].map((s) => s.style.color || getComputedStyle(s).color)).size);
+  expect(colours).toBeGreaterThan(1);
+});
+
+test('a JSON file becomes a code item with coloured tokens', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When config.json is dropped
+  await dropAndWait(page, [CONFIG], 1);
+  // Then its frame has coloured tokens
+  expect(await inFrame(page, 0, (d) => d.querySelectorAll('pre code span[style], pre code [class]').length)).toBeGreaterThan(0);
+});
+
+test('a plain text file becomes a monospace text item', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When plain.txt is dropped
+  await dropAndWait(page, [PLAIN], 1);
+  // Then the frame's code block is in a monospace font (the body itself is prose)
+  const font = await inFrame(page, 0, (d) => getComputedStyle(d.querySelector('pre') || d.body).fontFamily);
+  expect(font).toMatch(/mono|menlo|consolas/i);
+  expect(await inFrame(page, 0, (d) => d.body.textContent)).toMatch(/plain/i);
+});
+
+test('a file that is not valid UTF-8 renders a "Not a text file" placeholder instead of garbage', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When latin1.txt is dropped
+  await dropFiles(page, [LATIN1], { x: 200, y: 200 });
+  await page.waitForSelector('.item-placeholder', { timeout: 10000 });
+  // Then the placeholder names the problem and the file
+  const text = await page.locator('.item-placeholder').textContent();
+  expect(text).toMatch(/Not a text file/);
+  expect(text).toMatch(/latin1\.txt/);
+  await expect(page.locator('.item-placeholder')).toHaveCSS('border-style', 'dashed');
+});
+
+test('a markdown file with a script tag shows the script as literal text and never runs it', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When script.md is dropped
+  await dropAndWait(page, [SCRIPT], 1);
+  // Then no script element exists in the frame and the angle brackets are visible text
+  expect(await inFrame(page, 0, (d) => d.querySelectorAll('script, img').length)).toBe(0);
+  expect(await inFrame(page, 0, (d) => d.body.textContent)).toMatch(/<script>/);
+  // And the sandboxed frame allows same-origin only, never scripts
+  const sandbox = await page.evaluate(() => document.querySelector('.item iframe')?.getAttribute('sandbox'));
+  expect(sandbox).toBe('allow-same-origin');
+  expect(sandbox).not.toMatch(/allow-scripts/);
+});
+
+test('document frames are sandboxed with allow-same-origin only', async ({ page, pinboard }) => {
+  // Given a board with a markdown item
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropAndWait(page, [NOTES], 1);
+  // When the frame's sandbox attribute is read
+  const sandbox = await itemFrames(page).first().getAttribute('sandbox');
+  // Then it is exactly allow-same-origin
+  expect(sandbox).toBe('allow-same-origin');
+});
+
+// ---------- interact ----------
+
+test('double-clicking a document item enters INTERACT and lets the frame scroll', async ({ page, pinboard }) => {
+  // Given a markdown item (taller than its box, so it scrolls)
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropAndWait(page, [NOTES], 1);
+  const b = await itemFrames(page).first().boundingBox();
+  // When it is double-clicked
+  await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  // Then the badge reads INTERACT, the item is outlined, and the frame scrolls on wheel
+  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  await expect(page.locator('.item.interact .item-content').first()).toHaveCSS('outline-style', 'solid');
+  const before = await inFrame(page, 0, (d) => d.documentElement.scrollTop);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(250);
+  expect(await inFrame(page, 0, (d) => d.documentElement.scrollTop)).toBeGreaterThan(before);
+});
+
+// ---------- theme mode ----------
+
+// The toggle cycles light → dark → system → light (themes/toggle.js MODE_ORDER), so from
+// dark it takes two clicks to reach light (dark → system → light). Click until the MODE is
+// `want` — judged by the persisted field, never by the applied theme, because in system mode
+// the applied theme is whatever the OS says (and headless Chrome defaults to light).
+async function clickModeTo(page, want) {
+  for (let i = 0; i < 3; i++) {
+    const mode = await page.evaluate(() => document.getElementById('app').__pinboard.store.board.mode);
+    if (mode === want) break;
+    await page.click('.mode-btn');
+    await page.waitForTimeout(120);
+  }
+  await page.waitForFunction((want) => document.getElementById('app').__pinboard.store.board.mode === want, want, { timeout: 4000 });
+}
+
+test('the mode toggle cycles dark → system → light → dark and each step applies', async ({ page, pinboard }) => {
+  // Given a board in explicit dark mode
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
+  // When the toggle is clicked three times
+  const seen = [await modeBtn(page)];
+  await page.click('.mode-btn');
+  await page.waitForFunction(() => /system/.test(document.querySelector('.mode-btn')?.textContent || ''), null, { timeout: 4000 });
+  seen.push(await modeBtn(page));
+  await page.click('.mode-btn');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  seen.push(await modeBtn(page));
+  await page.click('.mode-btn');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
+  seen.push(await modeBtn(page));
+  // Then it went dark → system → light → dark, one step per click
+  expect(seen[0]).toMatch(/dark/);
+  expect(seen[0]).not.toMatch(/system/);
+  expect(seen[1]).toMatch(/system/);
+  expect(seen[2]).toMatch(/light/);
+  expect(seen[2]).not.toMatch(/system/);
+  expect(seen[3]).toMatch(/dark/);
+  expect(seen[3]).not.toMatch(/system/);
+});
+
+test('a fresh board starts in system mode and one click on the toggle turns it light', async ({ page, pinboard }) => {
+  // Given a fresh board (the default mode is system, following the OS)
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'system' });
+  await pinboard.openPage();
+  await page.waitForFunction(() => document.documentElement.dataset.theme, null, { timeout: 4000 });
+  // When the mode button is clicked once (system → light)
+  await page.click('.mode-btn');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  // Then the board is light and the button says light, not system
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const [r, g, b] = bg.match(/\d+/g).map(Number);
+  expect(r + g + b).toBeGreaterThan(600);
+  expect(await modeBtn(page)).toMatch(/light/);
+  expect(await modeBtn(page)).not.toMatch(/system/);
+});
+
+test('document items follow the mode: a code item is light under a light app', async ({ page, pinboard }) => {
+  // Given a code item on a dark board
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await dropAndWait(page, [HELLO], 1);
+  // For a code item the panel colour is the <pre>'s (the body is transparent: the mode
+  // remap sits on <html>, above the inline palette variables on <body>). Read the <pre>.
+  const docBg = () => inFrame(page, 0, (d) => getComputedStyle(d.querySelector('pre')).backgroundColor);
+  // The document palette is lazy-loaded; wait until the panel colour resolves.
+  await page.waitForFunction(() => { const d = document.querySelector('.item iframe')?.contentDocument; const p = d?.querySelector('pre'); return p && getComputedStyle(p).backgroundColor !== 'rgba(0, 0, 0, 0)'; }, null, { timeout: 8000 });
+  const darkBg = await docBg();
+  // When the toggle is cycled to light mode (dark → system → light)
+  await clickModeTo(page, 'light');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  await page.waitForFunction((was) => { const d = document.querySelector('.item iframe')?.contentDocument; const p = d?.querySelector('pre'); return p && getComputedStyle(p).backgroundColor !== was; }, darkBg, { timeout: 8000 });
+  // Then the panel's background changed and is now light
+  const lightBg = await docBg();
+  expect(lightBg).not.toBe(darkBg);
+  const [r, g, b] = lightBg.match(/\d+/g).map(Number);
+  expect(r + g + b).toBeGreaterThan(600);
+});
+
+test('the light mode and the items survive a reload', async ({ page, pinboard }) => {
+  // Given a light board with two document items
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await dropAndWait(page, [NOTES, HELLO], 2);
+  await clickModeTo(page, 'light');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  // When the save fires and the page reloads
+  await waitForSave(page);
+  const saved = pinboard.savedBoard();
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.status-mode');
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 2, null, { timeout: 10000 });
+  // Then board.json records the light mode and the app came back light with both items
+  expect(saved.mode).toBe('light');
+  expect(await theme(page)).toBe('one-light');
+  expect(await count(page)).toBe(2);
+  expect(await modeBtn(page)).toMatch(/light/);
+});
+
+test('system mode follows the OS colour scheme', async ({ page, pinboard }) => {
+  // Given a board in system mode (seeded: mode is a persisted field)
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'system' });
+  await pinboard.openPage();
+  await page.waitForFunction(() => document.documentElement.dataset.theme, null, { timeout: 4000 });
+  // When the emulated OS preference is light, then dark
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  const underLight = await theme(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
+  // Then the app followed both switches, and the button reads system
+  expect(underLight).toBe('one-light');
+  expect(await theme(page)).toBe('sonokai');
+  expect(await modeBtn(page)).toMatch(/system/);
+});
+
+test('the theme picker lists the themes of the active mode and sits next to the mode button', async ({ page, pinboard }) => {
+  // Given a board with two dark themes known (sonokai + a shipped one) in dark mode
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await page.waitForFunction(() => document.querySelector('.theme-select')?.options.length > 0, null, { timeout: 4000 });
+  // When the picker's options are read
+  const options = await page.evaluate(() => [...document.querySelectorAll('.theme-select option')].map((o) => o.textContent));
+  // Then every listed theme is a dark one and the picker is next to the mode button
+  expect(options.length).toBeGreaterThanOrEqual(2);
+  expect(options.some((o) => /dark/i.test(o))).toBe(true);
+  expect(options.some((o) => /light/i.test(o))).toBe(false);
+  const gap = await page.evaluate(() => { const a = document.querySelector('.mode-btn').getBoundingClientRect(); const b = document.querySelector('.theme-select').getBoundingClientRect(); return Math.abs(a.top - b.top) < 40 && (b.left - a.right) < 80; });
+  expect(gap).toBe(true);
+});
+
+test('a theme file dropped into the live project appears in the picker without a rebuild', async ({ page, pinboard }) => {
+  // Given the running project, with a new dark theme and a broken one written into build/themes/
+  pinboard.dropInTheme('sepia.css', SEPIA);
+  pinboard.dropInTheme('broken.css', BROKEN);
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  // When the page loads
+  await pinboard.openPage();
+  await page.waitForFunction(() => document.querySelector('.theme-select')?.options.length > 0, null, { timeout: 4000 });
+  // Then the picker offers Sepia and not the broken one
+  const options = await page.evaluate(() => [...document.querySelectorAll('.theme-select option')].map((o) => o.textContent));
+  expect(options.some((o) => /sepia/i.test(o))).toBe(true);
+  expect(options.some((o) => /broken/i.test(o))).toBe(false);
+});
+
+test('selecting the dropped-in theme applies it and it is saved', async ({ page, pinboard }) => {
+  // Given the dropped-in Sepia theme on a dark board
+  pinboard.dropInTheme('sepia.css', SEPIA);
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await page.waitForFunction(() => [...document.querySelectorAll('.theme-select option')].some((o) => /sepia/i.test(o.textContent)), null, { timeout: 4000 });
+  // When Sepia is chosen in the picker
+  await page.selectOption('.theme-select', 'sepia');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sepia', null, { timeout: 4000 });
+  // Then the app is on sepia and board.json records it after the save
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(bg).toBe('rgb(43, 36, 22)');
+  await waitForSave(page);
+  expect(pinboard.savedBoard().theme).toBe('sepia');
+});
+
+test('each of the four extra shipped themes can be selected and applies', async ({ page, pinboard }) => {
+  // Given a dark board
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await page.waitForFunction(() => document.querySelector('.theme-select')?.options.length > 1, null, { timeout: 4000 });
+  // When each extra theme is chosen in turn (the two dark ones here; light ones need light mode)
+  const darks = await page.evaluate(() => [...document.querySelectorAll('.theme-select option')].map((o) => ({ v: o.value, t: o.textContent })));
+  for (const { v } of darks) {
+    await page.selectOption('.theme-select', v);
+    await page.waitForFunction((v) => document.documentElement.dataset.theme === v, v, { timeout: 4000 });
+    // Then the app is on that theme
+    expect(await theme(page)).toBe(v);
+  }
+});

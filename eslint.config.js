@@ -1,9 +1,9 @@
 export default [
   {
-    ignores: ['build/**', 'node_modules/**', '.visual/**', 'dist/**'],
+    ignores: ['build/**', 'node_modules/**', '.visual/**', 'dist/**', 'test-results/**', 'playwright-report/**'],
   },
   {
-    files: ['src/**/*.js', 'scripts/**/*.mjs', 'test/**/*.mjs', 'test/**/*.js'],
+    files: ['src/**/*.js', 'src/**/*.mjs', 'scripts/**/*.mjs', 'test/**/*.mjs', 'test/**/*.js', 'e2e/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2025, // import attributes (`import x from './y.json' with { type: 'json' }`)
       sourceType: 'module',
@@ -26,6 +26,8 @@ export default [
         screen: 'readonly', innerWidth: 'readonly', innerHeight: 'readonly', devicePixelRatio: 'readonly',
         Node: 'readonly', NodeFilter: 'readonly', TextDecoder: 'readonly', TextEncoder: 'readonly', matchMedia: 'readonly', HTMLIFrameElement: 'readonly',
         process: 'readonly',
+        // Browser globals used inside page.evaluate callbacks (which run in the page).
+        atob: 'readonly', btoa: 'readonly',
       },
     },
     rules: {

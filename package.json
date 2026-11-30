@@ -7,12 +7,13 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "lint": "eslint src/ scripts/ test/",
-    "test": "node --test test/ && node scripts/check_keybinds.mjs && python3 -m unittest discover -s test -p \"test_*.py\"",
-    "test:node": "node --test test/",
-    "test:server": "python3 -m unittest discover -s test -p \"test_*.py\"",
+    "lint": "eslint src/ scripts/ e2e/ && node scripts/check_architecture.mjs && node scripts/check_bdd.mjs",
+    "test": "node scripts/test-all.mjs",
+    "test:unit": "node --test --test-randomize \"src/**/*.test.mjs\"",
+    "test:e2e": "npx playwright test --config e2e/playwright.config.mjs --shuffle",
     "test:keybinds": "node scripts/check_keybinds.mjs",
-    "visual": "node scripts/visual.mjs && node scripts/visual-board.mjs && node scripts/visual-draw.mjs && node scripts/visual-video.mjs && node scripts/visual-text.mjs"
+    "test:server": "python3 -m unittest discover -s test -p \"test_*.py\"",
+    "test:arch": "node scripts/check_architecture.mjs && node scripts/check_bdd.mjs && node scripts/check_bdd.test.mjs"
   },
   "dependencies": {
     "@shikijs/langs": "^4.6.0",
@@ -22,6 +23,7 @@
     "shiki": "^4.6.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "esbuild": "^0.25.0",
     "eslint": "^9",
     "playwright": "^1.65.1"

@@ -1,0 +1,60 @@
+// The themes slice: discovery, the 3-way mode, the toolbar controls, and the one place a
+// theme/mode change lands — whether it came from the toolbar, a saved board.json on boot,
+// or the OS flipping while in system mode. Not undoable (like railSide).
+//
+// Other slices learn of a change through host.onTheme(fn); the board redraws its grid and
+// re-skins its views from it. This slice never reaches into the board or the shell.
+import { Themes } from './themes.js';
+import { ThemeControls } from './toggle.js';
+import { resolveTm } from '../core/tm.js';
+
+export function activate(host) {
+  const store = host.store();
+  const themes = new Themes([]);
+  const controls = new ThemeControls({ onCycleMode: cycleMode, onPickTheme: pickTheme });
+
+  // The two TextMate palettes documents are built for: whatever the installed light and dark
+  // theme files NAME in their headers, resolved against the bundled registry. This is the only
+  // place the pair is decided, and it asks the theme files — not the mode — for the colours.
+  function palettePair() {
+    const pick = (mode) => {
+      const t = themes.resolve(mode, store.board.theme);
+      return resolveTm(t?.tm, mode);
+    };
+    return { light: pick('light'), dark: pick('dark') };
+  }
+
+  // The one place a change is announced. The toolbar controls and every subscribed slice
+  // get the same facts: the theme on screen, its mode, the user's chosen mode, the palettes.
+  function publish() {
+    const theme = themes.get(themes.current) || { id: store.board.theme, mode: 'dark' };
+    controls.render(theme.id, themes.mode, themes.ofMode(theme.mode));
+    host.publishTheme(themes.current, theme.mode, themes.mode, palettePair());
+  }
+
+  // Apply a mode (keeping the saved theme when it fits) and remember what is on screen.
+  // A saved theme that is not installed resolved to the fallback; write THAT back so
+  // board.json never names a missing theme.
+  async function applyThemeState(mode, preferred) {
+    const theme = await themes.setMode(mode, preferred);
+    if (!theme) return theme;
+    store.board.theme = theme.id;
+    store.board.mode = themes.mode;
+    store.dirty = true;
+    host.emit('change');
+    return theme;
+  }
+  function cycleMode(mode) { applyThemeState(mode, store.board.theme).then(publish); }
+  function pickTheme(id) { applyThemeState(store.board.mode, id).then(publish); }
+
+  host.registerSlot('themes', (toolbar) => controls.mount(toolbar));
+
+  // Boot: discover from build/themes/ (GET /themes — no manifest), apply the saved choice,
+  // and arm the OS-scheme listener so 'system' tracks the OS live (Themes.onChange fires
+  // on an OS flip; route it through the same publish).
+  return Themes.discover().then((records) => {
+    themes.themes = new Map(records.map((t) => [t.id, t]));
+    themes.onChange = () => publish();
+    return applyThemeState(store.board.mode, store.board.theme).then(publish).then(() => themes);
+  });
+}

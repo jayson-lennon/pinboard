@@ -1,0 +1,109 @@
+// The e2e fixture. Every spec imports `test` and `expect` from HERE, never from
+// @playwright/test.
+//
+// Per test: a fresh browser context and page over a per-WORKER scratch project (one
+// server.py per worker; a project holds a copy of build/ and its own board.json).
+// A test arranges its own starting state with seedBoard() BEFORE openPage(), so nothing
+// one test does is visible to another. Any page error or console.error fails the test.
+import { test as base, expect } from '@playwright/test';
+import { seedBoard, readBoard, dropInTheme } from './harness.mjs';
+
+export { expect };
+
+const VIEWPORT = { width: 1280, height: 800 };
+
+export const test = base.extend({
+  // One project + server per worker. Playwright starts a new worker on failure; with
+  // workers: 1 and retries: 0 there is exactly one per run unless it crashes.
+  project: [async ({}, use) => {
+    const h = await import('./harness.mjs');
+    const dir = h.makeProject();
+    const server = await h.startServer(dir);
+    await use({ dir, baseUrl: server.baseUrl, log: server.log });
+    await server.stop();
+    h.removeProject(dir);
+  }, { scope: 'worker' }],
+
+  // A fresh context + page per test, with the console/pageerror gate attached.
+  page: async ({ browser }, use) => {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
+    await use(page);
+    await context.close();
+    // The gate: a printed error is not a test result. Any error fails THIS test.
+    expect(errors, 'page errors / console.error during the test').toEqual([]);
+  },
+
+  // What a spec drives the app through: the project, the URL, and the setup verbs.
+  pinboard: async ({ page, project }, use) => {
+    await use({
+      root: project.dir,
+      baseUrl: project.baseUrl,
+      // Write the starting board. Call BEFORE openPage(). Returns the board written.
+      seedBoard: (tabs, board) => seedBoard(project.dir, tabs, board),
+      // The board.json the app last saved.
+      savedBoard: () => readBoard(project.dir),
+      // Write a theme into the live project's build/themes/ (listed on the next load).
+      dropInTheme: (file, css) => dropInTheme(project.dir, file, css),
+      // Navigate and wait until the app has booted (the test hook exists and the rail is up).
+      openPage: async () => {
+        await page.goto(project.baseUrl, { waitUntil: 'load' });
+        await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
+      },
+      // Read state from the app through its one sanctioned back-door.
+      evaluate: (fn, arg) => page.evaluate(fn, arg),
+    });
+  },
+});
+
+// ---------- interaction verbs (shared setup; assertions stay in the spec) ----------
+
+// Press a key on the document body (not inside any text field).
+export async function press(page, key) {
+  await page.keyboard.press(key);
+}
+
+// Select an item by clicking its shield. Asserts the selection landed.
+export async function selectItem(page, id) {
+  await page.locator('.item[data-id="' + id + '"] .item-shield').click({ force: true });
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/selected/);
+}
+
+// Hold Alt over an item (the interact modifier) without clicking.
+export async function holdAltOver(page, id) {
+  await page.keyboard.down('Alt');
+  await page.locator('.item[data-id="' + id + '"]').hover({ force: true });
+}
+export async function releaseAlt(page) {
+  await page.keyboard.up('Alt');
+}
+
+const TOOL_BY_KEY = { v: 'select', p: 'freehand', l: 'line', a: 'arrow', r: 'rect', o: 'ellipse', e: 'eraser' };
+
+// Choose a drawing tool by its key (v p l a r o e). Asserts the button is active.
+export async function setTool(page, key) {
+  await press(page, key);
+  await expect(page.locator('.tool-btn.active')).toHaveAttribute('data-tool', TOOL_BY_KEY[key]);
+}
+
+// Drop files at a screen point. `files` is [{ name, mimeType, buffer }].
+export async function dropFiles(page, files, at = { x: 640, y: 400 }) {
+  const specs = files.map((f) => ({ name: f.name, mimeType: f.mimeType, b64: f.buffer.toString('base64') }));
+  const data = await page.evaluateHandle(async (list) => {
+    const dt = new DataTransfer();
+    for (const s of list) {
+      const bytes = Uint8Array.from(atob(s.b64), (c) => c.charCodeAt(0));
+      dt.items.add(new File([bytes], s.name, { type: s.mimeType }));
+    }
+    return dt;
+  }, specs);
+  await page.dispatchEvent('#app', 'drop', { dataTransfer: data, clientX: at.x, clientY: at.y });
+}
+
+// Wait for the debounced save (1 s) to have written the board.
+export async function waitForSave(page) {
+  await page.waitForTimeout(1300);
+}

@@ -26,14 +26,16 @@
 
 export const SCHEMA_VERSION = 3;
 
-let nextId = 1;
-export function resetIds(n = 1) { nextId = n; }
-export function uid(prefix = 'id') {
-  nextId += 1;
-  return `${prefix}_${nextId.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-export const ITEM_TYPES = ['pdf', 'image', 'video', 'html', 'markdown', 'text'];
+// ids live in core/ids.js (dependency-free) so item types can mint them without an import
+// cycle through this module. Re-exported here for the callers that already import them from state.
+export { resetIds, uid } from './ids.js';
+import { uid } from './ids.js';
+// Every item type, from the registry — this module never names one. The registry's modules
+// are pure at import (their mount is the only DOM-touching export), so state stays importable
+// in Node. core imports items/ for this list alone; that is the one core→items edge and it is
+// sanctioned by the architecture check (items/ holds contracts, not a slice implementation).
+import { types as registeredTypes, byName as typeByName } from '../items/index.js';
+export const ITEM_TYPES = registeredTypes().map((t) => t.type);
 export const THEME_MODES = ['light', 'dark', 'system'];
 export const DEFAULT_THEME = 'sonokai'; // the default dark theme's id (themes/sonokai.css)
 export const DEFAULT_MODE = 'system';
@@ -106,8 +108,12 @@ export function normalizeHighlight(h) {
 }
 
 export function normalizeItem(it) {
-  if (!it || typeof it !== 'object' || !ITEM_TYPES.includes(it.type)) return null;
-  const out = {
+  if (!it || typeof it !== 'object') return null;
+  const type = typeByName(it.type);
+  if (!type) return null;
+  // Base geometry first, then the type's own fields in the type's order — this is the
+  // on-disk key order and the byte-identity test pins it.
+  return {
     id: typeof it.id === 'string' && it.id ? it.id : uid('it'),
     type: it.type,
     src: typeof it.src === 'string' ? it.src : '',
@@ -116,19 +122,8 @@ export function normalizeItem(it) {
     w: Math.max(1, num(it.w, 100)),
     h: Math.max(1, num(it.h, 100)),
     rotation: num(it.rotation, 0),
+    ...type.normalize(it, normalizeHighlight),
   };
-  if (it.type === 'pdf') {
-    out.page = Math.max(1, Math.floor(num(it.page, 1)));
-    // v1 boards have no highlights; v2 highlights (rects) fail the quadPoints check and
-    // load as none (D-22); a missing/garbage field simply loads as none.
-    out.highlights = Array.isArray(it.highlights) ? it.highlights.map(normalizeHighlight).filter(Boolean) : [];
-  }
-  if (it.type === 'video') {
-    out.start = Math.max(0, num(it.start, 0));
-    out.end = it.end == null || it.end === '' ? null : Math.max(0, num(it.end, null) ?? 0);
-    if (out.end != null && out.end < out.start) out.end = null;
-  }
-  return out;
 }
 
 export function normalizeStroke(s) {
@@ -221,16 +216,11 @@ export function serialize(board) {
       name: t.name,
       camera: { x: t.camera.x, y: t.camera.y, scale: t.camera.scale },
       items: t.items.map((it) => {
-        const o = { id: it.id, type: it.type, src: it.src, x: it.x, y: it.y, w: it.w, h: it.h, rotation: it.rotation };
-        if (it.type === 'pdf') {
-          o.page = it.page ?? 1;
-          // Only ever persisted on PDF items; omitted entirely when there are none, so
-          // boards without highlights serialise exactly as they did in v1.
-          const hl = Array.isArray(it.highlights) ? it.highlights : [];
-          if (hl.length) o.highlights = hl.map((h) => ({ id: h.id, pageIndex: h.pageIndex, quadPoints: h.quadPoints, rect: h.rect, rotation: h.rotation, outlines: h.outlines, color: h.color, opacity: h.opacity, thickness: h.thickness, deleted: h.deleted }));
-        }
-        if (it.type === 'video') { o.start = it.start ?? 0; o.end = it.end ?? null; }
-        return o;
+        const type = typeByName(it.type);
+        return {
+          id: it.id, type: it.type, src: it.src, x: it.x, y: it.y, w: it.w, h: it.h, rotation: it.rotation,
+          ...(type ? type.serialize(it) : {}),
+        };
       }),
       strokes: t.strokes.map((s) => ({ id: s.id, tool: s.tool, color: s.color, width: s.width, points: s.points })),
     })),

@@ -1,0 +1,17 @@
+/* // The themes slice: the mode toggle and the theme picker. */
+
+
+/* theme controls: the mode toggle is an ordinary tool button; the picker is a native
+   <select> styled to match. Its popup list is drawn by the OS/browser. */
+.mode-btn { min-width: 92px; text-align: left; font-variant-numeric: tabular-nums; }
+
+.theme-select {
+  font: inherit; color: var(--fg-dim); background: transparent; border: 0; border-radius: 6px;
+  padding: 5px 4px; cursor: pointer; max-width: 140px; outline: none;
+}
+
+.theme-select:hover:not(:disabled), .theme-select:focus { background: var(--bg-panel-2); color: var(--fg); }
+
+.theme-select:disabled { opacity: 0.5; cursor: default; }
+
+.theme-select option { background: var(--bg-panel); color: var(--fg); }

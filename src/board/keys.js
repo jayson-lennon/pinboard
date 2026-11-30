@@ -1,0 +1,17 @@
+// The board slice's key rows, as pure data: the item verbs. Imports nothing, so
+// app/bindings.js can read it from Node for the README check. (The item TYPES add their
+// own rows through the registry at activate time — see index.js.)
+export const KEY_ROWS = [
+  { slice: 'board', keys: ['delete', 'backspace'], when: 'items', desc: 'Delete the selected item(s)' },
+  { slice: 'board', keys: ['ctrl+d'], when: 'items', desc: 'Duplicate the selected item(s)' },
+  { slice: 'board', keys: ['arrowleft'], when: 'items', desc: 'Nudge the selected item(s) left by 1px (Shift: 10px)' },
+  { slice: 'board', keys: ['arrowright'], when: 'items', desc: 'Nudge the selected item(s) right by 1px (Shift: 10px)' },
+  { slice: 'board', keys: ['arrowup'], when: 'items', desc: 'Nudge the selected item(s) up by 1px (Shift: 10px)' },
+  { slice: 'board', keys: ['arrowdown'], when: 'items', desc: 'Nudge the selected item(s) down by 1px (Shift: 10px)' },
+  { slice: 'board', keys: ['['], when: 'items', desc: 'Send the selected item(s) backward one level' },
+  { slice: 'board', keys: [']'], when: 'items', desc: 'Bring the selected item(s) forward one level' },
+];
+
+// The rows bound to a live board. `actions` maps each row (by its keys joined with a
+// comma) to its run.
+export const bindRows = (actions) => KEY_ROWS.map((r) => ({ ...r, run: actions[r.keys.join(',')] }));

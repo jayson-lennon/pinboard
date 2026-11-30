@@ -1,135 +1,13 @@
 // Unit tests for the pure board model: normalization, serialization, history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize, prettyJson } from './state.js';
+import {
+  History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke,
+  normalizeHighlight, serialize, prettyJson, SCHEMA_VERSION, DEFAULT_THEME, DEFAULT_MODE, THEME_MODES, STROKE_TOOLS,
+  MIN_SCALE, MAX_SCALE,
+} from './state.js';
 
-test('emptyBoard has one tab and a default rail side', () => {
-  const b = emptyBoard();
-  assert.equal(b.tabs.length, 1);
-  assert.equal(b.railSide, 'right');
-  assert.equal(b.currentTab, 0);
-  assert.deepEqual(b.tabs[0].camera, { x: 0, y: 0, scale: 1 });
-  assert.equal(emptyBoard('left').railSide, 'left');
-});
-
-test('clampScale bounds zoom', () => {
-  assert.equal(clampScale(0.0001), 0.05);
-  assert.equal(clampScale(100), 32);
-  assert.equal(clampScale(2), 2);
-  assert.equal(clampScale(NaN), 1);
-  assert.equal(clampScale(undefined), 1);
-});
-
-test('normalize tolerates junk and missing fields', () => {
-  const n = normalize(null);
-  assert.equal(n.tabs.length, 1);
-  const n2 = normalize({ tabs: [], currentTab: 7, railSide: 'sideways' });
-  assert.equal(n2.tabs.length, 1);
-  assert.equal(n2.currentTab, 0);
-  assert.equal(n2.railSide, 'right');
-});
-
-test('normalizeItem validates type and clamps numbers', () => {
-  assert.equal(normalizeItem({ type: 'bogus' }), null);
-  assert.equal(normalizeItem(null), null);
-  const it = normalizeItem({ type: 'pdf', src: 'media/a.pdf', page: 2.7, w: -5, x: 'oops' });
-  assert.equal(it.page, 2);
-  assert.equal(it.w, 1);
-  assert.equal(it.x, 0);
-  assert.ok(it.id);
-});
-
-test('normalizeItem video marks: end before start is dropped', () => {
-  const v = normalizeItem({ type: 'video', start: 10, end: 5 });
-  assert.equal(v.start, 10);
-  assert.equal(v.end, null);
-  const v2 = normalizeItem({ type: 'video', start: 0, end: '' });
-  assert.equal(v2.end, null);
-});
-
-test('normalizeStroke rejects unknown tools and <2 points', () => {
-  assert.equal(normalizeStroke({ tool: 'spray', points: [[0, 0], [1, 1]] }), null);
-  assert.equal(normalizeStroke({ tool: 'line', points: [0, 0] }), null);
-  assert.equal(normalizeStroke({ tool: 'line', points: [0, 0, 1] }), null);   // odd length
-  assert.equal(normalizeStroke({ tool: 'line', points: [0, 0, 'x', 1] }), null);
-  assert.equal(normalizeStroke(null), null);
-  const s = normalizeStroke({ tool: 'arrow', points: [[0, 0], [1, 1]], color: '#fff', width: 0.1 });
-  assert.equal(s.width, 0.5);
-});
-
-test('normalizeStroke accepts both flat and pair-form points', () => {
-  const a = normalizeStroke({ tool: 'line', points: [1, 2, 3, 4] });
-  const b = normalizeStroke({ tool: 'line', points: [[1, 2], [3, 4]] });
-  assert.deepEqual(a.points, [1, 2, 3, 4]);
-  assert.deepEqual(b.points, [1, 2, 3, 4]);
-});
-
-test('serialize → normalize round-trips every field', () => {
-  const b = emptyBoard('left');
-  // Build items through normalizeItem so the fixture has the shape every real item has
-  // (PDF items carry highlights: [] in schema v2; raw literals do not).
-  b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'pdf', src: 'media/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 }));
-  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
-  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
-  b.tabs.push(makeTab('Second'));
-  b.currentTab = 1;
-  const back = normalize(JSON.parse(serialize(b)));
-  assert.deepEqual(back, b);
-});
-
-test('serialize emits only persisted fields (no view state leaks)', () => {
-  const b = emptyBoard();
-  b.tabs[0].items.push({ id: 'a', type: 'image', src: 'media/a.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, el: '<div>', foo: 1 });
-  const o = JSON.parse(serialize(b));
-  assert.deepEqual(Object.keys(o.tabs[0].items[0]).sort(), ['h', 'id', 'rotation', 'src', 'type', 'w', 'x', 'y']);
-});
-
-test('History: undo/redo ordering, branch discard, limits', () => {
-  const h = new History(3);
-  let v = 0;
-  const cmd = (n) => ({ label: n, undo: () => { v -= 1; }, redo: () => { v += 1; } });
-  assert.equal(h.undo(), false);
-  h.push(cmd('a')); v = 1;
-  h.push(cmd('b')); v = 2;
-  assert.equal(h.undo(), true); assert.equal(v, 1);
-  assert.equal(h.redo(), true); assert.equal(v, 2);
-  h.undo(); h.undo(); assert.equal(v, 0);
-  assert.equal(h.canUndo, false);
-  assert.equal(h.canRedo, true);
-  h.push(cmd('c')); v = 1;              // branching discards 'b'; stack is ['c']
-  assert.equal(h.canRedo, false);
-  h.push(cmd('d')); v = 2; h.push(cmd('e')); v = 3;
-  assert.deepEqual(h.stack.map((c) => c.label), ['c', 'd', 'e']);  // at limit, nothing dropped yet
-  h.push(cmd('f')); v = 4;
-  assert.deepEqual(h.stack.map((c) => c.label), ['d', 'e', 'f']);  // limit 3 drops 'c'
-  assert.equal(h.index, 2);
-  h.clear();
-  assert.equal(h.canUndo, false);
-});
-
-test('Store: commit applies, records, emits, and history undoes in reverse', () => {
-  const s = new Store();
-  const seen = [];
-  s.on((kind, extra) => seen.push([kind, extra.label]));
-  let n = 0;
-  s.commit('add', () => { n += 1; }, () => { n -= 1; });
-  s.commit('move', () => { n += 10; }, () => { n -= 10; });
-  assert.equal(n, 11);
-  assert.equal(seen.length, 2);
-  assert.equal(seen[1][1], 'move');
-  s.history.undo(); assert.equal(n, 1);
-  s.history.undo(); assert.equal(n, 0);
-  assert.equal(s.dirty, true);
-});
-
-test('Store.tab returns the current tab and normalizes on construction', () => {
-  const s = new Store({ tabs: [{ name: 'X' }], currentTab: 0 });
-  assert.equal(s.tab.name, 'X');
-  assert.ok(s.tab.id);
-  assert.equal(s.tab.items.length, 0);
-});
-
-// ---------- schema v3: pdf.js viewer highlight annotations, v1/v2 compatibility ----------
+// ---------- shared fixtures ----------
 
 // A highlight as the pdf.js viewer's HighlightEditor.serialize() emits it (page space).
 const QUADS = [71.96, 716.85, 428.51, 716.85, 71.96, 696.51, 428.51, 696.51];
@@ -139,218 +17,1435 @@ const HL = {
   quadPoints: QUADS, outlines: [[0, 1, 1, 1, 1, 0, 0, 0]], deleted: false,
 };
 
-test('a v1 board (no highlights) loads with highlights: [] on PDF items and version 3', () => {
-  const v1 = {
-    version: 1, railSide: 'right', currentTab: 0,
-    tabs: [{ id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
-      items: [
-        { id: 'p', type: 'pdf', src: 'media/a.pdf', x: 0, y: 0, w: 612, h: 792, rotation: 0, page: 2 },
-        { id: 'i', type: 'image', src: 'media/b.png', x: 10, y: 10, w: 100, h: 100, rotation: 0 },
-      ], strokes: [] }],
-  };
-  const b = normalize(JSON.parse(JSON.stringify(v1)));
+// A PDF item carrying the given highlights, built through normalizeItem so it has the shape
+// every real item has.
+const pdfWith = (highlights) => normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights });
+// A board holding exactly one item, normalised so it can be written to disk.
+const boardWith = (item) => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].items.push(item);
+  return b;
+};
+// The given highlight on a PDF item, written to disk with serialize() and loaded again with
+// normalize(); returns the highlight that came back.
+const roundTripHighlight = (h) => normalize(JSON.parse(serialize(boardWith(pdfWith([h]))))).tabs[0].items[0].highlights[0];
+
+// A v1 board (no highlights): one PDF page and one image.
+const v1Board = () => ({
+  version: 1, railSide: 'right', currentTab: 0,
+  tabs: [{ id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
+    items: [
+      { id: 'p', type: 'pdf', src: 'media/a.pdf', x: 0, y: 0, w: 612, h: 792, rotation: 0, page: 2 },
+      { id: 'i', type: 'image', src: 'media/b.png', x: 10, y: 10, w: 100, h: 100, rotation: 0 },
+    ], strokes: [] }],
+});
+// A v2 board: its highlights are page-space rects, which no viewer editor can be rebuilt from.
+const v2Board = () => ({
+  version: 2, railSide: 'right', currentTab: 0,
+  tabs: [{ id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
+    items: [{ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, page: 1,
+      highlights: [{ id: 'h1', page: 1, color: '#ff3b30', rects: [[10, 20, 30, 12]] }] }], strokes: [] }],
+});
+
+// A value plus commands that step it, so a test can watch what undo and redo do. `step` is
+// what the test calls when it applies a command for the first time (as the app would).
+const counter = () => {
+  const c = { value: 0 };
+  c.command = (label) => ({ label, undo: () => { c.value -= 1; }, redo: () => { c.value += 1; } });
+  c.step = () => { c.value += 1; };
+  return c;
+};
+// The line a stroke's flat points are written on.
+const pointsLine = (points) => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points });
+  const lines = serialize(b).split('\n');
+  return lines[lines.findIndex((l) => l.includes('"points": ['))];
+};
+
+// ---------- constants ----------
+
+test('ITEM_TYPES is exactly the registry\'s list, in registry order', () => {
+  // Given the registry lists one line per item type, most-specific first.
+  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'html'];
+
+  // When reading the model's list of item types.
+  const types = ITEM_TYPES;
+
+  // Then it is the registry's list verbatim — the model names no type of its own.
+  assert.deepEqual(types, registered);
+});
+
+test('SCHEMA_VERSION is 3', () => {
+  // Given boards are written in the current schema.
+  // When reading the version number the model writes.
+  const v = SCHEMA_VERSION;
+
+  // Then it is 3.
+  assert.equal(v, 3);
+});
+
+test('DEFAULT_THEME is sonokai and DEFAULT_MODE is system', () => {
+  // Given a board saved before theme and mode existed.
+  // When reading the defaults the model falls back to.
+  const theme = DEFAULT_THEME, mode = DEFAULT_MODE;
+
+  // Then an old board loads Sonokai following the OS.
+  assert.equal(theme, 'sonokai');
+  assert.equal(mode, 'system');
+});
+
+for (const [name, value, want] of [['MIN_SCALE', MIN_SCALE, 0.05], ['MAX_SCALE', MAX_SCALE, 32]]) {
+  test(`${name} is ${want}`, () => {
+    // Given the zoom range the board allows.
+    // When reading its ${name === MIN_SCALE ? 'lower' : 'upper'} bound.
+    const bound = value;
+
+    // Then it is ${want}.
+    assert.equal(bound, want);
+  });
+}
+
+test('THEME_MODES is exactly light, dark and system, in that order', () => {
+  // Given the modes a board's theme can be shown in.
+  // When reading the list.
+  const modes = THEME_MODES;
+
+  // Then it is the three the board.json header names, in that order.
+  assert.deepEqual(modes, ['light', 'dark', 'system']);
+});
+
+for (const mode of ['light', 'dark', 'system']) {
+  test(`THEME_MODES includes ${mode}`, () => {
+    // Given the modes a board's theme can be shown in.
+    // When looking for ${mode} among them.
+    const found = THEME_MODES.includes(mode);
+
+    // Then it is one of them.
+    assert.ok(found);
+  });
+}
+
+test('STROKE_TOOLS is exactly freehand, line, arrow, rect and ellipse, in that order', () => {
+  // Given the five tools the drawing layer offers.
+  // When reading the model's list of stroke tools.
+  const tools = STROKE_TOOLS;
+
+  // Then it names all five, in the board.json header's order.
+  assert.deepEqual(tools, ['freehand', 'line', 'arrow', 'rect', 'ellipse']);
+});
+
+// ---------- emptyBoard / makeTab ----------
+
+test('emptyBoard starts with exactly one tab', () => {
+  // Given nothing.
+  // When making an empty board.
+  const b = emptyBoard();
+
+  // Then it has one tab.
+  assert.equal(b.tabs.length, 1);
+});
+
+test('emptyBoard makes the first tab current', () => {
+  // Given nothing.
+  // When making an empty board.
+  const b = emptyBoard();
+
+  // Then the current tab is the first.
+  assert.equal(b.currentTab, 0);
+});
+
+test('emptyBoard puts the tab rail on the right by default', () => {
+  // Given nothing.
+  // When making an empty board without naming a rail side.
+  const b = emptyBoard();
+
+  // Then the rail is on the right.
+  assert.equal(b.railSide, 'right');
+});
+
+test('emptyBoard puts the tab rail on the left when asked', () => {
+  // Given nothing.
+  // When making an empty board with the rail on the left.
+  const b = emptyBoard('left');
+
+  // Then the rail is on the left.
+  assert.equal(b.railSide, 'left');
+});
+
+test('an empty board\'s tab starts unpanned at 100% zoom', () => {
+  // Given an empty board.
+  const b = emptyBoard();
+
+  // When reading its tab\'s camera.
+  const camera = b.tabs[0].camera;
+
+  // Then it is at the origin, scale 1.
+  assert.deepEqual(camera, { x: 0, y: 0, scale: 1 });
+});
+
+test('makeTab names a tab and starts it empty, unpanned, at 100% zoom', () => {
+  // Given nothing.
+  // When making a tab called "Second".
+  const t = makeTab('Second');
+
+  // Then it is a fresh tab: the name, an id, an empty board and the default camera.
+  assert.equal(t.name, 'Second');
+  // And it has an id.
+  assert.ok(t.id);
+  // And nothing is on it.
+  assert.equal(t.items.length, 0);
+  // And no ink is on it.
+  assert.equal(t.strokes.length, 0);
+  // And it is unpanned at 100%.
+  assert.deepEqual(t.camera, { x: 0, y: 0, scale: 1 });
+});
+
+test('makeTab defaults the name to "Tab"', () => {
+  // Given nothing.
+  // When making a tab without naming it.
+  const t = makeTab();
+
+  // Then it is called "Tab".
+  assert.equal(t.name, 'Tab');
+});
+
+// ---------- clampScale ----------
+
+for (const [what, input, want] of [
+  ['below the minimum', 0.0001, 0.05],
+  ['above the maximum', 100, 32],
+  ['within range', 2, 2],
+  ['NaN', NaN, 1],
+  ['undefined', undefined, 1],
+]) {
+  test(`clampScale: a scale ${what} gives ${want}`, () => {
+    // Given a requested zoom scale of ${what}.
+    const v = input;
+
+    // When clamping it to the allowed range.
+    const out = clampScale(v);
+
+    // Then the result is ${want}.
+    assert.equal(out, want);
+  });
+}
+
+// ---------- normalize: the board ----------
+
+test('normalize gives a null board one empty tab', () => {
+  // Given nothing at all was loaded.
+  const raw = null;
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the board has one tab.
+  assert.equal(n.tabs.length, 1);
+});
+
+test('normalize gives a board with no tabs one empty tab', () => {
+  // Given a board whose tabs list is empty.
+  const raw = { tabs: [] };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the board has one tab.
+  assert.equal(n.tabs.length, 1);
+});
+
+test('normalize resets an out-of-range currentTab to 0', () => {
+  // Given a board whose current tab points past the end of its tab list.
+  const raw = { tabs: [], currentTab: 7 };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the first tab is current.
+  assert.equal(n.currentTab, 0);
+});
+
+test('normalize resets a junk rail side to right', () => {
+  // Given a board whose rail side is not left or right.
+  const raw = { tabs: [], railSide: 'sideways' };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the rail is on the right.
+  assert.equal(n.railSide, 'right');
+});
+
+// ---------- normalizeItem ----------
+
+test('normalizeItem returns null for an unregistered type', () => {
+  // Given an item whose type no registry entry claims.
+  const raw = { type: 'bogus' };
+
+  // When normalizing the item.
+  const it = normalizeItem(raw);
+
+  // Then nothing comes back.
+  assert.equal(it, null);
+});
+
+test('normalizeItem returns null for a null item', () => {
+  // Given no item at all.
+  const raw = null;
+
+  // When normalizing it.
+  const it = normalizeItem(raw);
+
+  // Then nothing comes back.
+  assert.equal(it, null);
+});
+
+test('normalizeItem floors a fractional PDF page number', () => {
+  // Given a PDF item on page 2.7.
+  const raw = { type: 'pdf', src: 'media/a.pdf', page: 2.7 };
+
+  // When normalizing it.
+  const it = normalizeItem(raw);
+
+  // Then it is on page 2.
+  assert.equal(it.page, 2);
+});
+
+test('normalizeItem clamps a negative width up to 1', () => {
+  // Given an item whose width is negative.
+  const raw = { type: 'pdf', src: 'media/a.pdf', w: -5 };
+
+  // When normalizing it.
+  const it = normalizeItem(raw);
+
+  // Then the width is 1.
+  assert.equal(it.w, 1);
+});
+
+test('normalizeItem replaces a non-numeric x with 0', () => {
+  // Given an item whose x is a string.
+  const raw = { type: 'pdf', src: 'media/a.pdf', x: 'oops' };
+
+  // When normalizing it.
+  const it = normalizeItem(raw);
+
+  // Then x is 0.
+  assert.equal(it.x, 0);
+});
+
+test('normalizeItem gives an item with no id a generated one', () => {
+  // Given an item with no id.
+  const raw = { type: 'pdf', src: 'media/a.pdf' };
+
+  // When normalizing it.
+  const it = normalizeItem(raw);
+
+  // Then it has an id.
+  assert.ok(it.id);
+});
+
+test('normalizeItem drops a video range whose end is before its start', () => {
+  // Given a video item whose range ends before it starts.
+  const raw = { type: 'video', start: 10, end: 5 };
+
+  // When normalizing it.
+  const v = normalizeItem(raw);
+
+  // Then the start is kept and the end becomes open (play to the end of the file).
+  assert.equal(v.start, 10);
+  // And the end is open.
+  assert.equal(v.end, null);
+});
+
+test('normalizeItem drops a video range whose end is an empty string', () => {
+  // Given a video item whose end is the empty string.
+  const raw = { type: 'video', start: 0, end: '' };
+
+  // When normalizing it.
+  const v = normalizeItem(raw);
+
+  // Then the end is open.
+  assert.equal(v.end, null);
+});
+
+// ---------- normalizeStroke ----------
+
+for (const [what, raw] of [
+  ['a tool that is not in STROKE_TOOLS', { tool: 'spray', points: [[0, 0], [1, 1]] }],
+  ['a single point', { tool: 'line', points: [0, 0] }],
+  ['an odd number of coordinates', { tool: 'line', points: [0, 0, 1] }],
+  ['a non-numeric coordinate', { tool: 'line', points: [0, 0, 'x', 1] }],
+]) {
+  test(`normalizeStroke returns null for ${what}`, () => {
+    // Given a stroke with ${what}.
+    const s = raw;
+
+    // When normalizing it.
+    const out = normalizeStroke(s);
+
+    // Then nothing comes back.
+    assert.equal(out, null);
+  });
+}
+
+test('normalizeStroke returns null for a null stroke', () => {
+  // Given no stroke at all.
+  const s = null;
+
+  // When normalizing it.
+  const out = normalizeStroke(s);
+
+  // Then nothing comes back.
+  assert.equal(out, null);
+});
+
+test('normalizeStroke raises a too-thin width to 0.5', () => {
+  // Given an arrow stroke 0.1 wide.
+  const raw = { tool: 'arrow', points: [[0, 0], [1, 1]], color: '#fff', width: 0.1 };
+
+  // When normalizing it.
+  const s = normalizeStroke(raw);
+
+  // Then the width is at least 0.5.
+  assert.equal(s.width, 0.5);
+});
+
+test('normalizeStroke keeps flat points as they are', () => {
+  // Given a stroke whose points are already the flat [x0, y0, x1, y1] form.
+  const raw = { tool: 'line', points: [1, 2, 3, 4] };
+
+  // When normalizing it.
+  const s = normalizeStroke(raw);
+
+  // Then the points are unchanged.
+  assert.deepEqual(s.points, [1, 2, 3, 4]);
+});
+
+test('normalizeStroke flattens the older [[x, y], …] pair form', () => {
+  // Given a hand-edited stroke whose points are pairs.
+  const raw = { tool: 'line', points: [[1, 2], [3, 4]] };
+
+  // When normalizing it.
+  const s = normalizeStroke(raw);
+
+  // Then they become the flat form.
+  assert.deepEqual(s.points, [1, 2, 3, 4]);
+});
+
+// ---------- serialize: what is persisted ----------
+
+test('serialize emits only persisted fields — no view state leaks into board.json', () => {
+  // Given an image item carrying two pieces of view state.
+  const b = emptyBoard();
+  b.tabs[0].items.push({ id: 'a', type: 'image', src: 'media/a.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, el: '<div>', foo: 1 });
+
+  // When writing it to disk and reading the keys of the item back.
+  const keys = Object.keys(JSON.parse(serialize(b)).tabs[0].items[0]).sort();
+
+  // Then only the id, type, src, geometry and rotation survive.
+  assert.deepEqual(keys, ['h', 'id', 'rotation', 'src', 'type', 'w', 'x', 'y']);
+});
+
+test('serialize → normalize round-trips a board with every field intact', () => {
+  // Given a left-railed board with a rotated PDF page, a video range and a freehand stroke on
+  // tab 0, a second tab, and the second tab current — its items built through normalizeItem so
+  // they have the shape every real item has (PDF items carry highlights: [] in schema v2; raw
+  // literals do not).
+  const b = emptyBoard('left');
+  b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'pdf', src: 'media/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
+  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
+  b.tabs.push(makeTab('Second'));
+  b.currentTab = 1;
+
+  // When writing it to disk and loading it again.
+  const back = normalize(JSON.parse(serialize(b)));
+
+  // Then the round-trip preserved every field.
+  assert.deepEqual(back, b);
+});
+
+// ---------- History ----------
+
+test('History: undo on an empty history returns false', () => {
+  // Given a fresh history.
+  const h = new History(3);
+
+  // When undoing with nothing to undo.
+  const undone = h.undo();
+
+  // Then it reports that nothing happened.
+  assert.equal(undone, false);
+});
+
+test('History: undo restores the state before the last command and reports true', () => {
+  // Given two commands applied, one after the other.
+  const h = new History(3), c = counter();
+  h.push(c.command('a')); c.step();
+  h.push(c.command('b')); c.step();
+
+  // When undoing once.
+  const undone = h.undo();
+
+  // Then the last command is reverted and undo reports true.
+  assert.equal(undone, true);
+  // And the state is what it was after the first command.
+  assert.equal(c.value, 1);
+});
+
+test('History: redo re-applies an undone command and reports true', () => {
+  // Given two commands applied, then the second undone.
+  const h = new History(3), c = counter();
+  h.push(c.command('a')); c.step();
+  h.push(c.command('b')); c.step();
+  h.undo();
+
+  // When redoing.
+  const redone = h.redo();
+
+  // Then the undone command is applied again and redo reports true.
+  assert.equal(redone, true);
+  // And the state is back to both commands applied.
+  assert.equal(c.value, 2);
+});
+
+test('History: undoing everything leaves nothing to undo but everything to redo', () => {
+  // Given two commands applied.
+  const h = new History(3), c = counter();
+  h.push(c.command('a')); c.step();
+  h.push(c.command('b')); c.step();
+
+  // When undoing twice.
+  h.undo(); h.undo();
+
+  // Then the state is back to the start, nothing can be undone and both can be redone.
+  assert.equal(c.value, 0);
+  // And there is nothing to undo.
+  assert.equal(h.canUndo, false);
+  // And there is something to redo.
+  assert.equal(h.canRedo, true);
+});
+
+test('History: a push after undo discards the redo branch', () => {
+  // Given two commands applied, then both undone.
+  const h = new History(3), c = counter();
+  h.push(c.command('a')); c.step();
+  h.push(c.command('b')); c.step();
+  h.undo(); h.undo();
+
+  // When a new command is pushed.
+  h.push(c.command('c')); c.step();
+
+  // Then it is the only command on the stack and nothing can be redone.
+  assert.deepEqual(h.stack.map((x) => x.label), ['c']);
+  // And the redo branch is gone.
+  assert.equal(h.canRedo, false);
+});
+
+test('History: a push below the limit keeps every command', () => {
+  // Given a history capped at 3 with two commands on it.
+  const h = new History(3), c = counter();
+  h.push(c.command('c')); c.step();
+  h.push(c.command('d')); c.step();
+
+  // When a third is pushed — the limit is reached, not exceeded.
+  h.push(c.command('e')); c.step();
+
+  // Then nothing is dropped: the stack is c, d, e.
+  assert.deepEqual(h.stack.map((x) => x.label), ['c', 'd', 'e']);
+});
+
+test('History: a push at the limit drops the oldest command', () => {
+  // Given a history capped at 3, holding c, d and e — full, nothing dropped yet.
+  const h = new History(3), c = counter();
+  h.push(c.command('c')); c.step();
+  h.push(c.command('d')); c.step();
+  h.push(c.command('e')); c.step();
+
+  // When a fourth command is pushed.
+  h.push(c.command('f')); c.step();
+
+  // Then the stack is the newest three: d, e, f — c is dropped.
+  assert.deepEqual(h.stack.map((x) => x.label), ['d', 'e', 'f']);
+});
+
+test('History: a push at the limit leaves the index on the newest command', () => {
+  // Given a history capped at 3, full, with a fourth command pushed.
+  const h = new History(3), c = counter();
+  h.push(c.command('c')); c.step();
+  h.push(c.command('d')); c.step();
+  h.push(c.command('e')); c.step();
+  h.push(c.command('f')); c.step();
+
+  // When reading the index of the last applied command.
+  const index = h.index;
+
+  // Then it is the last slot of the (still size-3) stack.
+  assert.equal(index, 2);
+});
+
+test('History: clear leaves nothing to undo', () => {
+  // Given a history with two commands on it.
+  const h = new History(3), c = counter();
+  h.push(c.command('a')); c.step();
+  h.push(c.command('b')); c.step();
+
+  // When clearing it.
+  h.clear();
+
+  // Then nothing can be undone.
+  assert.equal(h.canUndo, false);
+});
+
+// ---------- Store ----------
+
+test('Store: commit applies each command as it is committed', () => {
+  // Given an empty store and a counter the commands step.
+  const s = new Store(), c = counter();
+
+  // When committing "add" (+1) then "move" (+10).
+  s.commit('add', () => { c.value += 1; }, () => { c.value -= 1; });
+  s.commit('move', () => { c.value += 10; }, () => { c.value -= 10; });
+
+  // Then both were applied, in order.
+  assert.equal(c.value, 11);
+});
+
+test('Store: commit emits a change for each command', () => {
+  // Given an empty store with a listener recording every change.
+  const s = new Store(), seen = [];
+  s.on((kind, extra) => seen.push([kind, extra.label]));
+
+  // When committing "add" then "move".
+  s.commit('add', () => {}, () => {});
+  s.commit('move', () => {}, () => {});
+
+  // Then the listener heard two changes.
+  assert.equal(seen.length, 2);
+});
+
+test('Store: the change a commit emits carries the command\'s label', () => {
+  // Given an empty store with a listener recording every change.
+  const s = new Store(), seen = [];
+  s.on((kind, extra) => seen.push([kind, extra.label]));
+
+  // When committing "add" then "move".
+  s.commit('add', () => {}, () => {});
+  s.commit('move', () => {}, () => {});
+
+  // Then the second change is labelled "move".
+  assert.equal(seen[1][1], 'move');
+});
+
+test('Store: the store\'s history undoes commits in reverse order', () => {
+  // Given a store with "add" (+1) and "move" (+10) committed, in that order.
+  const s = new Store(), c = counter();
+  s.commit('add', () => { c.value += 1; }, () => { c.value -= 1; });
+  s.commit('move', () => { c.value += 10; }, () => { c.value -= 10; });
+
+  // When undoing twice through the store's own history.
+  s.history.undo(); s.history.undo();
+
+  // Then the counter ends where it started.
+  assert.equal(c.value, 0);
+});
+
+test('Store: a commit marks the store dirty', () => {
+  // Given an empty store.
+  const s = new Store();
+
+  // When committing one command.
+  s.commit('add', () => {}, () => {});
+
+  // Then the store needs saving.
+  assert.equal(s.dirty, true);
+});
+
+test('Store: a new store starts clean', () => {
+  // Given nothing.
+  // When making a store.
+  const s = new Store();
+
+  // Then it needs no saving.
+  assert.equal(s.dirty, false);
+});
+
+test('Store.tab is the board\'s current tab', () => {
+  // Given a store built over a board with one tab named X.
+  const s = new Store({ tabs: [{ name: 'X' }], currentTab: 0 });
+
+  // When reading the current tab.
+  const tab = s.tab;
+
+  // Then it is that tab.
+  assert.equal(tab.name, 'X');
+});
+
+test('Store: a tab with no id is given one on construction', () => {
+  // Given a store built over a board whose tab has no id.
+  const s = new Store({ tabs: [{ name: 'X' }], currentTab: 0 });
+
+  // When reading the current tab.
+  const tab = s.tab;
+
+  // Then it has an id.
+  assert.ok(tab.id);
+});
+
+test('Store: a tab with no items list starts empty on construction', () => {
+  // Given a store built over a board whose tab names no items.
+  const s = new Store({ tabs: [{ name: 'X' }], currentTab: 0 });
+
+  // When reading the current tab.
+  const tab = s.tab;
+
+  // Then it holds no items.
+  assert.equal(tab.items.length, 0);
+});
+
+// ---------- schema v3: pdf.js viewer highlight annotations, v1/v2 compatibility ----------
+
+test('a v1 board loads as version 3', () => {
+  // Given a v1 board, as it was saved.
+  const raw = JSON.parse(JSON.stringify(v1Board()));
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then it comes back in the current schema.
   assert.equal(b.version, 3);
+});
+
+test('a v1 board\'s PDF item loads with highlights: []', () => {
+  // Given a v1 board, as it was saved.
+  const raw = JSON.parse(JSON.stringify(v1Board()));
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then its PDF item has an empty highlights list.
   assert.deepEqual(b.tabs[0].items[0].highlights, []);
+});
+
+test('a v1 board\'s PDF item keeps its page', () => {
+  // Given a v1 board, as it was saved.
+  const raw = JSON.parse(JSON.stringify(v1Board()));
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then the PDF item is still on page 2.
   assert.equal(b.tabs[0].items[0].page, 2);
-  assert.equal('highlights' in b.tabs[0].items[1], false, 'non-PDF items never gain a highlights field');
+});
+
+test('a non-PDF item never gains a highlights field', () => {
+  // Given a v1 board holding a PDF page and an image.
+  const raw = JSON.parse(JSON.stringify(v1Board()));
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then the image has no highlights key at all — highlights belong to PDF items only.
+  assert.equal('highlights' in b.tabs[0].items[1], false);
 });
 
 test('a board with no version field at all still loads (treated as v1)', () => {
-  const b = normalize({ tabs: [{ items: [{ type: 'pdf', src: 'media/x.pdf' }] }] });
+  // Given a board that names no schema version.
+  const raw = { tabs: [{ items: [{ type: 'pdf', src: 'media/x.pdf' }] }] };
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then it loads, as version 3.
   assert.equal(b.version, 3);
+});
+
+test('a board with no version field loads its PDF item with highlights: []', () => {
+  // Given a board that names no schema version.
+  const raw = { tabs: [{ items: [{ type: 'pdf', src: 'media/x.pdf' }] }] };
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then the PDF item has an empty highlights list.
   assert.deepEqual(b.tabs[0].items[0].highlights, []);
 });
 
-test('a v2 board (rect highlights) loads as version 3 with those highlights dropped, not broken (D-22)', () => {
-  const v2 = {
-    version: 2, railSide: 'right', currentTab: 0,
-    tabs: [{ id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
-      items: [{ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, page: 1,
-        highlights: [{ id: 'h1', page: 1, color: '#ff3b30', rects: [[10, 20, 30, 12]] }] }], strokes: [] }],
-  };
-  const b = normalize(v2);
+test('a v2 board (rect highlights) loads as version 3, not broken (D-22)', () => {
+  // Given a v2 board whose PDF item has one page-space rect highlight.
+  const raw = v2Board();
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then it loads, as version 3.
   assert.equal(b.version, 3);
-  assert.deepEqual(b.tabs[0].items[0].highlights, [], 'v2 rects cannot become viewer annotations');
 });
 
-test('v3 highlights round-trip through serialize → normalize with every field intact', () => {
-  const b = normalize(emptyBoard());
-  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, page: 1, highlights: [HL, { ...HL, id: 'hl_2', pageIndex: 2 }] }));
+test('a v2 board (rect highlights) has those highlights dropped — they cannot become viewer annotations (D-22)', () => {
+  // Given a v2 board whose PDF item has one page-space rect highlight.
+  const raw = v2Board();
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then the PDF item has no highlights: there is nothing to rebuild a viewer editor from.
+  assert.deepEqual(b.tabs[0].items[0].highlights, []);
+});
+
+test('a v3 highlight round-trips through serialize → normalize with every field intact', () => {
+  // Given a board with two v3 highlights on one PDF item, the second on page index 2.
+  const second = { ...HL, id: 'hl_2', pageIndex: 2 };
+  const b = boardWith(pdfWith([HL, second]));
+
+  // When writing it to disk and loading it again.
   const back = normalize(JSON.parse(serialize(b)));
+
+  // Then the round-trip preserved every field of both highlights.
+  assert.deepEqual(back.tabs[0].items.find((it) => it.id === 'p').highlights, [HL, second]);
+});
+
+test('a loaded v3 board reports version 3', () => {
+  // Given a board with two v3 highlights on one PDF item.
+  const b = boardWith(pdfWith([HL, { ...HL, id: 'hl_2', pageIndex: 2 }]));
+
+  // When writing it to disk and loading it again.
+  const back = normalize(JSON.parse(serialize(b)));
+
+  // Then it comes back as version 3.
   assert.equal(back.version, 3);
-  const pdf = back.tabs[0].items.find((it) => it.id === 'p');
-  assert.equal(pdf.highlights.length, 2);
-  assert.deepEqual(pdf.highlights[0], HL);
-  assert.equal(pdf.highlights[1].pageIndex, 2);
 });
 
-test('a colour is stored as the viewer emits it — [r,g,b] 0..255 integers — and round-trips untouched', () => {
-  // HighlightEditor.deserialize() feeds each component to Util.makeHexColor(r, g, b), which
-  // indexes a hex table by INTEGER. A divided colour like [1, 1, 0.6] becomes #010100
-  // (near-black, and no swatch in the picker matches it). Never rescale.
-  const [item] = [normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [{ ...HL, color: [255, 255, 152] }] })];
+// HighlightEditor.deserialize() feeds each component to Util.makeHexColor(r, g, b), which
+// indexes a hex table by INTEGER. A divided colour like [1, 1, 0.6] becomes #010100
+// (near-black, and no swatch in the picker matches it). Never rescale.
+test('a colour is stored as the viewer emits it — [r,g,b] 0..255 integers — and is never rescaled on load (D-23)', () => {
+  // Given a highlight whose colour is the viewer's [255, 255, 152].
+  const h = { ...HL, color: [255, 255, 152] };
+
+  // When normalizing the item that carries it.
+  const item = pdfWith([h]);
+
+  // Then the colour is untouched.
   assert.deepEqual(item.highlights[0].color, [255, 255, 152]);
-  const back = normalize(JSON.parse(serialize(normalize({ ...emptyBoard(), tabs: [{ ...emptyBoard().tabs[0], items: [item] }] }))));
-  assert.deepEqual(back.tabs[0].items[0].highlights[0].color, [255, 255, 152]);
 });
 
-test('a colour divided by 255 (boards saved by the first v3 build) is repaired, so a duplicate is not near-black', () => {
-  // Exactly the reported bug: the first v3 build stored the viewer's [255,255,153] as
-  // [1,1,0.6]. Distinguishable from real 0..255 data because every component is <= 1 and at
-  // least one is fractional (a real highlight is never [0,0,0]).
-  const [item] = [normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [{ ...HL, id: 'a', color: [1, 1, 0.6] }, { ...HL, id: 'b', color: [0.23, 0.49, 0.81] }] })];
-  assert.deepEqual(item.highlights[0].color, [255, 255, 153]);
-  assert.deepEqual(item.highlights[1].color, [59, 125, 207]);
+test('a 0..255 colour survives a serialize → normalize round-trip untouched (D-23)', () => {
+  // Given a highlight whose colour is the viewer's [255, 255, 152].
+  const h = { ...HL, color: [255, 255, 152] };
+
+  // When writing it to disk and loading it again.
+  const back = roundTripHighlight(h);
+
+  // Then the colour is still [255, 255, 152].
+  assert.deepEqual(back.color, [255, 255, 152]);
 });
 
-test('a malformed colour falls back to a valid 0..255 swatch instead of near-black', () => {
-  const [item] = [normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [{ ...HL, color: 'yellow' }, { ...HL, id: 'b', color: [1, 2] }, { ...HL, id: 'c', color: [300, -5, 20] }] })];
-  assert.deepEqual(item.highlights[0].color, [255, 58, 48]);
-  assert.deepEqual(item.highlights[1].color, [255, 58, 48]);
-  assert.deepEqual(item.highlights[2].color, [255, 0, 20]);
+// Exactly the reported bug: the first v3 build stored the viewer's [255,255,153] as
+// [1,1,0.6]. Distinguishable from real 0..255 data because every component is <= 1 and at
+// least one is fractional (a real highlight is never [0,0,0]).
+for (const [stored, repaired] of [
+  ['[1, 1, 0.6]', [255, 255, 153]],
+  ['[0.23, 0.49, 0.81]', [59, 125, 207]],
+]) {
+  test(`a colour divided by 255 (boards saved by the first v3 build) is repaired: ${stored} — so a duplicate is not near-black (D-23)`, () => {
+    // Given a highlight whose colour was saved divided by 255.
+    const h = { ...HL, color: JSON.parse(stored) };
+
+    // When normalizing the item that carries it.
+    const item = pdfWith([h]);
+
+    // Then the colour comes back as the one that was picked.
+    assert.deepEqual(item.highlights[0].color, repaired);
+  });
+}
+
+for (const [what, color] of [
+  ['a colour word', 'yellow'],
+  ['too few components', [1, 2]],
+]) {
+  test(`a malformed colour — ${what} — falls back to a valid 0..255 swatch instead of near-black (D-23)`, () => {
+    // Given a highlight whose colour is not a usable [r,g,b] triple.
+    const h = { ...HL, color };
+
+    // When normalizing the item that carries it.
+    const item = pdfWith([h]);
+
+    // Then the colour is the default swatch.
+    assert.deepEqual(item.highlights[0].color, [255, 58, 48]);
+  });
+}
+
+test('a colour with out-of-range components is clamped into 0..255 (D-23)', () => {
+  // Given a highlight whose colour has a component above 255 and one below 0.
+  const h = { ...HL, color: [300, -5, 20] };
+
+  // When normalizing the item that carries it.
+  const item = pdfWith([h]);
+
+  // Then each component is clamped, not replaced.
+  assert.deepEqual(item.highlights[0].color, [255, 0, 20]);
+});
+
+test('normalizeHighlight leaves a well-formed highlight\'s 0..255 colour untouched', () => {
+  // Given a highlight exactly as the viewer serialises it.
+  const h = HL;
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then its colour is stored as given.
+  assert.deepEqual(out.color, [255, 255, 153]);
+});
+
+test('normalizeHighlight repairs a colour divided by 255', () => {
+  // Given a highlight whose colour was saved divided by 255.
+  const h = { ...HL, color: [1, 1, 0.6] };
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then the colour comes back in 0..255.
+  assert.deepEqual(out.color, [255, 255, 153]);
+});
+
+test('normalizeHighlight repairs a fractional 0..1 colour with precision', () => {
+  // Given a highlight whose divided colour is not a simple fraction of 255.
+  const h = { ...HL, color: [0.23, 0.49, 0.81] };
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then each component is multiplied back and rounded.
+  assert.deepEqual(out.color, [59, 125, 207]);
+});
+
+test('normalizeHighlight falls back to the default swatch for a colour word', () => {
+  // Given a highlight whose colour is "yellow".
+  const h = { ...HL, color: 'yellow' };
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then the colour is the default swatch.
+  assert.deepEqual(out.color, [255, 58, 48]);
+});
+
+test('normalizeHighlight falls back to the default swatch for too few components', () => {
+  // Given a highlight whose colour has only two components.
+  const h = { ...HL, color: [1, 2] };
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then the colour is the default swatch.
+  assert.deepEqual(out.color, [255, 58, 48]);
+});
+
+test('normalizeHighlight clamps an out-of-range colour into 0..255', () => {
+  // Given a highlight whose colour runs past both ends of the range.
+  const h = { ...HL, color: [300, -5, 20] };
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then each component is clamped.
+  assert.deepEqual(out.color, [255, 0, 20]);
+});
+
+test('normalizeHighlight returns null for a missing highlight', () => {
+  // Given nothing.
+  const h = null;
+
+  // When normalizing it.
+  const out = normalizeHighlight(h);
+
+  // Then nothing comes back.
+  assert.equal(out, null);
 });
 
 test('a PDF item with no highlights serialises without a highlights key (v1-shaped output)', () => {
-  const b = normalize(emptyBoard());
-  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100 }));
+  // Given a PDF item with no highlights.
+  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100 }));
+
+  // When writing it to disk.
   const raw = JSON.parse(serialize(b));
+
+  // Then the item has no highlights key.
   assert.equal('highlights' in raw.tabs[0].items[0], false);
+});
+
+test('a board with no highlights still serialises as version 3', () => {
+  // Given a PDF item with no highlights.
+  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100 }));
+
+  // When writing it to disk.
+  const raw = JSON.parse(serialize(b));
+
+  // Then the version is 3.
   assert.equal(raw.version, 3);
 });
 
-test('normalize drops malformed highlights but keeps the good ones and never throws', () => {
-  const [item] = [normalizeItem({
-    id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100,
-    highlights: [
-      HL,                                                        // good
-      { ...HL, id: 'bad-quads', quadPoints: [1, 2, 3] },        // not a multiple of 8
-      { ...HL, id: 'nan-quads', quadPoints: [NaN, 0, 0, 0, 0, 0, 0, 0] },
-      { ...HL, id: 'no-rect', rect: 'nope' },
-      { id: 'v2-shape', page: 1, color: '#ff3b30', rects: [[1, 2, 3, 4]] }, // a real v2 highlight (no quadPoints) → dropped (D-22)
-      null,
-      { quadPoints: QUADS, rect: [0, 0, 1, 1] },                // no id/colour → generated id, default colour
-    ],
-  })];
-  const ids = item.highlights.map((h) => h.id);
-  assert.equal(ids[0], 'hl_1');
-  assert.equal(ids.length, 2, 'only the two well-formed survive');
-  assert.ok(ids[1].startsWith('hl_'), 'a highlight without an id gets a generated one');
-  assert.deepEqual(item.highlights[1].color, [255, 58, 48]);
-  assert.deepEqual(item.highlights[1].outlines, []);
+// The malformed entries of the old "drops malformed highlights" case, one per line.
+const BAD_HIGHLIGHTS = [
+  { ...HL, id: 'bad-quads', quadPoints: [1, 2, 3] },                     // not a multiple of 8
+  { ...HL, id: 'nan-quads', quadPoints: [NaN, 0, 0, 0, 0, 0, 0, 0] },
+  { ...HL, id: 'no-rect', rect: 'nope' },
+  { id: 'v2-shape', page: 1, color: '#ff3b30', rects: [[1, 2, 3, 4]] },  // a real v2 highlight (no quadPoints) → dropped (D-22)
+  null,
+];
+// One good highlight, every malformed entry, and one bare entry that is well-formed
+// (geometry but no id/colour → generated id, default colour).
+const MIXED_HIGHLIGHTS = () => [HL, ...BAD_HIGHLIGHTS, { quadPoints: QUADS, rect: [0, 0, 1, 1] }];
+
+test('normalize keeps a well-formed highlight, with the id it was given', () => {
+  // Given a PDF item whose highlights are one good highlight followed by malformed ones and a bare one.
+  const highlights = MIXED_HIGHLIGHTS();
+
+  // When normalizing it.
+  const item = pdfWith(highlights);
+
+  // Then the good highlight survives first, as "hl_1".
+  const [first] = item.highlights;
+  assert.equal(first.id, 'hl_1');
+});
+
+test('normalize drops every malformed highlight and never throws', () => {
+  // Given a PDF item whose highlights are one good highlight, five malformed ones and a bare one.
+  const highlights = MIXED_HIGHLIGHTS();
+
+  // When normalizing it.
+  const item = pdfWith(highlights);
+
+  // Then only the two well-formed survive — the good one and the bare one.
+  assert.equal(item.highlights.length, 2);
+});
+
+for (const [what, bad] of [
+  ['quadPoints that are not a multiple of 8', BAD_HIGHLIGHTS[0]],
+  ['a NaN in quadPoints', BAD_HIGHLIGHTS[1]],
+  ['a non-array rect', BAD_HIGHLIGHTS[2]],
+  ['a v2 rect highlight with no quadPoints (D-22)', BAD_HIGHLIGHTS[3]],
+  ['a null entry', BAD_HIGHLIGHTS[4]],
+]) {
+  test(`normalizeHighlight returns null for ${what}`, () => {
+    // Given a highlight entry with ${what}.
+    const h = bad;
+
+    // When normalizing it.
+    const out = normalizeHighlight(h);
+
+    // Then it is dropped, not thrown on.
+    assert.equal(out, null);
+  });
+}
+
+test('normalize gives a bare highlight a generated id', () => {
+  // Given a PDF item whose only highlight is bare — geometry but no id and no colour.
+  const bare = { quadPoints: QUADS, rect: [0, 0, 1, 1] };
+
+  // When normalizing it.
+  const item = pdfWith([bare]);
+
+  // Then the highlight survives with a generated id.
+  assert.ok(item.highlights[0].id.startsWith('hl_'));
+});
+
+test('normalize gives a bare highlight the default swatch', () => {
+  // Given a PDF item whose only highlight is bare — geometry but no id and no colour.
+  const bare = { quadPoints: QUADS, rect: [0, 0, 1, 1] };
+
+  // When normalizing it.
+  const item = pdfWith([bare]);
+
+  // Then its colour is the default swatch.
+  assert.deepEqual(item.highlights[0].color, [255, 58, 48]);
+});
+
+test('normalize gives a bare highlight an empty outlines list', () => {
+  // Given a PDF item whose only highlight is bare — geometry but no id and no colour.
+  const bare = { quadPoints: QUADS, rect: [0, 0, 1, 1] };
+
+  // When normalizing it.
+  const item = pdfWith([bare]);
+
+  // Then its outlines are empty.
+  assert.deepEqual(item.highlights[0].outlines, []);
 });
 
 // ---------- board.json is pretty-printed for people and agents ----------
 
-test('serialize() writes multi-line, 2-space-indented JSON', () => {
-  const text = serialize(emptyBoard());
-  assert.ok(text.startsWith('{\n  "version": 3,\n'), 'top level is indented by two spaces');
-  assert.ok(text.split('\n').length > 5, 'not one line');
-  assert.ok(!text.includes('\n\n'), 'no blank lines');
-});
+test('serialize() writes multi-line JSON indented by two spaces', () => {
+  // Given an empty board.
+  const b = emptyBoard();
 
-test('a stroke keeps its flat points array on ONE line, however long', () => {
-  const b = normalize(emptyBoard());
-  const points = Array.from({ length: 1200 }, (_, i) => +(i * 0.37).toFixed(2)); // a 600-point freehand
-  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points });
+  // When writing it to disk.
   const text = serialize(b);
-  const lines = text.split('\n');
-  const at = lines.findIndex((l) => l.includes('"points": ['));
-  assert.ok(at >= 0, 'points key present');
-  assert.ok(lines[at].trim().startsWith('"points": [') && lines[at].trim().endsWith('],') || lines[at].trim().endsWith(']'), 'the whole array is on the points line');
-  assert.ok(lines.length < 30, 'a 600-point stroke is not 1,200 lines (have ' + lines.length + ')');
+
+  // Then the top level is indented by two spaces.
+  assert.ok(text.startsWith('{\n  "version": 3,\n'));
 });
 
-test('a highlight quadPoints and rgb triple stay inline', () => {
-  const b = normalize(emptyBoard());
-  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [HL] }));
+test('serialize() writes many lines, not one', () => {
+  // Given an empty board.
+  const b = emptyBoard();
+
+  // When writing it to disk.
   const text = serialize(b);
-  assert.ok(/"color": \[255, 255, 153\]/.test(text), 'rgb triple inline');
-  assert.ok(/"quadPoints": \[71\.96, 716\.85,/.test(text), 'quadPoints inline');
+
+  // Then it spans more than a handful of lines.
+  assert.ok(text.split('\n').length > 5);
 });
 
-test('small objects stay on one line; big ones are expanded', () => {
-  assert.equal(prettyJson({ a: 1, b: [1, 2] }), '{"a":1,"b":[1,2]}');
+test('serialize() never writes a blank line', () => {
+  // Given an empty board.
+  const b = emptyBoard();
+
+  // When writing it to disk.
+  const text = serialize(b);
+
+  // Then no two newlines are adjacent.
+  assert.ok(!text.includes('\n\n'));
+});
+
+test('a stroke keeps the whole of its flat points array on the points line, however long', () => {
+  // Given a 600-point freehand stroke.
+  const points = Array.from({ length: 1200 }, (_, i) => +(i * 0.37).toFixed(2));
+
+  // When writing the board to disk and finding the points line.
+  const line = pointsLine(points);
+
+  // Then the points key is present.
+  assert.ok(line !== undefined);
+});
+
+test('the points line starts with the key and ends with the closing bracket', () => {
+  // Given a 600-point freehand stroke.
+  const points = Array.from({ length: 1200 }, (_, i) => +(i * 0.37).toFixed(2));
+
+  // When writing the board to disk and reading the trimmed points line.
+  const t = pointsLine(points).trim();
+
+  // Then the whole array is on that one line — nothing spilled onto the next.
+  assert.ok(t.startsWith('"points": [') && (t.endsWith('],') || t.endsWith(']')));
+});
+
+test('a 600-point stroke is not written as 1,200 lines', () => {
+  // Given a board with a 600-point freehand stroke.
+  const b = normalize(emptyBoard());
+  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points: Array.from({ length: 1200 }, (_, i) => +(i * 0.37).toFixed(2)) });
+
+  // When writing it to disk.
+  const lines = serialize(b).split('\n');
+
+  // Then the whole file stays short (have ${lines.length} lines).
+  assert.ok(lines.length < 30);
+});
+
+test('a highlight\'s rgb triple stays inline', () => {
+  // Given a board with one highlight.
+  const b = boardWith(pdfWith([HL]));
+
+  // When writing it to disk.
+  const text = serialize(b);
+
+  // Then the colour is written on one line, spaced.
+  assert.ok(/"color": \[255, 255, 153\]/.test(text));
+});
+
+test('a highlight\'s quadPoints stay inline', () => {
+  // Given a board with one highlight.
+  const b = boardWith(pdfWith([HL]));
+
+  // When writing it to disk.
+  const text = serialize(b);
+
+  // Then the quad points open on their own line and run on.
+  assert.ok(/"quadPoints": \[71\.96, 716\.85,/.test(text));
+});
+
+test('prettyJson keeps a small object on one line, compact', () => {
+  // Given an object whose one-line form is short.
+  const v = { a: 1, b: [1, 2] };
+
+  // When pretty-printing it.
+  const out = prettyJson(v);
+
+  // Then it is exactly its compact JSON.
+  assert.equal(out, '{"a":1,"b":[1,2]}');
+});
+
+test('prettyJson keeps a small nested object inline wherever it appears', () => {
   // The inline decision is made on each value independently of its parent: a small object is
   // inline wherever it appears. (A top-level object that is itself small is just one line.)
-  assert.equal(prettyJson({ camera: { x: 0, y: 0, scale: 1 } }), '{"camera":{"x":0,"y":0,"scale":1}}');
-  const big = { tab: { id: 't1', camera: { x: 0, y: 0, scale: 1 }, name: 'x'.repeat(80) } };
-  assert.equal(prettyJson(big), '{\n  "tab": {\n    "id": "t1",\n    "camera": {"x":0,"y":0,"scale":1},\n    "name": "' + 'x'.repeat(80) + '"\n  }\n}');
-  assert.equal(prettyJson([]), '[]');
-  assert.equal(prettyJson({}), '{}');
-  // strings are escaped by JSON.stringify (the compact form), never by hand
-  assert.equal(prettyJson({ a: null, b: 'x"y', c: true }), JSON.stringify({ a: null, b: 'x"y', c: true }));
+  // Given an object holding a small camera object.
+  const v = { camera: { x: 0, y: 0, scale: 1 } };
+
+  // When pretty-printing it.
+  const out = prettyJson(v);
+
+  // Then the whole thing fits on one line, camera and all.
+  assert.equal(out, '{"camera":{"x":0,"y":0,"scale":1}}');
 });
 
-test('serialize() round-trips exactly: JSON.parse gives back the identical board', () => {
-  const b = normalize(emptyBoard());
+test('prettyJson expands a big object but keeps its small values inline', () => {
+  // Given an object too big for one line, holding a small camera object.
+  const v = { tab: { id: 't1', camera: { x: 0, y: 0, scale: 1 }, name: 'x'.repeat(80) } };
+
+  // When pretty-printing it.
+  const out = prettyJson(v);
+
+  // Then the outer levels are expanded two spaces each and the camera stays inline.
+  assert.equal(out, '{\n  "tab": {\n    "id": "t1",\n    "camera": {"x":0,"y":0,"scale":1},\n    "name": "' + 'x'.repeat(80) + '"\n  }\n}');
+});
+
+for (const [what, v, want] of [['an empty array', [], '[]'], ['an empty object', {}, '{}']]) {
+  test(`prettyJson writes ${what} as its compact form`, () => {
+    // Given ${what}.
+    const value = v;
+
+    // When pretty-printing it.
+    const out = prettyJson(value);
+
+    // Then it is ${want}.
+    assert.equal(out, want);
+  });
+}
+
+test('prettyJson escapes strings the way JSON.stringify does — never by hand', () => {
+  // Given an object holding null, a string with a quote, and a boolean.
+  const v = { a: null, b: 'x"y', c: true };
+
+  // When pretty-printing it.
+  const out = prettyJson(v);
+
+  // Then it is byte-for-byte the compact form.
+  assert.equal(out, JSON.stringify(v));
+});
+
+// A board with two strokes (a freehand and a line), a highlighted PDF page and a video range.
+const mixedBoard = () => {
+  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [HL] }));
+  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'media/v.mp4', w: 320, h: 200, start: 1.5, end: 12 }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points: [1.5, 2, 3, 4] });
   b.tabs[0].strokes.push({ id: 's2', tool: 'line', color: '#00ff00', width: 2, points: [10, 20, 30, 40] });
-  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [HL] }));
-  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'media/v.mp4', w: 320, h: 200, start: 1.5, end: 12 }));
+  return b;
+};
+
+test('JSON.parse(serialize(x)) gives back a board that re-serialises to the same JSON', () => {
+  // Given a board with two strokes, a highlighted PDF page and a video range.
+  const b = mixedBoard();
+
+  // When writing it to disk, parsing it back, and comparing that to its own JSON round-trip.
   const once = JSON.parse(serialize(b));
-  assert.deepEqual(once, JSON.parse(JSON.stringify(once)), 'the parsed board re-serialises to the same JSON');
-  assert.deepEqual(once, JSON.parse(serialize(normalize(once))), 'normalize → serialize is stable');
+
+  // Then parsing back changed nothing.
+  assert.deepEqual(once, JSON.parse(JSON.stringify(once)));
+});
+
+test('normalize → serialize is stable: a written board re-writes to the same JSON', () => {
+  // Given a board with two strokes, a highlighted PDF page and a video range.
+  const b = mixedBoard();
+
+  // When writing it, parsing it back, normalizing that and writing it again.
+  const once = JSON.parse(serialize(b));
+  const twice = JSON.parse(serialize(normalize(once)));
+
+  // Then the second write parses to the same board as the first.
+  assert.deepEqual(twice, once);
+});
+
+test('a highlight\'s quadPoints come back from a round-trip with all 8 coordinates', () => {
+  // Given a board with a highlighted PDF page.
+  const b = mixedBoard();
+
+  // When writing it to disk and parsing it back.
+  const once = JSON.parse(serialize(b));
+
+  // Then the highlight still has its four corners.
   assert.equal(once.tabs[0].items.find((i) => i.id === 'p').highlights[0].quadPoints.length, 8);
 });
 
 // ---------- theme + mode (optional v3 fields; old boards load dark + system) ----------
 
+// The default is named for its palette, not its mode. Boards saved before the rename hold
+// 'dark' / 'light'; Themes.get() resolves those (see themes.test.mjs) and main.js writes
+// the resolved id back on the next save.
 test('an old board with no theme/mode loads Sonokai + system (backward compatible)', () => {
-  // The default is named for its palette, not its mode. Boards saved before the rename hold
-  // 'dark' / 'light'; Themes.get() resolves those (see themes.test.mjs) and main.js writes
-  // the resolved id back on the next save.
-  const b = normalize({ version: 3, railSide: 'right', tabs: [{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] }] });
+  // Given a v3 board with neither a theme nor a mode.
+  const raw = { version: 3, railSide: 'right', tabs: [{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] }] };
+
+  // When loading it.
+  const b = normalize(raw);
+
+  // Then it comes back with the default theme and the default mode.
   assert.equal(b.theme, 'sonokai');
+  // And the mode follows the OS.
   assert.equal(b.mode, 'system');
-  const n = normalize(null);
+});
+
+test('a null board loads Sonokai + system', () => {
+  // Given nothing at all was loaded.
+  const raw = null;
+
+  // When loading it.
+  const n = normalize(raw);
+
+  // Then it comes back with the default theme and the default mode.
   assert.equal(n.theme, 'sonokai');
+  // And the mode follows the OS.
   assert.equal(n.mode, 'system');
-  // a legacy id is preserved verbatim by the model (resolution is Themes' job, not the model's)
-  assert.equal(normalize({ theme: 'dark', tabs: [{ name: 'T' }] }).theme, 'dark');
-  assert.equal(normalize({ theme: 'light', tabs: [{ name: 'T' }] }).theme, 'light');
+});
+
+test('an empty board is Sonokai + system', () => {
+  // Given nothing.
+  // When making an empty board.
   const e = emptyBoard();
+
+  // Then it carries the default theme and the default mode.
   assert.equal(e.theme, 'sonokai');
+  // And the mode follows the OS.
   assert.equal(e.mode, 'system');
 });
 
-test('a saved theme and mode are preserved; each valid mode round-trips', () => {
-  for (const mode of ['light', 'dark', 'system']) {
+for (const legacy of ['dark', 'light']) {
+  test(`a legacy "${legacy}" theme id is preserved verbatim — resolution is Themes' job, not the model's`, () => {
+    // Given a board saved before the theme rename, naming its theme "${legacy}".
+    const raw = { theme: legacy, tabs: [{ name: 'T' }] };
+
+    // When loading it.
+    const b = normalize(raw);
+
+    // Then the id is kept exactly as written.
+    assert.equal(b.theme, legacy);
+  });
+}
+
+for (const mode of ['light', 'dark', 'system']) {
+  test(`a saved theme and the "${mode}" mode are preserved on load`, () => {
+    // Given a board saved with the sepia theme in "${mode}" mode.
+    const raw = { theme: 'sepia', mode, tabs: [{ name: 'T' }] };
+
+    // When loading it.
+    const b = normalize(raw);
+
+    // Then both come back as saved.
+    assert.equal(b.theme, 'sepia');
+    // And the mode is "${mode}".
+    assert.equal(b.mode, mode);
+  });
+
+  test(`a saved theme and the "${mode}" mode round-trip through serialize → normalize`, () => {
+    // Given a board saved with the sepia theme in "${mode}" mode.
     const b = normalize({ theme: 'sepia', mode, tabs: [{ name: 'T' }] });
-    assert.equal(b.theme, 'sepia', mode);
-    assert.equal(b.mode, mode, mode);
+
+    // When writing it to disk and loading it again.
     const back = normalize(JSON.parse(serialize(b)));
+
+    // Then both come back as saved.
     assert.equal(back.theme, 'sepia');
+    // And the mode is "${mode}".
     assert.equal(back.mode, mode);
-  }
-});
+  });
+}
 
-test('a junk mode falls back to system; an empty/non-string theme falls back to the default (sonokai)', () => {
-  assert.equal(normalize({ mode: 'neon', tabs: [{ name: 'T' }] }).mode, 'system');
-  assert.equal(normalize({ mode: 3, tabs: [{ name: 'T' }] }).mode, 'system');
-  assert.equal(normalize({ mode: '', tabs: [{ name: 'T' }] }).mode, 'system');
-  assert.equal(normalize({ theme: '', tabs: [{ name: 'T' }] }).theme, 'sonokai');
-  assert.equal(normalize({ theme: 42, tabs: [{ name: 'T' }] }).theme, 'sonokai');
-});
+for (const [what, mode] of [['an unknown word', 'neon'], ['a number', 3], ['an empty string', '']]) {
+  test(`a junk mode — ${what} — falls back to system`, () => {
+    // Given a board whose mode is ${what}.
+    const raw = { mode, tabs: [{ name: 'T' }] };
 
-test('serialize writes theme and mode as persisted fields', () => {
-  const raw = JSON.parse(serialize(normalize({ theme: 'light', mode: 'light', tabs: [{ name: 'T' }] })));
+    // When loading it.
+    const b = normalize(raw);
+
+    // Then the mode follows the OS.
+    assert.equal(b.mode, 'system');
+  });
+}
+
+for (const [what, theme] of [['an empty string', ''], ['a number', 42]]) {
+  test(`a junk theme — ${what} — falls back to the default (sonokai)`, () => {
+    // Given a board whose theme is ${what}.
+    const raw = { theme, tabs: [{ name: 'T' }] };
+
+    // When loading it.
+    const b = normalize(raw);
+
+    // Then the theme is sonokai.
+    assert.equal(b.theme, 'sonokai');
+  });
+}
+
+test('serialize writes the theme as a persisted field', () => {
+  // Given a board whose theme is the legacy id "light".
+  const b = normalize({ theme: 'light', mode: 'light', tabs: [{ name: 'T' }] });
+
+  // When writing it to disk.
+  const raw = JSON.parse(serialize(b));
+
+  // Then the theme is in the file.
   assert.equal(raw.theme, 'light');
+});
+
+test('serialize writes the mode as a persisted field', () => {
+  // Given a board saved in light mode.
+  const b = normalize({ theme: 'light', mode: 'light', tabs: [{ name: 'T' }] });
+
+  // When writing it to disk.
+  const raw = JSON.parse(serialize(b));
+
+  // Then the mode is in the file.
   assert.equal(raw.mode, 'light');
 });
 
-// ---------- new item types: markdown + text ----------
+// ---------- registered item types: markdown + text ----------
 
-test('ITEM_TYPES includes markdown and text; both normalise as plain src + geometry items', () => {
-  assert.ok(ITEM_TYPES.includes('markdown'));
-  assert.ok(ITEM_TYPES.includes('text'));
-  const m = normalizeItem({ type: 'markdown', src: 'media/notes.md', x: 1, y: 2, w: 640, h: 800 });
+test('a markdown item normalises with its type, src and width', () => {
+  // Given a markdown item.
+  const raw = { type: 'markdown', src: 'media/notes.md', x: 1, y: 2, w: 640, h: 800 };
+
+  // When normalizing it.
+  const m = normalizeItem(raw);
+
+  // Then it keeps its type, src and size.
   assert.equal(m.type, 'markdown');
+  // And the src is the file.
   assert.equal(m.src, 'media/notes.md');
+  // And the width is as given.
   assert.equal(m.w, 640);
+});
+
+test('a markdown item never gains a highlights field', () => {
+  // Given a markdown item.
+  const raw = { type: 'markdown', src: 'media/notes.md', x: 1, y: 2, w: 640, h: 800 };
+
+  // When normalizing it.
+  const m = normalizeItem(raw);
+
+  // Then highlights belong to PDF items only.
   assert.equal('highlights' in m, false);
-  const t = normalizeItem({ type: 'text', src: 'media/main.py' });
+});
+
+test('a text item normalises with its type and the default width', () => {
+  // Given a text item with only a src.
+  const raw = { type: 'text', src: 'media/main.py' };
+
+  // When normalizing it.
+  const t = normalizeItem(raw);
+
+  // Then it keeps its type and gets the default width.
   assert.equal(t.type, 'text');
+  // And the width is the 100 default.
   assert.equal(t.w, 100);
-  // a raw literal without w/h still normalises (and clamps to the minimum)
-  assert.equal(normalizeItem({ type: 'text', src: 'media/a.txt', w: -5 }).w, 1);
+});
+
+test('a text item with a negative width clamps to the minimum', () => {
+  // Given a text item whose width is negative.
+  const raw = { type: 'text', src: 'media/a.txt', w: -5 };
+
+  // When normalizing it.
+  const t = normalizeItem(raw);
+
+  // Then the width is 1.
+  assert.equal(t.w, 1);
 });
