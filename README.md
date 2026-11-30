@@ -28,8 +28,9 @@ If the port is taken, the server says so and suggests the next one.
 
 ## The screen
 
-- **Tab rail** — a vertical list of tabs on the right edge (you can flip it to the
-  left). The tab order is the show order.
+- **Tab rail** — a vertical list of tabs on the right edge. The `⇄` button under `+` flips
+  it to the other edge, and dragging its inner edge resizes it (60px to half the window).
+  Both are saved with the board. The tab order is the show order.
 - **Status strip** — directly above the rail. Shows the current **mode**
   (`BOARD`, `INTERACT`, or `DRAW · tool`), the interact key, the current tab's name,
   and your position (`2 / 5`). The mode badge is grey for BOARD, amber for INTERACT,

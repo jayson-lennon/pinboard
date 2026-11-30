@@ -1,7 +1,7 @@
 // The tab rail: the show's order. Tabs are renamed, dragged to reorder, and navigated with
 // keys; each tab restores its own camera. The shell owns every tab action (select, new,
 // duplicate, delete, reorder, rename) — nothing outside the shell edits board.tabs.
-import { uid } from '../core/state.js';
+import { uid, clampRailWidth } from '../core/state.js';
 import { freshCopy } from '../items/index.js';
 import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName } from './tab-rules.js';
 
@@ -13,15 +13,26 @@ export class Tabs {
     this.renaming = null; // the input element while a rename is open
     const store = host.store();
     store.on((kind) => { if (kind === 'tabs' || kind === 'change') this.render(); });
-    this.applyRailSide();
+    // A window that shrinks below twice the saved width re-clamps the model silently (no
+    // emit: a resize storm must not schedule saves; the next change carries the new width).
+    window.addEventListener('resize', () => this.applyRailGeometry());
+    this.applyRailGeometry();
     this.render();
   }
 
-  // ---------- rail side ----------
-  applyRailSide() { document.getElementById('app').dataset.railSide = this.host.store().board.railSide; }
+  // ---------- rail geometry (side + width) ----------
+  // The one place the board's rail facts land on the page. --rail-w is read by the rail, the
+  // status strip, and the hide-for-recording slide, so writing it here moves all three.
+  applyRailGeometry() {
+    const b = this.host.store().board;
+    b.railWidth = clampRailWidth(b.railWidth, window.innerWidth / 2);
+    const app = document.getElementById('app');
+    app.dataset.railSide = b.railSide;
+    app.style.setProperty('--rail-w', `${b.railWidth}px`);
+  }
   setRailSide(side) {
     this.host.store().board.railSide = side === 'left' ? 'left' : 'right';
-    this.applyRailSide();
+    this.applyRailGeometry();
     this.host.emit('change');
   }
 
@@ -124,6 +135,19 @@ export class Tabs {
     add.title = 'New tab (N)';
     add.addEventListener('click', () => this.newTab());
     this.rail.appendChild(add);
+
+    // The dock pill, under the + button: one icon-only button that flips the rail to the
+    // other edge. Docking is either/or, so one button is enough; the title names the side it
+    // WILL go to, and re-renders with the change setRailSide emits.
+    const dock = document.createElement('button');
+    const other = b.railSide === 'right' ? 'left' : 'right';
+    dock.type = 'button';
+    dock.className = 'tab-dock';
+    dock.textContent = '⇄';
+    dock.title = `Dock rail ${other}`;
+    dock.setAttribute('aria-label', dock.title);
+    dock.addEventListener('click', () => this.setRailSide(other));
+    this.rail.appendChild(dock);
   }
 
   onDragStart(e, i) {

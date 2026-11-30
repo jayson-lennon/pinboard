@@ -5,6 +5,7 @@
 // Key rows it owns: n (new tab), f2 (rename), pageup/pagedown (prev/next tab),
 // ctrl+shift+d (duplicate tab), shift+delete (delete tab), h (hide chrome).
 import { Tabs } from './tabs.js';
+import { RailResize } from './rail-resize.js';
 import { Status } from './status.js';
 import { Hide } from './hide.js';
 import { Toasts } from './toast.js';
@@ -13,11 +14,14 @@ import { bindRows } from './keys.js';
 
 export function activate(host) {
   const tabs = new Tabs(host);
+  // After Tabs: it applies the rail's side and width on construction, so the strip CSS keys
+  // off (data-rail-side, --rail-w) is already in place when the handle exists.
+  const railResize = new RailResize(host, document.getElementById('rail-resize'));
   const status = new Status(host, document.getElementById('status'));
   const hide = new Hide(host);
   const toasts = new Toasts(host);
   const toolbar = new Toolbar();
-  const handles = { tabs, status, hide, toasts, toolbar };
+  const handles = { tabs, railResize, status, hide, toasts, toolbar };
 
   const board = host.store().board;
   host.attachRows(bindRows({

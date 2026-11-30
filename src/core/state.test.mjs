@@ -5,6 +5,7 @@ import {
   History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke,
   normalizeHighlight, serialize, prettyJson, SCHEMA_VERSION, DEFAULT_THEME, DEFAULT_MODE, THEME_MODES, STROKE_TOOLS,
   MIN_SCALE, MAX_SCALE,
+  DEFAULT_RAIL_WIDTH, MIN_RAIL_WIDTH, MAX_RAIL_WIDTH, clampRailWidth,
 } from './state.js';
 
 // ---------- shared fixtures ----------
@@ -275,6 +276,104 @@ test('normalize resets a junk rail side to right', () => {
 
   // Then the rail is on the right.
   assert.equal(n.railSide, 'right');
+});
+
+// ---------- railWidth ----------
+
+test('normalize gives a board with no rail width the default', () => {
+  // Given a board that does not name a rail width.
+  const raw = { tabs: [] };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the rail is the default width.
+  assert.equal(n.railWidth, DEFAULT_RAIL_WIDTH);
+  assert.equal(n.railWidth, 200);
+});
+
+test('normalize lifts a rail width below the minimum up to it', () => {
+  // Given a board whose rail width is under the floor.
+  const raw = { tabs: [], railWidth: 10 };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the rail is exactly the minimum.
+  assert.equal(n.railWidth, MIN_RAIL_WIDTH);
+  assert.equal(n.railWidth, 60);
+});
+
+test('normalize cuts a rail width above the ceiling down to it', () => {
+  // Given a board whose rail width is beyond the ceiling.
+  const raw = { tabs: [], railWidth: 99999 };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the rail is exactly the ceiling.
+  assert.equal(n.railWidth, MAX_RAIL_WIDTH);
+});
+
+test('normalize loads the default rail width for a non-numeric value', () => {
+  // Given a board whose rail width is a word.
+  const raw = { tabs: [], railWidth: 'wide' };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the rail is the default width.
+  assert.equal(n.railWidth, DEFAULT_RAIL_WIDTH);
+});
+
+test('normalize rounds a fractional rail width to a whole pixel', () => {
+  // Given a board whose rail width has a fraction.
+  const raw = { tabs: [], railWidth: 247.6 };
+
+  // When normalizing.
+  const n = normalize(raw);
+
+  // Then the rail is a whole number of pixels.
+  assert.equal(n.railWidth, 248);
+});
+
+test('clampRailWidth honours a caller-supplied ceiling', () => {
+  // Given a width above a ceiling the caller passes.
+  // When clamping against that ceiling.
+  const w = clampRailWidth(900, 640);
+
+  // Then the result is the caller's ceiling, not the constant one.
+  assert.equal(w, 640);
+});
+
+test('clampRailWidth never lets a ceiling push the width under the floor', () => {
+  // Given a ceiling below the floor and a width under it.
+  // When clamping.
+  const w = clampRailWidth(10, 20);
+
+  // Then the floor wins.
+  assert.equal(w, MIN_RAIL_WIDTH);
+});
+
+test('an empty board starts at the default rail width', () => {
+  // Given nothing.
+  // When making an empty board.
+  const b = emptyBoard();
+
+  // Then its rail is the default width.
+  assert.equal(b.railWidth, DEFAULT_RAIL_WIDTH);
+});
+
+test('the rail width survives a serialize → normalize round-trip', () => {
+  // Given a board with a non-default rail width.
+  const b = emptyBoard();
+  b.railWidth = 333;
+
+  // When writing it to disk and loading it again.
+  const back = normalize(JSON.parse(serialize(b)));
+
+  // Then the width is exactly what was written.
+  assert.equal(back.railWidth, 333);
 });
 
 // ---------- normalizeItem ----------
