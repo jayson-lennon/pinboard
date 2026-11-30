@@ -163,12 +163,12 @@ Every departure from `.plans/pinboard/plan.md`, logged at the moment it happened
 - Resolution: `pdfview.js` stores `[r,g,b]` exactly as `serialize()` emits and replays it as-is; `state.js` treats 0..255 as canonical, clamps out-of-range components, and REPAIRS data written by the first v3 build (every component ≤ 1 with one fractional ⇒ multiply by 255) so boards saved in between come back as the colour that was picked. Three unit tests pin the unit; `visual-pdf` gained `dup-item-color` / `dup-tab-color`, which compare the rendered hex across every PDF frame after `Ctrl+D` and `Ctrl+Shift+D`.
 - Spec changed: no — D-22's intent (store what the viewer serialises) is now actually true; its Resolution line's "color 0..1" was corrected in place.
 
-## D-24: A new theme file needs `npm run build` — it is not discovered without a rebuild
+## D-24: A new theme file needed `npm run build` to be discovered — CLOSED
 - When: More file types + themes unit (plan `.plans/pinboard-more-filetypes`, §12 Record Updates)
-- What diverged: §12's record entry: "the app applies one by name and discovers new ones **without a rebuild**".
-- Why: `src/themes.js` is constructed from `build/themes/index.json`, which `build.mjs` writes by scanning `themes/*.css`. The server serves the built folder, not the source folder, so a CSS file dropped into `themes/` is invisible until the build copies it and rewrites the manifest. Making the server enumerate `themes/` at request time would mean serving from the source tree, which breaks the "everything is served from `build/` or `media/`" invariant.
-- Resolution: Kept the build as the discovery step and said so plainly: README's "Adding a theme" and AGENTS.md both end with "then run `npm run build`". RECORD.md states the build-manifest fact instead of the planned sentence.
-- Spec changed: yes (one clause). The user's underlying want — "change the look by swapping a CSS file" — holds; the swap costs one build command.
+- What diverged: §12's record entry: "the app applies one by name and discovers new ones **without a rebuild**". The first build wrote a manifest (`build/themes/index.json`) at build time and the app read only that, so dropping a CSS file into `build/themes/` did nothing.
+- Why it was wrong: end users have `build/` and `server.py` and nothing else — no `node`, no source tree — so "run the build" is not a step they can perform. The spec was right and the implementation was not. The manifest was pure redundancy: each theme file's header already carries everything the app needs.
+- Resolution: removed the manifest. `server.py` lists `build/themes/` on every `GET /themes`; `Themes.discover()` reads each file and takes name/mode/tm from its header using the one parser (`src/theme-header.js`) that `build.mjs` also validates with. A theme with no valid header or an incomplete variable set is skipped with a console warning rather than breaking the app. The build still validates and copies `themes/` — a developer's drop-in needs the build only to *copy* it; an end user's does not. `visual-text` checkpoint 11 writes `sepia.css` (and a headerless `broken.css`) into the live project's `build/themes/`, reloads, and asserts Sepia is offered and applies while Broken is not.
+- Spec changed: no. The planned behaviour is now what ships; the earlier "Spec changed: yes (one clause)" line was the divergence and is withdrawn.
 
 ## D-25: Item colours are chosen by MODE, not by the theme file's `tm=` header
 - When: More file types + themes unit (plan §12 Record Updates)

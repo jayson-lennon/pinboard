@@ -88,7 +88,38 @@ class ServerTest(unittest.TestCase):
             e.close()
             return e.code, dict(e.headers), body
 
+    def setUp(self):
+        # The class shares one temp project, so the /themes tests each start from a clean
+        # themes/ folder rather than inheriting whatever a previous test dropped in.
+        shutil.rmtree(os.path.join(self.tmp, "build", "themes"), ignore_errors=True)
+
     # ---- static ----
+
+    def test_themes_lists_css_files_in_build_themes(self):
+        os.makedirs(os.path.join(self.tmp, "build", "themes"), exist_ok=True)
+        for name in ("dark.css", "light.css", "notes.txt", "sonokai-default.json"):
+            with open(os.path.join(self.tmp, "build", "themes", name), "w") as f:
+                f.write("/* theme name=X mode=dark tm=y */" if name.endswith(".css") else "x")
+        status, headers, body = self.get("/themes")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["Content-Type"].startswith("application/json"))
+        self.assertEqual(json.loads(body), {"files": ["dark.css", "light.css"]}, "only .css files, sorted")
+
+    def test_themes_listing_is_reread_so_a_dropped_in_theme_needs_no_restart(self):
+        themes_dir = os.path.join(self.tmp, "build", "themes")
+        os.makedirs(themes_dir, exist_ok=True)
+        with open(os.path.join(themes_dir, "dark.css"), "w") as f:
+            f.write("/* theme name=Dark mode=dark tm=sonokai */")
+        before = json.loads(self.get("/themes")[2])
+        with open(os.path.join(themes_dir, "sepia.css"), "w") as f:
+            f.write("/* theme name=Sepia mode=dark tm=sonokai */")
+        after = json.loads(self.get("/themes")[2])
+        self.assertEqual(before, {"files": ["dark.css"]})
+        self.assertEqual(after, {"files": ["dark.css", "sepia.css"]}, "the new file is listed on the next request")
+
+    def test_themes_without_a_themes_folder_is_an_empty_list_not_an_error(self):
+        self.assertEqual(json.loads(self.get("/themes")[2]), {"files": []})
+
     def test_index_served_at_root(self):
         status, headers, body = self.get("/")
         self.assertEqual(status, 200)

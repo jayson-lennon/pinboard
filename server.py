@@ -87,6 +87,11 @@ class Handler(SimpleHTTPRequestHandler):
             # body, so this never touches _body() (a POST with an empty body does not
             # send Content-Length and can deadlock the keep-alive connection).
             return self._hash_lookup(parsed)
+        if path == "/themes":
+            # Theme discovery: the installed themes are whatever .css files are in
+            # build/themes/ right now, so dropping a new theme file in needs no rebuild.
+            # Returns the file names; the client reads each file's header for its metadata.
+            return self._themes_listing()
         if path == "/board.json" and not os.path.isfile(BOARD):
             # No board yet (fresh project): answer "no content" rather than a 404 so the
             # browser console stays clean on first load. The client starts empty.
@@ -177,6 +182,15 @@ class Handler(SimpleHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     return  # client aborted the request (seek, navigation)
                 remaining -= len(chunk)
+
+    # ---- GET /themes: list the installed theme files (re-read on every request) ----
+    def _themes_listing(self):
+        themes_dir = os.path.join(BUILD, "themes")
+        try:
+            names = sorted(n for n in os.listdir(themes_dir) if n.endswith(".css") and os.path.isfile(os.path.join(themes_dir, n)))
+        except OSError:
+            names = []  # no themes/ folder: an empty list, so the client falls back cleanly
+        self._json(200, {"files": names})
 
     # ---- POST /save: atomic write of board.json ----
     def _save(self):

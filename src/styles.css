@@ -1,8 +1,8 @@
 /* pinboard — a local whiteboard for recording.
    Layering (bottom → top): board background, items, strokes, chrome (rail/status/toolbar).
 
-   Colour comes from the active THEME: a CSS file in themes/ (see themes/index.json, built by
-   scripts/build.mjs), applied by src/themes.js as data-theme="<id>" on <html> through a single
+   Colour comes from the active THEME: a CSS file in build/themes/, listed by server.py
+   (GET /themes) and applied by src/themes.js as data-theme="<id>" on <html> through a single
    <link id="theme-css">. The :root block below carries the dark theme's values as the
    fallback, so a page whose theme link has not loaded yet never renders unstyled; the
    geometry/typography variables (--edge, --rail-w, …) are global and never themed. */

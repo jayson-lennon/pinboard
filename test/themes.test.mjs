@@ -1,11 +1,11 @@
-// Unit tests for themes: the header parser, the manifest invariants, and the Themes
-// registry's mode resolution (pure parts only — nothing here touches the DOM).
+// Unit tests for themes: the header parser, the theme-file invariants, discovery from
+// the server's folder listing, and the Themes registry's mode resolution (pure parts only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../scripts/theme-header.mjs';
+import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../src/theme-header.js';
 import { MODES, Themes } from '../src/themes.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,33 +93,97 @@ test('the :root fallback block in styles.css equals themes/dark.css value for va
   }
 });
 
-test('the manifest themes/index.json matches the theme files on disk', () => {
-  const index = JSON.parse(readFileSync(join(themesDir, 'index.json'), 'utf8'));
-  const ids = themeFiles.map(themeIdFromFile).sort();
-  assert.deepEqual(index.themes.map((t) => t.id).sort(), ids, 'every theme file is listed, nothing else is');
-  for (const t of index.themes) {
-    const meta = parseThemeHeader(cssOf(t.file));
-    assert.deepEqual({ id: t.id, file: t.file, ...meta }, t, `${t.file}: manifest entry equals its header`);
-  }
+test('no generated manifest is shipped: themes/ holds only css files (and vendored assets)', () => {
+  assert.ok(!themeFiles.some((f) => f === 'index.json'), 'no index.json — discovery is the server listing build/themes/');
+});
+
+// ---------- Themes.discover(): the server lists the folder, the app reads the headers ----------
+
+// A fake fetch serving a virtual build/themes/ out of a plain object.
+function fakeFs(files) {
+  const calls = [];
+  const f = async (url, init) => {
+    calls.push([url, init?.cache]);
+    if (url === 'themes') return { ok: true, json: async () => ({ files: Object.keys(files).sort() }) };
+    const name = decodeURIComponent(url.replace(/^themes\//, ''));
+    if (!(name in files)) return { ok: false, text: async () => { throw new Error('404'); } };
+    return { ok: true, text: async () => files[name] };
+  };
+  f.calls = calls;
+  return f;
+}
+const GOOD = (id, mode = 'dark') => `/* theme name=${id} mode=${mode} tm=sonokai */\n[data-theme=${id.toLowerCase()}]{${THEME_VARS.map((v) => `${v}:#123456`).join(';')}}`;
+const quiet = async (fn) => { const w = console.warn; console.warn = () => {}; try { return await fn(); } finally { console.warn = w; } };
+
+test('discover() reads every file the server lists, taking name/mode/tm from each header', async () => {
+  const files = { 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light'), 'sepia.css': GOOD('Sepia', 'light') };
+  const records = await Themes.discover({ fetch: fakeFs(files) });
+  assert.deepEqual(records.map((r) => r.id), ['dark', 'light', 'sepia']);
+  assert.deepEqual(records[2], { id: 'sepia', file: 'sepia.css', name: 'Sepia', mode: 'light', tm: 'sonokai' });
+});
+
+test('discover(): a theme dropped into the folder just appears — nothing else to update', async () => {
+  const before = await Themes.discover({ fetch: fakeFs({ 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light') }) });
+  const after = await Themes.discover({ fetch: fakeFs({ 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light'), 'solarized.css': GOOD('Solarized') }) });
+  assert.deepEqual(before.map((r) => r.id), ['dark', 'light']);
+  assert.deepEqual(after.map((r) => r.id), ['dark', 'light', 'solarized'], 'the new file is discovered on the next call, no rebuild');
+  assert.equal(new Themes(after).get('solarized').name, 'Solarized');
+});
+
+test('discover() skips a broken theme file with a warning and keeps the rest (never throws for a bad file)', async () => {
+  const files = { 'dark.css': GOOD('Dark'), 'broken.css': '[data-theme=broken]{--bg:#000}', 'incomplete.css': '/* theme name=Incomplete mode=dark tm=sonokai */\n[data-theme=incomplete]{--bg:#000}', 'light.css': GOOD('Light', 'light') };
+  const warnings = [];
+  const w = console.warn; console.warn = (m) => warnings.push(m);
+  try {
+    const records = await Themes.discover({ fetch: fakeFs(files) });
+    assert.deepEqual(records.map((r) => r.id), ['dark', 'light'], 'the two good themes survive');
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /themes\/broken\.css: skipped .* header/);
+    assert.match(warnings[1], /themes\/incomplete\.css: skipped .* --bg-grid/);
+  } finally { console.warn = w; }
+});
+
+test('discover() ignores non-css entries and a file the server lists but cannot serve', async () => {
+  const f = async (url) => {
+    if (url === 'themes') return { ok: true, json: async () => ({ files: ['dark.css', 'readme.txt', 'sonokai-default.json', 'ghost.css'] }) };
+    if (url === 'themes/dark.css') return { ok: true, text: async () => GOOD('Dark') };
+    return { ok: false, status: 404, text: async () => { throw new Error('404'); } };
+  };
+  const records = await quiet(() => Themes.discover({ fetch: f }));
+  assert.deepEqual(records.map((r) => r.id), ['dark']);
+});
+
+test('discover() degrades to [] when the server is unreachable, answers non-OK, or has no themes', async () => {
+  const down = async () => { throw new Error('ECONNREFUSED'); };
+  assert.deepEqual(await quiet(() => Themes.discover({ fetch: down })), []);
+  const empty = async () => ({ ok: true, json: async () => ({ files: [] }) });
+  assert.deepEqual(await Themes.discover({ fetch: empty }), []);
+  const notOk = async () => ({ ok: false, json: async () => ({ files: ['x.css'] }) });
+  assert.deepEqual(await Themes.discover({ fetch: notOk }), []);
+});
+
+test('discover() asks the server for the listing fresh (cache:no-store) so a dropped-in file is seen at once', async () => {
+  const f = fakeFs({ 'dark.css': GOOD('Dark') });
+  await Themes.discover({ fetch: f });
+  assert.deepEqual(f.calls[0], ['themes', 'no-store']);
+  assert.equal(f.calls[1][0], 'themes/dark.css');
 });
 
 // ---------- Themes registry: resolve() with a fake matchMedia ----------
 
-const INDEX = {
-  themes: [
-    { id: 'dark', name: 'Dark', mode: 'dark', file: 'dark.css', tm: 'sonokai' },
-    { id: 'light', name: 'Light', mode: 'light', file: 'light.css', tm: 'one-light' },
-    { id: 'paper', name: 'Paper', mode: 'light', file: 'paper.css', tm: 'one-light' },
-  ],
-};
+const RECORDS = [
+  { id: 'dark', name: 'Dark', mode: 'dark', file: 'dark.css', tm: 'sonokai' },
+  { id: 'light', name: 'Light', mode: 'light', file: 'light.css', tm: 'one-light' },
+  { id: 'paper', name: 'Paper', mode: 'light', file: 'paper.css', tm: 'one-light' },
+];
 function fakeMM(dark) {
   const listeners = new Set();
   const mm = { matches: dark, media: '(prefers-color-scheme: dark)', addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn), dispatch: (v) => { mm.matches = v; for (const fn of listeners) fn({ matches: v }); } };
   return mm;
 }
-const make = (dark) => new Themes(INDEX, { matchMedia: () => fakeMM(dark) });
+const make = (dark) => new Themes(RECORDS, { matchMedia: () => fakeMM(dark) });
 
-test('Themes.list/get/ofMode/fallback read the manifest', () => {
+test('Themes.list/get/ofMode/fallback read the registry', () => {
   const t = make(false);
   assert.deepEqual(t.list().map((x) => x.id), ['dark', 'light', 'paper']);
   assert.equal(t.get('light').name, 'Light');
@@ -127,9 +191,10 @@ test('Themes.list/get/ofMode/fallback read the manifest', () => {
   assert.deepEqual(t.ofMode('light').map((x) => x.id), ['light', 'paper']);
   assert.deepEqual(t.ofMode('dark').map((x) => x.id), ['dark']);
   assert.equal(t.fallback().id, 'dark');
-  assert.equal(new Themes({ themes: [] }).fallback(), null);
+  assert.equal(new Themes([]).fallback(), null);
+  assert.equal(new Themes().fallback(), null, 'no argument at all is an empty registry');
   // junk entries are dropped, not thrown on
-  assert.equal(new Themes({ themes: [null, { name: 'x' }, INDEX.themes[0]] }).list().length, 1);
+  assert.equal(new Themes([null, { name: 'x' }, RECORDS[0]]).list().length, 1);
 });
 
 test('resolve: an explicit mode keeps the saved theme when it fits, else the first of that mode', () => {
@@ -155,7 +220,7 @@ test('resolve: system follows prefers-color-scheme and keeps the saved theme of 
 });
 
 test('resolve: with no theme of the needed mode, the fallback theme is used (never themeless)', () => {
-  const only = new Themes({ themes: [INDEX.themes[0]] }, { matchMedia: () => fakeMM(false) }); // dark only, OS light
+  const only = new Themes([RECORDS[0]], { matchMedia: () => fakeMM(false) }); // dark only, OS light
   assert.equal(only.resolve('light', null).id, 'dark');
   assert.equal(only.resolve('system', null).id, 'dark');
 });

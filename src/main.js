@@ -237,11 +237,10 @@ async function main() {
   } catch { /* start empty */ }
   // Theme before anything is built: the saved look is on screen for the very first paint
   // (no dark-then-light flash), and the grid's first draw already reads the right colour.
-  // The manifest is the one theme artefact that is fetched; its loss degrades to the
-  // dark fallback in styles.css rather than blocking the app.
-  let index = { themes: [] };
-  try { index = await fetch('themes/index.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : { themes: [] })); } catch { /* fallback */ }
-  themes = new Themes(index);
+  // Themes are discovered from build/themes/ at startup (GET /themes — no manifest), so a
+  // theme file dropped into the folder is live on the next load. Discovery failing degrades
+  // to the dark fallback in styles.css rather than blocking the app.
+  themes = new Themes(await Themes.discover());
   await applyThemeState(store.board.mode, store.board.theme);
   shell = new Shell(store, { onSelectTab: selectTab, onNewTab: newTab, onDeleteTab: deleteTab });
   board = new Board(store, shell);

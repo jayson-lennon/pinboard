@@ -120,8 +120,9 @@ src/tabs.js        rail, status strip, hidden mode, toolbar
 src/board.js       camera, item layer, selection, handles, shield
 src/draw.js        Konva drawing layer        src/import.js  upload + item sizing
 src/items/         pdf.js image.js video.js html.js text.js markdown.js common.js docframe.js (pdfview.js = viewer bridge)
-src/themes.js       theme registry: manifest, data-theme, system mode via matchMedia
+src/themes.js       theme discovery (GET /themes → parse each header), data-theme, system mode via matchMedia
+src/theme-header.js the one theme-header parser; shared by the app at runtime and build.mjs's check
 themes/             one CSS file per theme (header: name/mode/tm) + vendored sonokai json
-scripts/           build.mjs, theme-header.mjs, check_keybinds.mjs, visual*.mjs
+scripts/           build.mjs, check_keybinds.mjs, visual*.mjs
 test/              *.test.mjs (node:test), test_server.py (unittest), fixtures/
 ```

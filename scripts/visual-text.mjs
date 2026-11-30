@@ -230,7 +230,30 @@ await checkpoint('8-system-follows-os', 'After clicking the mode button once mor
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 4000 });
 });
 
-await checkpoint('9-picker', 'Does the theme picker list the themes of the active mode (just "Dark" while dark) and is it present (not missing) next to the mode button? If there were a second dark theme it would appear here.', 'picker present', async () => {});
+await checkpoint('9-picker', 'Does the theme picker list the themes of the active mode (just "Dark" while dark) and is it present (not missing) next to the mode button? If there were a second dark theme it would appear here.', 'picker present', async () => {})
+
+// ---- 11: DROP A THEME INTO THE BUILT PROJECT, NO REBUILD ------------------------------------------
+// This is the end-user path: they have build/ and server.py, nothing else. The server is already
+// running. We write a new theme file (and a broken one) straight into build/themes/ of the live
+// project, reload the page, and the new theme must be in the picker. No npm, no build, no restart.
+const sepiaCss = '/* theme name=Sepia mode=dark tm=sonokai */\n[data-theme="sepia"]{\n  --bg:#2b2416;--bg-grid:#3a3122;--bg-panel:#1f1a10;--bg-panel-2:#3a3122;--fg:#e8dcc0;--fg-dim:#9c8f74;--accent:#d9a05b;--amber:#e0b45a;--border:#4a3f2a;--shadow:rgba(0,0,0,.5);--on-accent:#1b1408;--on-amber:#1b1408;--item-bg:#241e13;\n}\n';
+const brokenCss = '/* this file has no theme header so it must be ignored */\n[data-theme="broken"]{ --bg:#f0f; }\n';
+writeFileSync(join(proj, 'build', 'themes', 'sepia.css'), sepiaCss);
+writeFileSync(join(proj, 'build', 'themes', 'broken.css'), brokenCss);
+let ctx_sepiaApplied = null;
+await checkpoint('11-drop-in-theme-no-rebuild', 'After writing a new theme file (sepia.css) directly into the running project\'s build/themes/ folder and reloading: does the theme picker now offer THREE valid choices for dark mode — Dark and Sepia (NOT "Broken")? Then with Sepia selected: is the whole app a warm brown/sepia tone?', 'sepia listed, broken absent, sepia applies', async () => {
+  await page.reload();
+  // The picker is disabled while fewer than two themes are known (nothing to choose), so
+  // "enabled" IS the signal that the dropped-in file has been discovered — wait for that.
+  await page.waitForFunction(() => { const s = document.querySelector('.theme-select'); return s && !s.disabled && s.options.length >= 2; }, null, { timeout: 5000 });
+  const listed = await page.evaluate(() => [...document.querySelectorAll('.theme-select option')].map((o) => o.textContent.trim()));
+  // Select Sepia through the real picker event, then wait for the stylesheet to take effect.
+  await page.selectOption('.theme-select', 'sepia');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sepia', null, { timeout: 4000 });
+  ctx_sepiaApplied = { listed, dataTheme: await page.evaluate(() => document.documentElement.dataset.theme), bg: await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()) };
+  await sleep(saveDelay + 300); // let board.json record the choice
+});
+const boardAfter11 = JSON.parse(readFileSync(join(proj, 'board.json'), 'utf8'));
 
 await checkpoint('10-interact-scroll', 'After double-clicking the markdown item: does the badge read INTERACT (amber), does the item get an amber outline, and can the wheel scroll its content (the heading has moved up / out of view)?', 'INTERACT, scrollable', async () => {
   const f = await facts(); const m = byType(f, 'markdown');
@@ -251,7 +274,7 @@ server.kill();
 const F = Object.fromEntries(report.map((r) => [r.name, r.facts]));
 const fails = [];
 const check = (ok, msg) => { if (!ok) fails.push(msg); };
-const f1 = F['1-empty-dark-system'], f2 = F['2-markdown'], f3 = F['3-text-code-plain'], f4 = F['4-latin1-placeholder'], f5 = F['5-script-sandboxed'], f6 = F['6-toggle-light'], f7 = F['7-persist-light'], f8 = F['8-system-follows-os'], f9 = F['9-picker'], f10 = F['10-interact-scroll'];
+const f1 = F['1-empty-dark-system'], f2 = F['2-markdown'], f3 = F['3-text-code-plain'], f4 = F['4-latin1-placeholder'], f5 = F['5-script-sandboxed'], f6 = F['6-toggle-light'], f7 = F['7-persist-light'], f8 = F['8-system-follows-os'], f9 = F['9-picker'], f10 = F['10-interact-scroll'], f11 = F['11-drop-in-theme-no-rebuild'];
 if (f1) {
   check(f1.dataTheme === 'dark' && f1.boardMode === 'system', '1: boots dark + system');
   check(/system/.test(f1.modeBtn), '1: mode button reads system');
@@ -301,6 +324,18 @@ if (f8) {
 }
 if (f9) check(f9.themeOptions.length >= 1 && f9.themeOptions.every((o) => o.startsWith('dark:')), `9: picker lists the dark themes only (${f9.themeOptions})`);
 if (f10) check(ctx_scrollTop > 0, `10: the markdown frame scrolled in INTERACT (scrollY=${ctx_scrollTop})`);
+if (f11) {
+  // The end-user path: a theme file dropped into build/themes/ of the RUNNING project, no rebuild.
+  const opts = f11.themeOptions;
+  check(opts.some((o) => o.startsWith('sepia:')), `11: the dropped-in sepia.css is in the picker (${opts})`);
+  check(!opts.some((o) => o.startsWith('broken:')), `11: a file without a theme header is NOT offered (${opts})`);
+  check(f11.dataTheme === 'sepia', `11: Sepia is applied (data-theme=${f11.dataTheme})`);
+  check(f11.themeLink === 'themes/sepia.css', `11: the sepia stylesheet is the one linked (${f11.themeLink})`);
+  check(/^#?2b2416$/i.test(ctx_sepiaApplied?.bg), `11: --bg is Sepia's own value (${ctx_sepiaApplied?.bg})`);
+  check(boardAfter11?.theme === 'sepia', `11: the choice persists to board.json (theme=${boardAfter11?.theme})`);
+  // Nothing else about the board was disturbed by the drop-in.
+  check(f11.items?.length === f9?.items?.length, `11: the items are unchanged after the theme drop-in (${f11.items?.length} vs ${f9?.items?.length})`);
+}
 check(offLocalhost.length === 0, `network: no off-localhost requests (${offLocalhost.slice(0, 3).join(', ')})`);
 check(consoleErrors.length === 0, `console: no errors (${consoleErrors.slice(0, 3).join(' | ')})`);
 

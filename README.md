@@ -187,8 +187,9 @@ colours; a web page is rendered as its author wrote it.)
 
 ### Adding a theme
 
-A theme is one CSS file in the `themes/` folder. Copy `themes/dark.css`, give it a
-unique file name, and edit the header comment and the colour variables:
+A theme is one CSS file in the `themes/` folder — and that is all it is. Copy
+`themes/dark.css`, give it a unique file name, and edit the header comment and the
+colour variables:
 
 ```css
 /* theme name=Sepia mode=dark tm=sonokai */
@@ -201,9 +202,14 @@ unique file name, and edit the header comment and the colour variables:
 
 `name=` is what the picker shows, `mode=` is `light` or `dark`, and `tm=` names the
 TextMate theme used to highlight code and markdown inside items (Sonokai for dark,
-One Light for light). Then run `npm run build` — the build lists every theme in
-`build/themes/index.json` and the picker picks it up. Every variable from `dark.css`
-must be defined; a test fails otherwise.
+One Light for light).
+
+Drop the file into `build/themes/` and reload the page: the server lists that folder
+and the app reads each file's header, so the new theme is in the picker at once — **no
+rebuild needed**. (Developers put it in `themes/` so `npm run build` copies it; the
+build also checks it.) Every variable from `dark.css` must be defined; the build fails
+on a theme that misses one, and at runtime such a file is skipped with a warning in
+the browser console rather than breaking the app.
 
 ## Keyboard shortcuts
 

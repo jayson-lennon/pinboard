@@ -4,7 +4,7 @@
 // {
 //   version: 3,
 //   railSide: 'left' | 'right',
-//   theme: '<id of a theme in themes/index.json>' (default 'dark'),
+//   theme: '<id of a theme file in build/themes/>' (default 'dark'),
 //   mode: 'light' | 'dark' | 'system' (default 'system' — follows the OS),
 //   currentTab: <index into tabs>,
 //   tabs: [ { id, name, camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]

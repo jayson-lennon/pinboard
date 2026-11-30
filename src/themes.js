@@ -1,9 +1,11 @@
 // Themes: discovers installed themes, applies one, and resolves the 3-way mode toggle.
 //
-// A theme is a CSS file in themes/ (copied to build/themes/ by scripts/build.mjs, which also
-// writes themes/index.json — the manifest this class is constructed from). Applying a theme
-// sets data-theme="<id>" on <html> and loads its stylesheet through ONE <link id="theme-css">,
-// so switching themes swaps a single href and never stacks stylesheets.
+// A theme is a CSS file in build/themes/ — and that is the whole of it. The server lists the
+// folder (GET /themes) and Themes.discover() reads each file's leading comment for its
+// name/mode/tm (src/theme-header.js, the same parser the build validates with). There is no
+// manifest: dropping a new .css file into the folder and reloading is enough. Applying a
+// theme sets data-theme="<id>" on <html> and loads its stylesheet through ONE
+// <link id="theme-css">, so switching themes swaps a single href and never stacks stylesheets.
 //
 // Mode is 'light' | 'dark' | 'system'. 'system' follows prefers-color-scheme LIVE: a
 // matchMedia listener re-resolves when the OS flips. The listener is only registered while
@@ -12,23 +14,56 @@
 // Theme and mode persist in board.json (state.js), never localStorage (invariant 1). Nothing
 // here touches the DOM at import time, so the registry and resolve() are unit-testable in Node.
 
+import { missingThemeVars, parseThemeHeader, themeIdFromFile } from './theme-header.js';
+
 export const MODES = ['light', 'dark', 'system'];
 const FALLBACK_ID = 'dark';
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 export class Themes {
-  // index: the parsed manifest, { themes: [{ id, name, mode, file, tm }] }
+  // themes: an iterable of theme records { id, file, name, mode, tm }
   // opts.matchMedia: a () => MediaQueryList factory. Defaults to window.matchMedia; tests pass a fake.
-  constructor(index, { matchMedia } = {}) {
+  constructor(themes = [], { matchMedia } = {}) {
     this.themes = new Map();
-    for (const t of index?.themes || []) {
+    for (const t of themes) {
       if (t && typeof t.id === 'string' && t.file) this.themes.set(t.id, { ...t });
     }
     this._mm = matchMedia || (() => globalThis.matchMedia?.(DARK_QUERY) || null);
     this._listener = null;
-    this.onChange = null; // (themeId, mode) => void — fired after the DOM reflects a new theme
+    this.onChange = null; // (theme, mode) => void — fired after the DOM reflects a new theme
     this.current = null;  // id of the theme currently applied
     this.mode = 'system';
+  }
+
+  // Discover the installed themes from the server's listing of build/themes/. Reads each CSS
+  // file and takes its metadata from the header. A file with no valid header, or one that does
+  // not define the full variable set, is skipped with a console warning rather than taking the
+  // app down — the same never-throw-for-a-bad-file rule the item views follow.
+  // opts.fetch lets tests inject a fake; defaults to the global fetch.
+  static async discover({ fetch: fetchImpl = globalThis.fetch } = {}) {
+    const records = [];
+    let files;
+    try {
+      const r = await fetchImpl('themes', { cache: 'no-store' });
+      files = r.ok ? (await r.json()).files || [] : [];
+    } catch {
+      files = []; // no server / offline: the app starts with no themes and falls back to the :root block
+    }
+    for (const file of files) {
+      if (typeof file !== 'string' || !file.toLowerCase().endsWith('.css')) continue;
+      const id = themeIdFromFile(file);
+      try {
+        const css = await (await fetchImpl(`themes/${encodeURIComponent(file)}`, { cache: 'no-store' })).text();
+        const meta = parseThemeHeader(css);
+        if (!meta) { console.warn(`themes/${file}: skipped — missing or malformed header`); continue; }
+        const missing = missingThemeVars(css);
+        if (missing.length) { console.warn(`themes/${file}: skipped — does not define ${missing.join(', ')}`); continue; }
+        records.push({ id, file, ...meta });
+      } catch (e) {
+        console.warn(`themes/${file}: skipped — ${e.message}`);
+      }
+    }
+    return records;
   }
 
   list() { return [...this.themes.values()]; }

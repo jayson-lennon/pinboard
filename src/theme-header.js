@@ -1,7 +1,7 @@
 // Theme discovery: the one place a theme's metadata is read.
 //
-// A theme is a CSS file in themes/. Its metadata lives in the file's leading block comment so
-// a theme really is one file — nothing else to keep in sync:
+// A theme is a CSS file in build/themes/. Its metadata lives in the file's leading block comment
+// so a theme really is one file — nothing else to keep in sync:
 //
 //   /* theme name=Dark mode=dark tm=sonokai */
 //
@@ -9,8 +9,9 @@
 //   mode  light | dark  (which half of the 3-way toggle offers it)
 //   tm    the TextMate theme id its item content uses for syntax colours
 //
-// This module is pure (no fs) so the unit tests can exercise it; build.mjs reads the
-// directory and writes themes/index.json from what parseThemeHeader() returns.
+// This module is pure (no fs, no DOM) and is shared by BOTH the app and the build: src/themes.js
+// parses each file the server lists at startup (so a dropped-in theme needs no rebuild), and
+// scripts/build.mjs uses the same parser to validate themes/ before copying it to build/.
 
 // The tokens every theme must define. A theme that misses one is not a theme — the app never
 // mixes variables across themes (plan invariant 10), so the set is all-or-nothing.
