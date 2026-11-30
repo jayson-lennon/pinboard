@@ -35,11 +35,18 @@ body {
   position: absolute;
   inset: 0;
   background-color: var(--bg);
-  /* The grid is a 45°-rotated lattice drawn by board.js as a canvas tile (src/grid.js):
-     two crossing line families, 60 px apart, re-tiled at the current zoom so the line
-     stays a hairline. Only the line colour lives here; --bg-grid is ~10% brighter than
-     the old value (WCAG relative luminance 1.126× on #262932, hue preserved). */
-  background-repeat: repeat;
+  /* The grid is a lattice drawn on a viewport-sized canvas behind the item layer
+     (src/grid.js) — a CSS tile cannot repeat a rotated lattice seamlessly at most angles.
+     Only the line colour lives here; --bg-grid is ~10% brighter than the old value
+     (WCAG relative luminance 1.126× on #262932, hue preserved). */
+}
+.grid-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* ---------- chrome: rail, status strip, toolbar ----------

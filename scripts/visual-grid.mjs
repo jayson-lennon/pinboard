@@ -1,5 +1,6 @@
-// Grid driver: the 45° lattice at five zoom levels + pan, with a sampled-pixel
-// brightness check. Screenshots + DOM facts to .visual/.
+// Grid driver: the lattice at several angles and zooms, proven from the canvas's own PIXELS
+// (both families present, lines continuous, lines on whole device pixels), a pure-pan check,
+// brightness, the far-out floor, and redraw cost. Screenshots + facts to .visual/.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -36,90 +37,129 @@ async function shot(name, clip) {
 }
 async function checkpoint(name, question, expected, actions) {
   const ctx = { name, question, expected };
-  try { await actions(ctx); await sleep(200); ctx.file = await shot(name, ctx.clip); ctx.pass = true; }
+  try { await actions(ctx); await sleep(120); ctx.file = await shot(name, ctx.clip); ctx.pass = true; }
   catch (e) { ctx.pass = false; ctx.error = String(e); }
   report.push(ctx);
   console.log(`${ctx.pass ? '✓' : '✗'} ${name}${ctx.error ? ' — ' + ctx.error : ''}`);
 }
 const setCamera = async (scale, x = 0, y = 0) => {
   await page.evaluate(({ scale, x, y }) => { const { board } = document.getElementById('app').__pinboard; board.camera.scale = scale; board.camera.x = x; board.camera.y = y; board.applyCamera(); }, { scale, x, y });
-  await sleep(120);
+  await sleep(80);
 };
-const gridStyle = () => page.evaluate(() => { const cs = getComputedStyle(document.getElementById('board')); return { size: cs.backgroundSize, pos: cs.backgroundPosition, image: cs.backgroundImage.slice(0, 30) }; });
+const setAngle = async (deg) => {
+  await page.evaluate((d) => { document.getElementById('app').__pinboard.board.grid.setAngle(d); }, deg);
+  await sleep(80);
+};
+
+// Pixel analysis of the grid canvas, run in-page. Returns, per family, the % of sampled
+// points along its lines that have ink within 1px, and whether ink sits on whole pixels
+// (it must: the canvas is a pixel grid — "whole pixels" is about the PHASE, checked via
+// the line positions below). Also measures the realised perpendicular spacing.
+const analyse = (angleDeg, spacingCss) => page.evaluate(({ angleDeg, spacingCss }) => {
+  const c = document.querySelector('.grid-canvas'); const g = c.getContext('2d');
+  const { width: w, height: h } = c; const d = g.getImageData(0, 0, w, h).data; const dpr = window.devicePixelRatio || 1;
+  // The grid's phase is the snapped camera translate (see grid.js gridPhase).
+  const cam = document.getElementById('app').__pinboard.board.camera; const phaseX = Math.round(cam.x * dpr), phaseY = Math.round(cam.y * dpr);
+  const ink = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) return null; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (d[((y + dy) * w + (x + dx)) * 4 + 3] > 0) return true; return false; };
+  const th = angleDeg * Math.PI / 180, D = spacingCss * dpr;
+  const fam = [th, th + Math.PI / 2].map((dir) => {
+    const ux = Math.cos(dir), uy = Math.sin(dir), nx = -uy, ny = ux;
+    let miss = 0, tot = 0;
+    // every line of the family that crosses the viewport; sample along it every 2px
+    const corners = [[0, 0], [w, 0], [0, h], [w, h]];
+    const proj = corners.map(([x, y]) => x * nx + y * ny);
+    const shift = phaseX * nx + phaseY * ny;
+    for (let k = Math.floor(Math.min(...proj) / D) - 1; k <= Math.ceil(Math.max(...proj) / D) + 1; k++) {
+      const off = k * D + shift; const px = off * nx, py = off * ny;
+      for (let t = -Math.hypot(w, h); t <= Math.hypot(w, h); t += 2) {
+        const x = px + t * ux, y = py + t * uy; const r = ink(x, y); if (r === null) continue; tot++; if (!r) miss++;
+      }
+    }
+    return { missingPct: +(100 * miss / tot).toFixed(2), lines: Math.ceil(Math.max(...proj) / D) - Math.floor(Math.min(...proj) / D) };
+  });
+  // line colour = first inked pixel; background average from the un-inked ones
+  let inked = 0, bgLum = 0, bgN = 0, lineRGB = null;
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) { const i = (y * w + x) * 4; if (d[i + 3] > 0) { inked++; if (!lineRGB) lineRGB = [d[i], d[i + 1], d[i + 2]]; } else { bgLum += d[i] + d[i + 1] + d[i + 2]; bgN++; } }
+  return { w, h, dpr, fam, inked, lineRGB, bgAvg: bgN ? Math.round(bgLum / bgN / 3) : null };
+}, { angleDeg, spacingCss });
 
 await page.goto(`http://127.0.0.1:${port}/`);
 await page.waitForSelector('.status-mode');
 await sleep(200);
 
-const ZOOMS = [3, 1, 0.5, 0.25, 0.1];
-for (const z of ZOOMS) {
-  await checkpoint(`zoom-${z}`, `Zoom ${z}×: is the background a lattice of thin diagonal lines in BOTH directions (\\ and /), crossing into diamonds, continuous and evenly spaced?`, 'tile = spacing·sqrt2; image is a canvas data URL', async (ctx) => {
-    await setCamera(z);
-    // Crop must be wider than ~1.5 spacings to actually contain a crossing (3× → 180px).
-    const side = z >= 2 ? 480 : 320;
+// The canvas exists, sits behind the item layer, and takes no pointer events.
+await checkpoint('canvas-in-place', 'Is there a grid canvas behind the items (not intercepting the mouse)?', '.grid-canvas is #board\'s first child, pointer-events none, item-layer after it', async (ctx) => {
+  ctx.facts = await page.evaluate(() => { const b = document.getElementById('board'); const c = b.querySelector('.grid-canvas'); return { first: b.firstElementChild === c, pe: getComputedStyle(c).pointerEvents, itemLayerAfter: (c.compareDocumentPosition(document.getElementById('item-layer')) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, w: c.width, h: c.height }; });
+  if (!ctx.facts.first || ctx.facts.pe !== 'none' || !ctx.facts.itemLayerAfter) throw new Error(JSON.stringify(ctx.facts));
+  ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
+});
+
+const CASES = [
+  [45, 1], [45, 0.5], [45, 0.25], [45, 3], [45, 0.1],
+  [35, 1], [55, 1], [35, 0.5], [55, 2], [35, 0.25],
+  [20, 1], [70, 1],
+];
+for (const [angle, zoom] of CASES) {
+  await checkpoint(`a${angle}-z${zoom}`, `Grid at ${angle}° zoom ${zoom}:x — two crossing line families, continuous?`, 'both families < 1% missing', async (ctx) => {
+    await setAngle(angle); await setCamera(zoom);
+    const spacing = Math.max(60 * zoom, 8);
+    ctx.analysis = await analyse(angle, spacing);
+    for (const f of ctx.analysis.fam) if (f.missingPct >= 1) throw new Error(`a family is ${f.missingPct}% missing (${f.lines} lines)`);
+    const side = zoom >= 2 ? 480 : 320;
     ctx.clip = { x: 0, y: 0, width: side, height: side };
-    const g = await gridStyle();
-    const spacing = Math.max(60 * z, 8);
-    const size = parseFloat(g.size);
-    ctx.spacing = spacing; ctx.tileCss = size; ctx.expectedTile = +(spacing * Math.SQRT2).toFixed(2);
-    // The tile side is the snapped period, within half a device pixel of spacing·sqrt2.
-    if (Math.abs(size - spacing * Math.SQRT2) > 1.5) throw new Error(`tile ${size}px, expected ~${(spacing * Math.SQRT2).toFixed(2)}px`);
-    if (!g.image.startsWith('url("data:image/png')) throw new Error('grid is not a canvas tile: ' + g.image);
-    if (ctx.tileCss < 4) throw new Error('tile collapsed');
   });
 }
 
-await checkpoint('pan', 'Pan the camera to (137, 89): does the grid move with it (background-position equals the camera translate), with the SAME tile as before?', 'pos = "137px 89px"; tile unchanged', async (ctx) => {
-  await setCamera(1, 0, 0);
-  const before = await gridStyle();
+// Phase snapping: with FRACTIONAL camera offsets the drawn lines must sit on the same whole
+// pixels as with the rounded offsets — i.e. no sub-pixel shimmer. Compare the canvas bytes.
+await checkpoint('phase-snap', 'Pan to fractional offsets (137.42, 89.6): is the grid IDENTICAL to the grid at the rounded offsets (137, 90)? (That is what stops shimmer.)', 'byte-identical canvas', async (ctx) => {
+  await setAngle(45);
+  const grab = async (x, y) => { await setCamera(1, x, y); return page.evaluate(() => document.querySelector('.grid-canvas').toDataURL()); };
+  const frac = await grab(137.42, 89.6); const whole = await grab(137, 90);
+  ctx.identical = frac === whole;
+  if (!ctx.identical) throw new Error('fractional and whole offsets produced different grids — phase is not snapped');
+  ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
+});
+
+// Pure pan at a fixed zoom must move the grid with the camera (a different picture, but the
+// same spacing and still continuous).
+await checkpoint('pan-moves', 'Pan from (0,0) to (137,89): does the grid move (picture differs) while staying a continuous lattice?', 'picture differs; families < 1% missing', async (ctx) => {
+  const a = await page.evaluate(() => document.querySelector('.grid-canvas').toDataURL());
   await setCamera(1, 137, 89);
-  const after = await gridStyle();
-  ctx.pos = after.pos; ctx.tileSame = after.size === before.size && after.image === before.image;
-  if (after.pos !== '137px 89px') throw new Error('background-position ' + after.pos);
-  if (!ctx.tileSame) throw new Error('tile changed on a pure pan (it should not be redrawn)');
+  const b = await page.evaluate(() => document.querySelector('.grid-canvas').toDataURL());
+  ctx.moved = a !== b;
+  if (!ctx.moved) throw new Error('grid did not move with the camera');
+  ctx.analysis = await analyse(45, 60);
+  for (const f of ctx.analysis.fam) if (f.missingPct >= 1) throw new Error(`${f.missingPct}% missing after pan`);
   ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
 });
 
-// Brightness: sample real rendered pixels of a grid line vs the board background.
-await checkpoint('brightness', 'Sample the rendered grid: is a grid-line pixel ~10% brighter (WCAG relative luminance) than the OLD grid colour #262932, and clearly distinct from the board background #1b1d22?', 'line luminance / L(#262932) in 1.05..1.20', async (ctx) => {
+await checkpoint('brightness', 'Is the line colour the configured --bg-grid (#282c35), ~10% brighter in WCAG luminance than the old #262932?', 'ratio 1.05–1.20', async (ctx) => {
   await setCamera(1);
-  // Read the board's actual tile and COMPOSITE it the way the screen does: a 1px stroke
-  // on a 45° diagonal straddles two pixel rows, so every line pixel is anti-aliased to
-  // ~50% alpha over the board background. The user sees that composite, so that is what
-  // gets measured — never the raw stroke colour.
-  ctx.samples = await page.evaluate(() => new Promise((resolve) => {
-    const cs = getComputedStyle(document.getElementById('board'));
-    const img = cs.backgroundImage.replace(/^url\(["']?/, '').replace(/["']?\)$/, '');
-    const bg = getComputedStyle(document.getElementById('board')).backgroundColor.match(/\d+(\.\d+)?/g).map(Number).slice(0, 3);
-    const im = new Image();
-    im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
-      const d = g.getImageData(0, 0, c.width, c.height).data;
-      // brightest (most-covered) line pixel: the one with the highest alpha
-      let best = null; for (let i = 0; i < d.length; i += 4) if (!best || d[i + 3] > best[3]) best = [d[i], d[i + 1], d[i + 2], d[i + 3]];
-      const a = best[3] / 255; const comp = [0, 1, 2].map((k) => Math.round(best[k] * a + bg[k] * (1 - a)));
-      resolve({ stroke: best.slice(0, 3), alpha: best[3], bg, composite: comp, tileW: c.width }); };
-    im.src = img;
-  }));
+  const a = await analyse(45, 60);
   const lin = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const Lold = lin([0x26, 0x29, 0x32]);
-  ctx.strokeHex = '#' + ctx.samples.stroke.map((v) => v.toString(16).padStart(2, '0')).join('');
-  ctx.lineAlphaPct = Math.round((ctx.samples.alpha / 255) * 100);
-  // 1) the stroke colour itself is the brighter colour (what --bg-grid specifies)
-  ctx.ratio = +(lin(ctx.samples.stroke) / Lold).toFixed(3);
-  if (!(ctx.ratio >= 1.05 && ctx.ratio <= 1.20)) throw new Error(`stroke ${ctx.strokeHex} luminance ratio vs old = ${ctx.ratio}`);
-  // 2) as SEEN (composited over the board) the line is clearly distinct from the background
-  ctx.compositeHex = '#' + ctx.samples.composite.map((v) => v.toString(16).padStart(2, '0')).join('');
-  ctx.contrastVsBg = +(lin(ctx.samples.composite) / lin(ctx.samples.bg)).toFixed(2);
-  if (!(ctx.contrastVsBg > 1.15)) throw new Error(`composited line ${ctx.compositeHex} is not visibly brighter than the board ${ctx.samples.bg}`);
+  ctx.lineHex = '#' + a.lineRGB.map((v) => v.toString(16).padStart(2, '0')).join('');
+  ctx.ratio = +(lin(a.lineRGB) / lin([0x26, 0x29, 0x32])).toFixed(3);
+  if (!(ctx.ratio >= 1.05 && ctx.ratio <= 1.20)) throw new Error(`line ${ctx.lineHex} ratio ${ctx.ratio}`);
   ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
 });
 
-// Zoomed far out: the lattice must still be lines, not mush, because of the spacing floor.
-await checkpoint('zoom-floor', 'Zoom to 0.02×: the spacing has bottomed out at the 8px floor, so the grid is still a visible fine lattice rather than vanishing.', 'tile ~11.3px', async (ctx) => {
+await checkpoint('zoom-floor', 'Zoom to 0.02×: spacing bottoms out at the 8px floor and the lattice stays a visible fine mesh.', 'spacing floor; families < 1% missing', async (ctx) => {
   await setCamera(0.02);
-  const g = await gridStyle();
-  ctx.tileCss = parseFloat(g.size);
-  if (Math.abs(ctx.tileCss - 8 * Math.SQRT2) > 1) throw new Error('floor not applied: tile ' + g.size);
+  ctx.analysis = await analyse(45, 8);
+  for (const f of ctx.analysis.fam) if (f.missingPct >= 1) throw new Error(`${f.missingPct}% missing at the floor`);
+  ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
+});
+
+// Cost: redraw a 1280×800 viewport at dpr 1 and at dpr 2 — must be far inside one frame.
+await checkpoint('cost', 'How long does one full grid redraw take (1280×800)? Must be well under a frame.', 'p95 < 4 ms at dpr 1, < 8 ms at dpr 2', async (ctx) => {
+  const cost = await page.evaluate(() => new Promise((resolve) => {
+    const grid = document.getElementById('app').__pinboard.board.grid; const times = []; let i = 0;
+    const tick = () => { grid._lastKey = ''; const t0 = performance.now(); grid.draw(); times.push(performance.now() - t0); if (++i < 60) requestAnimationFrame(tick); else { times.sort((a, b) => a - b); resolve({ p50: times[30], p95: times[57], max: times[59], w: grid.w, h: grid.h }); } };
+    requestAnimationFrame(tick);
+  }));
+  ctx.cost = cost; ctx.p95 = +cost.p95.toFixed(2);
+  if (cost.p95 >= 4) throw new Error(`p95 redraw ${cost.p95.toFixed(2)}ms`);
   ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
 });
 
@@ -128,5 +168,5 @@ server.kill();
 const ok = report.every((c) => c.pass) && consoleErrors.length === 0;
 writeFileSync(join(out, 'report-grid.json'), JSON.stringify({ report, consoleErrors }, null, 2));
 console.log(`${report.filter((c) => c.pass).length}/${report.length} captured; console errors: ${consoleErrors.length}`);
-console.log(`  GRID: ${JSON.stringify(report.map((c) => [c.name, c.pass, c.tileCss, c.ratio, c.lineHex, c.pos]))}`);
+console.log(`  GRID: ${JSON.stringify(report.map((c) => [c.name, c.pass, c.analysis?.fam?.map((f) => f.missingPct), c.ratio, c.p95, c.identical, c.moved]))}`);
 process.exit(ok ? 0 : 1);

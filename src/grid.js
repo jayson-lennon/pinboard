@@ -1,25 +1,37 @@
-// The board grid: a 45°-rotated LATTICE (two families of lines, "/" and "\", crossing at
-// 90°), 60 board px between adjacent parallel lines, drawn as a CSS background tile.
+// The board grid: a LATTICE of two line families crossing at 90°, 60 board px apart
+// (perpendicular), rotated `CONFIG.gridAngle` degrees from horizontal (45 = the symmetric
+// diamond; 35 / 55 lean either way by 10°).
 //
-// Why a canvas tile and not a CSS gradient: a `repeating-linear-gradient(45deg, …)` tiles
-// its pattern into a square the line cannot connect across, so the "line" came out as
-// dashes at 100% and specks when zoomed out (DIVERGENCES D-17). And any single pre-drawn
-// tile cannot keep a hairline at every zoom — magnified 3× it is thick and soft, shrunk
-// to 0.25× it is sub-pixel mush. So the tile is REDRAWN at the current camera scale:
-// spacing scales with the board, the line stays ~1 device pixel.
+// Why a canvas and not a CSS background tile: a lattice is periodic only along its OWN
+// basis directions. A rectangular tile repeats a rotated lattice seamlessly only when
+// the rotation maps a lattice vector exactly onto the x or y axis — true at 0°, 45°, 90°
+// and a few Pythagorean angles (30°), and at NO other angle (tan θ is irrational), so no
+// tile of any size is seamless at 35° or 55°. (A CSS gradient tile fared worse still:
+// DIVERGENCES D-17.) So the grid is simply DRAWN — a viewport-sized canvas behind the item
+// layer, ~90 hairlines for a 1080p viewport at 60 px, well under a millisecond.
 //
-// The one rule that makes it seamless: the tile is EXACTLY one period of both families,
-// in WHOLE device pixels. A 45° line with perpendicular spacing D repeats with period
-// D·√2 along each axis, so the tile side (device px) is round(D·√2·dpr). The actual
-// spacing is then DERIVED from that snapped side (not the other way round): if the
-// period were off by a fraction of a pixel, every line would meet its neighbour slightly
-// wrong and the error would pile up into one brighter line, a blob, or a band per tile.
-// (The stroke's own pixel-grid phase comes from the +0.5 offset at draw time, so the
-// period need not be even; rounding to the nearest whole pixel keeps the realised spacing
-// within half a device pixel of the requested one.)
+// No jitter, by construction: the board's CONTENT keeps its exact fractional camera
+// transform, but the grid's phase is snapped to whole device pixels, so a line lands on
+// the pixel grid at every camera offset and never shimmers as it anti-aliases differently
+// frame to frame. The grid therefore steps in 1px increments relative to the content
+// while panning — imperceptible at hairline width, and the same trick every polished
+// infinite-canvas app uses for its dot grid.
 
 export const GRID_PITCH = 60; // board px between adjacent parallel lines at 100%
 export const GRID_MIN_SPACING = 8; // CSS px; below this the lattice bottoms out (denser is mush)
+
+// Valid grid angles. A lattice is symmetric under 90° rotations, so only [0, 90) is
+// meaningful; the endpoints are excluded because a 0°/90° grid is a different, unrotated
+// grid and would make the "rotation" config a lie.
+export const GRID_ANGLE_MIN = 1;
+export const GRID_ANGLE_MAX = 89;
+
+// Normalise a configured angle into [min, max]. Anything non-finite falls back to 45.
+export function gridAngle(raw) {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : 45;
+  const wrapped = ((n % 90) + 90) % 90; // 90 → 0 → clamped to min; -10 → 80
+  return Math.min(GRID_ANGLE_MAX, Math.max(GRID_ANGLE_MIN, wrapped));
+}
 
 // CSS px between adjacent parallel lines for a camera scale. Shrinks with zoom until the
 // floor; the floor keeps the lattice readable when zoomed far out.
@@ -27,28 +39,103 @@ export function gridSpacing(scale) {
   return Math.max(GRID_PITCH * scale, GRID_MIN_SPACING);
 }
 
-// The snapped tile geometry for a spacing, in device pixels. Pure arithmetic.
-export function gridTileGeometry(spacingCss, dpr) {
-  let side = Math.round(spacingCss * Math.SQRT2 * dpr);
-  if (side < 4) side = 4;
-  return { side, spacingCss: side / (dpr * Math.SQRT2), cssSize: side / dpr };
+// The grid's phase for a camera translate, in device pixels and snapped to whole pixels.
+// `snap = Math.round`, applied per axis, so lines are crisp at every camera offset.
+export function gridPhase(cameraX, cameraY, dpr) {
+  return { x: Math.round(cameraX * dpr), y: Math.round(cameraY * dpr) };
 }
 
-// Draw the tile and return { image, size } for a CSS background. `color` is the line
-// colour; the background colour itself comes from the element's background-color.
-export function makeGridTile(spacingCss, dpr, color) {
-  const { side, cssSize } = gridTileGeometry(spacingCss, dpr);
-  const c = document.createElement('canvas');
-  c.width = c.height = side;
-  const g = c.getContext('2d');
+// Draw the lattice into a 2D context of `w × h` DEVICE pixels. Pure of DOM: the caller
+// owns the canvas. Lines are drawn across a generous margin so edges are always covered.
+export function drawGrid(g, w, h, { angleDeg, spacingCss, dpr, phaseX, phaseY, color }) {
+  g.clearRect(0, 0, w, h);
   g.strokeStyle = color;
   g.lineWidth = 1;
-  // Both families through (k·side, 0), drawn well past the tile and clipped by the
-  // canvas so each edge meets its neighbour exactly. 0.5px offset → crisp 1px stroke.
-  for (let k = -2; k <= 2; k++) {
-    const x0 = k * side + 0.5;
-    g.beginPath(); g.moveTo(x0 - side, -side); g.lineTo(x0 + 2 * side, 2 * side); g.stroke();
-    g.beginPath(); g.moveTo(x0 + 2 * side, -side); g.lineTo(x0 - side, 2 * side); g.stroke();
+  const th = (angleDeg * Math.PI) / 180;
+  const D = spacingCss * dpr; // perpendicular spacing, device px
+  const R = Math.hypot(w, h) + D * 2; // long enough to cross the viewport from any line
+  // Two families: directions θ and θ+90°. A family with unit direction u and unit normal n
+  // is the set of lines {p : p·n = k·D + phase}. Enumerate k over the viewport's projection
+  // onto n and stroke each line through its closest point to the origin, ±R along u.
+  const corners = [[0, 0], [w, 0], [0, h], [w, h]];
+  for (const dir of [th, th + Math.PI / 2]) {
+    const ux = Math.cos(dir), uy = Math.sin(dir), nx = -uy, ny = ux;
+    // shift the whole family by the (snapped) camera phase projected onto the normal
+    const shift = phaseX * nx + phaseY * ny;
+    const proj = corners.map(([x, y]) => x * nx + y * ny - shift);
+    const kmin = Math.floor(Math.min(...proj) / D) - 1, kmax = Math.ceil(Math.max(...proj) / D) + 1;
+    g.beginPath();
+    for (let k = kmin; k <= kmax; k++) {
+      const d = k * D + shift; // this line's offset from the origin along n
+      const px = d * nx, py = d * ny; // its closest point to the origin
+      g.moveTo(px - ux * R, py - uy * R);
+      g.lineTo(px + ux * R, py + uy * R);
+    }
+    g.stroke();
   }
-  return { image: `url(${c.toDataURL()})`, size: `${cssSize}px ${cssSize}px` };
+}
+
+// Owns the canvas element and redraws it from the camera. One instance per board.
+export class GridLayer {
+  constructor(host, getColor) {
+    this.host = host; // the element the canvas is positioned behind (the board)
+    this.getColor = getColor; // () => line colour, read lazily so CSS vars apply
+    this.el = document.createElement('canvas');
+    this.el.className = 'grid-canvas';
+    this.el.setAttribute('aria-hidden', 'true');
+    host.prepend(this.el);
+    this.g = this.el.getContext('2d');
+    this.camera = { x: 0, y: 0, scale: 1 };
+    this.angle = 45;
+    this._raf = 0;
+    this._lastKey = '';
+    this.resize();
+  }
+
+  // Match the canvas backing store to the host's size × dpr. Call on window resize.
+  resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const r = this.host.getBoundingClientRect();
+    this.dpr = dpr; this.w = Math.max(1, Math.round(r.width * dpr)); this.h = Math.max(1, Math.round(r.height * dpr));
+    this.el.width = this.w; this.el.height = this.h;
+    this.el.style.width = `${r.width}px`; this.el.style.height = `${r.height}px`;
+    this._lastKey = ''; // force a redraw
+    this.draw();
+  }
+
+  setCamera(camera) {
+    this.camera = { x: camera.x, y: camera.y, scale: camera.scale };
+    this.schedule();
+  }
+
+  setAngle(deg) {
+    const a = gridAngle(deg);
+    if (a === this.angle) return;
+    this.angle = a;
+    this.schedule();
+  }
+
+  schedule() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => { this._raf = 0; this.draw(); });
+  }
+
+  // Redraw only when something that changes the picture changed (camera, angle, dpr).
+  draw() {
+    const { x, y, scale } = this.camera;
+    const spacing = gridSpacing(scale);
+    const ph = gridPhase(x, y, this.dpr);
+    const key = `${this.angle}|${spacing}|${ph.x}|${ph.y}|${this.dpr}|${this.w}x${this.h}`;
+    if (key === this._lastKey) return;
+    this._lastKey = key;
+    drawGrid(this.g, this.w, this.h, {
+      angleDeg: this.angle, spacingCss: spacing, dpr: this.dpr, phaseX: ph.x, phaseY: ph.y,
+      color: this.getColor() || '#282c35',
+    });
+  }
+
+  destroy() {
+    if (this._raf) cancelAnimationFrame(this._raf);
+    this.el.remove();
+  }
 }

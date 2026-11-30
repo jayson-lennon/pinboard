@@ -98,6 +98,17 @@ inside an item:
 `Alt` is the default. Some Linux window managers grab `Alt+drag` for moving windows;
 if that happens, change the key in `src/keys.js` (`interactModifier`) and rebuild.
 
+### Config
+
+A few values that are not key bindings live in `src/keys.js` (`CONFIG`); edit and rebuild
+(`npm run build`):
+
+- `interactModifier` — the held key that reaches inside an item (`'alt'`).
+- `gridAngle` — the board grid's rotation in degrees, `1`–`89`. The lattice is symmetric
+  under quarter turns, so only one quadrant matters: `45` is the symmetric diamond,
+  `35` and `55` lean ten degrees either way. Anything else wraps into range.
+- `palette`, `defaultColor`, `defaultWidth` — pen colours and the default stroke.
+
 ### PDF: select and highlight text
 
 Double-click a PDF to enter `INTERACT`. Its text becomes real, selectable text: drag
