@@ -8,16 +8,16 @@
 //
 // Coordinate rule: the wrapper's transform is `translate(x,y) rotate(deg)` in board px;
 // the layer's transform is the camera. Pointer → board coords via camera.toBoard().
-import { Camera } from './camera.js';
-import { uid } from './state.js';
-import { CONFIG } from './keys.js';
+import { Camera } from './core/camera.js';
+import { uid } from './core/state.js';
+import { CONFIG } from './core/keys.js';
 import * as imageView from './items/image.js';
 import * as videoView from './items/video.js';
 import * as htmlView from './items/html.js';
 import * as pdfView from './items/pdf.js';
 import * as textView from './items/text.js';
 import * as markdownView from './items/markdown.js';
-import { GridLayer } from './grid.js';
+import { GridLayer } from './core/grid.js';
 import { placeholder } from './items/common.js';
 
 const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView, text: textView, markdown: markdownView };

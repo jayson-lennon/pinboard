@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GRID_ANGLE_MAX, GRID_ANGLE_MIN, GRID_MIN_SPACING, GRID_PITCH, gridAngle, gridPhase, gridSpacing } from '../src/grid.js';
+import { GRID_ANGLE_MAX, GRID_ANGLE_MIN, GRID_MIN_SPACING, GRID_PITCH, gridAngle, gridPhase, gridSpacing } from './grid.js';
 
 test('grid: spacing is 60 board px at 100% and scales linearly with zoom', () => {
   assert.equal(gridSpacing(1), GRID_PITCH);

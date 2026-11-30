@@ -14,7 +14,7 @@
 // Theme and mode persist in board.json (state.js), never localStorage (invariant 1). Nothing
 // here touches the DOM at import time, so the registry and resolve() are unit-testable in Node.
 
-import { missingThemeVars, parseThemeHeader, themeIdFromFile } from './theme-header.js';
+import { missingThemeVars, parseThemeHeader, themeIdFromFile } from './core/theme-header.js';
 
 export const MODES = ['light', 'dark', 'system'];
 // The default theme for each mode, by id. These are the themes the shipped set is built around

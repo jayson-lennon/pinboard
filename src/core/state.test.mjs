@@ -1,7 +1,7 @@
 // Unit tests for the pure board model: normalization, serialization, history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize, prettyJson } from '../src/state.js';
+import { History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize, prettyJson } from './state.js';
 
 test('emptyBoard has one tab and a default rail side', () => {
   const b = emptyBoard();

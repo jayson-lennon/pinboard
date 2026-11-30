@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../src/theme-header.js';
+import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../src/core/theme-header.js';
 import { DEFAULT_THEME, MODES, Themes } from '../src/themes.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');

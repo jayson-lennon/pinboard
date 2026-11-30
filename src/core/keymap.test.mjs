@@ -1,9 +1,9 @@
 // Unit tests for keymap resolution and binding-table integrity.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BINDINGS } from '../src/bindings.js';
-import { CONFIG, MOD_LABEL } from '../src/keys.js';
-import { eventToKey, isTextInput, lookup } from '../src/keymap.js';
+import { BINDINGS } from '../bindings.js';
+import { CONFIG, MOD_LABEL } from './keys.js';
+import { eventToKey, isTextInput, lookup } from './keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,

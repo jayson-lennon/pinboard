@@ -1,8 +1,8 @@
 // pinboard bootstrap: load the board, build shell + board, route keys, import files.
-import { Store, makeTab, normalize, serialize, uid } from './state.js';
+import { Store, makeTab, normalize, serialize, uid } from './core/state.js';
 import { BINDINGS } from './bindings.js';
-import { eventToKey, isTextInput, lookup } from './keymap.js';
-import { CONFIG } from './keys.js';
+import { eventToKey, isTextInput, lookup } from './core/keymap.js';
+import { CONFIG } from './core/keys.js';
 import { Shell } from './tabs.js';
 import { Board } from './board.js';
 import { DrawLayer } from './draw.js';

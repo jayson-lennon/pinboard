@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { missingThemeVars, parseThemeHeader, themeIdFromFile } from '../src/theme-header.js';
+import { missingThemeVars, parseThemeHeader, themeIdFromFile } from '../src/core/theme-header.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'build');
@@ -21,7 +21,7 @@ mkdirSync(out, { recursive: true });
 // adds themes with no code change; this file is regenerated on every build.
 const { themeNames } = await import('@shikijs/themes');
 const tmCases = themeNames.map((id) => `    case '${id}': return (await import('@shikijs/themes/${id}')).default;`).join('\n');
-const tmRegistryPath = join(root, 'src/tm-registry.generated.js');
+const tmRegistryPath = join(root, 'src/core/tm-registry.generated.js');
 const tmRegistryPrev = existsSync(tmRegistryPath) ? readFileSync(tmRegistryPath, 'utf8') : '';
 const tmRegistryNext = readFileSync(join(root, 'scripts/tm-registry.template.js'), 'utf8')
   .replace('/*IDS*/[]', JSON.stringify(themeNames))

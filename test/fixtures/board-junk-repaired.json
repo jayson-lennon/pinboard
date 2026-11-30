@@ -1,0 +1,84 @@
+{
+  "version": 3,
+  "railSide": "right",
+  "theme": "sonokai",
+  "mode": "system",
+  "currentTab": 0,
+  "tabs": [
+    {
+      "id": "tab_5_y7j7wx",
+      "name": "Junk",
+      "camera": {"x":0,"y":0,"scale":32},
+      "items": [
+        {
+          "id": "it_6_ie6gmy",
+          "type": "video",
+          "src": "",
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 100,
+          "rotation": 0,
+          "start": 0,
+          "end": 0.5
+        },
+        {
+          "id": "it_7_qzyw3d",
+          "type": "pdf",
+          "src": "",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "rotation": 0,
+          "page": 1,
+          "highlights": [
+            {
+              "id": "hl_8_8agtoh",
+              "pageIndex": 0,
+              "quadPoints": [0, 0, 1, 0, 1, 1, 0, 1],
+              "rect": [0, 0, 1, 1],
+              "rotation": 0,
+              "outlines": [],
+              "color": [26, 51, 77],
+              "opacity": 1,
+              "thickness": 0,
+              "deleted": false
+            },
+            {
+              "id": "hl_9_sk79m4",
+              "pageIndex": 0,
+              "quadPoints": [0, 0, 1, 0, 1, 1, 0, 1],
+              "rect": [0, 0, 1, 1],
+              "rotation": 0,
+              "outlines": [],
+              "color": [255, 0, 12],
+              "opacity": 1,
+              "thickness": 0,
+              "deleted": false
+            }
+          ]
+        },
+        {
+          "id": "it_a_87ax8e",
+          "type": "image",
+          "src": "",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "rotation": 0
+        }
+      ],
+      "strokes": [
+        {
+          "id": "st_b_yfp3el",
+          "tool": "line",
+          "color": "#ff3b30",
+          "width": 4,
+          "points": [1, 2, 3, 4]
+        }
+      ]
+    }
+  ]
+}

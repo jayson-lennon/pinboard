@@ -1,8 +1,8 @@
 // Unit tests for the camera's coordinate mapping and zoom-at-point math.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Camera, cssTransform } from '../src/camera.js';
-import { MAX_SCALE, MIN_SCALE } from '../src/state.js';
+import { Camera, cssTransform } from './camera.js';
+import { MAX_SCALE, MIN_SCALE } from './state.js';
 
 test('identity camera maps board == screen', () => {
   const c = new Camera();

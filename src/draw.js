@@ -5,7 +5,7 @@
 // The camera is applied to the Konva layer (layer.scale / layer.position), so Konva's own
 // pointer math stays correct. The stage has pointer-events:none unless a drawing tool is active.
 import Konva from 'konva';
-import { uid } from './state.js';
+import { uid } from './core/state.js';
 
 
 export class DrawLayer {

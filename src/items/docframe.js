@@ -20,7 +20,7 @@
 
 import { createHighlighterCore } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
-import { loadPublishedTm, PUBLISHED_TM_IDS } from '../tm-registry.generated.js';
+import { loadPublishedTm, PUBLISHED_TM_IDS } from '../core/tm-registry.generated.js';
 import sonokaiJson from '../../themes/sonokai-default.json' with { type: 'json' };
 import javascript from '@shikijs/langs/javascript';
 import typescript from '@shikijs/langs/typescript';

@@ -4,7 +4,7 @@
 // Hidden mode sets `data-hidden="1"` on #app — chrome translates off-screen, and an
 // edge proximity zone slides it back in while the pointer is near.
 
-import { CONFIG, MOD_LABEL } from './keys.js';
+import { CONFIG, MOD_LABEL } from './core/keys.js';
 
 const EDGE_ZONE = 24; // px from the rail's edge that reveals chrome while hidden
 
