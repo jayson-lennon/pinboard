@@ -98,3 +98,31 @@ test('a board saved before rail widths existed opens at the 200px default', asyn
   // Then it is the default width
   expect(r.width).toBe(200);
 });
+
+test('the resize handle is centred on the rail\'s inner edge while docked right', async ({ page, pinboard }) => {
+  // Given a board docked right
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the rail and the handle are measured
+  const rail = await railBox(page);
+  const handle = await handleBox(page);
+  // Then the handle's centre sits on the rail's inner (left) edge, within a pixel
+  const centre = handle.left + handle.width / 2;
+  expect(Math.abs(centre - rail.left)).toBeLessThanOrEqual(1);
+  // And the handle is 12px wide, half over the rail and half over the board
+  expect(handle.width).toBe(12);
+  expect(Math.abs((rail.left - handle.left) - 6)).toBeLessThanOrEqual(1);
+});
+
+test('the resize handle is centred on the rail\'s inner edge while docked left', async ({ page, pinboard }) => {
+  // Given a board docked left
+  pinboard.seedBoard([{ name: 'A' }], { railSide: 'left' });
+  await pinboard.openPage();
+  // When the rail and the handle are measured
+  const rail = await railBox(page);
+  const handle = await handleBox(page);
+  // Then the handle's centre sits on the rail's inner (right) edge, within a pixel
+  const centre = handle.left + handle.width / 2;
+  expect(Math.abs(centre - rail.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs((handle.right - rail.right) - 6)).toBeLessThanOrEqual(1);
+});

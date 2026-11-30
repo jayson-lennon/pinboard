@@ -25,13 +25,13 @@ test('a pointer on a left-docked rail reads as its distance from the left edge',
   assert.equal(w, 280);
 });
 
-test('the chrome inset from the window edge is not counted as rail width', () => {
-  // Given a 1280px window with the rail docked right and the chrome inset 10px, so a 200px
-  // rail's inner edge is at x = 1280 - 10 - 200 = 1070.
+test('a pointer on the rail\'s inner edge reads as the current width, so grabbing never jumps', () => {
+  // Given a 1280px window with the rail docked right, flush to the window, so a 200px rail's
+  // inner edge — where the handle's centre sits — is at x = 1280 - 200 = 1080.
   // When the pointer is on that inner edge.
-  const w = widthFromPointer(1070, 1280, 'right', 10);
+  const w = widthFromPointer(1080, 1280, 'right');
 
-  // Then the rail width is 200, not 210 — grabbing the handle never jumps the width.
+  // Then the rail width is exactly 200 — grabbing the handle never jumps the width.
   assert.equal(w, 200);
 });
 

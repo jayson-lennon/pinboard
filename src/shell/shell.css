@@ -121,11 +121,13 @@
 .rail, .status, .toolbar, .toasts, .tab, .toast { user-select: none; -webkit-user-select: none; }
 
 
-/* ---------- rail-resize: the 12px grab strip on the rail's inner edge ----------
+/* ---------- rail-resize: the 12px grab strip centred on the rail's inner edge ----------
    Position, hit area and cursor follow #app[data-rail-side], so a dock flip moves the strip
    with no JS. It is a SIBLING of #rail (not a child): #rail scrolls and would clip it.
-   The strip is centred on the rail's inner border — half over the rail, half over the board —
-   which is what the -6px does; + var(--edge) because .rail is inset from the window edge. */
+   The rail is flush to the window on its docked side (only its top and bottom are inset by
+   --edge), so its inner edge sits exactly --rail-w from that window edge. `right/left:
+   --rail-w - 6px` puts the 12px strip's CENTRE on that edge — half over the rail, half over
+   the board. Do not add --edge here: that was the bug that parked the strip 10px off. */
 .rail-resize {
   position: absolute;
   top: calc(var(--edge) + var(--rail-h) + var(--edge));
@@ -137,8 +139,8 @@
   background: transparent;
   transition: background 120ms ease, transform 220ms ease, opacity 220ms ease;
 }
-#app[data-rail-side="right"] .rail-resize { right: calc(var(--rail-w) - 6px + var(--edge)); }
-#app[data-rail-side="left"]  .rail-resize { left:  calc(var(--rail-w) - 6px + var(--edge)); }
+#app[data-rail-side="right"] .rail-resize { right: calc(var(--rail-w) - 6px); }
+#app[data-rail-side="left"]  .rail-resize { left:  calc(var(--rail-w) - 6px); }
 
 .rail-resize:hover { background: var(--bg-panel-2); }
 

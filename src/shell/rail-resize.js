@@ -8,13 +8,12 @@
 // Not undoable — the rail's width is a layout setting, like its side and the theme.
 import { clampRailWidth } from '../core/state.js';
 
-// The width a pointer at `clientX` asks for, given the window, the rail's side, and the
-// chrome's inset from the window edge (the CSS --edge). The rail is inset by that much, so
-// docked right its inner edge sits at innerWidth - edge - width: the pointer's distance from
-// the right edge, less the inset, IS the width; docked left it is clientX - edge. Clamped to
-// half the window.
-export function widthFromPointer(clientX, innerWidth, side, edge = 0) {
-  const raw = side === 'right' ? innerWidth - edge - clientX : clientX - edge;
+// The width a pointer at `clientX` asks for, given the window and the rail's side. The rail is
+// flush to the window on its docked side, so docked right its inner edge — where the handle's
+// centre sits — is at innerWidth - width: the pointer's distance from the right edge IS the
+// width; docked left it is the distance from the left edge. Clamped to half the window.
+export function widthFromPointer(clientX, innerWidth, side) {
+  const raw = side === 'right' ? innerWidth - clientX : clientX;
   return clampRailWidth(raw, innerWidth / 2);
 }
 
@@ -25,9 +24,6 @@ export class RailResize {
     this.app = document.getElementById('app');
     this.pointer = null; // the captured pointer id while dragging; null when idle
     this.last = null;    // the last width written during this drag; null until the first move
-    // --edge is a CSS value (not themed, but still CSS); read it once so the pure arithmetic
-    // stays free of the DOM.
-    this.edge = parseFloat(getComputedStyle(this.app).getPropertyValue('--edge')) || 0;
     el.addEventListener('pointerdown', (e) => this.onDown(e));
     el.addEventListener('pointermove', (e) => this.onMove(e));
     el.addEventListener('pointerup', (e) => this.onUp(e));
@@ -50,7 +46,7 @@ export class RailResize {
   // Konva stage too — so the drag never "loses" the pointer over an item.
   onMove(e) {
     if (e.pointerId !== this.pointer) return;
-    const w = widthFromPointer(e.clientX, window.innerWidth, this.host.store().board.railSide, this.edge);
+    const w = widthFromPointer(e.clientX, window.innerWidth, this.host.store().board.railSide);
     if (w === this.last) return;
     this.last = w;
     this.app.style.setProperty('--rail-w', `${w}px`);
