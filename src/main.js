@@ -82,6 +82,23 @@ function selectedVideo() {
   if (!it || it.type !== 'video') return null;
   return board.views.get(it.id);
 }
+function pdfPage(delta) {
+  const it = board.selectedItem();
+  if (!it || it.type !== 'pdf') return;
+  const view = board.views.get(it.id);
+  if (!view?.setPage) return;
+  const before = it.page ?? 1;
+  const after = Math.min(view.numPages, Math.max(1, before + delta));
+  if (after === before) return;
+  view.setPage(after);
+  store.history.push({
+    label: 'pdf page',
+    undo: () => { it.page = before; board.views.get(it.id)?.setPage(before); },
+    redo: () => { it.page = after; board.views.get(it.id)?.setPage(after); },
+  });
+  store.emit('change', { label: 'pdf page' });
+  shell.toast(`${it.src.split('/').pop()} — page ${after} / ${view.numPages}`);
+}
 function videoMark(which) {
   const v = selectedVideo();
   if (!v) { shell.toast('Select a video item first'); return; }
@@ -99,6 +116,8 @@ const ITEM_KEYS = {
   arrowdown: (e) => board.nudge(0, e.shiftKey ? 10 : 1),
   '[': () => board.reorder(-1),
   ']': () => board.reorder(1),
+  'ctrl+pageup': () => pdfPage(-1),
+  'ctrl+pagedown': () => pdfPage(1),
   home: () => videoMark('start'),
   end: () => videoMark('end'),
   'shift+home': () => { const v = selectedVideo(); if (v) { v.clearMarks(); store.emit('change', { label: 'clear marks' }); } },

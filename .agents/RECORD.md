@@ -1,0 +1,49 @@
+# The Record
+
+A curated list of factual, scoped statements asserting the application's **current** state. Authoritative for the present, never the future.
+
+The planner consults this file before proposing a plan. If a feature **contradicts** an entry here, the contradiction is surfaced before the plan proceeds. If a feature **establishes a new high-level fact**, a verbatim entry is proposed for human approval as part of the plan.
+
+## Format Rules
+
+- **Factual.** Assert how things are _now_. Never future intent ("we will...", "should..."). Each entry is the current state of the application.
+- **Scoped.** Name what each entry applies to — repo, app, frontend, or a named subsystem. An unscoped fact (e.g. "uses Fossil") is ambiguous: is that the repo, or the app's supported VCS list? Always disambiguate.
+- **High-level.** One-liners (a few sentences at most). Capture decisions and facts a planner needs, not implementation minutiae.
+- **Single tag.** Each entry carries exactly one subsystem tag as a `(tag)` prefix: `- (tools) The bash tool runs...`. One entry, one tag — this keeps tag usage a meaningful coverage metric (a tag growing large signals over-specification or a tag that should split). If you cannot decide between two tags for an entry, that is a signal to **re-evaluate the entry itself**, not to assign both. Use `(tag)` rather than `[tag]` to avoid colliding with markdown task-list (checkbox) syntax.
+- **Singular concept.** Each entry should be a single sentence and only concerned with a single concept. Prefer multiple entries versus combining many things into one.
+
+## Templates
+
+| Pattern     | Form                                                             | Example                                                                                 |
+| ----------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| State       | `[Scope] currently [does X / is Y].`                             | "The template ships a working example course across 2 tracks."                          |
+| Persistence | `[Scope] persists [what] to [where].`                            | "Progress persists to localStorage."                                                    |
+| Flow        | `[Input/event] is handled by [actor/subsystem], which [action].` | "A demo render throw is caught by the error boundary, which shows a placeholder."       |
+| Boundary    | `[Scope] is bounded by [constraint].`                            | "The agent authors content under `course/` and demos under `src/demos/`; it does not edit the engine." |
+
+## Absence
+
+A missing record, or an un-recorded area, simply means the list has no entry there yet. Absence is not a constraint — it is an open question, and a feature that fills a gap may establish the first entry for that area (proposed for human approval as part of the plan).
+
+## Editing
+
+Entries are added or amended **only with human approval**.
+
+---
+
+<!-- Add entries below. Keep them scoped, factual, and high-level. -->
+
+- (arch) pinboard is a local web app: a Python stdlib server serves a vanilla-JS front end from `build/`, and all state is a single `board.json` in the project folder. BECAUSE: the user needs one folder that is the show and must survive close or crash without browser-session state.
+- (server) `server.py` imports only the Python standard library and never writes outside the project folder. BECAUSE: the user wants zero configuration and no pip installs.
+- (server) `server.py` implements HTTP Range responses for files under `media/`. BECAUSE: video items seek to a stored start mark, which fails without range requests.
+- (server) `/save` writes `board.json` via a temp file and `os.replace`. BECAUSE: a crash mid-save must never leave a corrupt board.
+- (items) Every dropped or picked file is copied into `media/` and items reference the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
+- (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform; drawings are a Konva layer rendered above items. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive, while strokes annotate on top of them.
+- (items) Every item has a pointer shield; `Alt` (configurable) held over an item or double-click drops the shield for that item only. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield, and a hold-key cannot be forgotten like a toggle.
+- (keys) `Space` is not bound to any action in pinboard. BECAUSE: the user does not want Space used as a modifier, and video uses native controls instead.
+- (keys) `Shift` is the constraint key only and `Ctrl` is reserved for app-wide shortcuts. BECAUSE: the user wants a minimal, predictable modifier set.
+- (ui) The status strip sits directly above the tab rail and shows mode, interact modifier, tab name, and position. BECAUSE: the user wants an at-a-glance indication of BOARD/INTERACT/DRAW mode in the rail area.
+- (ui) Hide-for-recording collapses rail, status strip, and toolbar to the screen edge, and they slide out on pointer approach. BECAUSE: the app window is what gets recorded, so chrome must be out of frame but still reachable.
+- (ui) The tab rail is the show's order: tabs are renamed, dragged to reorder, and navigated with keys; each tab restores its own camera. BECAUSE: the user's rundown is the vertical tab bar, not a separate list.
+- (build) The front end is vanilla JS bundled with esbuild; the only runtime npm dependencies are `konva` and `pdfjs-dist`. BECAUSE: no React, no CDN, no runtime network fetches.
+- (build) `AGENTS.md` defines the `lint` and `test` roles that gate completion. BECAUSE: the done-gate requires zero-warning lint and test runs.

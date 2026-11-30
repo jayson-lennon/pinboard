@@ -1,0 +1,165 @@
+# pinboard
+
+A local whiteboard for recording. Tabs in the order of your show; on each tab, the
+exact material for that beat — PDF pages, images, video clips, live web pages — with
+a pen on top. One keypress shows the right thing. Nothing is lost if the app closes,
+crashes, or the machine reboots.
+
+## Starting pinboard
+
+From the project folder:
+
+```
+python3 server.py
+```
+
+Then open **http://localhost:8765/** in a browser. (Use a different port with
+`python3 server.py 9000`.) Everything lives in that folder: the board itself, and a
+`media/` folder holding every file you add.
+
+## The screen
+
+- **Tab rail** — a vertical list of tabs on the right edge (you can flip it to the
+  left). The tab order is the show order.
+- **Status strip** — directly above the rail. Shows the current **mode**
+  (`BOARD`, `INTERACT`, or `DRAW · tool`), the interact key, the current tab's name,
+  and your position (`2 / 5`). The mode badge is grey for BOARD, amber for INTERACT,
+  and your pen colour while drawing.
+- **Toolbar** — top centre: tools, pen colours, stroke widths.
+- **The board** — everything else.
+
+## Tabs
+
+- **Add a tab:** press `N`. The new tab goes right after the current one.
+- **Switch:** click a tab, or `Page Up` / `Page Down`.
+- **Rename:** double-click the tab's name, or press `F2`.
+- **Reorder:** drag a tab to a new position.
+- **Delete:** `Shift+Delete` (asks first).
+- Each tab remembers its own pan and zoom exactly as you left it.
+
+## Adding material
+
+Drop files from your file manager anywhere onto the board, paste an image from the
+clipboard, or press `I` to pick files. A copy of every file is placed in the project's
+`media/` folder — the original is never touched.
+
+| You add | You get |
+|---|---|
+| PDF | One page of the PDF. The page counter is in its top-right corner. |
+| Image (png, jpg, gif, webp, svg…) | The picture. |
+| Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
+| HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
+
+To put the same PDF on the board at several pages, add it several times (or duplicate
+an item with `Ctrl+D`) and change the page on each copy: select it, then
+`Ctrl+Page Up` / `Ctrl+Page Down`.
+
+## Working with items
+
+Click an item to select it — you'll see four corner grips and a round grip above it.
+
+- **Move:** drag it.
+- **Resize:** drag a corner grip. Hold `Shift` to keep the proportions.
+- **Rotate:** drag the round grip. Hold `Shift` to snap to 15° steps.
+- **Delete:** `Delete` or `Backspace`. **Duplicate:** `Ctrl+D`.
+- **Nudge:** arrow keys (1px; hold `Shift` for 10px).
+- **Stack order:** `]` brings an item forward, `[` sends it back.
+- **Pan the board:** drag empty board, or drag with the middle mouse button anywhere.
+- **Zoom:** mouse wheel. `Shift+wheel` scrolls sideways. Trackpad: two fingers pan, pinch zooms.
+
+## Interacting with an item (scrolling a PDF, playing a video, using a web page)
+
+Items are normally "behind glass" so the board can pan and drag over them. To reach
+inside an item:
+
+- **Double-click** it. It gets an amber outline and the badge reads `INTERACT`; the
+  item now takes real clicks, scrolls and keys. Double-click again (or click empty
+  board) to go back.
+- Or **hold `Alt`** while over an item. The glass drops for that item only while
+  `Alt` is held.
+
+`Alt` is the default. Some Linux window managers grab `Alt+drag` for moving windows;
+if that happens, change the key in `src/keys.js` (`interactModifier`) and rebuild.
+
+## Video: play a range
+
+Videos use their **native controls** (click to play, drag the scrubber) once you're in
+`INTERACT`. To make a clip replay from one point to another:
+
+1. Select the video item (single click).
+2. Drag the scrubber (or let it play) to where the range should start, then press `Home`.
+3. Go to where it should end, then press `End`.
+4. Press play. It starts at the start mark and stops — returning to the start — at
+   the end mark.
+
+Scrubbing on its own never changes the marks. `Shift+Home` clears them.
+
+## Drawing
+
+Pick a tool: `P` freehand, `L` line, `A` arrow, `R` rectangle, `O` ellipse. Draw on
+top of everything. Hold `Shift` while drawing a line or arrow for straight angles, or
+while drawing a rectangle/ellipse for a square/circle. `E` is the eraser — click a
+stroke to remove the whole stroke. Pick a colour or width in the toolbar.
+
+`V` returns to the select tool. Ink sits above items; select an item underneath by
+clicking it in select mode.
+
+## Undo and redo
+
+`Ctrl+Z` and `Ctrl+Shift+Z` (or `Ctrl+Y`) cover everything — strokes, moves, resizes,
+deletes, duplicates — in one history.
+
+## Hide for recording
+
+Press `H`. The rail, status strip, and toolbar slide off-screen. Move the pointer to
+the rail's edge (or the top edge) and they slide back out; move away and they
+retract. `H` again to bring them back for good.
+
+## Saving
+
+Everything saves automatically, about a second after each change and whenever you
+switch tabs or leave the page. There is no save button. The board is a single
+`board.json` file in the project folder; back up the folder and you have everything.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `V` | Select tool (return to item manipulation) |
+| `P` | Freehand pen tool |
+| `L` | Line tool |
+| `A` | Arrow tool |
+| `R` | Rectangle tool |
+| `O` | Ellipse tool |
+| `E` | Eraser tool (click a stroke to delete it) |
+| `N` | New tab (inserted after the current tab) |
+| `F2` | Rename the current tab |
+| `Page Up` | Previous tab |
+| `Page Down` | Next tab |
+| `Shift+Delete` | Delete the current tab (asks for confirmation) |
+| `I` | Add file… (opens a file picker; files are copied into media/) |
+| `Delete` | Delete the selected item(s) |
+| `Backspace` | Delete the selected item(s) |
+| `Ctrl+D` | Duplicate the selected item(s) |
+| `←` | Nudge the selected item(s) left by 1px (Shift: 10px) |
+| `→` | Nudge the selected item(s) right by 1px (Shift: 10px) |
+| `↑` | Nudge the selected item(s) up by 1px (Shift: 10px) |
+| `↓` | Nudge the selected item(s) down by 1px (Shift: 10px) |
+| `[` | Send the selected item(s) backward one level |
+| `]` | Bring the selected item(s) forward one level |
+| `Ctrl+Page Up` | Previous page of the selected PDF |
+| `Ctrl+Page Down` | Next page of the selected PDF |
+| `Home` | Set the video start mark to the current playhead |
+| `End` | Set the video end mark to the current playhead |
+| `Shift+Home` | Clear the video start/end marks |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Shift+Z` | Redo |
+| `Ctrl+Y` | Redo |
+| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
+
+Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
+sideways · double-click an item = interact · hold `Alt` over an item = interact while held.
+
+## License
+
+AGPL-3.0. See `LICENSE`.

@@ -8,7 +8,11 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "lint": "eslint src/ scripts/ test/",
-    "test": "node --test test/"
+    "test": "node --test test/ && node scripts/check_keybinds.mjs && python3 -m unittest discover -s test -p \"test_*.py\"",
+    "test:node": "node --test test/",
+    "test:server": "python3 -m unittest discover -s test -p \"test_*.py\"",
+    "test:keybinds": "node scripts/check_keybinds.mjs",
+    "visual": "node scripts/visual.mjs && node scripts/visual-board.mjs && node scripts/visual-draw.mjs && node scripts/visual-video.mjs"
   },
   "dependencies": {
     "konva": "^9.3.20",

@@ -36,6 +36,10 @@ export const BINDINGS = [
   { keys: ['['], desc: 'Send the selected item(s) backward one level', when: 'items' },
   { keys: [']'], desc: 'Bring the selected item(s) forward one level', when: 'items' },
 
+  // PDF page (while a PDF item is selected)
+  { keys: ['ctrl+pageup'], desc: 'Previous page of the selected PDF', when: 'items' },
+  { keys: ['ctrl+pagedown'], desc: 'Next page of the selected PDF', when: 'items' },
+
   // Video marks (while a video item is selected)
   { keys: ['home'], desc: 'Set the video start mark to the current playhead', when: 'items' },
   { keys: ['end'], desc: 'Set the video end mark to the current playhead', when: 'items' },
