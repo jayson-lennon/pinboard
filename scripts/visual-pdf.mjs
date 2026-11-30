@@ -24,6 +24,9 @@ copyFileSync(join(root, 'build/bundle.js'), join(proj, 'build/bundle.js'));
 copyFileSync(join(root, 'build/styles.css'), join(proj, 'build/styles.css'));
 cpSync(join(root, 'build/pdfjs'), join(proj, 'build/pdfjs'), { recursive: true }); // the pdf.js viewer PDF items embed
 cpSync(join(root, 'build/themes'), join(proj, 'build', 'themes'), { recursive: true });
+// TextMate palettes are lazy esbuild chunks (src/tm-registry.generated.js): the bundle imports
+// them from build/chunks/ on demand, so a project without this folder 404s on the first code item.
+cpSync(join(root, 'build/chunks'), join(proj, 'build', 'chunks'), { recursive: true });
 copyFileSync(join(root, 'test/fixtures/three-pages-text.pdf'), join(proj, 'media/three-pages-text.pdf'));
 const port = await freePort();
 const server = spawn('python3', [join(root, 'server.py'), String(port)], { cwd: proj, stdio: 'ignore' });

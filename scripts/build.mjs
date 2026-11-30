@@ -3,7 +3,7 @@
 // and build/themes/ (one CSS file per theme). There is deliberately no theme manifest: the
 // server lists build/themes/ and the app parses each file's header at startup.
 import { build } from 'esbuild';
-import { cpSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingThemeVars, parseThemeHeader, themeIdFromFile } from '../src/theme-header.js';
@@ -14,12 +14,34 @@ const out = join(root, 'build');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+// ---------- TextMate theme registry (generated) ----------
+// A theme file's `tm=` may name ANY TextMate theme @shikijs/themes publishes. Each one becomes a
+// lazy import in its own esbuild chunk, so only the palettes a project's theme files actually
+// name are ever fetched. The list comes from the package's own `themeNames`, so a package update
+// adds themes with no code change; this file is regenerated on every build.
+const { themeNames } = await import('@shikijs/themes');
+const tmCases = themeNames.map((id) => `    case '${id}': return (await import('@shikijs/themes/${id}')).default;`).join('\n');
+const tmRegistryPath = join(root, 'src/tm-registry.generated.js');
+const tmRegistryPrev = existsSync(tmRegistryPath) ? readFileSync(tmRegistryPath, 'utf8') : '';
+const tmRegistryNext = readFileSync(join(root, 'scripts/tm-registry.template.js'), 'utf8')
+  .replace('/*IDS*/[]', JSON.stringify(themeNames))
+  .replace('/*CASES*/', tmCases);
+// Write only on change, so an unchanged registry doesn't churn git or rebuild caches.
+if (tmRegistryNext !== tmRegistryPrev) writeFileSync(tmRegistryPath, tmRegistryNext);
+
 await build({
   entryPoints: [join(root, 'src/main.js')],
   bundle: true,
+  // Splitting is what lets a `tm=` load one palette chunk on demand instead of inlining all 65.
+  splitting: true,
   format: 'esm',
   target: 'es2022',
-  outfile: join(out, 'bundle.js'),
+  outdir: out,
+  // Keep chunk names stable and readable: chunk-<hash>.js beside bundle.js.
+  chunkNames: 'chunks/[name]-[hash]',
+  // src/ is the base, so chunks land in build/chunks/ rather than build/src/chunks/.
+  outbase: join(root, 'src'),
+  entryNames: 'bundle',
   sourcemap: false,
   minify: false,
   logLevel: 'info',

@@ -8,6 +8,7 @@ import { Board } from './board.js';
 import { DrawLayer } from './draw.js';
 import { importFiles } from './import.js';
 import { Themes } from './themes.js';
+import { resolveTm } from './items/docframe.js';
 
 const app = document.getElementById('app');
 const store = new Store();
@@ -127,10 +128,22 @@ function onThemeChange(theme) {
   const mode = theme.mode;
   shell.setThemeState(theme.id, themes.mode, themes.ofMode(mode));
   board?.grid.redraw();
-  // Doc frames (text / markdown) carry their own stylesheet; flip their mode, no re-render.
-  board?.setTheme(themes.current, mode);
+  // Doc frames (text / markdown) carry their own stylesheet, built for the PAIR of TextMate
+  // palettes the installed light and dark theme files declare (tm=). Same pair + a mode change
+  // just flips data-mode on each frame; a theme picked whose tm= differs re-renders them.
+  board?.setTheme(themes.current, mode, palettePair());
   scheduleSave();
   store.dirty = true;
+}
+// The two TextMate palettes documents are built for: whatever the installed light and dark
+// theme files NAME in their headers, resolved against the bundled registry. This is the only
+// place the pair is decided, and it asks the theme files — not the mode — for the colours.
+function palettePair() {
+  const pick = (mode) => {
+    const t = themes.resolve(mode, store.board.theme);
+    return resolveTm(t?.tm, mode);
+  };
+  return { light: pick('light'), dark: pick('dark') };
 }
 function cycleMode(mode) { applyThemeState(mode, store.board.theme).then(onThemeChange); }
 function pickTheme(id) { applyThemeState(store.board.mode, id).then(onThemeChange); }

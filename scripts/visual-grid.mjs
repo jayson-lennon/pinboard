@@ -19,6 +19,9 @@ rmSync(proj, { recursive: true, force: true });
 mkdirSync(join(proj, 'build'), { recursive: true });
 cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
 cpSync(join(root, 'build/themes'), join(proj, 'build', 'themes'), { recursive: true });
+// TextMate palettes are lazy esbuild chunks (src/tm-registry.generated.js): the bundle imports
+// them from build/chunks/ on demand, so a project without this folder 404s on the first code item.
+cpSync(join(root, 'build/chunks'), join(proj, 'build', 'chunks'), { recursive: true });
 for (const f of ['index.html', 'bundle.js', 'styles.css']) copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 
 const port = await freePort();
@@ -87,6 +90,18 @@ const analyse = (angleDeg, spacingCss) => page.evaluate(({ angleDeg, spacingCss 
 
 await page.goto(`http://127.0.0.1:${port}/`);
 await page.waitForSelector('.status-mode');
+// These checkpoints measure the DARK theme's grid (its --bg-grid against the old #262932
+// baseline). The project's board.json persists whatever mode a previous run left behind, and
+// 'system' follows the OS — so pin an explicit dark mode before measuring anything.
+// The cycle is system → light → dark → system and the theme applies asynchronously after a
+// click, so read the SETTLED state after each click rather than racing ahead: three blind
+// clicks from 'system' land back on 'system'.
+const isDark = () => page.evaluate(() => document.documentElement.dataset.theme === 'dark' && !/system/.test(document.querySelector('.mode-btn')?.textContent || ''));
+for (let i = 0; i < 3 && !(await isDark()); i++) {
+  await page.click('.mode-btn');
+  await sleep(300); // let the stylesheet load and the button text update
+}
+if (!(await isDark())) throw new Error('could not reach explicit dark mode for the grid measurements');
 await sleep(200);
 
 // The canvas exists, sits behind the item layer, and takes no pointer events.
@@ -140,9 +155,10 @@ await checkpoint('brightness', 'Is the line colour the configured --bg-grid (#28
   await setCamera(1);
   const a = await analyse(45, 60);
   const lin = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  ctx.theme = await page.evaluate(() => ({ dataTheme: document.documentElement.dataset.theme, modeBtn: document.querySelector('.mode-btn')?.textContent.trim(), bgGrid: getComputedStyle(document.getElementById('board')).getPropertyValue('--bg-grid').trim() }));
   ctx.lineHex = '#' + a.lineRGB.map((v) => v.toString(16).padStart(2, '0')).join('');
   ctx.ratio = +(lin(a.lineRGB) / lin([0x26, 0x29, 0x32])).toFixed(3);
-  if (!(ctx.ratio >= 1.05 && ctx.ratio <= 1.20)) throw new Error(`line ${ctx.lineHex} ratio ${ctx.ratio}`);
+  if (!(ctx.ratio >= 1.05 && ctx.ratio <= 1.20)) throw new Error(`line ${ctx.lineHex} ratio ${ctx.ratio} (theme ${JSON.stringify(ctx.theme)})`);
   ctx.clip = { x: 0, y: 0, width: 320, height: 320 };
 });
 

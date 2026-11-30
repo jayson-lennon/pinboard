@@ -3,7 +3,7 @@
 // and unknown text extensions render plain. Everything goes through docframe.js — one
 // render carries both light and dark colours, so a theme switch flips an attribute.
 import { fetchText, placeholder } from './common.js';
-import { buildDoc, highlightDual, makeDocFrame, setDocMode } from './docframe.js';
+import { buildDoc, highlightDual, makeDocFrame, setDocMode, DEFAULT_PALETTE, paletteJson } from './docframe.js';
 
 // Curated languages (plan §9): extension → Shiki grammar id. Adding a language is one
 // import in docframe.js plus one row here. Anything not listed renders as plain text.
@@ -60,14 +60,20 @@ export async function mount(item, ctx) {
   if (!item.src) return { el: placeholder(item, 'Text'), destroy() {} };
   const text = await fetchText(item.src);
   if (text === null) return { el: placeholder(item, 'Text', 'Not a text file'), destroy() {} };
-  const html = await highlightDual(text, langForPath(item.src));
+  // The palette pair (which TextMate themes to colour for) comes from the board, which takes
+  // it from the installed theme files' tm= headers. Never chosen here.
+  const pair = ctx?.board?.palette || DEFAULT_PALETTE;
+  const html = await highlightDual(text, langForPath(item.src), pair);
   const mode = ctx?.board?.themeMode || 'dark';
-  const frame = makeDocFrame(buildDoc(html, { mode, kind: 'code' }));
+  const frame = makeDocFrame(buildDoc(html, { mode, pairJson: paletteJson(pair), kind: 'code' }));
   return {
     el: frame,
     kind: 'text',
     setInteract(on) { frame.tabIndex = on ? 0 : -1; },
     setMode(m) { setDocMode(frame, m); },
+    // Presence of this method tells board.setTheme the view is built for a specific pair and
+    // must be re-mounted when the pair changes (the board does the re-mount itself).
+    setPalette() {},
     destroy() { frame.srcdoc = ''; },
   };
 }

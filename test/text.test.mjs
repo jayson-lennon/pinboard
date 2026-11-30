@@ -16,7 +16,7 @@ delete globalThis.document;
 import { langForPath, isTextFile, initialSize } from '../src/items/text.js';
 import { fenceLang, renderMarkdown } from '../src/items/markdown.js';
 import { decodeText, fetchText, TYPE_LABEL } from '../src/items/common.js';
-import { normaliseTheme, themeColors, highlightDual, isKnownLang, readyHighlighter, buildDoc, docStyles, proseColors, DOC_COLORS } from '../src/items/docframe.js';
+import { normaliseTheme, themeColors, highlightDual, isKnownLang, readyHighlighter, buildDoc, docStyles, docColorVars, paletteJson, proseFromTm, mixHex, tmScopeColor, resolveTm, isTm, tmIds, DEFAULT_PALETTE, FALLBACK_TM } from '../src/items/docframe.js';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const F = (name, type = '') => ({ name, type });
@@ -85,7 +85,7 @@ test('isTextFile agrees with typeForFile for every text extension', () => {
 });
 
 test('fenceLang resolves info strings through the same table, plain for unknown', async () => {
-  await readyHighlighter(); // fenceLang consults the highlighter's id set
+  await readyHighlighter(DEFAULT_PALETTE); // fenceLang consults the highlighter's id set
   assert.equal(fenceLang('python'), 'python');
   assert.equal(fenceLang('js title=x.js'), 'js', 'first word only, as a Shiki alias (codeToHtml accepts it)');
   assert.equal(fenceLang('TS'), 'ts', 'lower-cased (Shiki alias)');
@@ -163,7 +163,7 @@ test('themeColors reads bg/fg from the global rule, falling back to editor colou
 });
 
 test('isKnownLang: the curated set and Shiki aliases, nothing more (after the highlighter loads)', async () => {
-  await readyHighlighter();
+  await readyHighlighter(DEFAULT_PALETTE);
   for (const l of ['javascript', 'js', 'mjs', 'cjs', 'typescript', 'ts', 'python', 'py', 'bash', 'sh', 'shell', 'rust', 'rs', 'json', 'yaml', 'yml', 'docker', 'dockerfile', 'make', 'makefile', 'html', 'Dockerfile']) assert.ok(isKnownLang(l), l);
   assert.ok(!isKnownLang('brainfuck'));
   assert.ok(!isKnownLang(''));
@@ -172,7 +172,7 @@ test('isKnownLang: the curated set and Shiki aliases, nothing more (after the hi
 });
 
 test('highlightDual emits BOTH themes: light as inline color, dark as --shiki-dark; Sonokai colours are real', async () => {
-  const html = await highlightDual('const a = 1;', 'javascript');
+  const html = await highlightDual('const a = 1;', 'javascript', DEFAULT_PALETTE);
   assert.match(html, /^<pre class="shiki shiki-themes one-light sonokai"/);
   assert.match(html, /--shiki-dark-bg:#2c2e34/, 'dark background is Sonokai');
   assert.match(html, /color:#383A42/, 'light foreground is one-light');
@@ -182,43 +182,91 @@ test('highlightDual emits BOTH themes: light as inline color, dark as --shiki-da
   assert.doesNotMatch(html, /--shiki-light:/);
 });
 
+test('THE POINT: the palette pair decides the colours — nothing is keyed on mode', async () => {
+  // Same code, same "dark" slot, a DIFFERENT tm= in the theme file: the dark colours change.
+  const sonokai = await highlightDual('const a = 1;', 'javascript', { light: 'one-light', dark: 'sonokai' });
+  const monokai = await highlightDual('const a = 1;', 'javascript', { light: 'one-light', dark: 'monokai' });
+  assert.match(monokai, /shiki-themes one-light monokai"/, 'the named palette is the one used');
+  assert.match(monokai, /--shiki-dark-bg:#272822/, 'Monokai background, not Sonokai\'s');
+  assert.doesNotMatch(monokai, /--shiki-dark-bg:#2c2e34/, 'Sonokai\'s background is gone');
+  assert.notEqual(sonokai, monokai);
+  // And the LIGHT slot is just as swappable — a theme file may name any palette for either.
+  const latte = await highlightDual('const a = 1;', 'javascript', { light: 'catppuccin-latte', dark: 'sonokai' });
+  assert.match(latte, /shiki-themes catppuccin-latte sonokai"/);
+  assert.match(latte, /--shiki-dark-bg:#2c2e34/, 'the dark half is untouched by the light swap');
+});
+
+test('an unknown tm= resolves to the per-mode fallback and says so (the only time mode is consulted)', () => {
+  const quiet = (fn) => { const w = console.warn; console.warn = () => {}; try { return fn(); } finally { console.warn = w; } };
+  assert.equal(resolveTm('monokai', 'dark'), 'monokai', 'a bundled tm= is honoured as named');
+  assert.equal(resolveTm('sonokai', 'light'), 'sonokai', 'even "against" the mode — the file decides, not the mode');
+  assert.equal(quiet(() => resolveTm('no-such-theme', 'light')), FALLBACK_TM.light);
+  assert.equal(quiet(() => resolveTm('no-such-theme', 'dark')), FALLBACK_TM.dark);
+  assert.equal(resolveTm(undefined, 'dark'), FALLBACK_TM.dark, 'no tm= at all → fallback, no warning');
+  assert.ok(isTm('monokai') && isTm('sonokai') && !isTm('Monokai') && !isTm('nope') && !isTm(null), 'lookup is exact and case-sensitive');
+  assert.ok(tmIds().length >= 65 && tmIds().includes('sonokai') && tmIds().includes('one-light'), `registry exposes every published palette + sonokai (${tmIds().length})`);
+});
+
 test('highlightDual: unknown or missing lang falls back to plain text, escaping markup', async () => {
   for (const lang of ['brainfuck', '', null, undefined]) {
-    const html = await highlightDual('<b> & "x"</b>', lang);
+    const html = await highlightDual('<b> & "x"</b>', lang, DEFAULT_PALETTE);
     // Plain mode uses Shiki's own escaper (hex entities); either way no live markup survives.
     assert.doesNotMatch(html, /<b>|<\/b>|<\/code><\/pre>[^<]*<[^/]/, String(lang));
     assert.match(html, /&#x3C;b>|&lt;b>/, '< is escaped');
     assert.match(html, /&#x26;|&amp;/, '& is escaped');
     assert.doesNotMatch(html, /<b>/, 'no live tag survives');
   }
-  assert.doesNotMatch(await highlightDual('', 'python'), /<span style=/, 'empty input: no coloured tokens');
+  assert.doesNotMatch(await highlightDual('', 'python', DEFAULT_PALETTE), /<span style=/, 'empty input: no coloured tokens');
 });
 
 // ---------- buildDoc / docStyles ----------
 
-test('buildDoc produces a sandbox-ready srcdoc carrying both palettes and the mode', () => {
-  const doc = buildDoc('<pre class="shiki"></pre>', { mode: 'dark' });
+test('buildDoc produces a sandbox-ready srcdoc carrying both palettes and the mode', async () => {
+  await readyHighlighter(DEFAULT_PALETTE);
+  const pj = paletteJson(DEFAULT_PALETTE);
+  const doc = buildDoc('<pre class="shiki"></pre>', { mode: 'dark', pairJson: pj });
   assert.match(doc, /^<!doctype html><html data-mode="dark"><head><meta charset="utf-8"><style>/);
   assert.match(doc, /<body class="doc-code" style="/);
-  assert.match(doc, /--doc-bg-light:#FAFAFA;--doc-bg-dark:#2c2e34;/, 'both backgrounds');
-  assert.match(doc, /--doc-fg-light:#383A42;--doc-fg-dark:#e2e2e3;/, 'both foregrounds');
+  assert.match(doc, /--doc-bg-light:#FAFAFA;--doc-bg-dark:#2c2e34;/, 'both backgrounds, from the palettes');
+  assert.match(doc, /--doc-fg-light:#383A42;--doc-fg-dark:#e2e2e3;/, 'both foregrounds, from the palettes');
   assert.match(doc, /\[data-mode="dark"\]\s+\{--doc-bg:var\(--doc-bg-dark\);--doc-fg:var\(--doc-fg-dark\);/);
   assert.doesNotMatch(doc, /<script/, 'the document carries no script');
-  assert.equal(buildDoc('x', { mode: 'neon' }).includes('data-mode="light"'), true, 'unknown mode → light');
-  const prose = buildDoc('<p>x</p>', { mode: 'light', kind: 'prose', extra: proseColors() });
+  assert.equal(buildDoc('x', { mode: 'neon', pairJson: pj }).includes('data-mode="light"'), true, 'unknown mode → light');
+  const prose = buildDoc('<p>x</p>', { mode: 'light', kind: 'prose', pairJson: pj });
   assert.match(prose, /<body class="doc-prose"/);
-  assert.match(prose, /--doc-link-light:#4078f2;--doc-link-dark:#76cce0;/);
   assert.match(prose, /\.doc-prose h1, \.doc-prose h2/);
-  assert.doesNotMatch(buildDoc('x', { kind: 'code' }), /doc-prose h1/, 'code frames carry no prose rules');
+  assert.doesNotMatch(buildDoc('x', { kind: 'code', pairJson: pj }), /doc-prose h1/, 'code frames carry no prose rules');
+  assert.equal(docColorVars({ light: null, dark: null }), '', 'no palettes loaded → no colour variables (never a crash)');
 });
 
-test('DOC_COLORS and proseColors are complete pairs for every name the stylesheet remaps', () => {
+test('every colour a frame carries is derived from its palettes — swap the palette, the frame changes', async () => {
+  await readyHighlighter({ light: 'one-light', dark: 'sonokai' });
+  await readyHighlighter({ light: 'catppuccin-latte', dark: 'monokai' });
+  const a = docColorVars(paletteJson({ light: 'one-light', dark: 'sonokai' }));
+  const b = docColorVars(paletteJson({ light: 'catppuccin-latte', dark: 'monokai' }));
+  assert.notEqual(a, b, 'a different pair yields different variables');
+  assert.match(a, /--doc-bg-dark:#2c2e34;/);            // sonokai
+  assert.match(b, /--doc-bg-dark:#272822;/);            // monokai
+  assert.match(b, /--doc-bg-light:#eff1f5;/i, 'catppuccin-latte background for the light half');
+  // Every name the stylesheet remaps is present, for both halves, in both pairs.
   const names = [...docStyles({ prose: true }).matchAll(/--doc-([a-z-]+):var\(--doc-\1-(light|dark)\);/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(names)].sort(), ['bg', 'code-bg', 'fg', 'heading', 'link', 'muted', 'quote']);
-  for (const n of names) {
-    assert.match(DOC_COLORS + proseColors(), new RegExp(`--doc-${n}-light:`), `${n} light`);
-    assert.match(DOC_COLORS + proseColors(), new RegExp(`--doc-${n}-dark:`), `${n} dark`);
-  }
+  for (const n of names) for (const v of [a, b]) assert.match(v, new RegExp(`--doc-${n}-light:`), `${n} light`) ?? assert.match(v, new RegExp(`--doc-${n}-dark:`), `${n} dark`);
+  // Not a single hard-coded colour: every value traces to a palette (fg/bg or a scope in it).
+  const sonokai = paletteJson({ light: 'one-light', dark: 'sonokai' }).dark;
+  const prose = proseFromTm(sonokai);
+  assert.equal(prose.heading, themeColors(sonokai).fg, 'heading = the palette foreground');
+  assert.equal(prose.muted, tmScopeColor(sonokai, /comment/), 'muted = the palette comment colour');
+  assert.equal(prose['code-bg'], mixHex(themeColors(sonokai).bg, themeColors(sonokai).fg, 0.07), 'code-bg = a step from bg toward fg');
+});
+
+test('mixHex blends #rgb / #rrggbb and rejects junk', () => {
+  assert.equal(mixHex('#000000', '#ffffff', 0.5), '#808080');
+  assert.equal(mixHex('#000', '#fff', 0.25), '#404040');
+  assert.equal(mixHex('#2c2e34', '#e2e2e3', 0), '#2c2e34', 'amount 0 = unchanged');
+  assert.equal(mixHex('#2c2e34', '#e2e2e3', 1), '#e2e2e3', 'amount 1 = target');
+  assert.equal(mixHex('nope', '#fff', 0.5), null);
+  assert.equal(mixHex('#fff', null, 0.5), null);
 });
 
 test('docStyles: dark mode overrides inline light colours with !important (the one justified use)', () => {
@@ -232,7 +280,7 @@ test('docStyles: dark mode overrides inline light colours with !important (the o
 
 test('renderMarkdown: headings, lists, tables, fences; raw HTML is escaped (invariant 12)', async () => {
   const src = readFileSync(join(fixtures, 'notes.md'), 'utf8');
-  const html = await renderMarkdown(src);
+  const html = await renderMarkdown(src, DEFAULT_PALETTE);
   assert.match(html, /<h1>Release notes<\/h1>/);
   assert.match(html, /<h2>Changes<\/h2>/);
   assert.match(html, /<strong>markdown item<\/strong>/);
@@ -245,13 +293,13 @@ test('renderMarkdown: headings, lists, tables, fences; raw HTML is escaped (inva
 });
 
 test('renderMarkdown: links open in a new tab with rel=noopener', async () => {
-  const html = await renderMarkdown('[a](https://example.com) and [b](relative.md)');
+  const html = await renderMarkdown('[a](https://example.com) and [b](relative.md)', DEFAULT_PALETTE);
   assert.match(html, /<a href="https:\/\/example\.com" target="_blank" rel="noopener">a<\/a>/);
   assert.match(html, /<a href="relative\.md" target="_blank" rel="noopener">b<\/a>/);
 });
 
 test('renderMarkdown: a known fence is highlighted by Shiki; an unknown fence is escaped plain', async () => {
-  const html = await renderMarkdown(readFileSync(join(fixtures, 'notes.md'), 'utf8'));
+  const html = await renderMarkdown(readFileSync(join(fixtures, 'notes.md'), 'utf8'), DEFAULT_PALETTE);
   const fences = html.match(/<pre[\s\S]*?<\/pre>/g) || [];
   assert.equal(fences.length, 2);
   assert.match(fences[0], /<pre class="shiki shiki-themes one-light sonokai"/, 'python fence is highlighted');
@@ -261,11 +309,19 @@ test('renderMarkdown: a known fence is highlighted by Shiki; an unknown fence is
 });
 
 test('renderMarkdown: <script> and onerror never survive into the output', async () => {
-  const html = await renderMarkdown(readFileSync(join(fixtures, 'script.md'), 'utf8'));
+  const html = await renderMarkdown(readFileSync(join(fixtures, 'script.md'), 'utf8'), DEFAULT_PALETTE);
   assert.doesNotMatch(html, /<script/);
   assert.doesNotMatch(html, /<img /);
   assert.doesNotMatch(html, /onerror="/);
   assert.match(html, /&lt;script&gt;window\.__pwned = 1; alert\('x'\);&lt;\/script&gt;/);
   assert.match(html, /<p>Normal text after the script tag\.<\/p>/);
-  assert.equal(await renderMarkdown(''), '');
+  assert.equal(await renderMarkdown('', DEFAULT_PALETTE), '');
+});
+
+test('renderMarkdown: fences follow the palette pair, so a theme file\'s tm= reaches markdown code too', async () => {
+  const src = '```python\nconst = 1\n```\n';
+  const a = await renderMarkdown(src, { light: 'one-light', dark: 'sonokai' });
+  const b = await renderMarkdown(src, { light: 'one-light', dark: 'monokai' });
+  assert.match(a, /shiki-themes one-light sonokai"/);
+  assert.match(b, /shiki-themes one-light monokai"/, 'the fence re-colours for the new pair');
 });

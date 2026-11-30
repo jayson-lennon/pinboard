@@ -3,7 +3,7 @@
 // open in a new tab. One render carries both light and dark colours (docframe.js).
 import MarkdownIt from 'markdown-it';
 import { fetchText, placeholder } from './common.js';
-import { buildDoc, highlightDualSync, readyHighlighter, isKnownLang, makeDocFrame, setDocMode, proseColors } from './docframe.js';
+import { buildDoc, highlightDualSync, readyHighlighter, isKnownLang, makeDocFrame, setDocMode, DEFAULT_PALETTE, paletteJson } from './docframe.js';
 import { langForPath } from './text.js';
 
 export function initialSize() { return { w: 640, h: 800 }; }
@@ -20,15 +20,18 @@ export function fenceLang(info) {
 }
 
 let md = null;
-function renderer() {
-  if (md) return md;
+// The pair the fences were last coloured for; a new pair gets a fresh renderer so the
+// highlight closure always uses the palettes the current theme files name.
+let mdPair = null;
+function renderer(pair) {
+  if (md && samePair(pair, mdPair)) return md;
   md = new MarkdownIt({ html: false, linkify: false, typographer: false, breaks: false });
   // Synchronous: the highlighter is awaited BEFORE md.render() (see render()), so by the
   // time a fence is reached the instance exists. Unknown languages return '' and fall
   // through to markdown-it's own escaped <pre><code class="language-xxx">.
   md.options.highlight = (src, lang) => {
     const id = fenceLang(lang);
-    return id ? highlightDualSync(src, id) : '';
+    return id ? highlightDualSync(src, id, pair) : '';
   };
   // Every link opens in a new tab, never inside the sandboxed frame.
   md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
@@ -36,27 +39,33 @@ function renderer() {
     tokens[idx].attrSet('rel', 'noopener');
     return self.renderToken(tokens, idx, options);
   };
+  mdPair = pair;
   return md;
 }
+const samePair = (a, b) => a?.light === b?.light && a?.dark === b?.dark;
 
 // Pure-ish: markdown → HTML for the frame body. Exported for tests (no DOM).
-export async function renderMarkdown(src) {
-  await readyHighlighter();
-  return renderer().render(src || '');
+export async function renderMarkdown(src, pair = DEFAULT_PALETTE) {
+  await readyHighlighter(pair);
+  return renderer(pair).render(src || '');
 }
 
 export async function mount(item, ctx) {
   if (!item.src) return { el: placeholder(item, 'Markdown'), destroy() {} };
   const text = await fetchText(item.src);
   if (text === null) return { el: placeholder(item, 'Markdown', 'Not a text file'), destroy() {} };
-  const body = await renderMarkdown(text);
+  // The palette pair comes from the board (the installed theme files' tm= headers).
+  const pair = ctx?.board?.palette || DEFAULT_PALETTE;
+  const body = await renderMarkdown(text, pair);
   const mode = ctx?.board?.themeMode || 'dark';
-  const frame = makeDocFrame(buildDoc(body, { mode, kind: 'prose', extra: proseColors() }));
+  const frame = makeDocFrame(buildDoc(body, { mode, pairJson: paletteJson(pair), kind: 'prose' }));
   return {
     el: frame,
     kind: 'markdown',
     setInteract(on) { frame.tabIndex = on ? 0 : -1; },
     setMode(m) { setDocMode(frame, m); },
+    // Marks the view as built for a specific pair: board.setTheme re-mounts it when that changes.
+    setPalette() {},
     destroy() { frame.srcdoc = ''; },
   };
 }

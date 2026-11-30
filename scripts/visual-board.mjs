@@ -18,6 +18,9 @@ const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
 cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
 cpSync(join(root, 'build/themes'), join(proj, 'build', 'themes'), { recursive: true });
+// TextMate palettes are lazy esbuild chunks (src/tm-registry.generated.js): the bundle imports
+// them from build/chunks/ on demand, so a project without this folder 404s on the first code item.
+cpSync(join(root, 'build/chunks'), join(proj, 'build', 'chunks'), { recursive: true });
 for (const f of ['index.html', 'bundle.js', 'styles.css']) {
   copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 }

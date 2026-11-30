@@ -43,6 +43,11 @@ export class Board {
     window.addEventListener('resize', this._onResize);
 
     this.pointer = { down: false, mode: null, start: null, item: null, handle: null, moved: false };
+    // Which half of the palette pair a new doc frame should show first, and the pair itself.
+    // main.js calls setTheme() before the first item mounts, so these are replaced at boot;
+    // the defaults only exist so a frame can never be built without a pair.
+    this.themeMode = 'dark';
+    this.palette = { light: 'one-light', dark: 'sonokai' };
     this.bind();
     store.on((kind, extra) => this.onStore(kind, extra));
     this.render();
@@ -67,13 +72,27 @@ export class Board {
     if (tool !== 'select') this.clearSelection();
   }
 
-  // The active theme changed. Views that carry their own stylesheet (text / markdown doc
-  // frames) expose setMode(mode) to flip light/dark WITHOUT re-rendering; everything else
-  // is coloured by CSS variables and follows <html data-theme> on its own. The mode is
-  // remembered so a view mounting later starts in the right one.
-  setTheme(themeId, mode) {
-    this.themeMode = mode === 'light' ? 'light' : 'dark';
-    for (const v of this.views.values()) v.setMode?.(this.themeMode, themeId);
+  // The active theme changed. Doc frames (text / markdown) carry their own stylesheet built
+  // for a PAIR of TextMate palettes — the one the installed light theme names and the one the
+  // dark theme names (`palette`, from main.js, sourced from the theme files' tm= headers).
+  //   same pair, new mode  → flip data-mode on the frame, no re-render
+  //   new pair             → the frame was built for colours that no longer apply; re-mount it
+  // Everything else is coloured by CSS variables and follows <html data-theme> on its own.
+  // Both are remembered so a view mounting later starts with the right ones.
+  setTheme(themeId, mode, palette = this.palette) {
+    const m = mode === 'light' ? 'light' : 'dark';
+    const pairChanged = !samePalette(palette, this.palette);
+    this.themeMode = m;
+    this.palette = palette;
+    if (pairChanged) {
+      for (const [id, v] of this.views) {
+        if (!v?.setPalette) continue;
+        const item = this.store.tab.items.find((i) => i.id === id);
+        const w = this.layer.querySelector(`[data-id="${id}"]`);
+        if (item && w) this.mountView(item, w);
+      }
+    }
+    for (const v of this.views.values()) v.setMode?.(m, themeId);
   }
 
   // ---------- rendering ----------
@@ -526,3 +545,5 @@ export class Board {
 }
 
 function snapshot(item) { return { x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation }; }
+// Do two palette pairs name the same two TextMate themes?
+function samePalette(a, b) { return !!a && !!b && a.light === b.light && a.dark === b.dark; }

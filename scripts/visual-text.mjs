@@ -23,6 +23,9 @@ const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
 cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
 cpSync(join(root, 'build/themes'), join(proj, 'build', 'themes'), { recursive: true });
+// TextMate palettes are lazy esbuild chunks (src/tm-registry.generated.js): the bundle imports
+// them from build/chunks/ on demand, so a project without this folder 404s on the first code item.
+cpSync(join(root, 'build/chunks'), join(proj, 'build', 'chunks'), { recursive: true });
 for (const f of ['index.html', 'bundle.js', 'styles.css']) copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 mkdirSync(join(proj, 'media'), { recursive: true });
 mkdirSync(join(proj, 'fixtures'), { recursive: true });
@@ -90,6 +93,10 @@ const facts = () => page.evaluate(() => {
       colors: colors.size,
       sampleColors: [...colors].slice(0, 4),
       bodyBg: body ? getComputedStyle(body).backgroundColor : null,
+      // The <pre class="shiki"> is what Shiki paints with the palette background (--shiki-dark-bg
+      // in dark mode); the body itself is transparent. This is the fact that proves tm= is honoured.
+      preBg: pre ? getComputedStyle(pre).backgroundColor : null,
+      preDarkVar: pre ? pre.style.getPropertyValue('--shiki-dark-bg').trim() : null,
       bodyColor: body ? getComputedStyle(body).color : null,
       preBg: pre ? getComputedStyle(pre).backgroundColor : null,
       font: pre ? getComputedStyle(pre).fontFamily : null,
@@ -236,13 +243,20 @@ await checkpoint('9-picker', 'Does the theme picker list the themes of the activ
 // This is the end-user path: they have build/ and server.py, nothing else. The server is already
 // running. We write a new theme file (and a broken one) straight into build/themes/ of the live
 // project, reload the page, and the new theme must be in the picker. No npm, no build, no restart.
-const sepiaCss = '/* theme name=Sepia mode=dark tm=sonokai */\n[data-theme="sepia"]{\n  --bg:#2b2416;--bg-grid:#3a3122;--bg-panel:#1f1a10;--bg-panel-2:#3a3122;--fg:#e8dcc0;--fg-dim:#9c8f74;--accent:#d9a05b;--amber:#e0b45a;--border:#4a3f2a;--shadow:rgba(0,0,0,.5);--on-accent:#1b1408;--on-amber:#1b1408;--item-bg:#241e13;\n}\n';
+const sepiaCss = '/* theme name=Sepia mode=dark tm=monokai */\n[data-theme="sepia"]{\n  --bg:#2b2416;--bg-grid:#3a3122;--bg-panel:#1f1a10;--bg-panel-2:#3a3122;--fg:#e8dcc0;--fg-dim:#9c8f74;--accent:#d9a05b;--amber:#e0b45a;--border:#4a3f2a;--shadow:rgba(0,0,0,.5);--on-accent:#1b1408;--on-amber:#1b1408;--item-bg:#241e13;\n}\n';
 const brokenCss = '/* this file has no theme header so it must be ignored */\n[data-theme="broken"]{ --bg:#f0f; }\n';
 writeFileSync(join(proj, 'build', 'themes', 'sepia.css'), sepiaCss);
 writeFileSync(join(proj, 'build', 'themes', 'broken.css'), brokenCss);
 let ctx_sepiaApplied = null;
-await checkpoint('11-drop-in-theme-no-rebuild', 'After writing a new theme file (sepia.css) directly into the running project\'s build/themes/ folder and reloading: does the theme picker now offer THREE valid choices for dark mode — Dark and Sepia (NOT "Broken")? Then with Sepia selected: is the whole app a warm brown/sepia tone?', 'sepia listed, broken absent, sepia applies', async () => {
+await checkpoint('11-drop-in-theme-no-rebuild', 'After writing a new theme file (sepia.css) directly into the running project\'s build/themes/ folder and reloading: does the theme picker now offer THREE valid choices for dark mode — Dark and Sepia (NOT "Broken")? Then with Sepia selected: is the whole app a warm brown/sepia tone, AND are the code panels (the Python and JSON files) a DIFFERENT dark background from before — near-black olive (Monokai) rather than slate blue-grey (Sonokai)?', 'sepia listed, broken absent, sepia applies, code panels follow tm=monokai', async () => {
   await page.reload();
+  await page.waitForFunction(() => document.querySelector('.theme-select')?.options.length > 0);
+  // Sepia is a DARK theme, so it is only offered while the app is dark. The board was left in
+  // system mode, which follows whatever the (emulated) OS says after a reload — so make the
+  // mode an explicit choice instead of depending on emulation surviving the reload.
+  // Click the real toggle until it reads dark (it cycles light → dark → system).
+  for (let i = 0; i < 3 && !(await page.evaluate(() => /dark/.test(document.querySelector('.mode-btn')?.textContent || '') && !/system/.test(document.querySelector('.mode-btn')?.textContent || ''))); i++) await page.click('.mode-btn');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   // The picker is disabled while fewer than two themes are known (nothing to choose), so
   // "enabled" IS the signal that the dropped-in file has been discovered — wait for that.
   await page.waitForFunction(() => { const s = document.querySelector('.theme-select'); return s && !s.disabled && s.options.length >= 2; }, null, { timeout: 5000 });
@@ -335,6 +349,16 @@ if (f11) {
   check(boardAfter11?.theme === 'sepia', `11: the choice persists to board.json (theme=${boardAfter11?.theme})`);
   // Nothing else about the board was disturbed by the drop-in.
   check(f11.items?.length === f9?.items?.length, `11: the items are unchanged after the theme drop-in (${f11.items?.length} vs ${f9?.items?.length})`);
+  // THE D-25 CHECK: sepia.css declares tm=monokai. The code panels must therefore be Monokai,
+  // not Sonokai (what the stock Dark theme names). This is the behaviour that was hard-wired.
+  const py11 = byType(f11, 'text');
+  const py3 = byType(f3, 'text');
+  check(/^rgb\(39, 40, 34\)$/.test(py11?.preBg), `11: the code panel is Monokai's background #272822 because sepia.css says tm=monokai (preBg=${py11?.preBg})`);
+  check(py3?.preDarkVar !== py11?.preDarkVar, `11: the palette Shiki painted CHANGED from the stock dark theme (--shiki-dark-bg ${py3?.preDarkVar} under Dark, ${py11?.preDarkVar} under Sepia)`);
+  check(py11?.colors >= 3, `11: syntax is still highlighted under the new palette (${py11?.colors} colours)`);
+  // The markdown panel is prose: its colours come from the same Monokai palette now.
+  const md11 = byType(f11, 'markdown');
+  check(md11?.preDarkVar === '#272822', `11: the markdown panel's fence follows tm=monokai too (--shiki-dark-bg=${md11?.preDarkVar})`);
 }
 check(offLocalhost.length === 0, `network: no off-localhost requests (${offLocalhost.slice(0, 3).join(', ')})`);
 check(consoleErrors.length === 0, `console: no errors (${consoleErrors.slice(0, 3).join(' | ')})`);

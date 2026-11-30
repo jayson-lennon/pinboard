@@ -200,9 +200,17 @@ colour variables:
 }
 ```
 
-`name=` is what the picker shows, `mode=` is `light` or `dark`, and `tm=` names the
-TextMate theme used to highlight code and markdown inside items (Sonokai for dark,
-One Light for light).
+`name=` is what the picker shows and `mode=` is `light` or `dark`. `tm=` names the
+**TextMate theme** used for every colour inside text and markdown items — code tokens, the
+panel's background and text, and a markdown document's links and accents. It may name any of
+the ~65 themes [Shiki](https://shiki.style/themes) publishes (`monokai`, `github-dark`,
+`catppuccin-latte`, `dracula`, `nord`, `one-light`, …) or `sonokai`. The shipped themes use
+`sonokai` for dark and `one-light` for light. A `tm=` that names nothing bundled falls back to
+a sensible default and says so in the browser console.
+
+Nothing about a palette is tied to its mode: a dark theme may name a light palette and vice
+versa. Each palette is loaded only when a theme file asks for it, so a project with two themes
+never downloads the other sixty.
 
 Drop the file into `build/themes/` and reload the page: the server lists that folder
 and the app reads each file's header, so the new theme is in the picker at once — **no
