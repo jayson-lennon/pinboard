@@ -12,6 +12,7 @@ Endpoints:
 
 Run from the project folder:  python3 server.py [port]
 """
+import errno
 import json
 import mimetypes
 import os
@@ -205,7 +206,13 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     mimetypes.add_type("application/javascript", ".mjs")
     mimetypes.add_type("text/html", ".html")
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            sys.exit("pinboard: port %d is already in use. Is another pinboard running? "
+                     "Try: python3 server.py %d" % (port, port + 1))
+        raise
     print("pinboard: serving %s at http://localhost:%d/" % (PROJECT, port), flush=True)
     try:
         srv.serve_forever()

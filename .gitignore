@@ -6,3 +6,5 @@ board.json
 board.json.*
 *.log
 .DS_Store
+__pycache__/
+*.pyc
