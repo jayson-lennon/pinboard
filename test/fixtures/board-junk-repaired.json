@@ -1,6 +1,7 @@
 {
   "version": 3,
   "railSide": "right",
+  "railWidth": 200,
   "theme": "sonokai",
   "mode": "system",
   "currentTab": 0,

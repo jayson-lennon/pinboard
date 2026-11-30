@@ -1,6 +1,7 @@
 {
   "version": 3,
   "railSide": "left",
+  "railWidth": 200,
   "theme": "github-light",
   "mode": "light",
   "currentTab": 1,

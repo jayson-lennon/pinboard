@@ -4,6 +4,8 @@
 // {
 //   version: 3,
 //   railSide: 'left' | 'right',
+//   railWidth: <px, integer> (optional; default 200 = --rail-w in core/base.css; clamped to
+//              MIN_RAIL_WIDTH..MAX_RAIL_WIDTH here, and to half the window by the shell),
 //   theme: '<id of a theme file in build/themes/>' (default 'sonokai'; older boards may say
 //          'dark' or 'light', which resolve to the renamed themes),
 //   mode: 'light' | 'dark' | 'system' (default 'system' — follows the OS),
@@ -22,7 +24,8 @@
 // layer); v3 has pdf.js viewer highlight annotations. normalize() reads any version and
 // always produces the current shape (PDF items get highlights: [] when missing; v2 rects
 // cannot become viewer annotations and load as none — DIVERGENCES D-22). theme/mode were
-// added inside v3 (optional fields): an older board simply loads dark + system.
+// added inside v3 (optional fields): an older board simply loads dark + system. railWidth was
+// added the same way (optional): an older board loads the 200px default.
 
 export const SCHEMA_VERSION = 3;
 
@@ -48,12 +51,23 @@ export function clampScale(v) {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number.isFinite(n) && n > 0 ? n : 1));
 }
 
+// The tab rail's width in px. core has no window, so the ceiling here is a generous constant;
+// the shell passes the real bound (half the window) as `max` when it applies and drags.
+export const DEFAULT_RAIL_WIDTH = 200; // == --rail-w in core/base.css (the pre-JS fallback)
+export const MIN_RAIL_WIDTH = 60;
+export const MAX_RAIL_WIDTH = 4000;
+export function clampRailWidth(w, max = MAX_RAIL_WIDTH) {
+  const n = Number(w);
+  const v = Number.isFinite(n) ? Math.round(n) : DEFAULT_RAIL_WIDTH;
+  return Math.min(Math.max(MIN_RAIL_WIDTH, Math.round(max)), Math.max(MIN_RAIL_WIDTH, v));
+}
+
 export function makeTab(name = 'Tab') {
   return { id: uid('tab'), name, camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] };
 }
 
 export function emptyBoard(railSide = 'right') {
-  return { version: SCHEMA_VERSION, railSide: railSide === 'left' ? 'left' : 'right', theme: DEFAULT_THEME, mode: DEFAULT_MODE, currentTab: 0, tabs: [makeTab('Tab 1')] };
+  return { version: SCHEMA_VERSION, railSide: railSide === 'left' ? 'left' : 'right', railWidth: DEFAULT_RAIL_WIDTH, theme: DEFAULT_THEME, mode: DEFAULT_MODE, currentTab: 0, tabs: [makeTab('Tab 1')] };
 }
 
 function num(v, fallback) {
@@ -153,6 +167,8 @@ export function normalize(raw) {
   const out = {
     version: SCHEMA_VERSION,
     railSide: b.railSide === 'left' ? 'left' : 'right',
+    // Optional (added inside v3, like theme/mode): a missing or junk width loads the default.
+    railWidth: clampRailWidth(b.railWidth),
     // theme/mode are optional (added inside v3). A missing or junk value loads the default:
     // an old board with neither opens dark + system. A saved theme id that is no longer
     // installed is kept as-is here (the model doesn't know what's installed) and themes.js
@@ -208,6 +224,7 @@ export function serialize(board) {
   return prettyJson({
     version: SCHEMA_VERSION,
     railSide: board.railSide,
+    railWidth: board.railWidth,
     theme: board.theme,
     mode: board.mode,
     currentTab: board.currentTab,
