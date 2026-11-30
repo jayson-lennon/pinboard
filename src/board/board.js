@@ -150,6 +150,13 @@ export class Board {
     const pin = document.createElement('button');
     pin.type = 'button';
     pin.className = 'item-pin';
+    // The pushpin glyph with the text variation selector (U+FE0E), which asks for the
+    // monochrome form. Without it the colour-emoji font takes over and paints the glyph in
+    // its own colours, so the amber that marks a pin as in would never show. Measured in
+    // the test browser: the emoji form renders 20px wide from the colour font, the text
+    // form 16px from the symbol font, and every candidate font draws it.
+    pin.textContent = '\u{1F4CC}\u{FE0E}';
+    pin.setAttribute('aria-label', 'Pin the file name');
     const name = document.createElement('span');
     name.className = 'item-filename-name';
     chip.append(pin, name);

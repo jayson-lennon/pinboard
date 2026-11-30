@@ -219,18 +219,20 @@
   pointer-events: none;
 }
 
-/* The pushpin, to the left of the name. A pin that is in reads as filled and amber. */
+/* The pushpin, to the left of the name. Its glyph carries the text variation selector
+   (see makeFilenameChip), so it takes the button's colour: dim reads as out and amber as
+   in. The symbol fonts are listed first because they draw the monochrome form most crisply
+   at this size; the app font is the fallback. */
 .item-pin {
   flex: none;
   width: 16px; height: 16px; padding: 0;
   border: 0; border-radius: 3px;
   background: none; color: var(--fg-dim);
-  font: 11px/16px var(--font); text-align: center;
+  font: 11px/16px "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", var(--font); text-align: center;
   cursor: pointer;
 }
 .item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
 .item-pin[aria-pressed="true"] { color: var(--amber); }
-
 
 /* selection frame + handles (uniform across item types) */
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }

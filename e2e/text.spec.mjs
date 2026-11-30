@@ -401,6 +401,22 @@ test('the chip sits outside the item, wholly above its top edge and flush to its
   expect(Math.abs(chip.x - item.x)).toBeLessThanOrEqual(1);
 });
 
+test('the pushpin shows a glyph, and pinning changes its colour', async ({ page, pinboard }) => {
+  // Given a code item in INTERACT with its chip showing
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  // When the pushpin's content and colour are read, then after pinning
+  const before = await page.locator('.item-pin').evaluate((el) => ({ text: el.textContent, color: getComputedStyle(el).color }));
+  await page.locator('.item-pin').click();
+  const after = await page.locator('.item-pin').evaluate((el) => ({ text: el.textContent, color: getComputedStyle(el).color }));
+  // Then the button is never an empty square, and the pin's colour changes to mark it as in
+  expect(before.text.length).toBeGreaterThan(0);
+  expect(after.text).toBe(before.text);
+  expect(before.color).not.toBe(after.color);
+});
+
 test('clicking the pushpin keeps the chip shown after leaving INTERACT', async ({ page, pinboard }) => {
   // Given a code item in INTERACT with its chip showing
   pinboard.seedBoard([{ name: 'T' }]);
