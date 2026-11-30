@@ -1,13 +1,15 @@
 // Bridge between a PDF item's iframe (the pdf.js viewer) and pinboard's model.
 //
-// The viewer does everything — including highlighting — but it does not SAVE highlights
-// anywhere; that is pinboard's job. This module is the only glue:
+// The viewer does everything — including highlighting — but it neither SAVES highlights nor
+// knows the board's theme. Those are pinboard's jobs. This module is the only glue:
 //
 //   load    → replay item.highlights into the viewer's annotation-editor layers
 //   change  → serialise the viewer's editors back into item.highlights (board.json)
 //   page    → keep item.page in step with the viewer's current page
+//   theme   → hand the board's mode to the viewer so the fork paints the page dark or light
 //
-// Every pdf.js API used here is read from the viewer's own source (v6.5.438):
+// Every pdf.js API used here is read from the vendored viewer's own source (the Zotero fork;
+// see vendor/pdfjs/VERSION):
 //   - `webviewerloaded` is dispatched at the PARENT document before PDFViewerApplication.run(),
 //     explicitly "to support cases where the viewer is embedded in a dynamically created
 //     <iframe>" (web/viewer.js webViewerLoad). Options are set on that event.
@@ -19,7 +21,25 @@
 //     undo stack moved, i.e. something was added/removed/edited) on the viewer's eventBus.
 
 const HIGHLIGHT_TYPE = 9; // AnnotationEditorType.HIGHLIGHT — editor.mode on a HighlightEditor instance
+const FINISHED = 3; // RenderingStates.FINISHED (pdf_page_view.js → renderable_view.js: INITIAL 0, RUNNING 1, PAUSED 2, FINISHED 3). Not exported from the built library, so pinned here.
 const uid = (p) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
+
+// The one palette a PDF page is ever painted with in dark mode. These are Zotero's reader
+// "Dark" theme colours, verbatim — the fork's Blender (src/display/blender/blender.js) tunes
+// its contrast and colour-brightening constants against exactly this pair. Only ever take
+// PDF dark-mode colours from Zotero (zotero/reader src/common/defines.js DEFAULT_THEMES, or
+// the commented block in the fork's src/display/canvas.js); never re-tune them here.
+export const ZOTERO_DARK = Object.freeze({ background: '#2E3440', foreground: '#D8DEE9' });
+
+// Resolved board mode → what the viewer gets. `mode` is the board's themeMode ('light' |
+// 'dark'; the board has already resolved 'system'). cssTheme is pdf.js's viewerCssTheme
+// option (0 auto / 1 light / 2 dark), which themes the viewer's chrome. theme null means
+// "no Blender" — stock pdf.js pixels, which is what a light board gets.
+export function themeFor(mode) {
+  return mode === 'dark'
+    ? { cssTheme: 2, theme: ZOTERO_DARK }
+    : { cssTheme: 1, theme: null };
+}
 
 export function connectViewer(frame, item, ctx) {
   const board = ctx.board;
@@ -33,6 +53,78 @@ export function connectViewer(frame, item, ctx) {
   const onDom = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); listeners.push(() => target.removeEventListener(type, fn, opts)); };
   const onBus = (bus, type, fn) => { bus.on(type, fn); listeners.push(() => bus.off(type, fn)); };
 
+  // ---------- theme ----------
+  // The board's mode at mount; the board keeps it current through setMode below. The board's
+  // own default is 'dark', so an unmounted board (a bare mount in a test) renders dark too.
+  let current = themeFor(ctx.board?.themeMode);
+
+  // Push `current` into the running viewer. Three things, in the order the viewer needs them:
+  //   1. window.theme — the fork's Blender reads it at the start of EVERY page paint, so the
+  //      next paint of any page is already in the new mode.
+  //   2. color-scheme on the frame's root — the viewer's chrome is light-dark() CSS keyed off
+  //      this property. viewerCssTheme (set in onLoaded) only covers the first frame, because
+  //      pdf.js reads that option once at initialise(); a live toggle needs this write.
+  //   3. reset + update — a page already painted keeps its canvas until reset, so drop every
+  //      cached page and let the viewer re-paint the visible ones (Zotero's own sequence).
+  // Steps 1 and 2 are synchronous and safe at any moment. Step 3 must not race pdf.js: a
+  // reset() that lands while a page is mid-render, or while its link-injection step is still
+  // pending after a render, leaves an annotation layer pdf.js then trips over
+  // ("`render` method must be called before `injectLinkAnnotations`"). pdf.js gives no
+  // "this page is completely done" promise — `onePageRendered` resolves from inside draw(),
+  // before the text layer, link injection and editor layer that follow it in the same chain.
+  // So the repaint is COALESCED into one pass that, per page, waits (microtask yields, never
+  // a clock) until the LAST link of that chain is attached — the annotation-editor layer,
+  // the same "rendered" fact pinboard's own e2e harness waits on — and only then resets.
+  // Every theme change in between collapses into the one pass. Pages still on their first
+  // paint need no reset at all — they read window.theme when they get there.
+  const pageSettled = (pv) => !!pv.canvas && !!pv.annotationEditorLayer?.div && pv.renderingState === FINISHED;
+  // Bounded: a page whose render stalls (an error, or one the viewer chose not to paint) must
+  // not spin the microtask queue forever. After this many yields it is left alone — it still
+  // reads window.theme on its next natural paint.
+  const SETTLE_YIELDS = 2000;
+  const untilSettled = async (pv) => {
+    for (let i = 0; i < SETTLE_YIELDS && !destroyed && !pageSettled(pv); i++) await null;
+  };
+  let repaintQueued = false;
+  let repaintRunning = false;
+  const queueRepaint = () => {
+    if (repaintRunning) { repaintQueued = true; return; } // folded into the running pass's finally
+    repaintQueued = true;
+    queueMicrotask(async () => {
+      repaintQueued = false;
+      repaintRunning = true;
+      try {
+        if (app && !destroyed) {
+          const pages = [...app.pdfViewer.getCachedPageViews?.() ?? []].filter((pv) => pv.canvas);
+          // Wait for every cached page's render chain to finish before resetting any of them,
+          // then reset only the ones that did.
+          await Promise.all(pages.map(untilSettled));
+          if (destroyed) return;
+          for (const pv of pages) if (pageSettled(pv)) pv.reset();
+          app.pdfViewer.update();
+        }
+      } catch (e) {
+        console.error('pinboard: pdf theme repaint failed', e);
+      } finally {
+        repaintRunning = false;
+        // A change that arrived mid-pass re-queues; `current` already holds the newest mode.
+        if (repaintQueued && !destroyed) queueRepaint();
+      }
+    });
+  };
+  const applyTheme = () => {
+    const win = frame.contentWindow;
+    if (!win) return; // frame not loaded yet; onLoaded and the ready poll apply it later
+    win.theme = current.theme;
+    win.document.documentElement.style.setProperty('color-scheme', current.cssTheme === 2 ? 'dark' : 'light');
+    if (!app) return;
+    queueRepaint();
+  };
+  const setMode = (mode) => {
+    current = themeFor(mode);
+    applyTheme();
+  };
+
   // 1) Options, before the viewer initialises. The viewer dispatches this on the parent.
   const onLoaded = (e) => {
     if (e.detail?.source !== frame.contentWindow) return; // another viewer's iframe
@@ -44,6 +136,9 @@ export function connectViewer(frame, item, ctx) {
     opts.set('enableHighlightFloatingButton', true);
     // No sidebar / secondary toolbar: the item is a page with page controls and zoom.
     opts.set('sidebarViewOnLoad', 0);
+    // The viewer's chrome in the board's mode from its very first frame. pdf.js reads this
+    // once, here at initialise(); applyTheme covers later changes.
+    opts.set('viewerCssTheme', current.cssTheme);
   };
   onDom(document, 'webviewerloaded', onLoaded);
 
@@ -146,6 +241,10 @@ export function connectViewer(frame, item, ctx) {
     if (!a?.pdfViewer?.pagesCount || !a.eventBus) return;
     app = a;
     clearInterval(ready);
+    // The window that exists now is the real, loaded one — the one at construction time was
+    // the pre-navigation about:blank window, so a theme written then went nowhere. Set it
+    // here; if page 1 was already painted light this also resets and re-paints it once.
+    applyTheme();
     onBus(a.eventBus, 'editingstateschanged', persist);
     onBus(a.eventBus, 'pagechanging', (ev) => { item.page = ev.pageNumber; });
     // Re-check every page that holds a stored highlight; each retries until its layer exists.
@@ -172,6 +271,8 @@ export function connectViewer(frame, item, ctx) {
 
   return {
     get numPages() { return app?.pdfViewer?.pagesCount ?? 0; },
+    // The board calls this on every theme change with the resolved mode ('light' | 'dark').
+    setMode,
     // Jump to a page (1-based). Before the viewer is running, only the model moves; the
     // iframe's #page= fragment carries it on first load.
     setPage(page) {

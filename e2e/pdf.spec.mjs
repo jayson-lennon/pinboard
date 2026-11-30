@@ -284,3 +284,135 @@ test('Ctrl+PageDown on a selected PDF advances the model page and the viewer tog
   expect(modelPage).toBe(2);
   expect(viewerPage).toBe(2);
 });
+
+// ---------- dark mode: the page follows the board's theme mode ----------
+
+// Zotero's reader "Dark" paper colour, as rgb. The fork's Blender paints the page with it.
+const ZOTERO_PAPER = [46, 52, 64];
+
+// Mean [r, g, b] of page 1's canvas in the first viewer frame. The canvas is the page: a
+// dark board paints it near ZOTERO_PAPER, a light board near white. Read as a fact, never
+// asserted against a duration.
+const pageMean = (page) => viewerFrame(page).evaluate(() => {
+  const c = window.PDFViewerApplication.pdfViewer.getPageView(0).canvas;
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const n = d.length / 4; const sum = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) { sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; }
+  return sum.map((s) => Math.round(s / n));
+});
+const isDark = (m) => m[0] < 100;
+const isLight = (m) => m.every((v) => v > 240);
+
+// The toolbar's theme-mode button. One click cycles dark → system → light; headless Chromium's
+// OS scheme is light, so from dark it takes two clicks to reach light and one to get back.
+const modeButton = (page) => page.locator('#toolbar button', { hasText: /dark|light|system/ }).first();
+const waitForDarkPage = (page) => page.waitForFunction(() => {
+  const f = document.querySelector('iframe.item-pdf-frame');
+  const c = f?.contentWindow?.PDFViewerApplication?.pdfViewer?.getPageView(0)?.canvas;
+  if (!c) return false;
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i];
+  return s / (d.length / 4) < 100;
+}, null, { timeout: 10000 });
+const waitForLightPage = (page) => page.waitForFunction(() => {
+  const f = document.querySelector('iframe.item-pdf-frame');
+  const c = f?.contentWindow?.PDFViewerApplication?.pdfViewer?.getPageView(0)?.canvas;
+  if (!c) return false;
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i];
+  return s / (d.length / 4) > 240;
+}, null, { timeout: 10000 });
+
+test('on a dark board the PDF page is painted with Zotero\'s dark paper', async ({ page, pinboard }) => {
+  // Given a PDF item on a dark board (the seeded default)
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  // When page 1 has rendered
+  const mean = await pageMean(page);
+  // Then the page is dark: near Zotero's paper colour, nowhere near white
+  expect(isDark(mean)).toBe(true);
+  for (let i = 0; i < 3; i++) expect(Math.abs(mean[i] - ZOTERO_PAPER[i])).toBeLessThan(12);
+});
+
+test('on a light board the PDF page is the stock white page', async ({ page, pinboard }) => {
+  // Given a PDF item on a light board
+  pinboard.seedBoard([{ name: 'T' }], { theme: 'one-light', mode: 'light' });
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  // When page 1 has rendered
+  const mean = await pageMean(page);
+  // Then the page is white: the fork with no theme paints exactly as pdf.js does
+  expect(isLight(mean)).toBe(true);
+});
+
+test('switching a dark board to light repaints an open PDF in place without reloading it', async ({ page, pinboard }) => {
+  // Given a PDF item on page 1 of a dark board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  const frame = viewerFrame(page);
+  const before = await frame.evaluate(() => ({ pages: window.PDFViewerApplication.pdfViewer.pagesCount, page: window.PDFViewerApplication.pdfViewer.currentPageNumber }));
+  let navigations = 0;
+  frame.on('framenavigated', () => { navigations += 1; });
+  // When the board's mode is switched to light through the toolbar
+  await modeButton(page).click();
+  await modeButton(page).click();
+  await waitForLightPage(page);
+  // Then the page is white, and the same frame is still on the same page of the same document
+  const mean = await pageMean(page);
+  const after = await frame.evaluate(() => ({ pages: window.PDFViewerApplication.pdfViewer.pagesCount, page: window.PDFViewerApplication.pdfViewer.currentPageNumber }));
+  expect(isLight(mean)).toBe(true);
+  expect(navigations).toBe(0);
+  expect(after).toEqual(before);
+});
+
+test('a highlight made on a dark board survives switching the board to light and back', async ({ page, pinboard }) => {
+  // Given a PDF item on a dark board with one highlight on page 1
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  await interactFirst(page);
+  await highlightFirstSentence(page);
+  await page.waitForFunction(highlightsReplayed, 1, { timeout: 5000 });
+  await backToBoard(page);
+  // When the board is switched to light and back to dark
+  await modeButton(page).click();
+  await modeButton(page).click();
+  await waitForLightPage(page);
+  await modeButton(page).click();
+  await waitForDarkPage(page);
+  // Then the highlight is still in the viewer and still in the model
+  await page.waitForFunction(highlightsReplayed, 1, { timeout: 5000 });
+  const stored = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').highlights.length);
+  expect(stored).toBe(1);
+});
+
+test('on a dark board the viewer\'s chrome is dark', async ({ page, pinboard }) => {
+  // Given a PDF item on a dark board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  // When the frame's colour scheme is read
+  const scheme = await viewerFrame(page).evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  // Then it is dark
+  expect(scheme).toBe('dark');
+});
+
+test('switching the board to light turns the viewer\'s chrome light without reloading it', async ({ page, pinboard }) => {
+  // Given a PDF item on a dark board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  const frame = viewerFrame(page);
+  let navigations = 0;
+  frame.on('framenavigated', () => { navigations += 1; });
+  // When the board's mode is switched to light through the toolbar
+  await modeButton(page).click();
+  await modeButton(page).click();
+  await waitForLightPage(page);
+  // Then the frame's colour scheme is light, and the frame never navigated
+  const scheme = await frame.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  expect(scheme).toBe('light');
+  expect(navigations).toBe(0);
+});

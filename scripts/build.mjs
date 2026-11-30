@@ -50,10 +50,12 @@ await build({
   external: [],
 });
 
-// The pdf.js viewer (vendor/pdfjs, the official mozilla/pdf.js GENERIC release) is served
-// from build/pdfjs/ so PDF items can embed it as-is: viewer.html + viewer.mjs + the worker
-// and the cmaps / standard_fonts / wasm / iccs it resolves relative to itself. Copied as
-// real files (a symlink would resolve outside the project and server.py refuses it).
+// The pdf.js viewer (vendor/pdfjs, the Zotero fork of pdf.js's GENERIC build — see
+// vendor/pdfjs/VERSION) is served from build/pdfjs/ so PDF items can embed it as-is:
+// viewer.html + viewer.mjs + the worker and the cmaps / standard_fonts / wasm / iccs it
+// resolves relative to itself. The fork is what gives PDF items dark mode: its renderer
+// recolours page content from a window.theme pinboard sets (src/items/pdf/viewer.js).
+// Copied as real files (a symlink would resolve outside the project and server.py refuses it).
 cpSync(join(root, 'vendor/pdfjs'), join(out, 'pdfjs'), { recursive: true });
 // A fresh build/ must not keep a stale viewer; the caller wipes build/ first (see below).
 
