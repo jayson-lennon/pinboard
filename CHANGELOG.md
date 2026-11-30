@@ -3,3 +3,4 @@
 ## (development)
 
 - Image attachments now scale instead of tile.
+- Drawings now move in realtime with the camera.
