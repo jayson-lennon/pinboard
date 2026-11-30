@@ -75,7 +75,18 @@ export function draw(g, points, { color, now, w, h, lifetime = LIFETIME_MS, head
   for (let i = n - 1; i >= 0; i--) g.lineTo(right[i].x, right[i].y);
   g.closePath();
   g.fill();
-  // The head: a small white core, so the pointer's tip reads on any background.
+  // The head: the cursor dot. A filled circle at headR with a soft glow behind it and a white
+  // core, so the pointer's tip reads on any background. These are the only circles the trail
+  // draws — all of them at the head, none along the tail.
+  const glow = g.createRadialGradient(head.x, head.y, 0, head.x, head.y, 18);
+  glow.addColorStop(0, color);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  g.globalAlpha = 0.5;
+  g.fillStyle = glow;
+  g.beginPath(); g.arc(head.x, head.y, 18, 0, Math.PI * 2); g.fill();
+  g.globalAlpha = 1;
+  g.fillStyle = color;
+  g.beginPath(); g.arc(head.x, head.y, headR, 0, Math.PI * 2); g.fill();
   g.fillStyle = '#ffffff';
   g.beginPath(); g.arc(head.x, head.y, 3, 0, Math.PI * 2); g.fill();
   return n;

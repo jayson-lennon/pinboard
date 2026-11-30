@@ -87,18 +87,16 @@ test('draw makes the head wider than the tail', () => {
   assert.equal(tailHalf, 2);
 });
 
-test('draw paints the trail as one polygon and no per-point circles', () => {
+test('draw paints the trail as one polygon with circles only at the head', () => {
   // Given a trail of five fresh points and a recording context
   const g = stubContext();
   const points = [{ x: 0, y: 0, t: 0 }, { x: 10, y: 0, t: 0 }, { x: 20, y: 0, t: 0 }, { x: 30, y: 0, t: 0 }, { x: 40, y: 0, t: 0 }];
   // When drawn at now=0
-  draw(g, points, { color: '#f00', now: 0, w: 100, h: 100 });
-  // Then exactly one arc was drawn (the head's white core) and the path holds the polygon:
-  // two vertices per point, one per side
-  assert.equal(g.arcs.length, 1);
-  assert.equal(g.arcs[0], 3);
-  assert.equal(g.paths.length, 2); // the ribbon, then the head's core
+  draw(g, points, { color: '#f00', now: 0, w: 100, h: 100, headR: 8, tailR: 2 });
+  // Then the path holds the polygon: two vertices per point, one per side
   assert.equal(g.paths[0].length, 10);
+  // And the only circles are the head's: its glow (18), the cursor dot (headR) and the core (3)
+  assert.deepEqual(g.arcs, [18, 8, 3]);
 });
 
 test('the laser key row is pure and well-formed', () => {
