@@ -24,6 +24,7 @@ export default [
         confirm: 'readonly', prompt: 'readonly', alert: 'readonly', Range: 'readonly',
         DOMParser: 'readonly', XMLSerializer: 'readonly', Path2D: 'readonly', ImageData: 'readonly',
         screen: 'readonly', innerWidth: 'readonly', innerHeight: 'readonly', devicePixelRatio: 'readonly',
+        Node: 'readonly', NodeFilter: 'readonly',
         process: 'readonly',
       },
     },

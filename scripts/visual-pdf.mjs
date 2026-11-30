@@ -284,7 +284,12 @@ async function dragSelectSpan(idx = 0) {
 // layer AND unlock the ancestor user-select chain), without touching persistent state.
 await page.evaluate(() => document.getElementById('app').__pinboard.board.setInteracted(null));
 await page.evaluate(() => window.getSelection().removeAllRanges());
-await checkpoint('15-alt-hold-selects', 'Hold Alt over the PDF and drag from inside line 1 to the end of line 2: is that text selected (blue), exactly as it would be in INTERACT?', 'selection spans 2 lines, mode still BOARD', async () => {
+await checkpoint('15-alt-hold-selects', 'Hold Alt over the PDF and drag from inside line 1 to inside line 2: is that text selected (blue), exactly as it would be in INTERACT?', 'selection spans 2 lines, mode still BOARD', async () => {
+  // Park the camera so the whole page is inside the viewport and clear of the tab rail:
+  // the pointer must stay ON the item for the whole drag (leaving it ends hover-interact
+  // and tears the text layer down mid-drag, which is correct Alt behaviour).
+  await page.evaluate(() => { const { board } = document.getElementById('app').__pinboard; board.camera.scale = 0.5; board.camera.x = 40; board.camera.y = 40; board.applyCamera(); });
+  await sleep(150);
   await page.keyboard.down('Alt');
   const c = await pageCentre();
   await page.mouse.move(c.x + c.w * 0.5, c.y + c.h * 0.5); await sleep(350);
@@ -292,7 +297,8 @@ await checkpoint('15-alt-hold-selects', 'Hold Alt over the PDF and drag from ins
   ctx_alt = { spans: S.length, dataInteract: await page.evaluate(() => document.documentElement.dataset.interact), bodyUS: await page.evaluate(() => getComputedStyle(document.body).userSelect) };
   if (S.length < 2) throw new Error('Alt-hold did not build the text layer: spans=' + S.length);
   // This fixture has two lines per page: drag from inside line 1 to the end of line 2.
-  await page.mouse.move(S[0].x + 30, S[0].y + S[0].h / 2); await page.mouse.down(); await page.mouse.move(S[1].x + S[1].w - 30, S[1].y + S[1].h / 2, { steps: 20 }); await page.mouse.up(); await sleep(80);
+  // Stay well inside the page on both ends (the right end of a line can be near the item edge).
+  await page.mouse.move(S[0].x + 30, S[0].y + S[0].h / 2); await page.mouse.down(); await page.mouse.move(S[1].x + S[1].w * 0.6, S[1].y + S[1].h / 2, { steps: 20 }); await page.mouse.up(); await sleep(80);
   ctx_alt.selected = await page.evaluate(() => window.getSelection().toString());
   ctx_alt.lines = ctx_alt.selected.split('\n').filter(Boolean).length;
   ctx_alt.mode = await page.evaluate(() => document.querySelector('.status-mode').textContent);

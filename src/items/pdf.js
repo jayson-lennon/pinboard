@@ -132,6 +132,7 @@ export async function mount(item, ctx = {}) {
   function clampPage(p) { return Math.min(numPages, Math.max(1, Math.floor(Number(p) || 1))); }
 
   let textLayer = null;
+  let textLayerAbort = null; // listeners for the selection-flow port (pdf.js viewer #bindMouse)
   let textLayerPage = 0;
   let textLayerScale = '';
   let renderSeq = 0;
@@ -290,6 +291,7 @@ export async function mount(item, ctx = {}) {
   }
 
   function removeTextLayer() {
+    textLayerAbort?.abort(); textLayerAbort = null;
     textLayer?.cancel();
     textLayer = null;
     textLayerPage = 0;
@@ -327,6 +329,7 @@ export async function mount(item, ctx = {}) {
       textLayerScale = scaleKey(viewport);
       wrap.appendChild(outer);
       await textLayer.render();
+      textLayerAbort = bindSelectionFlow(wrap, container);
     } catch (e) {
       console.error('pinboard: pdf text layer failed', e);
       removeTextLayer();
@@ -342,9 +345,9 @@ export async function mount(item, ctx = {}) {
     }
   }
   function scaleKey(vp) { return `${vp.width}x${vp.height}`; }
+
 }
 
-// Initial size from a PDF's first page, before the item is created.
 export async function pageSize(src) {
   const entry = loadDoc(src);
   try {
@@ -356,4 +359,111 @@ export async function pageSize(src) {
   } catch {
     return { w: 480, h: 640, pages: 0 };
   }
+}
+
+// A collapsed Range at the text position nearest to (x, y): the line whose vertical
+// band is closest (ties → the one above), then the character offset within it.
+function nearestTextRange(container, x, y) {
+  const spans = [...container.querySelectorAll('span')].filter((sp) => sp.textContent.length);
+  if (!spans.length) return null;
+  const rows = new Map();
+  for (const sp of spans) { const r = sp.getBoundingClientRect(); const key = Math.round(r.top / 4); if (!rows.has(key) || r.left < rows.get(key).left) rows.set(key, { left: r.left, top: r.top, bottom: r.bottom, spans: [] }); rows.get(key).spans.push(sp); }
+  const lines = [...rows.values()].sort((a, b) => a.top - b.top);
+  // A point belongs to the line whose band it is in, where a band extends to the MIDPOINT
+  // of the gap to the neighbouring line (ties → the line above). This replaces a ±1px
+  // band + nearest-distance pass, which was sensitive to sub-pixel span rects.
+  let line = null;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const prev = lines[i - 1], next = lines[i + 1];
+    const topLim = prev ? (prev.bottom + l.top) / 2 : l.top;      // above the first line: open
+    const botLim = next ? (l.bottom + next.top) / 2 : l.bottom;   // below the last line: open
+    if (y >= topLim && y <= botLim) { line = l; break; }
+  }
+  // True when the point is above every line or below every line (not merely in a gap).
+  const aboveAll = y < lines[0].top, belowAll = y > lines[lines.length - 1].bottom;
+  if (!line) line = aboveAll ? lines[0] : lines[lines.length - 1];
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let node; const nodes = [];
+  while ((node = walker.nextNode())) if (line.spans.includes(node.parentElement)) nodes.push(node);
+  if (!nodes.length) return null;
+  const range = document.createRange();
+  const first = nodes[0], last = nodes[nodes.length - 1];
+  const fl = first.parentElement.getBoundingClientRect(), ll = last.parentElement.getBoundingClientRect();
+  // Above the first line → the very start of the text; below the last → the very end.
+  // (A point past the text vertically means "everything up to here", whatever its x.)
+  if (aboveAll) { range.setStart(first, 0); range.collapse(true); return range; }
+  if (belowAll) { range.setStart(last, last.length); range.collapse(true); return range; }
+  if (x <= fl.left + 1) { range.setStart(first, 0); range.collapse(true); return range; }
+  if (x >= ll.right - 1) { range.setStart(last, last.length); range.collapse(true); return range; }
+  let best = null;
+  for (const n of nodes) {
+    for (let i = 0; i < n.length; i++) {
+      const rr = document.createRange(); rr.setStart(n, i); rr.setEnd(n, i + 1);
+      const cr = rr.getBoundingClientRect(); if (!cr.width && !cr.height) continue;
+      const cx = cr.left + cr.width / 2, d = Math.abs(cx - x);
+      if (!best || d < best.d) best = { d, node: n, offset: i, cx };
+    }
+  }
+  if (!best) { range.setStart(first, 0); range.collapse(true); return range; }
+  range.setStart(best.node, x > best.cx ? best.offset + 1 : best.offset); range.collapse(true);
+  return range;
+}
+
+// Selection for the text layer. pdf.js's spans are absolutely positioned islands with
+// gaps between lines (11px spans on a 14px pitch); the browser's own drag hit-testing
+// fails in those gaps, and its anchor/focus orientation is unpredictable once an
+// invisible sentinel is in the flow. So we OWN the drag: pointerdown fixes the anchor
+// (exactly, when the press is on a span; otherwise the nearest text position), every
+// pointermove sets the focus the same way, and the range is written explicitly with
+// the anchor kept as the selection's anchor. Returns an AbortController.
+function bindSelectionFlow(wrap, container) {
+  const ac = new AbortController();
+  const opts = { signal: ac.signal };
+  let active = null; // { anchor: Range, pointerId }
+  // A press that lands on a span: let the browser place the caret exactly, then adopt it.
+  const anchorAt = (e) => {
+    const sel = document.getSelection();
+    if (e.target.closest?.('.textLayer span') && sel.rangeCount && !sel.getRangeAt(0).collapsed) return null;
+    if (e.target.closest?.('.textLayer span') && sel.rangeCount && sel.isCollapsed) return sel.getRangeAt(0).cloneRange();
+    return nearestTextRange(container, e.clientX, e.clientY);
+  };
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const r = container.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    // Pressing with an existing selection inside this layer keeps it as the anchor
+    // (shift-click / re-grab), otherwise start fresh.
+    const a = anchorAt(e);
+    if (!a) return;
+    active = { anchor: a, pointerId: e.pointerId };
+    const sel = document.getSelection();
+    sel.removeAllRanges(); sel.addRange(a.cloneRange());
+    // Stop the browser's OWN drag-selection dead: while `.owned` is set the layer's
+    // text is user-select:none to the native machinery, so nothing else writes the
+    // selection and our explicit range survives every pointermove.
+    container.classList.add('owned');
+    e.preventDefault();
+  }, opts);
+  document.addEventListener('pointermove', (e) => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    const f = nearestTextRange(container, e.clientX, e.clientY);
+    if (!f) return;
+    const sel = document.getSelection();
+    // Order the two positions so the range is always start <= end in document order.
+    const a = active.anchor;
+    const aFirst = a.compareBoundaryPoints(Range.START_TO_START, f) <= 0;
+    const range = document.createRange();
+    if (aFirst) { range.setStart(a.startContainer, a.startOffset); range.setEnd(f.startContainer, f.startOffset); }
+    else { range.setStart(f.startContainer, f.startOffset); range.setEnd(a.startContainer, a.startOffset); }
+    sel.removeAllRanges(); sel.addRange(range);
+    // Keep the PRESS end as the anchor so shift/extend behaves as the user expects.
+    if (!aFirst) sel.extend(a.startContainer, a.startOffset);
+    else if (sel.focusNode !== f.startContainer || sel.focusOffset !== f.startOffset) sel.extend(f.startContainer, f.startOffset);
+  }, opts);
+  const end = (e) => { if (active && e.pointerId === active.pointerId) { active = null; container.classList.remove('owned'); } };
+  document.addEventListener('pointerup', end, opts);
+  document.addEventListener('pointercancel', end, opts);
+  window.addEventListener('blur', () => { active = null; container.classList.remove('owned'); }, opts);
+  return ac;
 }
