@@ -11,6 +11,9 @@ export const CONFIG = {
     // under 90° turns, so only one quadrant matters: 45 is the symmetric diamond, 35 and 55
     // lean 10° either way, 0/90 would be an unrotated grid (clamped to 1/89).
     gridAngle: 35,
+    // How long one mouse-wheel zoom takes to reach its result, in ms. A notch is one large
+    // step, so it is eased over this duration instead of landing at once; 0 lands it at once.
+    zoomDuration: 150,
 };
 
 export const MOD_LABEL = { alt: 'Alt', ctrl: 'Ctrl', shift: 'Shift', meta: 'Meta' };

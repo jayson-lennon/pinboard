@@ -106,7 +106,7 @@ Click an item to select it — you'll see four corner grips and a round grip abo
   the light to it; clicking empty board or switching tabs turns it off.
 - **Notes:** a note also has a **right-edge midpoint grip** — drag it to change the width only, so the text re-wraps; the height always follows the text. See [Notes](#notes).
 - **Pan the board:** drag empty board, or drag with the middle mouse button anywhere.
-- **Zoom:** mouse wheel. `Shift+wheel` scrolls sideways. Trackpad: two fingers pan, pinch zooms.
+- **Zoom:** mouse wheel zooms smoothly around the cursor. `Shift+wheel` scrolls sideways. Trackpad: two fingers pan, pinch zooms.
 
 ## Notes
 

@@ -311,6 +311,12 @@ test('strokes are saved to board.json and come back after a reload', async ({ pa
 // is still held, which is the only moment the old defect was visible.
 
 const camera = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
+// The camera once no wheel-zoom glide is running and none has a frame pending (a wheel
+// notch is eased over CONFIG.zoomDuration); waits on the condition, never on a clock.
+const settledCamera = async (page) => {
+  await page.waitForFunction(() => { const b = document.getElementById('app').__pinboard.board; return b.zoom === null && b.zoomRaf === 0; }, null, { timeout: 5000 });
+  return camera(page);
+};
 const drawPos = (page) => page.evaluate(() => { const p = document.getElementById('app').__pinboard.draw.layer.position(); return { x: p.x, y: p.y }; });
 const itemLayerTransform = (page) => page.evaluate(() => document.getElementById('item-layer').style.transform);
 const arrowStartOnScreen = (page) => page.evaluate(() => { const c = document.getElementById('app').__pinboard.board.camera; return c.toScreen(220, 260); });
@@ -426,7 +432,7 @@ test('wheel-panning moves the stroke layer with the canvas', async ({ page, pinb
   await page.mouse.move(40, 700);
   for (let i = 0; i < 2; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(40); }
   // Then the camera zoomed and the stroke layer is at the camera
-  const after = await camera(page);
+  const after = await settledCamera(page);
   const pos = await drawPos(page);
   expect(after.scale).not.toBe(before.scale);
   expect(pos.x).toBe(after.x);

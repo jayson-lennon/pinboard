@@ -15,6 +15,13 @@ const mode = (page) => page.evaluate(() => document.querySelector('.status-mode'
 const items = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => ({ id: i.id, type: i.type, x: i.x, y: i.y, w: i.w, h: i.h, page: i.page })));
 const byType = async (page, type) => (await items(page)).find((i) => i.type === type);
 const camera = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
+// The camera once no wheel-zoom glide is running and none has a frame pending. A wheel
+// notch is eased over CONFIG.zoomDuration, so a read right after the wheel can land
+// mid-glide; this waits on the condition, never on a clock.
+const settledCamera = async (page) => {
+  await page.waitForFunction(() => { const b = document.getElementById('app').__pinboard.board; return b.zoom === null && b.zoomRaf === 0; }, null, { timeout: 5000 });
+  return camera(page);
+};
 const box = (page, id) => page.locator('.item[data-id="' + id + '"]').boundingBox();
 
 // Spotlight: computed opacity of each wrapper, in the order the ids are given. Read after
@@ -315,7 +322,7 @@ test('wheeling up over the board zooms in', async ({ page, pinboard }) => {
   // When the wheel is scrolled up three notches at the centre
   await page.mouse.move(640, 400);
   for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
-  await page.waitForTimeout(200);
+  await settledCamera(page);
   // Then the camera scale is above 1
   const after = await camera(page);
   expect(after.scale).toBeGreaterThan(1);
@@ -329,7 +336,7 @@ test('zooming enlarges every item on screen without changing its model size', as
   // When the board is zoomed in
   await page.mouse.move(640, 400);
   for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
-  await page.waitForTimeout(200);
+  await settledCamera(page);
   // Then every item's screen width grew, and no model width changed
   const scale = (await camera(page)).scale;
   for (let k = 0; k < its.length; k++) {
@@ -339,12 +346,61 @@ test('zooming enlarges every item on screen without changing its model size', as
   for (const it of await items(page)) expect(it.w).toBe(its.find((i) => i.id === it.id).w);
 });
 
+test('a wheel notch glides to exactly where an instant zoom would land', async ({ page, pinboard }) => {
+  // Given four dropped items at 1x
+  await dropFour(page, pinboard);
+  const before = await camera(page);
+  // Where today's instant zoomAt would put the camera for one notch: the same maths the
+  // glide must end on, computed in-page from the Camera class itself.
+  const instant = await page.evaluate((c) => { const C = document.getElementById('app').__pinboard.board.camera.constructor; const k = new C(c); k.zoomAt(640, 400, Math.exp(100 * 0.0015)); return k.serialize(); }, before);
+  // When the wheel is turned one notch up at the centre
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -100);
+  const after = await settledCamera(page);
+  // Then the settled camera is the instant zoom's camera, to the pixel and the scale
+  expect(after.scale).toBeCloseTo(instant.scale, 10);
+  expect(after.x).toBeCloseTo(instant.x, 8);
+  expect(after.y).toBeCloseTo(instant.y, 8);
+});
+
+test('a middle-drag started during a wheel zoom ends at the zoom target plus the drag', async ({ page, pinboard }) => {
+  // Given four dropped items at 1x
+  await dropFour(page, pinboard);
+  const before = await camera(page);
+  const instant = await page.evaluate((c) => { const C = document.getElementById('app').__pinboard.board.camera.constructor; const k = new C(c); k.zoomAt(640, 400, Math.exp(100 * 0.0015)); return k.serialize(); }, before);
+  // When the wheel is turned once and, with the glide still running, the board is middle-dragged
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -100);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(580, 380, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  const after = await settledCamera(page);
+  // Then the camera is the zoom's target shifted by the drag delta (-60, -20)
+  expect(after.scale).toBeCloseTo(instant.scale, 10);
+  expect(after.x).toBeCloseTo(instant.x - 60, 6);
+  expect(after.y).toBeCloseTo(instant.y - 20, 6);
+});
+
+test('a tab switch during a wheel zoom leaves the new tab camera exactly as it was saved', async ({ page, pinboard }) => {
+  // Given two tabs, the second saved at a panned, zoomed camera
+  const second = { x: -300, y: 120, scale: 2.5 };
+  pinboard.seedBoard([{ name: 'One' }, { name: 'Two', camera: second }]);
+  await pinboard.openPage();
+  // When the wheel is turned on the first tab and the tab is switched at once
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -100);
+  await press(page, 'PageDown');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tabIndex === 1, null, { timeout: 5000 });
+  // Then the camera is the second tab's saved camera, exactly, and stays that way
+  const after = await settledCamera(page);
+  expect(after).toEqual(second);
+});
+
 // ---------- persistence ----------
 
 test('after a reload the items, the PDF page and the camera are exactly what was saved', async ({ page, pinboard }) => {
   // Given four items, the PDF on page 2, the HTML item moved, and the board zoomed
   const its = await dropFour(page, pinboard);
-  const beforeSave = JSON.stringify(pinboard.savedBoard());
   await page.evaluate((id) => document.getElementById('app').__pinboard.board.views.get(id).setPage(2), its[0].id);
   const html = await byType(page, 'html');
   const b = await box(page, html.id);
@@ -352,11 +408,13 @@ test('after a reload the items, the PDF page and the camera are exactly what was
   await page.mouse.click(10, 400); // left of the PDF (x 40..652): the one empty strip with four items down
   await page.mouse.move(640, 400);
   for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
-  const before = { items: await items(page), camera: await camera(page), page: (await byType(page, 'pdf')).page };
+  const before = { items: await items(page), camera: await settledCamera(page), page: (await byType(page, 'pdf')).page };
   expect(before.page).toBe(2);
   expect(before.camera.scale).toBeGreaterThan(1);
-  // When the save has landed and the page reloads
-  await waitForSavedBoard(pinboard, beforeSave);
+  // When the save holding that settled camera has landed and the page reloads
+  // (the glide publishes every frame, so an earlier save may hold a mid-glide camera:
+  // poll on the fact, not on "some save happened")
+  await expect.poll(() => JSON.stringify(pinboard.savedBoard()?.tabs?.[0]?.camera), { timeout: 8000 }).toBe(JSON.stringify(before.camera));
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.status-mode');
