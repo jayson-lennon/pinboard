@@ -1,7 +1,8 @@
 // The board: dropping every item type, the PDF page counter, drag, aspect-locked resize,
-// INTERACT on double-click, panning over an interacted item, zoom, and the whole thing
-// surviving a reload. Model facts come from store.tab.items; screen facts from the DOM.
-import { test, expect, dropFiles, selectItem, waitForSavedBoard } from './fixture.mjs';
+// INTERACT on double-click, panning over an interacted item, zoom, the spotlight, and the
+// whole thing surviving a reload. Model facts come from store.tab.items; screen facts from
+// the DOM.
+import { test, expect, dropFiles, selectItem, setTool, press, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
@@ -15,6 +16,11 @@ const items = (page) => page.evaluate(() => document.getElementById('app').__pin
 const byType = async (page, type) => (await items(page)).find((i) => i.type === type);
 const camera = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
 const box = (page, id) => page.locator('.item[data-id="' + id + '"]').boundingBox();
+
+// Spotlight: computed opacity of each wrapper, in the order the ids are given. Read after
+// the 160ms transition has settled (toHaveCSS retries; a plain read must wait first).
+const opacities = (page, ids) => page.evaluate((ids) => ids.map((id) => getComputedStyle(document.querySelector('.item[data-id="' + id + '"]')).opacity), ids);
+const spotlit = (page) => page.evaluate(() => document.getElementById('item-layer').classList.contains('spotlight'));
 
 async function drag(page, x0, y0, x1, y1, { steps = 8, button = 'left', shift = false } = {}) {
   await page.mouse.move(x0, y0);
@@ -465,4 +471,116 @@ test('a grip drag on a corrected image keeps the file\'s aspect and the img stil
   const inner = await page.locator(`.item[data-id="${id}"] img.item-image`).boundingBox();
   expect(Math.abs(inner.width - wrap.width)).toBeLessThan(0.5);
   expect(Math.abs(inner.height - wrap.height)).toBeLessThan(0.5);
+});
+
+// ---------- spotlight ----------
+
+test('S with one item selected dims every other item to a quarter and keeps the selected one at full opacity', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  const its = await dropFour(page, pinboard);
+  // When S is pressed
+  await press(page, 's');
+  // Then the HTML item is at 1 and the other three at 0.25, and the item layer carries the class
+  expect(await spotlit(page)).toBe(true);
+  // The 160ms opacity transition must settle before a one-shot read: wait on the first item.
+  await expect(page.locator('.item[data-id="' + its[0].id + '"]')).toHaveCSS('opacity', '0.25');
+  const o = await opacities(page, its.map((i) => i.id));
+  expect(o[3]).toBe('1');
+  for (const i of [0, 1, 2]) expect(o[i], its[i].type).toBe('0.25');
+});
+
+test('S pressed again restores every item to full opacity', async ({ page, pinboard }) => {
+  // Given four dropped items under the spotlight
+  const its = await dropFour(page, pinboard);
+  await press(page, 's');
+  await expect(page.locator('.item[data-id="' + its[0].id + '"]')).toHaveCSS('opacity', '0.25');
+  // When S is pressed again
+  await press(page, 's');
+  // Then every item is at 1 and the class is gone
+  expect(await spotlit(page)).toBe(false);
+  expect(await opacities(page, its.map((i) => i.id))).toEqual(['1', '1', '1', '1']);
+});
+
+test('S with nothing selected dims nothing', async ({ page, pinboard }) => {
+  // Given four dropped items and an empty selection
+  const its = await dropFour(page, pinboard);
+  await page.mouse.click(10, 400); // left of the PDF: the one empty strip with four items down
+  // When S is pressed
+  await press(page, 's');
+  // Then every item is at 1 and the item layer has no spotlight class
+  expect(await spotlit(page)).toBe(false);
+  expect(await opacities(page, its.map((i) => i.id))).toEqual(['1', '1', '1', '1']);
+});
+
+test('clicking another item while spotlit moves the light to it', async ({ page, pinboard }) => {
+  // Given four dropped items under the spotlight with the HTML one lit
+  const its = await dropFour(page, pinboard);
+  await press(page, 's');
+  // When the video is clicked
+  await selectItem(page, its[1].id);
+  // Then the video is at 1, the HTML at 0.25, and the spotlight stays on
+  await expect(page.locator('.item[data-id="' + its[3].id + '"]')).toHaveCSS('opacity', '0.25');
+  expect(await spotlit(page)).toBe(true);
+  const o = await opacities(page, [its[1].id, its[3].id]);
+  expect(o).toEqual(['1', '0.25']);
+});
+
+test('an empty-board click turns the spotlight off', async ({ page, pinboard }) => {
+  // Given four dropped items under the spotlight
+  const its = await dropFour(page, pinboard);
+  await press(page, 's');
+  await expect(page.locator('.item[data-id="' + its[0].id + '"]')).toHaveCSS('opacity', '0.25');
+  // When empty board is clicked
+  await page.mouse.click(10, 400); // left of the PDF: the one empty strip with four items down
+  // Then the class is gone and every item is at 1
+  expect(await spotlit(page)).toBe(false);
+  expect(await opacities(page, its.map((i) => i.id))).toEqual(['1', '1', '1', '1']);
+});
+
+test('switching tabs and coming back turns the spotlight off', async ({ page, pinboard }) => {
+  // Given two tabs, a PDF dropped on the first and spotlit
+  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [PDF], { x: 40, y: 80 });
+  await page.waitForSelector('.item');
+  const id = await page.locator('.item').getAttribute('data-id');
+  await press(page, 's');
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveCSS('opacity', '1');
+  expect(await spotlit(page)).toBe(true);
+  // When the next tab is chosen and the first is returned to
+  await press(page, 'PageDown');
+  await press(page, 'PageUp');
+  // Then the class is gone and the item is at 1
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveCSS('opacity', '1');
+  expect(await spotlit(page)).toBe(false);
+});
+
+test('the spotlight is not persisted: a reload comes back with nothing dimmed and board.json has no spotlight', async ({ page, pinboard }) => {
+  // Given four dropped items under the spotlight, with the drops' saves all landed
+  //   (four drops schedule several saves with async mounts between them, so poll on the
+  //   saved fact itself rather than on "the board changed" — see fixture.mjs)
+  const its = await dropFour(page, pinboard);
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 4, null, { timeout: 10000 });
+  await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.items?.map((i) => i.type), { timeout: 8000 }).toEqual(['pdf', 'video', 'image', 'html']);
+  await press(page, 's');
+  await expect(page.locator('.item[data-id="' + its[0].id + '"]')).toHaveCSS('opacity', '0.25');
+  // When the page is reloaded
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 4, null, { timeout: 10000 });
+  // Then every item is at 1 and the saved board names no spotlight anywhere
+  await expect(page.locator('.item[data-id="' + its[0].id + '"]')).toHaveCSS('opacity', '1');
+  expect(await spotlit(page)).toBe(false);
+  expect(JSON.stringify(await pinboard.savedBoard())).not.toMatch(/spotlight/i);
+});
+
+test('choosing a drawing tool turns the spotlight off', async ({ page, pinboard }) => {
+  // Given four dropped items under the spotlight
+  const its = await dropFour(page, pinboard);
+  await press(page, 's');
+  await expect(page.locator('.item[data-id="' + its[0].id + '"]')).toHaveCSS('opacity', '0.25');
+  // When the pen tool is chosen
+  await setTool(page, 'p');
+  // Then the class is gone and every item is at 1
+  expect(await spotlit(page)).toBe(false);
+  expect(await opacities(page, its.map((i) => i.id))).toEqual(['1', '1', '1', '1']);
 });

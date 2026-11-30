@@ -10,6 +10,7 @@ export const KEY_ROWS = [
   { slice: 'board', keys: ['arrowdown'], when: 'items', desc: 'Nudge the selected item(s) down by 1px (Shift: 10px)' },
   { slice: 'board', keys: ['['], when: 'items', desc: 'Send the selected item(s) backward one level' },
   { slice: 'board', keys: [']'], when: 'items', desc: 'Bring the selected item(s) forward one level' },
+  { slice: 'board', keys: ['s'], when: 'items', desc: 'Spotlight the selected item(s): dim everything else (toggle)' },
 ];
 
 // The rows bound to a live board. `actions` maps each row (by its keys joined with a

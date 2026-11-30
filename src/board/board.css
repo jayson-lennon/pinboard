@@ -197,6 +197,12 @@
 
 .item.selected.interact > .item-content { outline-color: var(--amber); }
 
+/* Spotlight: while #item-layer carries .spotlight, every item that is not selected is
+   dimmed to a quarter. Opacity on the WRAPPER is the only dim that reaches inside an
+   iframe (PDF, HTML, text, markdown are opaque boxes). The selected item's shield and
+   handles live inside its own wrapper and are not affected. */
+#item-layer.spotlight .item:not(.selected) { opacity: 0.25; transition: opacity 160ms ease; }
+
 .item-handles { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 
 .handle {

@@ -88,6 +88,9 @@ Click an item to select it — you'll see four corner grips and a round grip abo
 - **Delete:** `Delete` or `Backspace`. **Duplicate:** `Ctrl+D`.
 - **Nudge:** arrow keys (1px; hold `Shift` for 10px).
 - **Stack order:** `]` brings an item forward, `[` sends it back.
+- **Spotlight:** `S` dims every other item and every stroke to a quarter, leaving the
+  selected item at full brightness. Press `S` again to restore. Clicking another item moves
+  the light to it; clicking empty board or switching tabs turns it off.
 - **Pan the board:** drag empty board, or drag with the middle mouse button anywhere.
 - **Zoom:** mouse wheel. `Shift+wheel` scrolls sideways. Trackpad: two fingers pan, pinch zooms.
 
@@ -250,6 +253,7 @@ the browser console rather than breaking the app.
 | `↓` | Nudge the selected item(s) down by 1px (Shift: 10px) |
 | `[` | Send the selected item(s) backward one level |
 | `]` | Bring the selected item(s) forward one level |
+| `S` | Spotlight the selected item(s): dim everything else (toggle) |
 | `Ctrl+Page Up` | Previous page of the selected PDF |
 | `Ctrl+Page Down` | Next page of the selected PDF |
 | `Home` | Set the video start mark to the current playhead |
