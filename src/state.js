@@ -169,9 +169,35 @@ export function normalize(raw) {
   return out;
 }
 
-// Plain JSON for the wire / disk. Only persisted fields; no view state.
+// A JSON writer that keeps board.json readable by people and agents. Objects and arrays are
+// indented two spaces, EXCEPT a value that is "compact enough" stays on one line: any array of
+// numbers (a stroke's flat `points`, a highlight's `quadPoints`, an rgb triple) however long,
+// and any object/array whose one-line form is <= INLINE_MAX characters (`camera`, a `line`
+// stroke, a short item). Without the numeric-array rule a 600-point freehand stroke would be
+// ~1,200 lines of one number each — far worse to read than one long line. Output is valid JSON
+// and round-trips exactly through JSON.parse.
+const INLINE_MAX = 70;
+export function prettyJson(value, indent = '') {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  const compact = JSON.stringify(value);
+  const numericArray = Array.isArray(value) && value.every((v) => typeof v === 'number');
+  if (numericArray) return '[' + value.join(', ') + ']';
+  if (compact.length <= INLINE_MAX) return compact;
+  const inner = indent + '  ';
+  if (Array.isArray(value)) {
+    if (!value.length) return '[]';
+    return '[\n' + value.map((v) => inner + prettyJson(v, inner)).join(',\n') + '\n' + indent + ']';
+  }
+  const entries = Object.entries(value);
+  if (!entries.length) return '{}';
+  return '{\n' + entries.map(([k, v]) => inner + JSON.stringify(k) + ': ' + prettyJson(v, inner)).join(',\n') + '\n' + indent + '}';
+}
+
+// Pretty-printed JSON for disk (board.json). Only persisted fields; no view state. The same
+// object is also what the wire sends — /save writes the body verbatim — so the file on disk is
+// exactly this text.
 export function serialize(board) {
-  return JSON.stringify({
+  return prettyJson({
     version: SCHEMA_VERSION,
     railSide: board.railSide,
     currentTab: board.currentTab,

@@ -1,9 +1,7 @@
 // Unit tests for the pure board model: normalization, serialization, history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  History, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize,
-} from '../src/state.js';
+import { History, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke, serialize, prettyJson } from '../src/state.js';
 
 test('emptyBoard has one tab and a default rail side', () => {
   const b = emptyBoard();
@@ -239,4 +237,58 @@ test('normalize drops malformed highlights but keeps the good ones and never thr
   assert.ok(ids[1].startsWith('hl_'), 'a highlight without an id gets a generated one');
   assert.deepEqual(item.highlights[1].color, [255, 58, 48]);
   assert.deepEqual(item.highlights[1].outlines, []);
+});
+
+// ---------- board.json is pretty-printed for people and agents ----------
+
+test('serialize() writes multi-line, 2-space-indented JSON', () => {
+  const text = serialize(emptyBoard());
+  assert.ok(text.startsWith('{\n  "version": 3,\n'), 'top level is indented by two spaces');
+  assert.ok(text.split('\n').length > 5, 'not one line');
+  assert.ok(!text.includes('\n\n'), 'no blank lines');
+});
+
+test('a stroke keeps its flat points array on ONE line, however long', () => {
+  const b = normalize(emptyBoard());
+  const points = Array.from({ length: 1200 }, (_, i) => +(i * 0.37).toFixed(2)); // a 600-point freehand
+  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points });
+  const text = serialize(b);
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.includes('"points": ['));
+  assert.ok(at >= 0, 'points key present');
+  assert.ok(lines[at].trim().startsWith('"points": [') && lines[at].trim().endsWith('],') || lines[at].trim().endsWith(']'), 'the whole array is on the points line');
+  assert.ok(lines.length < 30, 'a 600-point stroke is not 1,200 lines (have ' + lines.length + ')');
+});
+
+test('a highlight quadPoints and rgb triple stay inline', () => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [HL] }));
+  const text = serialize(b);
+  assert.ok(/"color": \[255, 255, 153\]/.test(text), 'rgb triple inline');
+  assert.ok(/"quadPoints": \[71\.96, 716\.85,/.test(text), 'quadPoints inline');
+});
+
+test('small objects stay on one line; big ones are expanded', () => {
+  assert.equal(prettyJson({ a: 1, b: [1, 2] }), '{"a":1,"b":[1,2]}');
+  // The inline decision is made on each value independently of its parent: a small object is
+  // inline wherever it appears. (A top-level object that is itself small is just one line.)
+  assert.equal(prettyJson({ camera: { x: 0, y: 0, scale: 1 } }), '{"camera":{"x":0,"y":0,"scale":1}}');
+  const big = { tab: { id: 't1', camera: { x: 0, y: 0, scale: 1 }, name: 'x'.repeat(80) } };
+  assert.equal(prettyJson(big), '{\n  "tab": {\n    "id": "t1",\n    "camera": {"x":0,"y":0,"scale":1},\n    "name": "' + 'x'.repeat(80) + '"\n  }\n}');
+  assert.equal(prettyJson([]), '[]');
+  assert.equal(prettyJson({}), '{}');
+  // strings are escaped by JSON.stringify (the compact form), never by hand
+  assert.equal(prettyJson({ a: null, b: 'x"y', c: true }), JSON.stringify({ a: null, b: 'x"y', c: true }));
+});
+
+test('serialize() round-trips exactly: JSON.parse gives back the identical board', () => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points: [1.5, 2, 3, 4] });
+  b.tabs[0].strokes.push({ id: 's2', tool: 'line', color: '#00ff00', width: 2, points: [10, 20, 30, 40] });
+  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [HL] }));
+  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'media/v.mp4', w: 320, h: 200, start: 1.5, end: 12 }));
+  const once = JSON.parse(serialize(b));
+  assert.deepEqual(once, JSON.parse(JSON.stringify(once)), 'the parsed board re-serialises to the same JSON');
+  assert.deepEqual(once, JSON.parse(serialize(normalize(once))), 'normalize → serialize is stable');
+  assert.equal(once.tabs[0].items.find((i) => i.id === 'p').highlights[0].quadPoints.length, 8);
 });
