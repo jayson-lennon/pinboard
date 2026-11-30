@@ -42,6 +42,9 @@ html[data-laser="1"] * { cursor: none !important; }
 }
 
 .laser-chip {
+  /* The toolbar's flex row stretches its children to full height; a fixed-size label would
+     sit at the top of its box. Centre it instead so it lines up with the buttons beside it. */
+  align-self: center;
   position: relative; display: block; width: 18px; height: 18px; margin: 0 2px;
   border-radius: 50%; border: 2px solid transparent; background: #ff3b30; cursor: pointer;
 }
