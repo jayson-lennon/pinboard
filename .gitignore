@@ -11,3 +11,4 @@ __pycache__/
 .plans/
 *.tmp
 .visual/
+.scratch/

@@ -7,6 +7,7 @@
 import { KEY_ROWS as shellRows } from '../shell/keys.js';
 import { KEY_ROWS as boardRows } from '../board/keys.js';
 import { KEY_ROWS as drawRows } from '../draw/keys.js';
+import { KEY_ROWS as laserRows } from '../laser/keys.js';
 import { KEY_ROWS as importRows } from '../import/keys.js';
 import { types } from '../items/index.js';
 
@@ -26,6 +27,7 @@ export const BINDINGS = [
   ...shellRows,
   ...boardRows,
   ...drawRows,
+  ...laserRows,
   ...importRows,
   ...types().flatMap((t) => t.keys.map((k) => ({ slice: t.type, keys: k.keys, when: k.when, desc: k.desc }))),
 ];
