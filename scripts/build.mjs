@@ -1,12 +1,14 @@
 // esbuild bundler for pinboard.
-// Produces build/index.html, build/bundle.js, build/styles.css, build/pdf.worker.min.mjs.
+// Produces build/index.html, build/bundle.js, build/styles.css, build/pdfjs/ (the pdf.js viewer).
 import { build } from 'esbuild';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { cpSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'build');
+// Wipe first: a stale build/pdfjs would silently outlive a vendor update.
+rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 await build({
@@ -22,11 +24,12 @@ await build({
   external: [],
 });
 
-// pdf.js requires its worker to be served as a separate file.
-copyFileSync(
-  join(root, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
-  join(out, 'pdf.worker.min.mjs'),
-);
+// The pdf.js viewer (vendor/pdfjs, the official mozilla/pdf.js GENERIC release) is served
+// from build/pdfjs/ so PDF items can embed it as-is: viewer.html + viewer.mjs + the worker
+// and the cmaps / standard_fonts / wasm / iccs it resolves relative to itself. Copied as
+// real files (a symlink would resolve outside the project and server.py refuses it).
+cpSync(join(root, 'vendor/pdfjs'), join(out, 'pdfjs'), { recursive: true });
+// A fresh build/ must not keep a stale viewer; the caller wipes build/ first (see below).
 
 copyFileSync(join(root, 'src/index.html'), join(out, 'index.html'));
 copyFileSync(join(root, 'src/styles.css'), join(out, 'styles.css'));

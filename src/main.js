@@ -121,37 +121,6 @@ function pdfPage(delta) {
   if (!it || it.type !== 'pdf') return;
   board.pdfGoTo(it, (it.page ?? 1) + delta);
 }
-// H with text selected in an interacted PDF → persistent highlight in the current pen
-// colour. Returns true when it highlighted (so H does not ALSO toggle hide-for-recording).
-function pdfHighlight() {
-  const it = board.selectedItem();
-  if (!it || it.type !== 'pdf' || board.interacted !== it.id) return false;
-  const h = board.views.get(it.id)?.addHighlight(uid('hl'), draw.color);
-  if (!h) return false; // no selection inside this PDF's text layer
-  store.history.push({
-    label: 'highlight',
-    undo: () => { const i = it.highlights.indexOf(h); if (i >= 0) it.highlights.splice(i, 1); board.views.get(it.id)?.refreshHighlights(); },
-    redo: () => { if (!it.highlights.includes(h)) it.highlights.push(h); board.views.get(it.id)?.refreshHighlights(); },
-  });
-  store.emit('change', { label: 'highlight' });
-  shell.toast('Highlight added — click it to remove');
-  return true;
-}
-// Click a highlight in INTERACT → delete it (undoable). Called by the pdf view via board.
-function pdfRemoveHighlight(it, id) {
-  const h = board.views.get(it.id)?.removeHighlight(id);
-  if (!h) return;
-  store.history.push({
-    label: 'remove highlight',
-    undo: () => { it.highlights.push(h); board.views.get(it.id)?.refreshHighlights(); },
-    redo: () => { const i = it.highlights.indexOf(h); if (i >= 0) it.highlights.splice(i, 1); board.views.get(it.id)?.refreshHighlights(); },
-  });
-  store.emit('change', { label: 'remove highlight' });
-}
-// After undo/redo every PDF view re-draws its highlights from the model.
-function refreshPdfViews() {
-  for (const it of store.tab.items) if (it.type === 'pdf') board.views.get(it.id)?.refreshHighlights();
-}
 function videoMark(which) {
   const v = selectedVideo();
   if (!v) { shell.toast('Select a video item first'); return; }
@@ -184,15 +153,14 @@ const ALWAYS_KEYS = {
   pagedown: () => selectTab(store.board.currentTab + 1),
   'shift+delete': () => deleteTab(store.board.currentTab),
   'ctrl+z': undo, 'ctrl+shift+z': redo, 'ctrl+y': redo,
-  // H has two jobs. With text selected in an interacted PDF it makes a highlight;
-  // otherwise it toggles hide-for-recording. The documented hide binding wins if the
-  // two ever conflict (Decision Rules) — highlighting simply does nothing without a
-  // real selection, and the key falls through to hide.
-  h: () => { if (!pdfHighlight()) shell.toggleHidden(); },
+  // H hides the chrome for recording. (Highlighting is the pdf.js viewer's own tool
+  // inside a PDF item — select text, click Highlight — so H has one job again; D-14 is
+  // resolved by that.)
+  h: () => shell.toggleHidden(),
   i: () => document.getElementById('file-input').click(),
 };
-function undo() { if (store.history.undo()) { refreshPdfViews(); store.emit('change', { label: 'undo' }); } }
-function redo() { if (store.history.redo()) { refreshPdfViews(); store.emit('change', { label: 'redo' }); } }
+function undo() { if (store.history.undo()) store.emit('change', { label: 'undo' }); }
+function redo() { if (store.history.redo()) store.emit('change', { label: 'redo' }); }
 
 function onKeydown(e) {
   if (isTextInput(e.target)) return;
@@ -243,7 +211,7 @@ async function main() {
     if (r.status === 200) store.board = normalize(await r.json());
   } catch { /* start empty */ }
   shell = new Shell(store, { onSelectTab: selectTab, onNewTab: newTab, onDeleteTab: deleteTab });
-  board = new Board(store, shell, { pdfRemoveHighlight });
+  board = new Board(store, shell);
   draw = new DrawLayer(store, shell, board, document.getElementById('draw-layer'));
   app.addEventListener('pinboard:tool', (e) => setTool(e.detail.tool));
   app.addEventListener('pinboard:color', (e) => setColor(e.detail.color));

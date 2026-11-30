@@ -3,7 +3,7 @@
 // brightness, the far-out floor, and redraw cost. Screenshots + facts to .visual/.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from './net.mjs';
@@ -17,7 +17,8 @@ const report = [];
 const proj = join(out, 'project-grid');
 rmSync(proj, { recursive: true, force: true });
 mkdirSync(join(proj, 'build'), { recursive: true });
-for (const f of ['index.html', 'bundle.js', 'styles.css', 'pdf.worker.min.mjs']) copyFileSync(join(root, 'build', f), join(proj, 'build', f));
+cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
+for (const f of ['index.html', 'bundle.js', 'styles.css']) copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 
 const port = await freePort();
 const server = spawn('python3', [join(root, 'server.py'), String(port)], { cwd: proj, stdio: 'ignore' });

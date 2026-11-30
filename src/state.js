@@ -1,24 +1,26 @@
 // pinboard board model and undo history. Pure data + pure functions; no DOM.
 //
-// board.json shape (version 2):
+// board.json shape (version 3):
 // {
-//   version: 2,
+//   version: 3,
 //   railSide: 'left' | 'right',
 //   currentTab: <index into tabs>,
 //   tabs: [ { id, name, camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
 // }
 // Item: { id, type: 'pdf'|'image'|'video'|'html', src, x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
-//         highlights (pdf): [{ id, page, color, rects: [[x,y,w,h],...] }] in pdf.js page
-//         space at scale 1, so they survive item resize/move/rotation and board zoom }
+//         highlights (pdf): the pdf.js viewer's own highlight annotations, serialised —
+//         see normalizeHighlight(). Page-space, so they survive item resize/move/rotation. }
 // Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [x0,y0,x1,y1,...] }
 //   points is a flat array (Konva's native form). line/arrow/rect/ellipse use exactly
 //   two points: start corner, end corner.
 //
-// Version history: v1 had no highlights. normalize() reads either and always produces
-// the current shape (PDF items get highlights: [] when missing).
+// Version history: v1 had no highlights; v2 had page-space rect highlights (hand-built text
+// layer); v3 has pdf.js viewer highlight annotations. normalize() reads any version and
+// always produces the current shape (PDF items get highlights: [] when missing; v2 rects
+// cannot become viewer annotations and load as none — DIVERGENCES D-22).
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 let nextId = 1;
 export function resetIds(n = 1) { nextId = n; }
@@ -50,20 +52,42 @@ function num(v, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// Highlights belong to PDF items only. Each must have a 1-based page, a color and at
-// least one well-formed [x,y,w,h] rect; malformed entries are dropped, never thrown on.
+// Highlights belong to PDF items only. A highlight is a pdf.js highlight ANNOTATION in the
+// viewer's own serialised shape (HighlightEditor.serialize()): page-space `quadPoints`
+// (8 numbers per box: 4 corners x,y), `rect`, `outlines`, `color` [r,g,b] 0..1, `opacity`,
+// `thickness`, and a 0-based `pageIndex`. `id` is pinboard's. Malformed entries are dropped,
+// never thrown on.
+//
+// Version history: v2 stored highlights as page-space rects { page, color, rects }. Those
+// cannot be converted (no quad-points/outlines to restore a viewer editor from), so they
+// load as none — DIVERGENCES D-22 — rather than as highlights that would render wrong.
 export function normalizeHighlight(h) {
-  if (!h || typeof h !== 'object' || !Array.isArray(h.rects)) return null;
-  const rects = h.rects
-    .filter((r) => Array.isArray(r) && r.length === 4 && r.every((v) => Number.isFinite(Number(v))))
-    .map((r) => r.map(Number))
-    .filter((r) => r[2] > 0 && r[3] > 0);
-  if (!rects.length) return null;
+  if (!h || typeof h !== 'object') return null;
+  if (!Array.isArray(h.quadPoints) || h.quadPoints.length === 0 || h.quadPoints.length % 8 !== 0) return null;
+  if (!h.quadPoints.every((v) => Number.isFinite(Number(v)))) return null;
+  const rect = Array.isArray(h.rect) && h.rect.length === 4 && h.rect.every((v) => Number.isFinite(Number(v)))
+    ? h.rect.map(Number) : null;
+  if (!rect) return null;
+  // Colour is [r,g,b] in 0..1 (what HighlightEditor.deserialize takes). Values above 1
+  // are a 0..255 triple from the viewer's raw serialize() and are divided, not rejected.
+  const rawColor = Array.isArray(h.color) ? h.color.map(Number) : [];
+  const color = rawColor.length === 3 && rawColor.every((c) => Number.isFinite(c) && c >= 0)
+    ? rawColor.map((c) => (c > 1 ? c / 255 : c)) : [1, 0.23, 0.19];
+  const outlines = Array.isArray(h.outlines)
+    ? h.outlines.filter((o) => Array.isArray(o)).map((o) => o.map(Number))
+    : [];
   return {
     id: typeof h.id === 'string' && h.id ? h.id : uid('hl'),
-    page: Math.max(1, Math.floor(num(h.page, 1))),
-    color: typeof h.color === 'string' && h.color ? h.color : '#ff3b30',
-    rects,
+    annotationType: 9, // AnnotationEditorType.HIGHLIGHT
+    pageIndex: Math.max(0, Math.floor(num(h.pageIndex, 0))),
+    quadPoints: h.quadPoints.map(Number),
+    rect,
+    rotation: num(h.rotation, 0),
+    outlines,
+    color,
+    opacity: Math.min(1, Math.max(0, num(h.opacity, 1))),
+    thickness: Math.max(0, num(h.thickness, 0)),
+    deleted: h.deleted === true,
   };
 }
 
@@ -81,7 +105,8 @@ export function normalizeItem(it) {
   };
   if (it.type === 'pdf') {
     out.page = Math.max(1, Math.floor(num(it.page, 1)));
-    // v1 boards have no highlights; a missing/garbage field simply loads as none.
+    // v1 boards have no highlights; v2 highlights (rects) fail the quadPoints check and
+    // load as none (D-22); a missing/garbage field simply loads as none.
     out.highlights = Array.isArray(it.highlights) ? it.highlights.map(normalizeHighlight).filter(Boolean) : [];
   }
   if (it.type === 'video') {
@@ -154,7 +179,7 @@ export function serialize(board) {
           // Only ever persisted on PDF items; omitted entirely when there are none, so
           // boards without highlights serialise exactly as they did in v1.
           const hl = Array.isArray(it.highlights) ? it.highlights : [];
-          if (hl.length) o.highlights = hl.map((h) => ({ id: h.id, page: h.page, color: h.color, rects: h.rects }));
+          if (hl.length) o.highlights = hl.map((h) => ({ id: h.id, pageIndex: h.pageIndex, quadPoints: h.quadPoints, rect: h.rect, rotation: h.rotation, outlines: h.outlines, color: h.color, opacity: h.opacity, thickness: h.thickness, deleted: h.deleted }));
         }
         if (it.type === 'video') { o.start = it.start ?? 0; o.end = it.end ?? null; }
         return o;

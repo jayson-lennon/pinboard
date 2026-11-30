@@ -64,8 +64,10 @@ Chromium (`/usr/bin/chromium`) if present, else Playwright's.
 npm install && npm run build && python3 server.py
 ```
 
-`npm run build` writes `build/` (git-ignored). The pdf.js worker is copied to
-`build/pdf.worker.min.mjs` — it cannot be bundled.
+`npm run build` writes `build/` (git-ignored) and copies `vendor/pdfjs/` (the official
+mozilla/pdf.js GENERIC release) to `build/pdfjs/`. PDF items embed its `viewer.html` in an
+iframe, so it must be served as real files, not bundled — `viewer.html`, `viewer.mjs`, the
+worker and the cmaps / standard_fonts / wasm it resolves relative to itself.
 
 ## Invariants — check before every commit
 
@@ -91,7 +93,7 @@ python3 -c "import ast,sys; ..."                   # see test_server / stdlib au
 ## Conventions
 
 - Vanilla JS ES modules. No framework, no state library, no CSS framework.
-- The only runtime npm dependencies are `konva` and `pdfjs-dist`.
+- The only runtime npm dependency is `konva`. pdf.js is vendored under `vendor/pdfjs` (see Build).
 - Item views live in `src/items/<type>.js` and export `mount(item, ctx)` returning
   `{ el, destroy, ... }`. A view must never throw for a bad file — render a
   placeholder (`items/common.js`).
@@ -112,7 +114,7 @@ src/keymap.js      KeyboardEvent → key        src/camera.js screen ↔ board m
 src/tabs.js        rail, status strip, hidden mode, toolbar
 src/board.js       camera, item layer, selection, handles, shield
 src/draw.js        Konva drawing layer        src/import.js  upload + item sizing
-src/items/         pdf.js image.js video.js html.js common.js
+src/items/         pdf.js image.js video.js html.js common.js (pdfview.js = viewer bridge)
 scripts/           build.mjs, check_keybinds.mjs, visual*.mjs
 test/              *.test.mjs (node:test), test_server.py (unittest), fixtures/
 ```

@@ -24,7 +24,7 @@ export class Board {
   constructor(store, shell, cb = {}) {
     this.store = store;
     this.shell = shell;
-    this.cb = cb; // { pdfRemoveHighlight(item, id) } — history entries are pushed by main.js
+    this.cb = cb;
     this.layer = document.getElementById('item-layer');
     this.host = document.getElementById('board');
     this.camera = new Camera(store.tab.camera);
@@ -417,7 +417,6 @@ export class Board {
   }
 
   // ---------- PDF highlights (called by the pdf view; history lives in main.js) ----------
-  pdfRemoveHighlight(item, id) { this.cb.pdfRemoveHighlight?.(item, id); }
 
   // ---------- item operations (called by main.js keys / drop) ----------
   add(item) {
@@ -457,7 +456,7 @@ export class Board {
       // Deep-copy highlights: a shallow spread would make both items share ONE array,
       // so undoing a highlight on the copy would also change the original.
       const c = { ...it, id: uid('it'), x: it.x + 24, y: it.y + 24 };
-      if (Array.isArray(it.highlights)) c.highlights = it.highlights.map((h) => ({ ...h, id: uid('hl'), rects: h.rects.map((r) => [...r]) }));
+      if (Array.isArray(it.highlights)) c.highlights = it.highlights.map((h) => ({ ...h, id: uid('hl'), quadPoints: [...h.quadPoints], rect: [...h.rect], color: [...h.color], outlines: h.outlines.map((o) => [...o]) }));
       items.push(c); copies.push(c);
     }
     if (!copies.length) return;

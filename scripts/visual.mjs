@@ -4,7 +4,7 @@
 // Usage: node scripts/visual.mjs [checkpoint-filter]
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from './net.mjs';
@@ -21,7 +21,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- temp project with a copy of build/ ----
 const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
-for (const f of ['index.html', 'bundle.js', 'styles.css', 'pdf.worker.min.mjs']) {
+cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
+for (const f of ['index.html', 'bundle.js', 'styles.css']) {
   copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 }
 mkdirSync(join(proj, 'media'), { recursive: true });

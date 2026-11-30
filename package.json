@@ -15,8 +15,7 @@
     "visual": "node scripts/visual.mjs && node scripts/visual-board.mjs && node scripts/visual-draw.mjs && node scripts/visual-video.mjs"
   },
   "dependencies": {
-    "konva": "^9.3.20",
-    "pdfjs-dist": "^5.4.149"
+    "konva": "^9.3.20"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

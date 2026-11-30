@@ -64,12 +64,11 @@ Adding a file that is already in the project (same bytes) doesn't store a second
 the new item simply points at the existing one.
 
 To put the same PDF on the board at several pages, add it several times (or duplicate
-an item with `Ctrl+D`) and change the page on each copy. Every PDF has `‹ n / N ›`
-page controls in its top-right corner: click `‹` / `›` to step, or click the `n / N`
-text, type a page number and press `Enter` (`Esc` cancels). With a PDF selected you
-can also use `Ctrl+Page Up` / `Ctrl+Page Down`. Inside an interacted PDF, the mouse
-wheel turns pages. To select or highlight text you need the page's text layer: hold
-`Alt` over the PDF and drag, or double-click it first (see below).
+an item with `Ctrl+D`) and change the page on each copy. A PDF item **is** the pdf.js
+viewer (the same one Firefox uses), embedded in the item: it has its own toolbar with
+page number, zoom, print and find (`Ctrl+F`), the mouse wheel scrolls and turns pages,
+and `Ctrl+Page Up` / `Ctrl+Page Down` step pages for the selected item. Hold `Alt` over
+it to interact without double-clicking (see below).
 
 ## Working with items
 
@@ -111,14 +110,14 @@ A few values that are not key bindings live in `src/keys.js` (`CONFIG`); edit an
 
 ### PDF: select and highlight text
 
-Double-click a PDF to enter `INTERACT`. Its text becomes real, selectable text: drag
-over it with the cursor and copy as usual. A scanned page with no text layer says so.
+Double-click a PDF (or hold `Alt` over it) to interact. It's the real pdf.js viewer, so
+text selection is the real thing: drag over the page with the cursor and copy as usual.
 
-To highlight: select some text and press `H`. The highlight is drawn in your current
-pen colour and stays on its words when the item is resized, moved, rotated or zoomed.
-Click a highlight (while the PDF is interacted) to remove it. Both adding and removing
-are in the undo history. Highlights belong to the item, so a duplicated tab or item
-starts with its own copy.
+To highlight: select some text and click **Highlight** on the small floating toolbar
+that appears over the selection. Highlights are saved with the board and come back after
+a reload. To remove one, interact with the PDF, click the highlight and press `Delete`
+(or use the viewer's own annotation tools). Highlights belong to the item, so a
+duplicated tab or item starts with its own copy.
 
 ## Video: play a range
 
@@ -198,7 +197,7 @@ switch tabs or leave the page. There is no save button. The board is a single
 | `Ctrl+Z` | Undo |
 | `Ctrl+Shift+Z` | Redo |
 | `Ctrl+Y` | Redo |
-| `H` | Highlight selected PDF text (while a PDF is in INTERACT); otherwise hide chrome for recording (rail, status, toolbar slide to the edges) |
+| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
 sideways · double-click an item = interact · hold `Alt` over an item = interact while held.

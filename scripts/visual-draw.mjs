@@ -1,7 +1,7 @@
 // Drawing layer visual driver: strokes above items, tools, eraser, unified undo/redo.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from './net.mjs';
@@ -15,7 +15,8 @@ const report = [];
 
 const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
-for (const f of ['index.html', 'bundle.js', 'styles.css', 'pdf.worker.min.mjs']) copyFileSync(join(root, 'build', f), join(proj, 'build', f));
+cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
+for (const f of ['index.html', 'bundle.js', 'styles.css']) copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 mkdirSync(join(proj, 'media'), { recursive: true });
 mkdirSync(join(proj, 'fixtures'), { recursive: true });
 for (const f of ['checker.png', 'widget.html']) copyFileSync(join(root, 'test/fixtures', f), join(proj, 'fixtures', f));

@@ -2,7 +2,7 @@
 // Usage: node scripts/visual-board.mjs
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from './net.mjs';
@@ -16,7 +16,8 @@ const report = [];
 
 const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
-for (const f of ['index.html', 'bundle.js', 'styles.css', 'pdf.worker.min.mjs']) {
+cpSync(join(root, 'build/pdfjs'), join(proj, 'build', 'pdfjs'), { recursive: true });
+for (const f of ['index.html', 'bundle.js', 'styles.css']) {
   copyFileSync(join(root, 'build', f), join(proj, 'build', f));
 }
 mkdirSync(join(proj, 'media'), { recursive: true });
