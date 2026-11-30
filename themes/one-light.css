@@ -1,5 +1,5 @@
-/* theme name=Light mode=light tm=one-light */
-/* pinboard's light look. Item content (code, markdown) uses the `one-light` TextMate theme
+/* theme name="One Light" mode=light tm=one-light */
+/* pinboard's default light look. Item content (code, markdown) uses the `one-light` TextMate theme
    that ships with @shikijs/themes for its syntax colours — hence tm=one-light.
    Every theme must define the complete set below; the app never mixes variables across
    themes (build.mjs refuses to build an incomplete one).
@@ -8,7 +8,7 @@
    image of the dark theme where it is brighter: a lattice that reads as a step without
    shouting. Contrast: fg on panel 15.8:1, fg-dim on panel 6.0:1, accent on bg 4.3:1. */
 
-[data-theme="light"] {
+[data-theme="one-light"] {
   --bg: #f4f5f7;
   --bg-grid: #e3e5e9;
   --bg-panel: #ffffff;

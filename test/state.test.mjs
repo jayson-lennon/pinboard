@@ -295,15 +295,21 @@ test('serialize() round-trips exactly: JSON.parse gives back the identical board
 
 // ---------- theme + mode (optional v3 fields; old boards load dark + system) ----------
 
-test('an old board with no theme/mode loads dark + system (backward compatible)', () => {
+test('an old board with no theme/mode loads Sonokai + system (backward compatible)', () => {
+  // The default is named for its palette, not its mode. Boards saved before the rename hold
+  // 'dark' / 'light'; Themes.get() resolves those (see themes.test.mjs) and main.js writes
+  // the resolved id back on the next save.
   const b = normalize({ version: 3, railSide: 'right', tabs: [{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] }] });
-  assert.equal(b.theme, 'dark');
+  assert.equal(b.theme, 'sonokai');
   assert.equal(b.mode, 'system');
   const n = normalize(null);
-  assert.equal(n.theme, 'dark');
+  assert.equal(n.theme, 'sonokai');
   assert.equal(n.mode, 'system');
+  // a legacy id is preserved verbatim by the model (resolution is Themes' job, not the model's)
+  assert.equal(normalize({ theme: 'dark', tabs: [{ name: 'T' }] }).theme, 'dark');
+  assert.equal(normalize({ theme: 'light', tabs: [{ name: 'T' }] }).theme, 'light');
   const e = emptyBoard();
-  assert.equal(e.theme, 'dark');
+  assert.equal(e.theme, 'sonokai');
   assert.equal(e.mode, 'system');
 });
 
@@ -318,12 +324,12 @@ test('a saved theme and mode are preserved; each valid mode round-trips', () => 
   }
 });
 
-test('a junk mode falls back to system; an empty/non-string theme falls back to dark', () => {
+test('a junk mode falls back to system; an empty/non-string theme falls back to the default (sonokai)', () => {
   assert.equal(normalize({ mode: 'neon', tabs: [{ name: 'T' }] }).mode, 'system');
   assert.equal(normalize({ mode: 3, tabs: [{ name: 'T' }] }).mode, 'system');
   assert.equal(normalize({ mode: '', tabs: [{ name: 'T' }] }).mode, 'system');
-  assert.equal(normalize({ theme: '', tabs: [{ name: 'T' }] }).theme, 'dark');
-  assert.equal(normalize({ theme: 42, tabs: [{ name: 'T' }] }).theme, 'dark');
+  assert.equal(normalize({ theme: '', tabs: [{ name: 'T' }] }).theme, 'sonokai');
+  assert.equal(normalize({ theme: 42, tabs: [{ name: 'T' }] }).theme, 'sonokai');
 });
 
 test('serialize writes theme and mode as persisted fields', () => {

@@ -4,7 +4,8 @@
 // {
 //   version: 3,
 //   railSide: 'left' | 'right',
-//   theme: '<id of a theme file in build/themes/>' (default 'dark'),
+//   theme: '<id of a theme file in build/themes/>' (default 'sonokai'; older boards may say
+//          'dark' or 'light', which resolve to the renamed themes),
 //   mode: 'light' | 'dark' | 'system' (default 'system' — follows the OS),
 //   currentTab: <index into tabs>,
 //   tabs: [ { id, name, camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
@@ -34,7 +35,7 @@ export function uid(prefix = 'id') {
 
 export const ITEM_TYPES = ['pdf', 'image', 'video', 'html', 'markdown', 'text'];
 export const THEME_MODES = ['light', 'dark', 'system'];
-export const DEFAULT_THEME = 'dark';
+export const DEFAULT_THEME = 'sonokai'; // the default dark theme's id (themes/sonokai.css)
 export const DEFAULT_MODE = 'system';
 export const STROKE_TOOLS = ['freehand', 'line', 'arrow', 'rect', 'ellipse'];
 export const MIN_SCALE = 0.05;

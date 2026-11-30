@@ -178,10 +178,10 @@ At the right end of the toolbar are two controls:
   system. In *system* mode the app follows your OS's light/dark setting, and changes
   the moment the OS does.
 - **Theme picker.** Lists the installed themes for the current mode (in system mode,
-  for the scheme the OS is currently using). Six are installed: **Dark** and **Light** (the
-  defaults), plus **GitHub Dark**, **GitHub Light**, **Catppuccin Mocha** and **Catppuccin
-  Latte** — so you can try switching between two themes of the same mode. Each theme's code
-  and markdown colours follow its own palette (GitHub's, Catppuccin's, …).
+  for the scheme the OS is currently using). Six are installed: **Sonokai** and **One Light**
+  (the defaults), plus **GitHub Dark**, **GitHub Light**, **Catppuccin Mocha** and **Catppuccin
+  Latte** — so you can try switching between themes of the same mode. Each theme is named for
+  its palette, and its code and markdown colours follow that palette.
 
 The whole app follows — the rail, status strip, toolbar, board grid, selection handles
 and the document items. Your choice is saved in `board.json` with the rest of the board,
@@ -191,19 +191,20 @@ colours; a web page is rendered as its author wrote it.)
 ### Adding a theme
 
 A theme is one CSS file in the `themes/` folder — and that is all it is. Copy
-`themes/dark.css`, give it a unique file name, and edit the header comment and the
-colour variables:
+`themes/sonokai.css` (or any other theme), give it a unique file name, and edit the header
+comment and the colour variables:
 
 ```css
 /* theme name=Sepia mode=dark tm=sonokai */
 [data-theme="sepia"] {
   --bg: #2b2416;
   --bg-grid: #3a3122;
-  /* …every variable from themes/dark.css… */
+  /* …every variable from themes/sonokai.css… */
 }
 ```
 
-`name=` is what the picker shows and `mode=` is `light` or `dark`. `tm=` names the
+`name=` is what the picker shows — quote it if it has spaces (`name="One Light"`), or
+the build refuses the file rather than shortening the label. `mode=` is `light` or `dark`. `tm=` names the
 **TextMate theme** used for every colour inside text and markdown items — code tokens, the
 panel's background and text, and a markdown document's links and accents. It may name any of
 the ~65 themes [Shiki](https://shiki.style/themes) publishes (`monokai`, `github-dark`,
@@ -218,7 +219,7 @@ never downloads the other sixty.
 Drop the file into `build/themes/` and reload the page: the server lists that folder
 and the app reads each file's header, so the new theme is in the picker at once — **no
 rebuild needed**. (Developers put it in `themes/` so `npm run build` copies it; the
-build also checks it.) Every variable from `dark.css` must be defined; the build fails
+build also checks it.) Every variable from `sonokai.css` must be defined; the build fails
 on a theme that misses one, and at runtime such a file is skipped with a warning in
 the browser console rather than breaking the app.
 

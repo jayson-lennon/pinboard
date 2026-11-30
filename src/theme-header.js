@@ -35,6 +35,13 @@ export function parseThemeHeader(css) {
   for (const a of m[1].matchAll(/([a-z][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g)) {
     attrs[a[1].toLowerCase()] = (a[2] ?? a[3] ?? a[4] ?? '').trim();
   }
+  // An UNQUOTED value ends at the first space, so `name=One Light mode=light` would read as
+  // "One". That is almost always a mistake, so surface it instead of silently shortening the
+  // picker's label: a bare word after an attribute that is not itself `key=` is a stray.
+  const stray = /(?:^|\s)(?!theme\b)[a-z][a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"']+)(\s+(?![a-z][a-z0-9_-]*\s*=)[^\s"']+)/i.exec(m[1]);
+  if (stray) {
+    throw new Error(`theme header: stray "${stray[1].trim()}" after an unquoted value — a value with spaces must be quoted (name="One Light")`);
+  }
   const name = attrs.name;
   const mode = attrs.mode;
   const tm = attrs.tm;

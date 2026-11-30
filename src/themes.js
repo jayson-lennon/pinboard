@@ -17,7 +17,14 @@
 import { missingThemeVars, parseThemeHeader, themeIdFromFile } from './theme-header.js';
 
 export const MODES = ['light', 'dark', 'system'];
-const FALLBACK_ID = 'dark';
+// The default theme for each mode, by id. These are the themes the shipped set is built around
+// (Sonokai for dark, One Light for light); a project without them falls back to the first
+// theme of the mode. Explicit ids rather than a magic name, so a theme file may be called
+// anything and the picker shows its real name.
+export const DEFAULT_THEME = { dark: 'sonokai', light: 'one-light' };
+// Ids older boards may have saved, from when the default themes were files called dark.css and
+// light.css. They resolve to the renamed themes so an existing board.json keeps its look.
+const LEGACY_IDS = { dark: 'sonokai', light: 'one-light' };
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 export class Themes {
@@ -68,12 +75,17 @@ export class Themes {
 
   list() { return [...this.themes.values()]; }
 
-  get(id) { return this.themes.get(id) || null; }
+  // The theme record for an id. An id saved by an older build (dark / light) resolves to the
+  // theme it was renamed to, provided that theme is installed.
+  get(id) {
+    if (typeof id !== 'string') return null;
+    return this.themes.get(id) || this.themes.get(LEGACY_IDS[id.toLowerCase()]) || null;
+  }
 
   ofMode(mode) { return this.list().filter((t) => t.mode === mode); }
 
-  // The fallback theme when a saved theme is missing: 'dark' if installed, else the first one.
-  fallback() { return this.get(FALLBACK_ID) || this.list()[0] || null; }
+  // The fallback theme when nothing else fits: the dark default if installed, else the first one.
+  fallback() { return this.get(DEFAULT_THEME.dark) || this.list()[0] || null; }
 
   systemMode() { return this._mm()?.matches ? 'dark' : 'light'; }
 
@@ -87,11 +99,11 @@ export class Themes {
     const pref = preferred && this.get(preferred);
     if (pref && pref.mode === want) return pref;
     // The saved theme doesn't fit this mode (e.g. a saved dark theme under a light OS). Prefer
-    // that mode's DEFAULT theme — the one literally named 'light' or 'dark' — before falling
+    // that mode's DEFAULT theme (DEFAULT_THEME, by id) before falling
     // back to whichever theme of the mode happens to sort first. Otherwise merely installing
     // another theme would silently change the look (adding "catppuccin-latte" made a light
     // board boot into it instead of Light).
-    const def = this.get(want);
+    const def = this.get(DEFAULT_THEME[want]);
     if (def && def.mode === want) return def;
     return this.ofMode(want)[0] || this.fallback();
   }

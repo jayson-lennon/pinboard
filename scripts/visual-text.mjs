@@ -212,7 +212,7 @@ await checkpoint('5-script-sandboxed', 'Is there a markdown item titled "Not tru
 
 await checkpoint('6-toggle-light', 'After ONE click on the mode button: is the WHOLE app now light — white rail, light board with a slightly darker lattice, toolbar light — and have the code/markdown items flipped to a light panel with dark text, keeping their syntax colours? Does the button now read "☀ light"?', 'everything light, items flipped', async () => {
   await page.click('.mode-btn');
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light');
   await sleep(300);
 });
 const lightPixels = await pixels();
@@ -227,14 +227,14 @@ await checkpoint('7-persist-light', 'After a reload: is the app STILL light (not
 
 await checkpoint('8-system-follows-os', 'After clicking the mode button once more (to "◐ system") and then switching the OS preference to LIGHT: is the app light? Then — the driver does it again — after switching the OS to DARK: is the app dark? (Last screenshot = dark.)', 'system tracks the OS live', async () => {
   await page.click('.mode-btn'); // light → dark
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai');
   await page.click('.mode-btn'); // dark → system
   await page.waitForFunction(() => document.querySelector('.mode-btn').textContent.includes('system'));
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light', null, { timeout: 4000 });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
   ctx_lightUnderSystem = await facts();
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 4000 });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
 });
 
 await checkpoint('9-picker', 'Does the theme picker list the themes of the active mode (just "Dark" while dark) and is it present (not missing) next to the mode button? If there were a second dark theme it would appear here.', 'picker present', async () => {})
@@ -256,7 +256,7 @@ await checkpoint('11-drop-in-theme-no-rebuild', 'After writing a new theme file 
   // mode an explicit choice instead of depending on emulation surviving the reload.
   // Click the real toggle until it reads dark (it cycles light → dark → system).
   for (let i = 0; i < 3 && !(await page.evaluate(() => /dark/.test(document.querySelector('.mode-btn')?.textContent || '') && !/system/.test(document.querySelector('.mode-btn')?.textContent || ''))); i++) await page.click('.mode-btn');
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai');
   // The picker is disabled while fewer than two themes are known (nothing to choose), so
   // "enabled" IS the signal that the dropped-in file has been discovered — wait for that.
   await page.waitForFunction(() => { const s = document.querySelector('.theme-select'); return s && !s.disabled && s.options.length >= 2; }, null, { timeout: 5000 });
@@ -340,9 +340,9 @@ const fails = [];
 const check = (ok, msg) => { if (!ok) fails.push(msg); };
 const f1 = F['1-empty-dark-system'], f2 = F['2-markdown'], f3 = F['3-text-code-plain'], f4 = F['4-latin1-placeholder'], f5 = F['5-script-sandboxed'], f6 = F['6-toggle-light'], f7 = F['7-persist-light'], f8 = F['8-system-follows-os'], f9 = F['9-picker'], f10 = F['10-interact-scroll'], f11 = F['11-drop-in-theme-no-rebuild'];
 if (f1) {
-  check(f1.dataTheme === 'dark' && f1.boardMode === 'system', '1: boots dark + system');
+  check(f1.dataTheme === 'sonokai' && f1.boardMode === 'system', '1: boots Sonokai (the dark default) + system');
   check(/system/.test(f1.modeBtn), '1: mode button reads system');
-  check(f1.themeLink === 'themes/dark.css', '1: theme stylesheet is the dark file');
+  check(f1.themeLink === 'themes/sonokai.css', '1: theme stylesheet is Sonokai (the dark default)');
 }
 if (f2) {
   const m = byType(f2, 'markdown');
@@ -370,26 +370,26 @@ if (f5) {
   check(s?.sandbox === 'allow-same-origin', '5: sandboxed');
 }
 if (f6) {
-  check(f6.dataTheme === 'light' && f6.boardMode === 'light', '6: one click → light');
+  check(f6.dataTheme === 'one-light' && f6.boardMode === 'light', '6: one click → One Light');
   check(/light/.test(f6.modeBtn), '6: button reads light');
   check(f6.items.filter((i) => i.frameMode).every((i) => i.frameMode === 'light'), '6: every doc frame flipped to light without re-render');
   check(f6.cssVars['--bg'].toLowerCase() === '#f4f5f7', `6: --bg is the light value (${f6.cssVars['--bg']})`);
   check(f6.history === f5.history, `6: a theme change pushes NO undo entry (${f5.history} → ${f6.history})`);
 }
 if (f7) {
-  check(f7.dataTheme === 'light' && f7.boardMode === 'light', '7: light survives reload');
+  check(f7.dataTheme === 'one-light' && f7.boardMode === 'light', '7: One Light survives reload');
   check(f7.items.length === 6, `7: all six items persisted (${f7.items.length})`);
-  check(boardAfter7?.mode === 'light' && boardAfter7?.theme === 'light', `7: board.json records mode=light, theme=light (got ${JSON.stringify([boardAfter7?.mode, boardAfter7?.theme])})`);
+  check(boardAfter7?.mode === 'light' && boardAfter7?.theme === 'one-light', `7: board.json records mode=light, theme=one-light (got ${JSON.stringify([boardAfter7?.mode, boardAfter7?.theme])})`);
 }
 if (f8) {
-  check(ctx_lightUnderSystem?.dataTheme === 'light', '8: under system, an OS switch to light flipped the app live');
-  check(f8.dataTheme === 'dark' && f8.boardMode === 'system', '8: and back to dark; mode is system');
+  check(ctx_lightUnderSystem?.dataTheme === 'one-light', '8: under system, an OS switch to light flipped the app to One Light live');
+  check(f8.dataTheme === 'sonokai' && f8.boardMode === 'system', '8: and back to Sonokai; mode is system');
   check(f8.items.filter((i) => i.frameMode).every((i) => i.frameMode === 'dark'), '8: doc frames followed the OS flip');
 }
 if (f9) {
   // Every option must be a DARK theme (the app is in dark mode here) and none may be light.
-  const DARK_IDS = ['dark', 'github-dark', 'catppuccin-mocha'];
-  const LIGHT_IDS = ['light', 'github-light', 'catppuccin-latte'];
+  const DARK_IDS = ['sonokai', 'github-dark', 'catppuccin-mocha'];
+  const LIGHT_IDS = ['one-light', 'github-light', 'catppuccin-latte'];
   const ids = f9.themeOptions.map((o) => o.split(':')[0]);
   check(ids.length >= 1 && ids.every((i) => DARK_IDS.includes(i)), `9: picker lists only dark-mode themes (${f9.themeOptions})`);
   check(!ids.some((i) => LIGHT_IDS.includes(i)), `9: no light theme leaks into the dark picker (${f9.themeOptions})`);

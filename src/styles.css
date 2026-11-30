@@ -8,7 +8,7 @@
    geometry/typography variables (--edge, --rail-w, …) are global and never themed. */
 
 :root {
-  /* fallback == themes/dark.css (keep in sync; the unit tests assert the two agree) */
+  /* fallback == themes/sonokai.css, the default dark theme (keep in sync; the unit tests assert the two agree) */
   --bg: #1b1d22;
   --bg-grid: #282c35;
   --bg-panel: #121418;

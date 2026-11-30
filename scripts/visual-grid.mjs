@@ -96,7 +96,7 @@ await page.waitForSelector('.status-mode');
 // The cycle is system → light → dark → system and the theme applies asynchronously after a
 // click, so read the SETTLED state after each click rather than racing ahead: three blind
 // clicks from 'system' land back on 'system'.
-const isDark = () => page.evaluate(() => document.documentElement.dataset.theme === 'dark' && !/system/.test(document.querySelector('.mode-btn')?.textContent || ''));
+const isDark = () => page.evaluate(() => document.documentElement.dataset.theme === 'sonokai' && !/system/.test(document.querySelector('.mode-btn')?.textContent || ''));
 for (let i = 0; i < 3 && !(await isDark()); i++) {
   await page.click('.mode-btn');
   await sleep(300); // let the stylesheet load and the button text update

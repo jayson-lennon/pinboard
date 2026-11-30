@@ -97,25 +97,25 @@ class ServerTest(unittest.TestCase):
 
     def test_themes_lists_css_files_in_build_themes(self):
         os.makedirs(os.path.join(self.tmp, "build", "themes"), exist_ok=True)
-        for name in ("dark.css", "light.css", "notes.txt", "sonokai-default.json"):
+        for name in ("sonokai.css", "one-light.css", "notes.txt", "sonokai-default.json"):
             with open(os.path.join(self.tmp, "build", "themes", name), "w") as f:
                 f.write("/* theme name=X mode=dark tm=y */" if name.endswith(".css") else "x")
         status, headers, body = self.get("/themes")
         self.assertEqual(status, 200)
         self.assertTrue(headers["Content-Type"].startswith("application/json"))
-        self.assertEqual(json.loads(body), {"files": ["dark.css", "light.css"]}, "only .css files, sorted")
+        self.assertEqual(json.loads(body), {"files": ["one-light.css", "sonokai.css"]}, "only .css files, sorted")
 
     def test_themes_listing_is_reread_so_a_dropped_in_theme_needs_no_restart(self):
         themes_dir = os.path.join(self.tmp, "build", "themes")
         os.makedirs(themes_dir, exist_ok=True)
-        with open(os.path.join(themes_dir, "dark.css"), "w") as f:
-            f.write("/* theme name=Dark mode=dark tm=sonokai */")
+        with open(os.path.join(themes_dir, "sonokai.css"), "w") as f:
+            f.write("/* theme name=Sonokai mode=dark tm=sonokai */")
         before = json.loads(self.get("/themes")[2])
         with open(os.path.join(themes_dir, "sepia.css"), "w") as f:
             f.write("/* theme name=Sepia mode=dark tm=sonokai */")
         after = json.loads(self.get("/themes")[2])
-        self.assertEqual(before, {"files": ["dark.css"]})
-        self.assertEqual(after, {"files": ["dark.css", "sepia.css"]}, "the new file is listed on the next request")
+        self.assertEqual(before, {"files": ["sonokai.css"]})
+        self.assertEqual(after, {"files": ["sepia.css", "sonokai.css"]}, "the new file is listed on the next request")
 
     def test_themes_without_a_themes_folder_is_an_empty_list_not_an_error(self):
         self.assertEqual(json.loads(self.get("/themes")[2]), {"files": []})

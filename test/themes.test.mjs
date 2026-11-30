@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../src/theme-header.js';
-import { MODES, Themes } from '../src/themes.js';
+import { DEFAULT_THEME, MODES, Themes } from '../src/themes.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const themesDir = join(root, 'themes');
@@ -31,6 +31,17 @@ test('parseThemeHeader rejects: no header, header not first, missing keys, bad m
   assert.equal(parseThemeHeader('/* theme name=X mode=DARK tm=y */'), null, 'mode is lowercase');
   assert.equal(parseThemeHeader(null), null);
   assert.equal(parseThemeHeader(42), null);
+});
+
+test('parseThemeHeader refuses an unquoted multi-word value instead of silently truncating it', () => {
+  // name=One Light mode=light would otherwise read as "One" — a shortened picker label with
+  // no sign anything went wrong. The build runs this too, so a theme file fails fast.
+  assert.throws(() => parseThemeHeader('/* theme name=One Light mode=light tm=one-light */'), /stray "Light"/);
+  assert.throws(() => parseThemeHeader('/* theme name=GitHub Dark mode=dark tm=github-dark */'), /stray "Dark"/);
+  // quoted forms are fine, and a single-word value never trips it
+  assert.deepEqual(parseThemeHeader('/* theme name="One Light" mode=light tm=one-light */'), { name: 'One Light', mode: 'light', tm: 'one-light' });
+  assert.deepEqual(parseThemeHeader("/* theme name='One Light' mode=light tm=one-light */"), { name: 'One Light', mode: 'light', tm: 'one-light' });
+  assert.deepEqual(parseThemeHeader('/* theme name=Sonokai mode=dark tm=sonokai */'), { name: 'Sonokai', mode: 'dark', tm: 'sonokai' });
 });
 
 test('themeIdFromFile strips .css and lower-cases', () => {
@@ -82,14 +93,14 @@ test('THEME_VARS is the complete set styles.css reads as a theme colour', () => 
   assert.deepEqual(unbacked, [], 'every colour var(--x) in styles.css is one of THEME_VARS');
 });
 
-test('the :root fallback block in styles.css equals themes/dark.css value for value', () => {
+test('the :root fallback block in styles.css equals themes/sonokai.css (the default dark theme) value for value', () => {
   const styles = readFileSync(join(root, 'src/styles.css'), 'utf8');
   const rootBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(styles)?.[1] || '';
-  const dark = cssOf('dark.css');
+  const dark = cssOf('sonokai.css');
   const val = (css, v) => new RegExp(`${v}\\s*:\\s*([^;]+);`).exec(css)?.[1]?.trim().toLowerCase();
   for (const v of THEME_VARS) {
     assert.ok(val(rootBlock, v) !== undefined, `styles.css :root defines ${v} (the pre-theme fallback)`);
-    assert.equal(val(rootBlock, v), val(dark, v), `${v}: :root fallback matches dark.css`);
+    assert.equal(val(rootBlock, v), val(dark, v), `${v}: :root fallback matches sonokai.css`);
   }
 });
 
@@ -112,7 +123,7 @@ function fakeFs(files) {
   f.calls = calls;
   return f;
 }
-const GOOD = (id, mode = 'dark') => `/* theme name=${id} mode=${mode} tm=sonokai */\n[data-theme=${id.toLowerCase()}]{${THEME_VARS.map((v) => `${v}:#123456`).join(';')}}`;
+const GOOD = (id, mode = 'dark') => `/* theme name="${id}" mode=${mode} tm=sonokai */\n[data-theme=${id.toLowerCase()}]{${THEME_VARS.map((v) => `${v}:#123456`).join(';')}}`;
 const quiet = async (fn) => { const w = console.warn; console.warn = () => {}; try { return await fn(); } finally { console.warn = w; } };
 
 test('discover() reads every file the server lists, taking name/mode/tm from each header', async () => {
@@ -175,27 +186,27 @@ test('discover() asks the server for the listing fresh (cache:no-store) so a dro
 // "catppuccin-mocha" made a fresh board boot into it instead of Dark (alphabetical order).
 test('resolve(): the default theme beats an alphabetically-earlier one when the saved theme does not fit the mode', () => {
   const many = [
-    { id: 'catppuccin-mocha', name: 'Catppuccin', mode: 'dark', file: 'a.css', tm: 'x' },
-    { id: 'dark', name: 'Dark', mode: 'dark', file: 'dark.css', tm: 'x' },
-    { id: 'github-dark', name: 'GitHub', mode: 'dark', file: 'g.css', tm: 'x' },
-    { id: 'catppuccin-latte', name: 'Catppuccin', mode: 'light', file: 'b.css', tm: 'x' },
-    { id: 'light', name: 'Light', mode: 'light', file: 'light.css', tm: 'x' },
+    { id: 'catppuccin-mocha', name: 'Catppuccin Mocha', mode: 'dark', file: 'a.css', tm: 'x' },
+    { id: 'sonokai', name: 'Sonokai', mode: 'dark', file: 'sonokai.css', tm: 'x' },
+    { id: 'github-dark', name: 'GitHub Dark', mode: 'dark', file: 'g.css', tm: 'x' },
+    { id: 'catppuccin-latte', name: 'Catppuccin Latte', mode: 'light', file: 'b.css', tm: 'x' },
+    { id: 'one-light', name: 'One Light', mode: 'light', file: 'one-light.css', tm: 'x' },
   ];
   // OS is LIGHT, saved theme is the dark default: it doesn't fit, so the LIGHT default wins
   // over the alphabetically-earlier 'catppuccin-latte'. (The other half of the regression.)
   const lightOs = new Themes(many, { matchMedia: () => fakeMM(false) });
-  assert.equal(lightOs.resolve('system', 'dark').id, 'light', 'light OS: the light default, not catppuccin-latte');
-  // OS is DARK, saved theme 'light' doesn't fit: the default 'dark' fits, so it wins over the
-  // alphabetically-earlier 'catppuccin-mocha'. This is the regression.
+  assert.equal(lightOs.resolve('system', 'sonokai').id, 'one-light', 'light OS: the light default, not catppuccin-latte');
+  // OS is DARK, saved theme 'one-light' doesn't fit: the default 'sonokai' fits, so it wins
+  // over the alphabetically-earlier 'catppuccin-mocha'. This is the regression.
   const darkOs = new Themes(many, { matchMedia: () => fakeMM(true) });
-  assert.equal(darkOs.resolve('system', 'light').id, 'dark', 'dark OS: the default, not catppuccin-mocha');
+  assert.equal(darkOs.resolve('system', 'one-light').id, 'sonokai', 'dark OS: the default, not catppuccin-mocha');
   // Explicit dark mode with a missing saved theme: still the default.
-  assert.equal(darkOs.resolve('dark', 'nope').id, 'dark');
+  assert.equal(darkOs.resolve('dark', 'nope').id, 'sonokai');
   // A saved theme that DOES fit always wins, default or not.
   assert.equal(darkOs.resolve('dark', 'github-dark').id, 'github-dark');
   // Without the default installed, the first of the mode is the fallback (unchanged behaviour).
-  const noDefault = new Themes(many.filter((t) => t.id !== 'dark'), { matchMedia: () => fakeMM(true) });
-  assert.equal(noDefault.resolve('system', 'light').id, 'catppuccin-mocha');
+  const noDefault = new Themes(many.filter((t) => t.id !== 'sonokai'), { matchMedia: () => fakeMM(true) });
+  assert.equal(noDefault.resolve('system', 'one-light').id, 'catppuccin-mocha');
 });
 
 
@@ -259,4 +270,30 @@ test('Themes.normalizeMode maps anything unknown to system; MODES is light|dark|
   for (const m of MODES) assert.equal(Themes.normalizeMode(m), m);
   assert.equal(Themes.normalizeMode('neon'), 'system');
   assert.equal(Themes.normalizeMode(undefined), 'system');
+});
+
+test('the default themes are named for their palettes: sonokai.css and one-light.css, id == tm', () => {
+  // The theme a mode defaults to must be installed, under its palette's name, and declare
+  // that same palette — so "Dark" is Sonokai and "Light" is One Light, by name.
+  for (const [mode, id] of Object.entries(DEFAULT_THEME)) {
+    const file = `${id}.css`;
+    assert.ok(themeFiles.includes(file), `${file} ships (the ${mode} default)`);
+    const css = cssOf(file);
+    const meta = parseThemeHeader(css);
+    assert.deepEqual(meta, { name: id === 'sonokai' ? 'Sonokai' : 'One Light', mode, tm: id }, `${file}: name is the palette's real name, mode=${mode}, tm=${id}`);
+    assert.equal(themeIdFromFile(file), id);
+    assert.ok(css.includes(`[data-theme="${id}"]`), `${file}: scoped to its own id`);
+  }
+  assert.ok(!themeFiles.includes('dark.css') && !themeFiles.includes('light.css'), 'no theme is called by its MODE');
+});
+
+test('legacy ids from older boards (dark / light) resolve to the renamed default themes', async () => {
+  const records = await Themes.discover({ fetch: fakeFs({ 'sonokai.css': GOOD('Sonokai'), 'one-light.css': GOOD('One Light', 'light'), 'catppuccin-mocha.css': GOOD('Catppuccin Mocha') }) });
+  const t = new Themes(records, { matchMedia: () => fakeMM(true) });
+  assert.equal(t.get('dark').id, 'sonokai', 'saved "dark" → Sonokai');
+  assert.equal(t.get('light').id, 'one-light', 'saved "light" → One Light');
+  // and resolution treats the legacy id as that theme
+  assert.equal(t.resolve('dark', 'dark').id, 'sonokai');
+  assert.equal(t.resolve('dark', 'light').id, 'sonokai', 'light saved, but dark mode → the dark default, not the saved light theme');
+  assert.equal(t.resolve('light', 'light').id, 'one-light', 'legacy light id in light mode → One Light');
 });
