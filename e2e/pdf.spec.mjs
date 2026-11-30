@@ -8,19 +8,24 @@ import { readFileSync } from 'node:fs';
 
 const PDF = { name: 'three-pages-text.pdf', mimeType: 'application/pdf', buffer: readFileSync(new URL('../test/fixtures/three-pages-text.pdf', import.meta.url)) };
 
-// Drop a PDF at (120, 60) and wait until the viewer has rendered page 1 fully: canvas,
-// text layer, and annotation-editor layer. Resolves the item's id.
+// True once EVERY viewer frame on the board has rendered page 1 fully — canvas, text
+// layer, and annotation-editor layer. A duplicated item or tab mounts a fresh viewer that
+// takes a moment to boot; `PDFViewerApplication` is undefined inside it until it has.
+const viewersReady = () => {
+  const frames = [...document.querySelectorAll('iframe.item-pdf-frame')];
+  return frames.length > 0 && frames.every((f) => {
+    const a = f.contentWindow?.PDFViewerApplication;
+    const p0 = a?.pdfViewer?.getPageView(0);
+    return a?.pdfViewer?.pagesCount > 0 && !!p0?.canvas && !!p0?.textLayer?.div && !!p0?.annotationEditorLayer?.div;
+  });
+};
+
+// Drop a PDF at (120, 60) and wait until its viewer has rendered page 1. Resolves the item's id.
 async function dropPdf(page, pinboard) {
   const { dropFiles } = await import('./fixture.mjs');
   await dropFiles(page, [PDF], { x: 120, y: 60 });
   await page.waitForSelector('iframe.item-pdf-frame', { timeout: 15000 });
-  await page.waitForFunction(() => {
-    const f = document.querySelector('iframe.item-pdf-frame');
-    const a = f?.contentWindow?.PDFViewerApplication;
-    const p0 = a?.pdfViewer?.getPageView(0);
-    return a?.pdfViewer?.pagesCount > 0 && !!p0?.canvas && !!p0?.textLayer?.div && !!p0?.annotationEditorLayer?.div;
-  }, null, { timeout: 20000 });
-  await page.waitForTimeout(400);
+  await page.waitForFunction(viewersReady, null, { timeout: 20000 });
   return page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf')?.id);
 }
 
@@ -57,6 +62,21 @@ async function highlightFirstSentence(page) {
   await btn.click();
   await page.waitForTimeout(800);
 }
+
+// True once EVERY PDF frame holds at least `n` highlight editors in total across the board.
+// A copied item or tab mounts a fresh viewer and THEN replays its annotations, so a viewer
+// that is merely ready can still hold none; wait on the highlights themselves. NOTE:
+// pdf.js `getEditors(page)` is a *generator* — iterate it with for..of; it has no .length.
+const highlightsReplayed = (n) => {
+  let count = 0;
+  for (const f of document.querySelectorAll('iframe.item-pdf-frame')) {
+    const a = f.contentWindow?.PDFViewerApplication;
+    const um = a?.pdfViewer?._layerProperties?.annotationEditorUIManager;
+    if (!um || !(a.pdfViewer.pagesCount > 0)) return false;
+    for (let i = 0; i < a.pdfViewer.pagesCount; i++) for (const e of um.getEditors(i)) if (e) count += 1;
+  }
+  return count >= n;
+};
 
 // Every highlight editor in EVERY PDF frame: page, hex colour, rendered fill.
 const allHighlights = (page) => page.evaluate(() => [...document.querySelectorAll('iframe.item-pdf-frame')].flatMap((f) => {
@@ -163,8 +183,9 @@ test('a highlight made in the viewer is saved to board.json', async ({ page, pin
   await dropPdf(page, pinboard);
   await interactFirst(page);
   await highlightFirstSentence(page);
-  // When the debounced save fires
-  await page.waitForTimeout(1500);
+  // When the debounced save carrying the highlight has landed (the drop's own save lands
+  // first and has no highlights, so poll on the highlight itself, not on "anything changed")
+  await expect.poll(() => pinboard.savedBoard()?.tabs[0].items.find((i) => i.type === 'pdf')?.highlights?.length ?? 0, { timeout: 8000 }).toBeGreaterThan(0);
   // Then board.json on disk holds the highlight
   const saved = pinboard.savedBoard();
   const item = saved.tabs[0].items.find((i) => i.type === 'pdf');
@@ -185,53 +206,9 @@ test('the stored highlight colour is 0..255 integers, as the viewer emits it', a
   expect(color.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)).toBe(true);
 });
 
-test('duplicating the item copies the highlight at the same colour, rendered and in the model', async ({ page, pinboard }) => {
-  // Given a PDF item with one highlight, in BOARD mode with the item selected
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await dropPdf(page, pinboard);
-  await interactFirst(page);
-  await highlightFirstSentence(page);
-  await page.waitForTimeout(600);
-  const before = await allHighlights(page);
-  const hexBefore = before[0].color.toLowerCase();
-  await backToBoard(page);
-  const fb = await page.locator('iframe.item-pdf-frame').first().boundingBox();
-  await page.mouse.click(fb.x + 4, fb.y + 4);
-  await page.waitForTimeout(150);
-  // When the item is duplicated with Ctrl+D
-  await page.keyboard.press('Control+d');
-  await page.waitForTimeout(2500);
-  await page.waitForFunction(() => document.querySelectorAll('iframe.item-pdf-frame').length === 2, null, { timeout: 10000 });
-  // Then there are twice the editors and every one renders the original colour
-  const after = await allHighlights(page);
-  expect(after.length).toBe(before.length * 2);
-  expect(after.every((h) => h.color.toLowerCase() === hexBefore)).toBe(true);
-});
-
-test('a duplicated highlight gets a fresh id so undoing the copy never touches the original', async ({ page, pinboard }) => {
-  // Given a PDF item with one highlight
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await dropPdf(page, pinboard);
-  await interactFirst(page);
-  await highlightFirstSentence(page);
-  await page.waitForTimeout(600);
-  const idBefore = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').highlights[0].id);
-  await backToBoard(page);
-  const fb = await page.locator('iframe.item-pdf-frame').first().boundingBox();
-  await page.mouse.click(fb.x + 4, fb.y + 4);
-  await page.waitForTimeout(150);
-  // When the item is duplicated
-  await page.keyboard.press('Control+d');
-  await page.waitForTimeout(600);
-  // Then there are two highlights with two different ids: the original keeps its id, the copy has a new one
-  const ids = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.flatMap((i) => (i.highlights ?? []).map((h) => h.id)));
-  expect(ids.length).toBe(2);
-  expect(new Set(ids).size).toBe(2);
-  expect(ids).toContain(idBefore);
-});
-
+// Item duplicate and the fresh-id rule are unit-tested in src/board/items.test.mjs ("a type
+// with a copy hook gets to regenerate inner ids"). This is the one e2e proof of the longest
+// chain — shell → items → a fresh viewer replaying the copied highlight.
 test('duplicating the tab copies the highlight at the same colour', async ({ page, pinboard }) => {
   // Given a tab with a highlighted PDF, in BOARD mode
   pinboard.seedBoard([{ name: 'T' }]);
@@ -244,8 +221,8 @@ test('duplicating the tab copies the highlight at the same colour', async ({ pag
   await backToBoard(page);
   // When the tab is duplicated with Ctrl+Shift+D
   await page.keyboard.press('Control+Shift+d');
-  await page.waitForTimeout(2500);
   await page.waitForSelector('iframe.item-pdf-frame', { timeout: 10000 });
+  await page.waitForFunction(highlightsReplayed, 1, { timeout: 15000 });
   // Then there are two tabs and the copied tab's highlight renders the same colour
   const tabs = await page.evaluate(() => document.getElementById('app').__pinboard.store.board.tabs.length);
   expect(tabs).toBe(2);
@@ -261,12 +238,12 @@ test('a highlight comes back in the viewer after a reload', async ({ page, pinbo
   await dropPdf(page, pinboard);
   await interactFirst(page);
   await highlightFirstSentence(page);
-  await page.waitForTimeout(1500);
-  // When the page is reloaded
+  // When the save carrying the highlight has landed and the page is reloaded
+  await expect.poll(() => pinboard.savedBoard()?.tabs[0].items.find((i) => i.type === 'pdf')?.highlights?.length ?? 0, { timeout: 8000 }).toBeGreaterThan(0);
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('iframe.item-pdf-frame', { timeout: 10000 });
-  await page.waitForFunction(() => { const f = document.querySelector('iframe.item-pdf-frame'); const a = f?.contentWindow?.PDFViewerApplication; const p0 = a?.pdfViewer?.getPageView(0); return a?.pdfViewer?.pagesCount > 0 && !!p0?.annotationEditorLayer?.div; }, null, { timeout: 20000 });
-  await page.waitForTimeout(800);
+  // Wait on the replayed highlight itself: the viewer mounts, then replays the saved annotation.
+  await page.waitForFunction(() => { const f = document.querySelector('iframe.item-pdf-frame'); const a = f?.contentWindow?.PDFViewerApplication; const um = a?.pdfViewer?._layerProperties?.annotationEditorUIManager; if (!um || !(a.pdfViewer.pagesCount > 0)) return false; for (let i = 0; i < a.pdfViewer.pagesCount; i++) for (const e of um.getEditors(i)) if (e.mode === 9 && (e.serialize()?.quadPoints?.length ?? 0) > 0) return true; return false; }, null, { timeout: 20000 });
   // Then the viewer has replayed the highlight
   const editors = await viewerFrame(page).evaluate(() => { const a = window.PDFViewerApplication; const um = a.pdfViewer._layerProperties.annotationEditorUIManager; const out = []; for (let i = 0; i < a.pdfViewer.pagesCount; i++) for (const e of um.getEditors(i)) out.push({ type: e.mode, quads: e.serialize()?.quadPoints?.length ?? 0 }); return out; });
   expect(editors.some((e) => e.type === 9 && e.quads > 0)).toBe(true);
@@ -282,7 +259,7 @@ test("the item's page follows the viewer when it scrolls to another page", async
   const b = await page.locator('iframe.item-pdf-frame').first().boundingBox();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.wheel(0, 3000);
-  await page.waitForTimeout(1200);
+  await page.waitForFunction(() => { const f = document.querySelector('iframe.item-pdf-frame'); return f?.contentWindow?.PDFViewerApplication?.pdfViewer?.currentPageNumber > 1; }, null, { timeout: 5000 });
   // Then the viewer is past page 1 and the model's page matches it
   const viewerPage = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.currentPageNumber);
   const modelPage = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page);

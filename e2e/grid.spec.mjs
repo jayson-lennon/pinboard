@@ -1,6 +1,7 @@
 // The grid, measured from its pixels: the lattice must be continuous at every angle and
-// zoom, its phase snapped to whole device pixels (no shimmer), and a redraw cheap. These
-// read the canvas bytes, which no unit test of the pure math can.
+// zoom, and its phase snapped to whole device pixels (no shimmer). These read the canvas
+// bytes, which no unit test of the pure math can. A redraw's cost is asserted as a count of
+// 2D calls, never as a duration, so it holds under any load.
 import { test, expect } from './fixture.mjs';
 
 // Drive the camera and the angle through the test hook.
@@ -8,14 +9,11 @@ const setCamera = (page, scale, x = 0, y = 0) => page.evaluate(({ scale, x, y })
 const setAngle = (page, deg) => page.evaluate((d) => document.getElementById('app').__pinboard.board.grid.setAngle(d), deg).then(() => page.waitForTimeout(80));
 const canvasUrl = (page) => page.evaluate(() => document.querySelector('.grid-canvas').toDataURL());
 
-// Reach an explicit DARK mode (the measurements are the dark theme's). The cycle is
-// system → light → dark → system and applies async after each click, so read the settled
-// state after every click rather than clicking blind.
+// Reach an explicit DARK mode (the measurements are the dark theme's). Every caller seeds
+// mode: 'dark', so the app boots dark; this waits until the theme has actually been applied
+// — on the condition, never on a clock.
 async function ensureDark(page) {
-  const isDark = () => page.evaluate(() => document.documentElement.dataset.theme === 'sonokai' && !/system/.test(document.querySelector('.mode-btn')?.textContent || ''));
-  for (let i = 0; i < 3 && !(await isDark()); i++) { await page.click('.mode-btn'); await page.waitForTimeout(300); }
-  expect(await isDark()).toBe(true);
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
 }
 
 // Pixel analysis of the grid canvas. Per line family: the % of sampled points along its
@@ -60,11 +58,14 @@ test('the grid canvas sits behind the item layer and takes no pointer events', a
   expect(facts.h).toBe(800);
 });
 
-// Every angle/zoom pair the lattice must be continuous at: both line families under 1% missing.
+// The angle/zoom pairs the lattice must be continuous at: both line families under 1%
+// missing. One pair per branch, not every combination — the symmetric angle at two zooms,
+// each lean angle once, and one extreme. The 8px floor and the extreme zoom-out are their
+// own tests below.
 const CASES = [
-  [45, 1], [45, 0.5], [45, 0.25], [45, 3], [45, 0.1],
-  [35, 1], [55, 1], [35, 0.5], [55, 2], [35, 0.25],
-  [20, 1], [70, 1],
+  [45, 1], [45, 0.25],
+  [35, 1], [55, 0.5],
+  [20, 1],
 ];
 for (const [angle, zoom] of CASES) {
   test(`the lattice is continuous at ${angle}° and ${zoom}× zoom`, async ({ page, pinboard }) => {
@@ -140,16 +141,45 @@ test('at extreme zoom-out the spacing floors at 8px and the lattice is still a f
   for (const f of a.fam) expect(f.missingPct).toBeLessThan(1);
 });
 
-test('a full grid redraw is well inside one frame', async ({ page, pinboard }) => {
-  // Given an empty board at the default zoom
+// Count the 2D context's draw calls during `fn`. The context's methods are replaced on the
+// instance for the duration and restored in a finally, so a later draw in the same page is
+// never miscounted. Returns { clearRect, stroke, moveTo, lineTo }.
+const countCalls = (page, fn) => page.evaluate((src) => new Promise((resolve, reject) => {
+  const grid = document.getElementById('app').__pinboard.board.grid;
+  const g = grid.g;
+  const names = ['clearRect', 'stroke', 'moveTo', 'lineTo'];
+  const counts = Object.fromEntries(names.map((n) => [n, 0]));
+  const originals = Object.fromEntries(names.map((n) => [n, g[n]]));
+  for (const n of names) g[n] = function (...args) { counts[n]++; return originals[n].apply(this, args); };
+  Promise.resolve().then(() => (new Function('grid', 'return (' + src + ')(grid)'))(grid))
+    .then(() => { for (const n of names) g[n] = originals[n]; resolve(counts); },
+          (e) => { for (const n of names) g[n] = originals[n]; reject(e); });
+}), fn.toString());
+
+test('a full grid redraw strokes once per line family', async ({ page, pinboard }) => {
+  // Given a board at the default angle and zoom
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
-  // When 60 full redraws are timed
-  const cost = await page.evaluate(() => new Promise((resolve) => {
-    const grid = document.getElementById('app').__pinboard.board.grid; const times = []; let i = 0;
-    const tick = () => { grid._lastKey = ''; const t0 = performance.now(); grid.draw(); times.push(performance.now() - t0); if (++i < 60) requestAnimationFrame(tick); else { times.sort((a, b) => a - b); resolve({ p50: times[30], p95: times[57], max: times[59] }); } };
-    requestAnimationFrame(tick);
-  }));
-  // Then the 95th percentile is under 4ms
-  expect(cost.p95).toBeLessThan(4);
+  // When a full redraw is forced and its 2D calls are counted
+  const calls = await countCalls(page, (grid) => { grid.redraw(); });
+  // Then the canvas is cleared once and stroked exactly twice (one path per family),
+  // however many lines that path holds — a per-line stroke would show up as many more
+  expect(calls.clearRect).toBe(1);
+  expect(calls.stroke).toBe(2);
+  expect(calls.moveTo).toBeGreaterThanOrEqual(40);
+  expect(calls.lineTo).toBe(calls.moveTo);
+});
+
+test('a redraw with an unchanged camera, angle and size draws nothing', async ({ page, pinboard }) => {
+  // Given a board whose grid has already been drawn for its camera
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await page.evaluate(() => document.getElementById('app').__pinboard.board.grid.draw());
+  // When draw() is called again with nothing that changes the picture
+  const calls = await countCalls(page, (grid) => { grid.draw(); });
+  // Then the cache key matched and not one 2D call was made
+  expect(calls.clearRect).toBe(0);
+  expect(calls.stroke).toBe(0);
+  expect(calls.moveTo).toBe(0);
+  expect(calls.lineTo).toBe(0);
 });

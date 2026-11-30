@@ -13,7 +13,7 @@
 import Konva from 'konva';
 import { uid } from '../core/ids.js';
 import { CONFIG } from '../core/keys.js';
-import { TOOLS, constrain, strokeHit, isDrawingTool } from './tools.js';
+import { TOOLS, constrain, tooSmall, strokeHit, isDrawingTool } from './tools.js';
 import { bindRows } from './keys.js';
 import { nodeFor, updateNode } from './strokes.js';
 import { mountToolbar } from './toolbar.js';
@@ -135,8 +135,7 @@ export class DrawLayer {
     const s = this.live;
     this.live = null;
     this.liveNode = null;
-    const tooSmall = s.tool !== 'freehand' && Math.hypot(s.points[2] - s.points[0], s.points[3] - s.points[1]) < 2 / this.camera().scale;
-    if (tooSmall || (s.tool === 'freehand' && s.points.length < 4)) { this.rebuild(); return; }
+    if (tooSmall(s, this.camera().scale)) { this.rebuild(); return; }
     this.commit(s);
   }
 

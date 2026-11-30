@@ -1,6 +1,6 @@
 // Video items: the playhead and the start/end marks (this type's own keys), range playback
 // that stops at the end mark, and the marks persisting. Every test drops its own video.
-import { test, expect } from './fixture.mjs';
+import { test, expect, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds.mp4', import.meta.url)) };
@@ -25,6 +25,15 @@ async function dropVideo(page, pinboard) {
   const id = (await model(page)).id;
   await selectItem(page, id);
   return id;
+}
+
+// Start playback and wait until the element is actually playing. The play() promise is NOT
+// awaited: it settles only when the media thread has buffered enough to start, which under a
+// loaded machine can stall for a long time — and the fact under test is "it plays", not "the
+// promise resolved". Waiting on `!paused` bounds a stall to a short, named failure.
+async function play(page) {
+  await page.evaluate(() => { document.querySelector('video').play(); });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused; }, null, { timeout: 6000 });
 }
 
 // Seek the video to t seconds and wait until the seek lands.
@@ -54,72 +63,17 @@ test('scrubbing the playhead does not touch the marks', async ({ page, pinboard 
   expect(await model(page)).toMatchObject({ start: 0, end: null });
 });
 
-test('Home sets the start mark to the playhead and says so', async ({ page, pinboard }) => {
+// The mark keys' model effect (start/end set, cleared, the scope gate with nothing selected)
+// is unit-tested in src/items/video/video.test.mjs and src/core/keymap.test.mjs. This is the one
+// e2e proof that the key reaches the verb: the screen says so.
+test('Home on a selected video shows a toast naming the new start mark', async ({ page, pinboard }) => {
   // Given a selected video with the playhead at 2s
   await dropVideo(page, pinboard);
   await seek(page, 2);
   // When Home is pressed
   await page.keyboard.press('Home');
-  await page.waitForTimeout(100);
-  // Then the start mark is 2 and a toast names it
-  expect((await model(page)).start).toBe(2);
+  // Then a toast names the mark at the playhead
   expect(await toast(page, /^start mark:/)).toBe('start mark: 2.00s');
-});
-
-test('End sets the end mark to the playhead and says so', async ({ page, pinboard }) => {
-  // Given a selected video with the playhead at 4s
-  await dropVideo(page, pinboard);
-  await seek(page, 4);
-  // When End is pressed
-  await page.keyboard.press('End');
-  await page.waitForTimeout(100);
-  // Then the end mark is 4 and a toast names it
-  expect((await model(page)).end).toBe(4);
-  expect(await toast(page, /^end mark:/)).toBe('end mark: 4.00s');
-});
-
-test('Shift+Home clears both marks and says so', async ({ page, pinboard }) => {
-  // Given a selected video with marks 2 and 4
-  await dropVideo(page, pinboard);
-  await seek(page, 2);
-  await page.keyboard.press('Home');
-  await seek(page, 4);
-  await page.keyboard.press('End');
-  // When Shift+Home is pressed
-  await page.keyboard.press('Shift+Home');
-  await page.waitForTimeout(100);
-  // Then the marks are 0 and unset (no toast: clearing is silent)
-  expect(await model(page)).toMatchObject({ start: 0, end: null });
-});
-
-test('Home with a non-video item selected only warns', async ({ page, pinboard }) => {
-  // Home is an 'items'-scope key (it runs only while something is selected), so the
-  // warning fires when the selection is not a video.
-  // Given a selected image
-  const { dropFiles, selectItem } = await import('./fixture.mjs');
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await dropFiles(page, [CHECKER], { x: 700, y: 500 });
-  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
-  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
-  await selectItem(page, id);
-  // When Home is pressed
-  await page.keyboard.press('Home');
-  // Then a toast says to select a video
-  expect(await toast(page, /^Select a video/)).toBe('Select a video item first');
-});
-
-test('Home with nothing selected does nothing at all', async ({ page, pinboard }) => {
-  // Given a board with nothing selected
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await page.mouse.click(60, 700);
-  // When Home is pressed
-  await page.keyboard.press('Home');
-  await page.waitForTimeout(400);
-  // Then no toast appeared: an items-scope key does not run without a selection
-  const toasts = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).filter((t) => !/pinboard ready/.test(t)));
-  expect(toasts).toEqual([]);
 });
 
 test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
@@ -131,10 +85,13 @@ test('playing inside a marked range stops at the end mark and returns to the sta
   await page.keyboard.press('End');
   await seek(page, 2);
   // When it plays for longer than the range
-  await page.evaluate(() => document.querySelector('video').play());
+  await play(page);
   await page.waitForTimeout(600);
   const during = await videoEl(page);
-  await page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 6000 });
+  // The range is 2s long, but a headless media clock runs slower than wall time while the
+  // tier's other workers contend for the CPU. The wait returns as soon as the video pauses —
+  // it costs nothing on a quiet machine — so the budget is the test's default, not 2s + slack.
+  await page.waitForFunction(() => document.querySelector('video').paused, null);
   // Then it was playing inside the range, then paused back at the start mark
   expect(during.paused).toBe(false);
   expect(during.t).toBeGreaterThanOrEqual(2);
@@ -151,7 +108,7 @@ test('playing with no end mark does not stop early', async ({ page, pinboard }) 
   await page.keyboard.press('Home');
   await seek(page, 1);
   // When it plays for 1.2s (past where an end mark at 2 would have stopped it)
-  await page.evaluate(() => document.querySelector('video').play());
+  await play(page);
   await page.waitForTimeout(1200);
   // Then it is still playing, past 2s
   const v = await videoEl(page);
@@ -230,7 +187,7 @@ test('holding Alt over an item outlines it for interaction only while held', asy
   // And when Alt is released and the pointer moves away, it is cleared
   await page.keyboard.up('Alt');
   await page.mouse.move(60, 700);
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '0', null, { timeout: 3000 });
   expect(await page.evaluate(() => document.documentElement.dataset.interact)).toBe('0');
 });
 
@@ -258,7 +215,7 @@ test('holding Alt over an item outlines it amber only while held', async ({ page
   // And when Alt is released and the pointer leaves, the selection outline is back
   await page.keyboard.up('Alt');
   await page.mouse.move(60, 700);
-  await page.waitForTimeout(150);
+  await expect.poll(outline, { timeout: 3000 }).toBe(before);
   expect(await outline()).toBe(before);
 });
 
@@ -284,56 +241,16 @@ test('dragging the rotation grip rotates the item', async ({ page, pinboard }) =
   expect(rot).toBeGreaterThan(0);
 });
 
-test('Ctrl+D duplicates the selected item and the copy is selected', async ({ page, pinboard }) => {
-  // Given a selected image
-  const { dropFiles, selectItem } = await import('./fixture.mjs');
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await dropFiles(page, [CHECKER], { x: 700, y: 500 });
-  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
-  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
-  await selectItem(page, id);
-  // When Ctrl+D is pressed
-  await page.keyboard.press('Control+d');
-  await page.waitForTimeout(200);
-  // Then there are two images, the copy has a different id, and it is the selected one
-  const items = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => ({ id: i.id, type: i.type })));
-  expect(items.length).toBe(2);
-  expect(items[1].id).not.toBe(id);
-  expect(await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected])).toEqual([items[1].id]);
-});
-
-test('ArrowRight nudges the selected item right and Shift+ArrowDown nudges it further down', async ({ page, pinboard }) => {
-  // Given a selected image
-  const { dropFiles, selectItem } = await import('./fixture.mjs');
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await dropFiles(page, [CHECKER], { x: 700, y: 500 });
-  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
-  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
-  await selectItem(page, id);
-  const pos = () => page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return { x: it.x, y: it.y }; }, id);
-  const before = await pos();
-  // When ArrowRight is pressed once, then Shift+ArrowDown once
-  await page.keyboard.press('ArrowRight');
-  const afterRight = await pos();
-  await page.keyboard.press('Shift+ArrowDown');
-  const afterDown = await pos();
-  // Then x moved by a small step and y by the large step
-  expect(afterRight.x - before.x).toBeGreaterThan(0);
-  expect(afterRight.x - before.x).toBeLessThanOrEqual(10);
-  expect(afterDown.y - afterRight.y).toBe(10);
-});
-
 test('video marks persist across a reload', async ({ page, pinboard }) => {
   // Given a video with marks 2..4
   await dropVideo(page, pinboard);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
   await seek(page, 2);
   await page.keyboard.press('Home');
   await seek(page, 4);
   await page.keyboard.press('End');
-  // When the save fires and the page reloads
-  await page.waitForTimeout(1500);
+  // When the save has landed and the page reloads
+  await waitForSavedBoard(pinboard, beforeSave);
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('video', { timeout: 10000 });

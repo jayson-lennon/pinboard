@@ -1,0 +1,95 @@
+# pinboard's recipes. Every build, lint, test and commit command lives here; AGENTS.md
+# resolves each role to a recipe. Always `just <recipe>` — never invoke a runner directly,
+# so the capture-and-summarise discipline (one run, read the log) is in one place.
+
+# ---- build ----
+
+[doc("Build the front end into build/ (esbuild bundle + styles + vendored pdf.js).")]
+build:
+    node scripts/build.mjs
+
+# ---- lint ----
+
+[doc("The static guards: slice architecture, test shape, keybind table. Zero errors, zero warnings.")]
+check:
+    node scripts/check_architecture.mjs
+    node scripts/check_bdd.mjs
+    node scripts/check_keybinds.mjs
+
+[doc("ESLint over src/, scripts/ and e2e/, then the static guards. The commit gate.")]
+lint:
+    node_modules/.bin/eslint src/ scripts/ e2e/
+    just check
+
+# ---- test: unit (Node, no browser; ~800 tests in about a second) ----
+
+[doc("The unit tier: every *.test.mjs under src/, randomized order (the seed is printed).")]
+unit:
+    node --test --test-randomize "src/**/*.test.mjs"
+
+[doc("Only the unit tests whose file path or name matches FILTER (a node --test filter).")]
+unit-one FILTER:
+    node --test --test-randomize "{{FILTER}}"
+
+# ---- test: e2e (Playwright; ~100 tests, several workers, shuffled) ----
+
+# The e2e tier serves build/, so it builds first: a run against a stale bundle is the
+# trap this recipe exists to prevent.
+[doc("Build, then run the e2e tier: Playwright, several workers, shuffled (the seed is printed).")]
+e2e:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just build
+    node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list
+    echo '==> e2e green'
+
+[doc("Build, then run only the spec files matching SPEC; GREP, when given, narrows it to tests whose title matches.")]
+e2e-one SPEC GREP="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just build
+    grep_args=()
+    if [[ -n '{{GREP}}' ]]; then grep_args=(--grep '{{GREP}}'); fi
+    node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
+    echo '==> e2e-one green'
+
+# ---- test: server (Python stdlib unittest) ----
+
+[doc("The server tier: server.py and the CLI, via unittest discover.")]
+server:
+    python3 -m unittest discover -s test -p "test_*.py"
+
+# ---- test: everything, once ----
+
+# One suite run: every tier, full output captured to .test-output.log with a summary and
+# the failing test names — details via `just test-failures`, never a re-run to tally. Builds
+# first: the e2e tier serves build/, and a run against a stale bundle fails on code that
+# has already changed — the single most expensive way to lose an hour.
+[doc("Build, then run every tier once, capturing full output to .test-output.log and printing a summary with failing test names.")]
+test: build
+    node scripts/test-all.mjs
+
+[doc("Show the failing tests from the last `just test`, read from .test-output.log. Re-runs nothing.")]
+test-failures:
+    node scripts/test-failures.mjs
+
+# ---- commit ----
+
+# The message is passed as data, never through the shell: it is written to a file through
+# a quoted heredoc and read back with -F, so quotes, backticks and `$` in a message are
+# literal, and a message may span several lines. A shebang recipe keeps the heredoc intact.
+[doc("Stage everything (dotfiles included) and commit with the given message.")]
+commit MSG:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    msg_file="$(mktemp)"
+    trap 'rm -f "$msg_file"' EXIT
+    cat > "$msg_file" <<'JUST_COMMIT_MSG'
+    {{ MSG }}
+    JUST_COMMIT_MSG
+    if ! grep -q '[^[:space:]]' "$msg_file"; then
+        echo "just commit: the message is empty" >&2
+        exit 1
+    fi
+    git add -A
+    git commit -q -F "$msg_file"

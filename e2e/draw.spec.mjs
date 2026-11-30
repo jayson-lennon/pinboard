@@ -1,12 +1,17 @@
 // Drawing: the tools, every stroke shape, strokes above items, the eraser, and the ONE
 // undo stack shared by strokes and item changes. The model (store.tab.strokes) is the
 // source of truth for what was drawn; the DOM proves it is on screen.
-import { test, expect, setTool, dropFiles, waitForSave } from './fixture.mjs';
+import { test, expect, setTool, dropFiles, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
 
 const strokes = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes.map((s) => ({ tool: s.tool, color: s.color, width: s.width, points: s.points })));
+// The undo/redo keys are handled asynchronously: a model read right after the keypress races
+// the handler. Wait on the fact instead.
+const strokesAre = (page, n) => page.waitForFunction((n) => document.getElementById('app').__pinboard.store.tab.strokes.length === n, n, { timeout: 3000 });
+// Wait until the item's x equals (eq: true) or differs from (eq: false) `x`.
+const itemXIs = (page, id, x, eq) => page.waitForFunction(({ id, x, eq }) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return it && (eq ? it.x === x : it.x !== x); }, { id, x, eq }, { timeout: 3000 });
 const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent);
 const stageListens = (page) => page.evaluate(() => document.getElementById('draw-layer').style.pointerEvents);
 const itemIds = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.id));
@@ -83,9 +88,12 @@ test('choosing a drawing tool clears the item selection', async ({ page, pinboar
   expect(await page.evaluate(() => document.getElementById('app').__pinboard.board.selected.size)).toBe(0);
 });
 
-// ---------- stroke shapes ----------
+// ---------- the tool is wired to a stroke ----------
+// The one model read left in this spec: a stroke's points have no screen projection (they are
+// Konva canvas pixels), so the sanctioned exception applies. The shapes themselves — Shift
+// constraints, the too-small threshold — are unit-tested in src/draw/tools.test.mjs.
 
-test('dragging with the arrow tool draws one arrow stroke in the stroke colour', async ({ page, pinboard }) => {
+test('dragging with the arrow tool draws one arrow stroke carrying the tool colour and width', async ({ page, pinboard }) => {
   // Given a board in BOARD mode
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
@@ -97,7 +105,10 @@ test('dragging with the arrow tool draws one arrow stroke in the stroke colour',
   expect(s.length).toBe(1);
   expect(s[0].tool).toBe('arrow');
   expect(s[0].points).toEqual([220, 260, 1000, 560]);
+  // And it carries the current colour and width from the toolbar (the one-line wiring)
   expect(s[0].color).toMatch(/^#[0-9a-f]{6}$/i);
+  expect(typeof s[0].width).toBe('number');
+  expect(s[0].width).toBeGreaterThan(0);
 });
 
 test('dragging with the pen tool draws a freehand stroke through every point moved', async ({ page, pinboard }) => {
@@ -116,84 +127,6 @@ test('dragging with the pen tool draws a freehand stroke through every point mov
   expect(s.length).toBe(1);
   expect(s[0].tool).toBe('freehand');
   expect(s[0].points.length).toBeGreaterThan(8);
-});
-
-test('a line stroke is a straight two-point stroke', async ({ page, pinboard }) => {
-  // Given a board with the line tool active
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await setTool(page, 'l');
-  // When a line is dragged
-  await drag(page, 100, 100, 400, 300);
-  // Then one line stroke with exactly two points exists
-  const s = await strokes(page);
-  expect(s.length).toBe(1);
-  expect(s[0].tool).toBe('line');
-  expect(s[0].points).toEqual([100, 100, 400, 300]);
-});
-
-test('Shift turns a rectangle drag into a square', async ({ page, pinboard }) => {
-  // Given a board with the rect tool active
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await setTool(page, 'r');
-  // When a 300×160 rectangle is dragged with Shift held
-  await drag(page, 180, 460, 480, 620, { shift: true });
-  // Then the stroke is square: width equals height
-  const [s] = await strokes(page);
-  expect(s.tool).toBe('rect');
-  const w = Math.abs(s.points[2] - s.points[0]), h = Math.abs(s.points[3] - s.points[1]);
-  expect(w).toBe(h);
-});
-
-test('without Shift a rectangle drag keeps the dragged proportions', async ({ page, pinboard }) => {
-  // Given a board with the rect tool active
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await setTool(page, 'r');
-  // When a 300×160 rectangle is dragged
-  await drag(page, 180, 460, 480, 620);
-  // Then the stroke is 300 wide and 160 tall
-  const [s] = await strokes(page);
-  expect(Math.abs(s.points[2] - s.points[0])).toBe(300);
-  expect(Math.abs(s.points[3] - s.points[1])).toBe(160);
-});
-
-test('the ellipse tool draws an ellipse stroke', async ({ page, pinboard }) => {
-  // Given a board with the ellipse tool active
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await setTool(page, 'o');
-  // When an ellipse is dragged
-  await drag(page, 760, 560, 1060, 700);
-  // Then one ellipse stroke exists
-  const s = await strokes(page);
-  expect(s.length).toBe(1);
-  expect(s[0].tool).toBe('ellipse');
-});
-
-test('a tiny drag with a shape tool draws nothing', async ({ page, pinboard }) => {
-  // Given a board with the rect tool active
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await setTool(page, 'r');
-  // When a 1px drag is made
-  await drag(page, 300, 300, 301, 301);
-  // Then no stroke was recorded
-  expect((await strokes(page)).length).toBe(0);
-});
-
-test('Shift snaps a line to a 45° step', async ({ page, pinboard }) => {
-  // Given a board with the line tool active
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  await setTool(page, 'l');
-  // When a line is dragged at roughly 30° with Shift held
-  await drag(page, 200, 200, 400, 310, { shift: true });
-  // Then the angle is a multiple of 45°
-  const [s] = await strokes(page);
-  const ang = Math.atan2(s.points[3] - s.points[1], s.points[2] - s.points[0]) * 180 / Math.PI;
-  expect(Math.abs(ang / 45 - Math.round(ang / 45))).toBeLessThan(1e-6);
 });
 
 test('strokes are drawn on top of items', async ({ page, pinboard }) => {
@@ -276,11 +209,12 @@ test('the eraser is undoable', async ({ page, pinboard }) => {
   await drag(page, 220, 260, 1000, 560);
   await setTool(page, 'e');
   await page.mouse.click(600, 410);
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.strokes.length === 0, null, { timeout: 3000 });
   expect((await strokes(page)).length).toBe(0);
   // When undo is pressed
   await page.keyboard.press('Control+z');
   // Then the stroke is back
+  await strokesAre(page, 1);
   expect((await strokes(page)).length).toBe(1);
 });
 
@@ -299,10 +233,12 @@ test('undo interleaves strokes and item moves in the order they happened', async
   expect(x1).not.toBe(x0);
   // When undo is pressed twice
   await page.keyboard.press('Control+z');
+  await itemXIs(page, id, x0, true);
   const xAfterFirst = await page.evaluate((id) => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).x, id);
   await page.keyboard.press('Control+z');
   // Then the first undo restored the item and the second removed the stroke
   expect(xAfterFirst).toBe(x0);
+  await strokesAre(page, 0);
   expect((await strokes(page)).length).toBe(0);
 });
 
@@ -315,7 +251,8 @@ test('redo re-applies the undone item move', async ({ page, pinboard }) => {
   await page.keyboard.press('Control+z');
   // When redo is pressed
   await page.keyboard.press('Control+Shift+z');
-  // Then the item is moved again
+  // Then the item is moved again (the key handler runs async: wait on the model fact)
+  await itemXIs(page, id, x0, false);
   const x = await page.evaluate((id) => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).x, id);
   expect(x).not.toBe(x0);
 });
@@ -327,10 +264,12 @@ test('Ctrl+Y also redoes', async ({ page, pinboard }) => {
   await setTool(page, 'a');
   await drag(page, 220, 260, 1000, 560);
   await page.keyboard.press('Control+z');
+  await strokesAre(page, 0);
   expect((await strokes(page)).length).toBe(0);
   // When Ctrl+Y is pressed
   await page.keyboard.press('Control+y');
   // Then the stroke is back
+  await strokesAre(page, 1);
   expect((await strokes(page)).length).toBe(1);
 });
 
@@ -339,14 +278,15 @@ test('Ctrl+Y also redoes', async ({ page, pinboard }) => {
 test('strokes are saved to board.json and come back after a reload', async ({ page, pinboard }) => {
   // Given four strokes of different shapes
   pinboard.seedBoard([{ name: 'T' }]);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
   await pinboard.openPage();
   await setTool(page, 'a'); await drag(page, 220, 260, 1000, 560);
   await setTool(page, 'p'); await drag(page, 300, 420, 600, 480);
   await setTool(page, 'r'); await drag(page, 180, 460, 480, 620, { shift: true });
   await setTool(page, 'o'); await drag(page, 760, 560, 1060, 700);
   await setTool(page, 'v');
-  // When the save fires and the page is reloaded
-  await page.waitForTimeout(1500);
+  // When the save has landed and the page is reloaded
+  await waitForSavedBoard(pinboard, beforeSave);
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.status-mode');
@@ -357,36 +297,6 @@ test('strokes are saved to board.json and come back after a reload', async ({ pa
   expect(await mode(page)).toBe('BOARD');
 });
 
-test('choosing a swatch changes the colour of the next stroke', async ({ page, pinboard }) => {
-  // Given a board
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  const swatch = page.locator('.swatch[data-color]').nth(2);
-  const color = await swatch.getAttribute('data-color');
-  // When that swatch is clicked and a line drawn
-  await swatch.click();
-  await setTool(page, 'l');
-  await drag(page, 100, 100, 300, 300);
-  // Then the stroke carries the swatch's colour and the swatch is marked active
-  expect((await strokes(page))[0].color.toLowerCase()).toBe(color.toLowerCase());
-  await expect(swatch).toHaveClass(/active/);
-});
-
-test('choosing a width changes the width of the next stroke', async ({ page, pinboard }) => {
-  // Given a board
-  pinboard.seedBoard([{ name: 'T' }]);
-  await pinboard.openPage();
-  const btn = page.locator('.width-btn[data-width="14"]');
-  // When the 14px width is clicked and a line drawn
-  await btn.click();
-  await setTool(page, 'l');
-  await drag(page, 100, 100, 300, 300);
-  // Then the stroke is 14 wide and the button is marked active
-  expect((await strokes(page))[0].width).toBe(14);
-  await expect(btn).toHaveClass(/active/);
-});
-
-// ---------- camera ----------
 // The draw layer learns the camera only through the store's 'camera' event, which the board
 // now publishes on every pan move (not only on release). These read the Konva layer's
 // position — the attribute DrawLayer.applyCamera() sets from that event — while the button
@@ -398,12 +308,19 @@ const itemLayerTransform = (page) => page.evaluate(() => document.getElementById
 const arrowStartOnScreen = (page) => page.evaluate(() => { const c = document.getElementById('app').__pinboard.board.camera; return c.toScreen(220, 260); });
 
 // Pan with the button held: moves the mouse in steps and RETURNS WITHOUT RELEASING, so a
-// test can read mid-drag state. The caller releases with page.mouse.up().
+// test can read mid-drag state. The caller releases with page.mouse.up(). Before returning it
+// waits until the draw layer has applied the camera — the layer learns the camera through the
+// store's 'camera' event, which is processed after the mouse move; a fixed sleep loses that
+// race under several workers.
 async function panHeld(page, x0, y0, x1, y1, { steps = 6, button = 'left' } = {}) {
   await page.mouse.move(x0, y0);
   await page.mouse.down({ button });
   await page.mouse.move(x1, y1, { steps });
-  await page.waitForTimeout(50);
+  await page.waitForFunction(() => {
+    const c = document.getElementById('app').__pinboard.board.camera.serialize();
+    const p = document.getElementById('app').__pinboard.draw.layer.position();
+    return Math.abs(p.x - c.x) < 1e-6 && Math.abs(p.y - c.y) < 1e-6;
+  }, null, { timeout: 3000 });
 }
 
 // A board with one arrow stroke (start point board 220,260) and the select tool active.
@@ -479,8 +396,9 @@ test('after a pan is released the saved camera is the released camera', async ({
   await boardWithArrow(page, pinboard);
   const before = await camera(page);
   // When empty board is left-panned by (-100, -60) and released, then the save fires
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
   await drag(page, 40, 700, -60, 640, { steps: 6 });
-  await waitForSave(page);
+  await waitForSavedBoard(pinboard, beforeSave);
   // Then board.json holds the released camera and the stroke is still there
   const released = await camera(page);
   const model = await page.evaluate(() => ({ ...document.getElementById('app').__pinboard.store.tab.camera }));

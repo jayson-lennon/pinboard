@@ -1,7 +1,7 @@
 // Document items (markdown, code, plain text), the placeholder for an unreadable file, the
 // sandbox, and the theme system: the mode toggle, persistence, system-follows-OS, the picker,
 // and a theme dropped into the live project.
-import { test, expect, dropFiles, waitForSave } from './fixture.mjs';
+import { test, expect, dropFiles } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
@@ -26,10 +26,15 @@ const count = (page) => page.evaluate(() => document.querySelectorAll('.item').l
 // Read the inner DOM of the n-th item's frame (same-origin srcdoc, so contentDocument works).
 const inFrame = (page, n, fn) => page.evaluate(({ n, src }) => { const d = document.querySelectorAll('.item iframe')[n]?.contentDocument; if (!d) return null; return (new Function('d', 'return (' + src + ')(d)'))(d); }, { n, src: fn.toString() });
 
+// Drop, then wait until `want` document frames exist AND each has rendered its body. The
+// frame element appears at once but its srcdoc is set only after the fetch and the syntax
+// highlight finish, so "an iframe exists" is not "the document is in it" — wait on the content.
 async function dropAndWait(page, files, want) {
   await dropFiles(page, files, { x: 200, y: 200 });
-  await page.waitForFunction((want) => document.querySelectorAll('.item').length >= want, want, { timeout: 10000 });
-  await page.waitForTimeout(400);
+  await page.waitForFunction((want) => {
+    const frames = [...document.querySelectorAll('.item iframe')];
+    return frames.length >= want && frames.every((f) => (f.contentDocument?.body?.childElementCount ?? 0) > 0);
+  }, want, { timeout: 10000 });
 }
 
 // ---------- document items ----------
@@ -139,7 +144,7 @@ test('double-clicking a document item enters INTERACT and lets the frame scroll'
   const before = await inFrame(page, 0, (d) => d.documentElement.scrollTop);
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.wheel(0, 200);
-  await page.waitForTimeout(250);
+  await page.waitForFunction((before) => (document.querySelectorAll('.item iframe')[0]?.contentDocument?.documentElement.scrollTop ?? 0) > before, before, { timeout: 3000 });
   expect(await inFrame(page, 0, (d) => d.documentElement.scrollTop)).toBeGreaterThan(before);
 });
 
@@ -230,8 +235,8 @@ test('the light mode and the items survive a reload', async ({ page, pinboard })
   await dropAndWait(page, [NOTES, HELLO], 2);
   await clickModeTo(page, 'light');
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
-  // When the save fires and the page reloads
-  await waitForSave(page);
+  // When the save carrying the light mode AND both items has landed and the page reloads
+  await expect.poll(() => { const b = pinboard.savedBoard(); return b?.mode === 'light' && b.tabs[0].items.length === 2; }, { timeout: 8000 }).toBe(true);
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.status-mode');
@@ -301,8 +306,7 @@ test('selecting the dropped-in theme applies it and it is saved', async ({ page,
   // Then the app is on sepia and board.json records it after the save
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(bg).toBe('rgb(43, 36, 22)');
-  await waitForSave(page);
-  expect(pinboard.savedBoard().theme).toBe('sepia');
+  await expect.poll(() => pinboard.savedBoard()?.theme, { timeout: 8000 }).toBe('sepia');
 });
 
 test('each of the four extra shipped themes can be selected and applies', async ({ page, pinboard }) => {

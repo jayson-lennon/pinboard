@@ -31,6 +31,15 @@ export function constrain(tool, points) {
   return [x0, y0, x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len];
 }
 
+// A stroke is too small to keep. A two-point shape is judged by the distance between its
+// points in SCREEN pixels (2px, so the threshold in board units is 2/scale); a freehand is
+// judged by its point count. DrawLayer.onUp calls this before committing.
+export function tooSmall(stroke, scale) {
+  const p = stroke.points;
+  if (stroke.tool === 'freehand') return p.length < 4;
+  return Math.hypot(p[2] - p[0], p[3] - p[1]) < 2 / scale;
+}
+
 // Distance from point p to a stroke's path (board units). Cheap and good enough for erasing.
 export function strokeHit(s, p, tol) {
   if (s.tool === 'rect' || s.tool === 'ellipse') {

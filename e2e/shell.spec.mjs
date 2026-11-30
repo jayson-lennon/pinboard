@@ -1,6 +1,6 @@
 // The shell: the tab rail, the status strip, hide-for-recording, and persistence across a
 // reload. Each test seeds the tabs it needs — nothing is carried from another test.
-import { test, expect } from './fixture.mjs';
+import { test, expect, waitForSavedBoard } from './fixture.mjs';
 
 const status = (page) => page.evaluate(() => ({
   mode: document.querySelector('.status-mode')?.textContent,
@@ -35,7 +35,10 @@ test('the rail, status strip, and toolbar are on screen at boot', async ({ page,
   expect(c).toEqual({ rail: true, status: true, toolbar: true });
 });
 
-test('n inserts a new tab after the current one and switches to it', async ({ page, pinboard }) => {
+// The insert rule (after the CURRENT tab, named Tab <count+1>) and PageUp/PageDown are
+// unit-tested in src/shell/tab-rules.test.mjs. This is the one e2e proof that the key reaches
+// the verb, read from the rail and the status strip.
+test('n adds a second tab to the rail and makes it active', async ({ page, pinboard }) => {
   // Given one tab
   pinboard.seedBoard([{ name: 'Tab 1' }]);
   await pinboard.openPage();
@@ -45,38 +48,6 @@ test('n inserts a new tab after the current one and switches to it', async ({ pa
   expect(await tabNames(page)).toEqual(['Tab 1', 'Tab 2']);
   expect(await activeTab(page)).toBe('Tab 2');
   expect((await status(page)).pos).toBe('2 / 2');
-});
-
-test('a new tab is inserted after the CURRENT tab, not at the end', async ({ page, pinboard }) => {
-  // Given three tabs with the first active
-  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }, { name: 'C' }]);
-  await pinboard.openPage();
-  // When n is pressed
-  await page.keyboard.press('n');
-  // Then the new tab is second
-  expect(await tabNames(page)).toEqual(['A', 'Tab 4', 'B', 'C']);
-  expect(await activeTab(page)).toBe('Tab 4');
-});
-
-test('PageUp moves to the previous tab', async ({ page, pinboard }) => {
-  // Given three tabs with the third active
-  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }, { name: 'C' }], { currentTab: 2 });
-  await pinboard.openPage();
-  // When PageUp is pressed
-  await page.keyboard.press('PageUp');
-  // Then B is active and the position reads 2 / 3
-  expect(await activeTab(page)).toBe('B');
-  expect((await status(page)).pos).toBe('2 / 3');
-});
-
-test('PageDown moves to the next tab', async ({ page, pinboard }) => {
-  // Given three tabs with the first active
-  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }, { name: 'C' }]);
-  await pinboard.openPage();
-  // When PageDown is pressed
-  await page.keyboard.press('PageDown');
-  // Then B is active
-  expect(await activeTab(page)).toBe('B');
 });
 
 test('PageUp on the first tab stays put', async ({ page, pinboard }) => {
@@ -182,12 +153,13 @@ test('the rail can be docked on the left', async ({ page, pinboard }) => {
 test('tabs, the active tab, and its name survive a reload', async ({ page, pinboard }) => {
   // Given three tabs with the second renamed and active
   pinboard.seedBoard([{ name: 'A' }, { name: 'B' }, { name: 'C' }], { currentTab: 1 });
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
   await pinboard.openPage();
   await page.keyboard.press('F2');
   await page.keyboard.type('Second');
   await page.keyboard.press('Enter');
-  // When the save fires and the page is reloaded
-  await page.waitForTimeout(1500);
+  // When the save has landed and the page is reloaded
+  await waitForSavedBoard(pinboard, beforeSave);
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.status-mode');
   await page.waitForTimeout(300);

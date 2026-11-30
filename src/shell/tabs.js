@@ -1,8 +1,9 @@
 // The tab rail: the show's order. Tabs are renamed, dragged to reorder, and navigated with
 // keys; each tab restores its own camera. The shell owns every tab action (select, new,
 // duplicate, delete, reorder, rename) — nothing outside the shell edits board.tabs.
-import { makeTab, uid } from '../core/state.js';
+import { uid } from '../core/state.js';
 import { freshCopy } from '../items/index.js';
+import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName } from './tab-rules.js';
 
 export class Tabs {
   constructor(host) {
@@ -38,8 +39,9 @@ export class Tabs {
 
   newTab() {
     const b = this.host.store().board;
-    b.tabs.splice(b.currentTab + 1, 0, makeTab(`Tab ${b.tabs.length + 1}`));
-    this.select(b.currentTab + 1);
+    const i = insertIndex(b);
+    insertTab(b);
+    this.select(i);
   }
 
   // Deep-copy the current tab — same items (new ids), strokes (new ids), camera, and the
@@ -78,15 +80,9 @@ export class Tabs {
     store.emit('change');
   }
 
-  // Move tab `from` to index `to`, keeping the CURRENT tab current. (The pre-refactor shell
-  // called a moveTab() that did not exist, so a tab drag-reorder threw inside the drop
-  // handler and did nothing — see DIVERGENCES-RUN R-1.)
+  // Move tab `from` to index `to`, keeping the CURRENT tab current (the rule is in tab-rules.js).
   moveTab(from, to) {
-    const b = this.host.store().board;
-    const current = b.tabs[b.currentTab];
-    const [t] = b.tabs.splice(from, 1);
-    b.tabs.splice(to, 0, t);
-    b.currentTab = b.tabs.indexOf(current);
+    moveTab(this.host.store().board, from, to);
     this.host.emit('change');
   }
 
@@ -152,8 +148,7 @@ export class Tabs {
     const from = Number(e.dataTransfer.getData('application/x-pinboard-tab'));
     this.clearDropMarks();
     if (Number.isNaN(from) || !this.dropTarget) return;
-    let to = this.dropTarget.i + (this.dropTarget.before ? 0 : 1);
-    if (from < to) to -= 1;
+    const to = dropIndex(from, this.dropTarget.i, this.dropTarget.before);
     if (from !== to) this.moveTab(from, to);
     this.dropTarget = null;
   }
@@ -199,13 +194,4 @@ export class Tabs {
     const el = this.rail.querySelector(`.tab[data-index="${this.host.store().board.currentTab}"]`);
     if (el) this.startRename(el, this.host.store().board.currentTab);
   }
-}
-
-// "<name> (copy)", or " (copy 2)", " (copy 3)"… when that name is already taken.
-function uniqueTabName(b, base) {
-  const names = new Set(b.tabs.map((t) => t.name));
-  if (!names.has(base)) return base;
-  let n = 2;
-  while (names.has(`${base} ${n}`)) n += 1;
-  return `${base} ${n}`;
 }
