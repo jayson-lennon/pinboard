@@ -165,7 +165,7 @@ switch tabs or leave the page. There is no save button. The board is a single
 | `Ctrl+Z` | Undo |
 | `Ctrl+Shift+Z` | Redo |
 | `Ctrl+Y` | Redo |
-| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
+| `H` | Highlight selected PDF text (while a PDF is in INTERACT); otherwise hide chrome for recording (rail, status, toolbar slide to the edges) |
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
 sideways · double-click an item = interact · hold `Alt` over an item = interact while held.

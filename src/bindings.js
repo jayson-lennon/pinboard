@@ -50,5 +50,8 @@ export const BINDINGS = [
   { keys: ['ctrl+z'], desc: 'Undo', when: 'always' },
   { keys: ['ctrl+shift+z'], desc: 'Redo', when: 'always' },
   { keys: ['ctrl+y'], desc: 'Redo', when: 'always' },
-  { keys: ['h'], desc: 'Hide chrome for recording (rail, status, toolbar slide to the edges)', when: 'always' },
+  // H is ONE binding with two jobs (so the README and the key-map stay in exact agreement):
+  // with text selected inside an interacted PDF it makes a highlight; otherwise it toggles
+  // hide-for-recording. See main.js ALWAYS_KEYS.h.
+  { keys: ['h'], desc: 'Highlight selected PDF text (while a PDF is in INTERACT); otherwise hide chrome for recording (rail, status, toolbar slide to the edges)', when: 'always' },
 ];

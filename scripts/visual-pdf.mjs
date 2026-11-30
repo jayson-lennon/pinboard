@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from './net.mjs';
 
@@ -14,6 +15,7 @@ mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = [];
 let ctx_boardZoomBefore = null, ctx_interactCanvasBefore = null, ctx_selection = null, ctx_selection2 = null, ctx_selection3 = null, ctx_shieldTop = null, ctx_spanTexts = null;
+let ctx_hlBoxes0 = null, ctx_hl = null, ctx_hl2 = null, ctx_hlBefore = null, ctx_hlAfter = null, ctx_hlAlign = null, ctx_hlOnPage3 = null, ctx_hlAfterDelete = null, ctx_hlAfterUndo = null, ctx_hlHide = null, ctx_hlAfterReload = null, ctx_hlReloadAlign = null, ctx_hlSaved = null;
 
 const proj = join(out, 'project');
 mkdirSync(join(proj, 'build'), { recursive: true });
@@ -218,7 +220,148 @@ await checkpoint('12-ctrl-pagedown-key', 'Select the PDF (single click) and pres
   await page.keyboard.press('Control+PageDown');
 });
 
-writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, serverLog, ctx_boardZoomBefore, ctx_interactCanvasBefore, ctx_selection, ctx_selection2, ctx_selection3, ctx_shieldTop, ctx_spanTexts }, null, 2));
+
+// ======================= HIGHLIGHTS (Phase 5) =======================
+// Start from a clean, known state: reload (camera back to 1, nothing interacted), then
+// go to page 2 (has text) and enter INTERACT. Earlier checkpoints leave the board zoomed.
+await sleep(1300);
+await page.reload();
+await page.waitForSelector('.status-mode');
+await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.trim().length > 0, null, { timeout: 10000 });
+// Navigate to page 2 by typing the number: works from any page (the saved page may
+// already be the last one, where › is disabled).
+await page.evaluate(() => document.querySelector('.pdf-label').click());
+await page.keyboard.type('2');
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('2'), null, { timeout: 6000 });
+// Leave a neutral state: close any open input, then click empty board well clear of
+// the (zoomed) page — bottom-left corner — so nothing is selected or interacted.
+await page.keyboard.press('Escape');
+await page.evaluate(() => document.activeElement?.blur?.());
+await sleep(100);
+await page.mouse.click(20, 780);
+await sleep(200);
+
+const hlFacts = () => page.evaluate(() => {
+  const { store, board, draw } = document.getElementById('app').__pinboard;
+  const it = store.tab.items.find((i) => i.type === 'pdf');
+  const boxes = [...document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight')].map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), bg: el.style.background, id: el.dataset.id }; });
+  return { page: it.page, highlights: JSON.parse(JSON.stringify(it.highlights || [])), boxes, color: draw.color, history: store.history.stack.map((c) => c.label), hidden: document.getElementById('app').dataset.hidden, mode: document.querySelector('.status-mode').textContent, interacted: board.interacted === it.id };
+});
+async function dragSelectSpan(idx = 0) {
+  const boxes = await page.evaluate(() => [...document.querySelectorAll('.item-pdf .textLayer span')].map((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }));
+  const a = boxes[idx];
+  const y = a.y + a.h / 2;
+  await page.mouse.move(a.x + 4, y); await page.mouse.down();
+  await page.mouse.move(a.x + a.w - 4, y, { steps: 10 }); await page.mouse.up();
+  return boxes;
+}
+
+await checkpoint('20-hl-enter-interact', 'Double-click the PDF (page 2): does the badge read INTERACT with the amber outline?', 'INTERACT', async () => {
+  // Reset the camera so the page fits and geometry is predictable for the resize test.
+  await page.evaluate(() => { const { board } = document.getElementById('app').__pinboard; board.camera.x = 0; board.camera.y = 0; board.camera.scale = 1; board.applyCamera(); });
+  await sleep(200);
+  const c = await pageCentre();
+  await page.mouse.dblclick(c.x + c.w * 0.5, c.y + c.h * 0.3);
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
+});
+
+await checkpoint('21-hl-select-and-H', 'Select the FIRST sentence and press H: is a translucent RED/yellow box drawn exactly over that sentence?', '1 highlight, page 2, box on span 0', async () => {
+  ctx_hlBoxes0 = await dragSelectSpan(0);
+  await page.keyboard.press('h');
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight').length > 0, null, { timeout: 4000 });
+  ctx_hl = await hlFacts();
+});
+
+await checkpoint('22-hl-second-line', 'Select the SECOND sentence and press H: are there now TWO highlighted sentences?', '2 highlights', async () => {
+  await dragSelectSpan(1);
+  await page.keyboard.press('h');
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight').length >= 2, null, { timeout: 4000 });
+  ctx_hl2 = await hlFacts();
+});
+
+await checkpoint('23-hl-survives-resize', 'The PDF has been made LARGER (resized): do the highlights STRETCH with the page and still sit exactly on their sentences?', 'boxes scale up, same count, still on spans', async () => {
+  ctx_hlBefore = await hlFacts();
+  // Resize through the model + view (the item's bottom-right grip is below the viewport
+  // here; the grip drag itself is covered by the board driver). Then compare each
+  // highlight box with the text span it covers.
+  await page.evaluate(() => {
+    const { store, board } = document.getElementById('app').__pinboard;
+    const it = store.tab.items.find((i) => i.type === 'pdf');
+    it.w = Math.round(it.w * 1.25); it.h = Math.round(it.h * 1.25);
+    board.styleWrapper(board.wrapperFor(it), it, 0);
+    return board.views.get(it.id).resize();
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
+  await sleep(300);
+  ctx_hlAfter = await hlFacts();
+  // Alignment fact: every highlight box must overlap a text span (same top, same height ±2).
+  ctx_hlAlign = await page.evaluate(() => {
+    const spans = [...document.querySelectorAll('.item-pdf .textLayer span')].map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
+    const boxes = [...document.querySelectorAll('.item-pdf-highlight')].map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
+    return boxes.map((b) => { const m = spans.find((sp) => Math.abs(sp.y - b.y) <= 2); return { box: b, span: m || null, dx: m ? b.x - sp_x(m) : null }; function sp_x(sp) { return sp.x; } });
+  });
+});
+
+await checkpoint('24-hl-survives-page-flip', 'Click › to go to page 3 then ‹ back to page 2: are both highlights still drawn on page 2 (and none on page 3)?', '2 on page 2, 0 on page 3', async () => {
+  await page.evaluate(() => document.querySelector('.pdf-next').click());
+  await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('3'), null, { timeout: 6000 });
+  await sleep(300);
+  ctx_hlOnPage3 = (await hlFacts()).boxes.length;
+  await page.evaluate(() => document.querySelector('.pdf-prev').click());
+  await page.waitForFunction(() => document.querySelector('.pdf-label')?.textContent?.startsWith('2'), null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight').length >= 2, null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
+});
+
+await checkpoint('25-hl-click-deletes', 'Click ON the first highlighted sentence: does that highlight disappear while the second remains?', '1 highlight left', async () => {
+  const b = (await hlFacts()).boxes[0];
+  await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2);
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight').length === 1, null, { timeout: 4000 });
+  ctx_hlAfterDelete = await hlFacts();
+});
+
+await checkpoint('26-hl-undo-restores', 'Press Ctrl+Z: is the deleted highlight BACK?', '2 highlights again', async () => {
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight').length >= 2, null, { timeout: 4000 });
+  ctx_hlAfterUndo = await hlFacts();
+});
+
+await checkpoint('27-hl-redo-removes', 'Press Ctrl+Shift+Z (redo): is it removed again?', '1 highlight', async () => {
+  await page.keyboard.press('Control+Shift+z');
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf-highlights .item-pdf-highlight').length === 1, null, { timeout: 4000 });
+});
+
+await checkpoint('28-hl-H-without-selection-hides', 'Press H with NO text selected: does the chrome (rail, status, toolbar) slide away (hidden mode) and NO new highlight appear?', 'hidden=1, still 1 highlight', async () => {
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await page.keyboard.press('h');
+  await sleep(400);
+  ctx_hlHide = await hlFacts();
+  await page.keyboard.press('h'); // un-hide for subsequent checkpoints
+  await sleep(400);
+});
+
+await checkpoint('29-hl-persist-reload', 'Reload the page: is the remaining highlight still drawn, full size, on its sentence on page 2?', '1 highlight after reload, box > 100px wide, on its span', async () => {
+  await sleep(1300);
+  await page.reload();
+  await page.waitForSelector('.status-mode');
+  // Wait for a box that has REAL size (a 0×0 box after a fresh mount was a real bug).
+  await page.waitForFunction(() => [...document.querySelectorAll('.item-pdf-highlight')].some((el) => el.getBoundingClientRect().width > 100), null, { timeout: 10000 });
+  ctx_hlAfterReload = await hlFacts();
+  // Enter INTERACT so the text layer exists and the box can be compared with its span.
+  const c = await pageCentre();
+  await page.mouse.dblclick(c.x + c.w * 0.5, c.y + c.h * 0.3);
+  await page.waitForFunction(() => document.querySelectorAll('.item-pdf .textLayer span').length > 0, null, { timeout: 8000 });
+  ctx_hlReloadAlign = await page.evaluate(() => {
+    const b = document.querySelector('.item-pdf-highlight').getBoundingClientRect();
+    const spans = [...document.querySelectorAll('.item-pdf .textLayer span')].map((el) => el.getBoundingClientRect());
+    const m = spans.find((sp) => Math.abs(sp.top - b.top) <= 3 && Math.abs(sp.left - b.left) <= 3);
+    return { box: { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }, onSpan: !!m, span: m ? { x: Math.round(m.left), y: Math.round(m.top), w: Math.round(m.width), h: Math.round(m.height) } : null };
+  });
+  ctx_hlSaved = JSON.parse(readFileSync(join(proj, 'board.json'), 'utf8')).tabs[0].items.find((i) => i.type === 'pdf').highlights;
+});
+
+writeFileSync(join(out, 'report.json'), JSON.stringify({ report, consoleErrors, serverLog, ctx_boardZoomBefore, ctx_interactCanvasBefore, ctx_selection, ctx_selection2, ctx_selection3, ctx_shieldTop, ctx_spanTexts, ctx_hlBoxes0, ctx_hl, ctx_hl2, ctx_hlBefore, ctx_hlAfter, ctx_hlAlign, ctx_hlOnPage3, ctx_hlAfterDelete, ctx_hlAfterUndo, ctx_hlHide, ctx_hlAfterReload, ctx_hlReloadAlign, ctx_hlSaved }, null, 2));
 await browser.close();
 server.kill();
 console.log(`\n${report.filter((r) => !r.error).length}/${report.length} captured; console errors: ${consoleErrors.length}`);
@@ -227,6 +370,11 @@ for (const r of report) {
   console.log(`  ${r.name}: page=${f.page} label="${f.label}" editing=${f.editing} spans=${f.textLayer?.spans ?? '-'} tl=${JSON.stringify(f.textLayer?.box)} canvas=${JSON.stringify(f.canvasBox)} hist=${f.history.slice(-2)}`);
 }
 console.log(`  boardZoom canvas before=${JSON.stringify(ctx_boardZoomBefore)} | interact canvas before=${JSON.stringify(ctx_interactCanvasBefore)}`);
+console.log(`  HL: color=${ctx_hl?.color} added=${ctx_hl?.highlights.length} then=${ctx_hl2?.highlights.length} onPage3=${ctx_hlOnPage3} afterDelete=${ctx_hlAfterDelete?.highlights.length} afterUndo=${ctx_hlAfterUndo?.highlights.length} hide: hidden=${ctx_hlHide?.hidden} n=${ctx_hlHide?.highlights.length} afterReload=${ctx_hlAfterReload?.highlights.length} saved=${JSON.stringify(ctx_hlSaved)}`);
+console.log(`  HL after reload: boxes=${JSON.stringify(ctx_hlAfterReload?.boxes)} align=${JSON.stringify(ctx_hlReloadAlign)}`);
+console.log(`  HL box0 vs span0: box=${JSON.stringify(ctx_hl?.boxes[0])} span=${JSON.stringify(ctx_hlBoxes0?.[0])}`);
+console.log(`  HL align after resize: ${JSON.stringify(ctx_hlAlign)}`);
+console.log(`  HL resize before=${JSON.stringify(ctx_hlBefore?.boxes)} after=${JSON.stringify(ctx_hlAfter?.boxes)}`);
 console.log(`  selection1="${ctx_selection}"\n  selection2="${ctx_selection2}"\n  selection3(board)=${JSON.stringify(ctx_selection3)}\n  spanTexts=${JSON.stringify(ctx_spanTexts)}\n  shield=${JSON.stringify(ctx_shieldTop)}`);
 if (consoleErrors.length) console.log(consoleErrors.join('\n'));
 process.exit(report.some((r) => !r.pass) ? 1 : 0);

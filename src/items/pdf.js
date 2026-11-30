@@ -11,6 +11,7 @@
 // and the board pans/zooms/drags over the item as over any other.
 import * as pdfjsLib from 'pdfjs-dist';
 import { mediaUrl, placeholder } from './common.js';
+import { highlightAt, makeHighlight, rectsFromSelection } from './highlights.js';
 
 const WORKER_SRC = new URL('./pdf.worker.min.mjs', document.baseURI).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = WORKER_SRC;
@@ -35,6 +36,11 @@ export async function mount(item, ctx = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'item-pdf-canvas';
   wrap.appendChild(canvas);
+  // Highlight layer sits BETWEEN the canvas and the text layer: translucent boxes in
+  // the pen colour, above the page pixels, under the selectable text.
+  const hlLayer = document.createElement('div');
+  hlLayer.className = 'item-pdf-highlights';
+  wrap.appendChild(hlLayer);
 
   let entry;
   try {
@@ -83,6 +89,42 @@ export async function mount(item, ctx = {}) {
       entry.refs -= 1;
       if (entry.refs <= 0) { docCache.delete(item.src); doc?.destroy(); }
     },
+
+    // ---- highlights (model lives on the item; history entries are pushed by main.js) ----
+    // Page-space rects of the current text selection inside THIS item, or [] if none.
+    selectionRects() {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) return [];
+      const range = sel.getRangeAt(0);
+      const tl = wrap.querySelector('.textLayer');
+      // Only a selection that actually lives in this item's text layer counts.
+      if (!tl || !tl.contains(range.commonAncestorContainer)) return [];
+      const pageBox = canvas.getBoundingClientRect();
+      // Origin = where the page is on screen (a position, safe to measure). The factor
+      // is the render scale itself, never a measured width: on a fresh mount the wrapper
+      // may not be laid out yet and clientWidth/rect.width can read 0.
+      return rectsFromSelection(range.getClientRects(), { x: pageBox.left, y: pageBox.top }, renderScale);
+    },
+    addHighlight(id, color) {
+      const rects = api.selectionRects();
+      if (!rects.length) return null;
+      const h = makeHighlight({ id, page: api.page, color, rects });
+      if (!Array.isArray(item.highlights)) item.highlights = [];
+      item.highlights.push(h);
+      renderHighlights();
+      window.getSelection().removeAllRanges();
+      return h;
+    },
+    removeHighlight(id) {
+      const list = item.highlights || [];
+      const i = list.findIndex((h) => h.id === id);
+      if (i < 0) return null;
+      const [h] = list.splice(i, 1);
+      renderHighlights();
+      return h;
+    },
+    // Re-draw from the model (after undo/redo or an external change).
+    refreshHighlights() { renderHighlights(); },
   };
 
   function clampPage(p) { return Math.min(numPages, Math.max(1, Math.floor(Number(p) || 1))); }
@@ -91,6 +133,7 @@ export async function mount(item, ctx = {}) {
   let textLayerPage = 0;
   let textLayerScale = '';
   let renderSeq = 0;
+  let renderScale = 1;        // CSS px per page unit for the current render (NOT a DOM read)
 
   // ---- page controls: ‹ n / N › ----
   const controls = document.createElement('div');
@@ -156,6 +199,17 @@ export async function mount(item, ctx = {}) {
   controls.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   api.resize = () => render();
+  // Click a highlight in INTERACT → delete it (via main.js so it is undoable).
+  // The listener lives on the WRAP, not the highlight layer: in INTERACT the text layer
+  // (z 2) sits above the highlights (z 1), so a click on a highlighted word lands on a
+  // transparent text span. Hit-test the page-space rects for whatever was clicked.
+  wrap.addEventListener('pointerdown', (e) => {
+    if (!api.interact || e.button !== 0) return;
+    const h = highlightAtPagePoint(e.clientX, e.clientY);
+    if (!h) return;
+    e.preventDefault(); e.stopPropagation();
+    ctx.board?.pdfRemoveHighlight?.(item, h.id);
+  });
   syncControls();
   await render();
   return api;
@@ -174,6 +228,7 @@ export async function mount(item, ctx = {}) {
     const dpr = Math.min(2, ctx.devicePixelRatio || window.devicePixelRatio || 1);
     const scale = Math.min(item.w / viewport0.width, item.h / viewport0.height);
     const viewport = page.getViewport({ scale: scale * dpr });
+    renderScale = scale; // CSS px per page unit; canvas.style.width = viewport0 * scale
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
     canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
@@ -182,8 +237,39 @@ export async function mount(item, ctx = {}) {
     renderTask = page.render({ canvasContext: canvas.getContext('2d'), canvas, viewport });
     try { await renderTask.promise; } catch { /* cancelled */ }
     if (destroyed || seq !== renderSeq) return;
+    renderHighlights();
     if (api.interact) await buildTextLayer(page, viewport, dpr, seq);
     else removeTextLayer();
+  }
+
+  // Draw the current page's highlights from the model. Rects are page units; multiply by
+  // the current scale (CSS px per page unit) so they land on their words at any size.
+  function renderHighlights() {
+    hlLayer.innerHTML = '';
+    const list = Array.isArray(item.highlights) ? item.highlights : [];
+    const mine = list.filter((h) => h.page === api.page);
+    if (!mine.length) return;
+    const k = renderScale; // CSS px per page unit (set in render(); never measured)
+    for (const h of mine) {
+      for (const [x, y, w, hh] of h.rects) {
+        const b = document.createElement('div');
+        b.className = 'item-pdf-highlight';
+        b.dataset.id = h.id;
+        b.style.left = `${x * k}px`;
+        b.style.top = `${y * k}px`;
+        b.style.width = `${w * k}px`;
+        b.style.height = `${hh * k}px`;
+        b.style.background = h.color;
+        hlLayer.appendChild(b);
+      }
+    }
+  }
+  function highlightAtPagePoint(clientX, clientY) {
+    const box = canvas.getBoundingClientRect();
+    const k = 1 / renderScale; // page units per CSS px
+    const px = (clientX - box.left) * k, py = (clientY - box.top) * k;
+    // A small pad (2 page units) keeps thin lines clickable.
+    return highlightAt(Array.isArray(item.highlights) ? item.highlights : [], api.page, px, py, 2);
   }
 
   function removeTextLayer() {

@@ -230,12 +230,17 @@ body {
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 .item-pdf { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; }
 .item-pdf-canvas { display: block; grid-area: 1 / 1; }
+/* Highlight layer: between canvas (below) and text layer (z 2, above). Never a pointer
+   target itself; click-to-remove is hit-tested on the wrap (pdf.js), because the text
+   layer sits above and would otherwise take the click. */
+.item-pdf-highlights { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.item-pdf-highlight { position: absolute; opacity: 0.35; border-radius: 1px; }
 /* pdf.js text layer — INTERACT only (the view adds/removes it). Hand-replicated from
    pdf_viewer.css (which is NOT bundled): invisible spans positioned over the words.
    pointer-events: none on the container with spans opted back in, so the empty parts of
    the page never become a drag target and the shield can still be dropped correctly. */
 .item-pdf .textLayer {
-  position: absolute; inset: 0; z-index: 1;
+  position: absolute; inset: 0; z-index: 2;
   text-align: initial; line-height: 1; overflow: clip; opacity: 1;
   transform-origin: 0 0; caret-color: CanvasText;
   -webkit-text-size-adjust: none; text-size-adjust: none;
@@ -258,14 +263,14 @@ body {
 /* Top-centre, just under the page controls: a tall page extends below the viewport, so a
    bottom-anchored hint is off-screen for most pages (same lesson as DIVERGENCES D-3). */
 .item-pdf-nohint {
-  position: absolute; left: 0; right: 44px; top: 30px; z-index: 1;
+  position: absolute; left: 0; right: 44px; top: 30px; z-index: 3;
   text-align: center; font-size: 11px; color: #555; background: rgba(255,255,255,0.9);
   padding: 2px 0; pointer-events: none;
 }
 
 /* page controls ‹ n / N › — always visible, top-right. The label becomes an input. */
 .item-pdf-controls {
-  position: absolute; right: 6px; top: 6px; z-index: 2;
+  position: absolute; right: 6px; top: 6px; z-index: 3;
   display: flex; align-items: center; gap: 2px;
   background: rgba(0, 0, 0, 0.6); border-radius: 3px; padding: 1px 4px;
   font-size: 11px; color: #fff; user-select: none; -webkit-user-select: none;

@@ -21,9 +21,10 @@ const VIEWS = { image: imageView, video: videoView, html: htmlView, pdf: pdfView
 const GRID_PITCH = 60; // board px between diagonal grid lines (must match styles.css .board)
 
 export class Board {
-  constructor(store, shell) {
+  constructor(store, shell, cb = {}) {
     this.store = store;
     this.shell = shell;
+    this.cb = cb; // { pdfRemoveHighlight(item, id) } — history entries are pushed by main.js
     this.layer = document.getElementById('item-layer');
     this.host = document.getElementById('board');
     this.camera = new Camera(store.tab.camera);
@@ -383,6 +384,9 @@ export class Board {
     this.store.emit('camera');
   }
 
+  // ---------- PDF highlights (called by the pdf view; history lives in main.js) ----------
+  pdfRemoveHighlight(item, id) { this.cb.pdfRemoveHighlight?.(item, id); }
+
   // ---------- item operations (called by main.js keys / drop) ----------
   add(item) {
     item.id = item.id || uid('it');
@@ -418,7 +422,10 @@ export class Board {
     for (const id of [...this.selected]) {
       const it = this.itemById(id);
       if (!it) continue;
+      // Deep-copy highlights: a shallow spread would make both items share ONE array,
+      // so undoing a highlight on the copy would also change the original.
       const c = { ...it, id: uid('it'), x: it.x + 24, y: it.y + 24 };
+      if (Array.isArray(it.highlights)) c.highlights = it.highlights.map((h) => ({ ...h, id: uid('hl'), rects: h.rects.map((r) => [...r]) }));
       items.push(c); copies.push(c);
     }
     if (!copies.length) return;

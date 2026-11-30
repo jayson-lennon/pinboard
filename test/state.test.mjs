@@ -68,8 +68,10 @@ test('normalizeStroke accepts both flat and pair-form points', () => {
 
 test('serialize → normalize round-trips every field', () => {
   const b = emptyBoard('left');
-  b.tabs[0].items.push({ id: 'a', type: 'pdf', src: 'media/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 });
-  b.tabs[0].items.push({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 });
+  // Build items through normalizeItem so the fixture has the shape every real item has
+  // (PDF items carry highlights: [] in schema v2; raw literals do not).
+  b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'pdf', src: 'media/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
   b.tabs.push(makeTab('Second'));
   b.currentTab = 1;
@@ -127,4 +129,80 @@ test('Store.tab returns the current tab and normalizes on construction', () => {
   assert.equal(s.tab.name, 'X');
   assert.ok(s.tab.id);
   assert.equal(s.tab.items.length, 0);
+});
+
+// ---------- schema v2: PDF highlights, v1 compatibility ----------
+
+test('a v1 board (no highlights) loads with highlights: [] on PDF items and version 2', () => {
+  const v1 = {
+    version: 1,
+    railSide: 'right',
+    currentTab: 0,
+    tabs: [{
+      id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
+      items: [
+        { id: 'p', type: 'pdf', src: 'media/a.pdf', x: 0, y: 0, w: 612, h: 792, rotation: 0, page: 2 },
+        { id: 'i', type: 'image', src: 'media/b.png', x: 10, y: 10, w: 100, h: 100, rotation: 0 },
+      ],
+      strokes: [],
+    }],
+  };
+  const b = normalize(JSON.parse(JSON.stringify(v1)));
+  assert.equal(b.version, 2);
+  assert.deepEqual(b.tabs[0].items[0].highlights, []);
+  assert.equal(b.tabs[0].items[0].page, 2);
+  assert.equal('highlights' in b.tabs[0].items[1], false, 'non-PDF items never gain a highlights field');
+});
+
+test('a board with no version field at all still loads (treated as v1)', () => {
+  const b = normalize({ tabs: [{ items: [{ type: 'pdf', src: 'media/x.pdf' }] }] });
+  assert.equal(b.version, 2);
+  assert.deepEqual(b.tabs[0].items[0].highlights, []);
+});
+
+test('v2 highlights round-trip through serialize → normalize', () => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].items.push(normalizeItem({
+    id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, page: 1,
+    highlights: [
+      { id: 'h1', page: 1, color: '#ff3b30', rects: [[10, 20, 30, 12], [10, 40, 25, 12]] },
+      { id: 'h2', page: 3, color: '#00ff00', rects: [[0, 0, 100, 20]] },
+    ],
+  }));
+  const back = normalize(JSON.parse(serialize(b)));
+  assert.equal(back.version, 2);
+  const pdf = back.tabs[0].items[0];
+  assert.equal(pdf.highlights.length, 2);
+  assert.deepEqual(pdf.highlights[0], { id: 'h1', page: 1, color: '#ff3b30', rects: [[10, 20, 30, 12], [10, 40, 25, 12]] });
+  assert.equal(pdf.highlights[1].page, 3);
+});
+
+test('a PDF item with no highlights serialises without a highlights key (v1-shaped output)', () => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].items.push(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100 }));
+  const raw = JSON.parse(serialize(b));
+  assert.equal('highlights' in raw.tabs[0].items[0], false);
+  assert.equal(raw.version, 2);
+});
+
+test('normalize drops malformed highlights but keeps the good ones and never throws', () => {
+  const [item] = [normalizeItem({
+    id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100,
+    highlights: [
+      { id: 'ok', page: 1, color: '#fff', rects: [[1, 2, 3, 4]] },   // good
+      { id: 'bad-rects', page: 1, color: '#fff', rects: 'nope' },     // not an array
+      { id: 'zero-size', page: 1, color: '#fff', rects: [[0, 0, 0, 0]] }, // w/h must be > 0
+      { page: 1, color: '#fff', rects: [[1, 1, 1, 1], [NaN, 1, 1, 1]] }, // one junk rect, one good; no id
+      null,
+      { id: 'no-color', rects: [[1, 1, 5, 5]] },                      // missing page/color → defaults
+    ],
+  })];
+  const ids = item.highlights.map((h) => h.id);
+  assert.equal(ids[0], 'ok');
+  assert.ok(ids[1].startsWith('hl_'), 'a highlight without an id gets a generated one');
+  assert.equal(item.highlights[1].rects.length, 1, 'only the finite rect survives');
+  const last = item.highlights[item.highlights.length - 1];
+  assert.equal(last.page, 1);
+  assert.equal(last.color, '#ff3b30');
+  assert.equal(item.highlights.length, 3);
 });
