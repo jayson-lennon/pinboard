@@ -56,6 +56,13 @@
 
 .tab-add:hover { color: var(--fg); border-color: var(--fg-dim); }
 
+/* The dock pill: icon-only, full-width, sits right under the + button at the rail's foot. */
+.tab-dock {
+  margin-top: 4px; border: 1px dashed var(--border); background: transparent; color: var(--fg-dim);
+  border-radius: 999px; padding: 5px 0; width: 100%; cursor: pointer; font-size: 14px; line-height: 1;
+}
+.tab-dock:hover { color: var(--fg); border-color: var(--fg-dim); background: var(--bg-panel-2); }
+
 .status-mode {
   grid-area: mode;
   font-weight: 700; padding: 1px 7px; border-radius: 4px;
@@ -158,6 +165,44 @@
   margin: 12px 0 0; padding-top: 8px; border-top: 1px solid var(--border);
   font-size: 11px; color: var(--fg-dim);
 }
+
+
+/* ---------- rail-resize: the 12px grab strip centred on the rail's inner edge ----------
+   Position, hit area and cursor follow #app[data-rail-side], so a dock flip moves the strip
+   with no JS. It is a SIBLING of #rail (not a child): #rail scrolls and would clip it.
+   The rail is flush to the window on its docked side (only its top and bottom are inset by
+   --edge), so its inner edge sits exactly --rail-w from that window edge. `right/left:
+   --rail-w - 6px` puts the 12px strip's CENTRE on that edge — half over the rail, half over
+   the board. Do not add --edge here: that was the bug that parked the strip 10px off. */
+.rail-resize {
+  position: absolute;
+  top: calc(var(--edge) + var(--rail-h) + var(--edge));
+  bottom: var(--edge);
+  width: 12px;
+  z-index: 22;
+  cursor: ew-resize;
+  touch-action: none;
+  background: transparent;
+  transition: background 120ms ease, transform 220ms ease, opacity 220ms ease;
+}
+#app[data-rail-side="right"] .rail-resize { right: calc(var(--rail-w) - 6px); }
+#app[data-rail-side="left"]  .rail-resize { left:  calc(var(--rail-w) - 6px); }
+
+.rail-resize:hover { background: var(--bg-panel-2); }
+
+/* While dragging (data-rail-resizing="1"): the rail must not ease between widths, nothing
+   may be selected, and the cursor holds everywhere — the pointer is captured, so it may be
+   far from the strip. */
+#app[data-rail-resizing="1"] { cursor: ew-resize; }
+#app[data-rail-resizing="1"] .rail { transition: none; }
+#app[data-rail-resizing="1"] .rail-resize { background: var(--accent); transition: none; }
+
+/* Hidden for recording: the strip slides out with the rail and cannot be grabbed off-screen. */
+#app[data-hidden="1"] .rail-resize {
+  transform: translateX(calc(var(--rail-sign) * (var(--rail-w) + var(--edge) + 4px)));
+  opacity: 0; pointer-events: none;
+}
+#app[data-hidden="1"][data-reveal="1"] .rail-resize { transform: translateX(0); opacity: 1; pointer-events: auto; }
 
 
 /* toolbar extras: color swatches + stroke width */

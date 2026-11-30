@@ -10,13 +10,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Boot order (see src/app/bootstrap.js). core first; app last.
-export const SLICE_ORDER = ['core', 'shell', 'board', 'draw', 'items', 'import', 'themes', 'app'];
+export const SLICE_ORDER = ['core', 'shell', 'board', 'draw', 'laser', 'items', 'import', 'themes', 'app'];
 
 // The root each slice owns: a selector keyed on one of these belongs to that slice alone.
 export const SLICE_ROOTS = {
   shell: [/#rail\b/, /#status\b/, /#toasts\b/, /#toolbar\b/, /#app\b/, /\.tab\b/, /\.status-/, /\.toast\b/, /\.tool-btn\b/],
   board: [/#board\b/, /#item-layer\b/, /\.board\b/, /\.grid-canvas\b/, /\.item\b/, /\.item-/, /\.handle\b/, /\.grip-/],
   draw: [/#draw-layer\b/, /\.konvajs/, /\.swatch/, /\.width-btn\b/],
+  // The cursor rule roots on html[data-laser], which belongs to no slice, so it needs no entry.
+  laser: [/#laser-layer\b/, /\.laser-btn\b/, /\.laser-chip\b/],
   themes: [/\.mode-btn\b/, /\.theme-select\b/],
 };
 

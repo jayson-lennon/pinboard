@@ -3,9 +3,10 @@
 // Usage: node scripts/check_architecture.mjs
 // Part of `lint`. Static — never runs code, never needs a browser or a build.
 //
-// The slices (contract §2.4): app, core, shell, board, draw, import, themes, items.
+// The slices (contract §2.4): app, core, shell, board, draw, laser, import, themes, items.
 //   - core  : shared vocabulary. Imports NOTHING from a slice. No activate.
 //   - app   : composition. The ONLY slice allowed to import every other slice's activate.
+//   - laser : the trailing pointer. A view-only overlay; reads the store only to rescan frames.
 //   - items : contracts. A type directory (items/<type>/) may import items/common.js,
 //             items/docframe.js, items/lang.js, items/index.js and its own files — nothing
 //             else under items/. core may import items/index.js (and through it the pure
@@ -21,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(root, 'src');
-const SLICES = ['app', 'core', 'shell', 'board', 'draw', 'import', 'themes', 'items'];
+const SLICES = ['app', 'core', 'shell', 'board', 'draw', 'laser', 'import', 'themes', 'items'];
 const SHARED_ITEMS = ['common.js', 'docframe.js', 'lang.js', 'index.js'];
 
 function walk(dir, out = []) {

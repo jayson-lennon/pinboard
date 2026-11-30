@@ -8,6 +8,7 @@ import * as themes from '../themes/index.js';
 import * as shell from '../shell/index.js';
 import * as board from '../board/index.js';
 import * as draw from '../draw/index.js';
+import * as laser from '../laser/index.js';
 import * as importer from '../import/index.js';
 
 export async function activateAll(host) {
@@ -34,11 +35,20 @@ export async function activateAll(host) {
   //    already attached (step 4), so the first tool switch reaches it.
   const drawHandle = draw.activate(host);
 
-  // 6. Import reads the 'add' cell on every drop; the board registered it in step 4.
+  // 6. The laser is a view-only overlay that depends on no cell: it watches the DOM for
+  //    iframe items and reads the store only for the 'tab' event. It registers its toolbar
+  //    slot here so the shell's render() (below) mounts it after draw's.
+  const laserHandle = laser.activate(host);
+
+  // 7. Import reads the 'add' cell on every drop; the board registered it in step 4.
   const importHandles = importer.activate(host);
 
   // The shell renders every registered slot now that all slices have had their turn.
   shellHandles.toolbar.render(host);
+  // The laser's slot handles (its button and colour chip) exist only now that it is mounted;
+  // hand them back so the slice can mark its active state. app is the only place that may
+  // name both slices.
+  laserHandle.attachUi(shellHandles.toolbar.handle('laser'));
 
-  return { shell: shellHandles, board: boardHandle, draw: drawHandle, import: importHandles };
+  return { shell: shellHandles, board: boardHandle, draw: drawHandle, laser: laserHandle, import: importHandles };
 }

@@ -1,0 +1,54 @@
+/* // The laser slice: the trail layer above everything, the one cursor rule, the Laser button and colour chip. */
+
+
+/* ---------- the trail layer ----------
+   Top-most: above items (#item-layer z 1), strokes (#draw-layer z 5), chrome (z 20–21) and
+   toasts (z 30), so the laser can point AT the rail or the toolbar. Never a click target:
+   pointer-events is none, and the slice only ever observes pointer events, never claims them. */
+#laser-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+#laser-layer canvas { display: block; width: 100%; height: 100%; }
+
+
+/* ---------- cursor hiding ----------
+   While the laser is on it REPLACES the cursor. The flag lives on <html>, not #app: the
+   style check assigns #app to the shell slice, and html[...] belongs to no slice. One
+   !important rule covers the chrome's own cursors (pointer, move, grabbing, resize handles)
+   and anything added later. Inside iframes the same declaration is injected into each
+   frame's document by laser.js — a parent rule cannot cross the frame boundary. */
+html[data-laser="1"],
+html[data-laser="1"] * { cursor: none !important; }
+
+
+/* ---------- toolbar slot: the Laser button and the colour chip ---------- */
+.laser-btn {
+  border: 0; background: transparent; color: var(--fg-dim); font: inherit;
+  padding: 5px 9px; border-radius: 6px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+
+.laser-btn:hover { background: var(--bg-panel-2); color: var(--fg); }
+
+.laser-btn.active { background: var(--accent); color: var(--on-accent); }
+
+.laser-dot {
+  display: block; width: 10px; height: 10px; border-radius: 50%;
+  background: #ff3b30; box-shadow: 0 0 6px 1px currentColor;
+}
+
+.laser-chip {
+  /* The toolbar's flex row stretches its children to full height; a fixed-size label would
+     sit at the top of its box. Centre it instead so it lines up with the buttons beside it. */
+  align-self: center;
+  position: relative; display: block; width: 18px; height: 18px; margin: 0 2px;
+  border-radius: 50%; border: 2px solid transparent; background: #ff3b30; cursor: pointer;
+}
+
+.laser-chip:hover { border-color: var(--border); }
+
+.laser-chip input { position: absolute; inset: -8px; opacity: 0; cursor: pointer; }
