@@ -1,0 +1,32 @@
+export default [
+  {
+    ignores: ['build/**', 'node_modules/**', '.visual/**', 'dist/**'],
+  },
+  {
+    files: ['src/**/*.js', 'scripts/**/*.mjs', 'test/**/*.mjs', 'test/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: {
+        window: 'readonly', document: 'readonly', navigator: 'readonly',
+        console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
+        setInterval: 'readonly', clearInterval: 'readonly', requestAnimationFrame: 'readonly',
+        cancelAnimationFrame: 'readonly', getComputedStyle: 'readonly', localStorage: 'readonly',
+        location: 'readonly', history: 'readonly', File: 'readonly', FileList: 'readonly',
+        DataTransfer: 'readonly', DragEvent: 'readonly', ClipboardEvent: 'readonly',
+        KeyboardEvent: 'readonly', PointerEvent: 'readonly', MouseEvent: 'readonly',
+        Event: 'readonly', CustomEvent: 'readonly', URL: 'readonly', Blob: 'readonly',
+        FileReader: 'readonly', fetch: 'readonly', performance: 'readonly', Image: 'readonly',
+        AbortController: 'readonly', DOMException: 'readonly', HTMLVideoElement: 'readonly',
+        HTMLElement: 'readonly', ResizeObserver: 'readonly', MutationObserver: 'readonly',
+        IntersectionObserver: 'readonly', crypto: 'readonly', structuredClone: 'readonly',
+        queueMicrotask: 'readonly', CSS: 'readonly', getSelection: 'readonly',
+        process: 'readonly',
+      },
+    },
+    rules: {
+      'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }],
+      'no-undef': 'error',
+    },
+  },
+];

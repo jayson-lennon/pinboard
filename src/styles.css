@@ -1,0 +1,42 @@
+/* pinboard — a local whiteboard for recording.
+   Layering (bottom → top): board background, items, strokes, chrome (rail/status/toolbar). */
+
+:root {
+  --bg: #1b1d22;
+  --bg-grid: #262932;
+  --bg-panel: #121418;
+  --bg-panel-2: #1a1d24;
+  --fg: #e6e8ee;
+  --fg-dim: #8b90a0;
+  --accent: #4f8cff;
+  --amber: #f5a623;
+  --edge: 10px;
+  --rail-w: 200px;
+  --rail-h: 36px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 var(--font);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#app { position: fixed; inset: 0; overflow: hidden; }
+
+/* ---------- board ---------- */
+.board {
+  position: absolute;
+  inset: 0;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(var(--bg-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+  background-size: 40px 40px;
+}

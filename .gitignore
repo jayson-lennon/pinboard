@@ -1,0 +1,8 @@
+node_modules/
+build/
+.visual/
+media/
+board.json
+board.json.*
+*.log
+.DS_Store

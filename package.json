@@ -1,0 +1,25 @@
+{
+  "name": "pinboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local whiteboard for recording: tabs of PDF pages, images, video ranges, live HTML, and ink on top.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "lint": "eslint src/ scripts/ test/",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "konva": "^9.3.20",
+    "pdfjs-dist": "^5.4.149"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "eslint": "^9",
+    "playwright": "^1.65.1"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true
+  }
+}

@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""pinboard server — Python standard library only.
+
+Serves the project folder (the folder this script is started in) so that
+build/, media/ and board.json are all reachable from the browser.
+
+Endpoints:
+  GET  /                     -> build/index.html
+  GET  <path>                -> static file from the project folder, with HTTP Range support
+  POST /save                 -> write board.json atomically (body: the JSON text)
+  POST /import?name=<file>   -> write the body into media/<file>, returns {"path": "media/<file>"}
+
+Run from the project folder:  python3 server.py [port]
+"""
+import json
+import mimetypes
+import os
+import re
+import sys
+import tempfile
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+PROJECT = os.path.realpath(os.getcwd())
+BUILD = os.path.join(PROJECT, "build")
+MEDIA = os.path.join(PROJECT, "media")
+BOARD = os.path.join(PROJECT, "board.json")
+
+SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
+RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+class Handler(SimpleHTTPRequestHandler):
+    server_version = "pinboard/0.1"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=PROJECT, **kwargs)
+
+    # Keep the console quiet unless something is wrong.
+    def log_message(self, fmt, *args):
+        code = str(args[1]) if len(args) > 1 else ""
+        if code.startswith(("4", "5")):
+            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    # ---- helpers ----
+    def _json(self, code, obj):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _not_found(self):
+        self._json(404, {"error": "not found"})
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n > 0 else b""
+
+    def _inside_project(self, path):
+        try:
+            return os.path.commonpath([os.path.realpath(path), PROJECT]) == PROJECT
+        except ValueError:
+            return False
+
+    # ---- routing ----
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", ""):
+            return self._serve_file(os.path.join(BUILD, "index.html"))
+        return self._serve_file(self.translate_path(parsed.path))
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/save":
+            return self._save()
+        if parsed.path == "/import":
+            return self._import(parsed)
+        self._not_found()
+
+    # ---- static files, with single-range HTTP Range support ----
+    def _serve_file(self, path):
+        if os.path.isdir(path):
+            path = os.path.join(path, "index.html")
+        if not os.path.isfile(path) or not self._inside_project(path):
+            return self._not_found()
+
+        size = os.path.getsize(path)
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        common = [
+            ("Content-Type", ctype),
+            ("Accept-Ranges", "bytes"),
+            ("Cache-Control", "no-cache"),
+            ("Last-Modified", self.date_time_string(os.path.getmtime(path))),
+        ]
+
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        partial = False
+        if rng:
+            m = RANGE.match(rng.strip())
+            if not m:
+                return self._json(416, {"error": "unsupported range"})
+            start_s, end_s = m.groups()
+            if not start_s and end_s:            # "bytes=-N": last N bytes
+                start = max(0, size - int(end_s))
+            else:
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else size - 1
+            if start >= size or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            end = min(end, size - 1)
+            partial = True
+
+        length = end - start + 1
+        self.send_response(206 if partial else 200)
+        for k, v in common:
+            self.send_header(k, v)
+        if partial:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as f:
+            f.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = f.read(min(65536, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
+    # ---- POST /save: atomic write of board.json ----
+    def _save(self):
+        body = self._body()
+        try:
+            json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return self._json(400, {"error": "invalid JSON"})
+        fd, tmp = tempfile.mkstemp(prefix=".board.", suffix=".tmp", dir=PROJECT)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(body)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, BOARD)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        self._json(200, {"ok": True})
+
+    # ---- POST /import: store an uploaded file under media/ ----
+    def _import(self, parsed):
+        qs = parse_qs(parsed.query)
+        name = unquote((qs.get("name") or [""])[0])
+        name = os.path.basename(name.replace("\\", "/"))   # drop any path components
+        name = SAFE_NAME.sub("_", name).strip(" .")
+        if not name:
+            return self._json(400, {"error": "missing filename"})
+        os.makedirs(MEDIA, exist_ok=True)
+        final = os.path.join(MEDIA, name)
+        stem, ext = os.path.splitext(name)
+        i = 1
+        while os.path.exists(final):
+            final = os.path.join(MEDIA, "%s (%d)%s" % (stem, i, ext))
+            i += 1
+        body = self._body()
+        with open(final, "wb") as f:
+            f.write(body)
+        rel = os.path.relpath(final, PROJECT).replace(os.sep, "/")
+        self._json(200, {"path": rel, "bytes": len(body)})
+
+
+def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    mimetypes.add_type("application/javascript", ".mjs")
+    mimetypes.add_type("text/html", ".html")
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print("pinboard: serving %s at http://localhost:%d/" % (PROJECT, port), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
