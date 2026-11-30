@@ -229,12 +229,60 @@ body {
 .item-video-replay.playing { display: none; }
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 .item-pdf { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; }
-.item-pdf-canvas { display: block; }
-.item-pdf-page {
-  /* top-right: stays visible even when a tall page is clipped by the viewport */
-  position: absolute; right: 6px; top: 6px; font-size: 11px; color: #fff;
-  background: rgba(0,0,0,0.6); padding: 1px 6px; border-radius: 3px; pointer-events: none;
+.item-pdf-canvas { display: block; grid-area: 1 / 1; }
+/* pdf.js text layer — INTERACT only (the view adds/removes it). Hand-replicated from
+   pdf_viewer.css (which is NOT bundled): invisible spans positioned over the words.
+   pointer-events: none on the container with spans opted back in, so the empty parts of
+   the page never become a drag target and the shield can still be dropped correctly. */
+.item-pdf .textLayer {
+  position: absolute; inset: 0; z-index: 1;
+  text-align: initial; line-height: 1; overflow: clip; opacity: 1;
+  transform-origin: 0 0; caret-color: CanvasText;
+  -webkit-text-size-adjust: none; text-size-adjust: none;
+  forced-color-adjust: none;
+  pointer-events: none;
+  user-select: text; -webkit-user-select: text;
 }
+.item-pdf .textLayer :is(span, br) {
+  color: transparent; position: absolute; white-space: pre; cursor: text;
+  transform-origin: 0 0; pointer-events: auto;
+}
+.item-pdf .textLayer > :not(.markedContent) {
+  z-index: 1; --font-height: 0;
+  font-size: calc(var(--total-scale-factor) * var(--font-height));
+  --scale-x: 1; --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x));
+}
+.item-pdf .textLayer .markedContent { display: contents; }
+.item-pdf .textLayer ::selection { background: rgba(79, 140, 255, 0.35); }
+/* Top-centre, just under the page controls: a tall page extends below the viewport, so a
+   bottom-anchored hint is off-screen for most pages (same lesson as DIVERGENCES D-3). */
+.item-pdf-nohint {
+  position: absolute; left: 0; right: 44px; top: 30px; z-index: 1;
+  text-align: center; font-size: 11px; color: #555; background: rgba(255,255,255,0.9);
+  padding: 2px 0; pointer-events: none;
+}
+
+/* page controls ‹ n / N › — always visible, top-right. The label becomes an input. */
+.item-pdf-controls {
+  position: absolute; right: 6px; top: 6px; z-index: 2;
+  display: flex; align-items: center; gap: 2px;
+  background: rgba(0, 0, 0, 0.6); border-radius: 3px; padding: 1px 4px;
+  font-size: 11px; color: #fff; user-select: none; -webkit-user-select: none;
+}
+.item-pdf-controls button {
+  border: 0; background: transparent; color: #fff; font: 13px/16px var(--font);
+  padding: 0 5px; cursor: pointer; border-radius: 2px;
+}
+.item-pdf-controls button:hover:not(:disabled) { background: rgba(255,255,255,0.2); }
+.item-pdf-controls button:disabled { opacity: 0.3; cursor: default; }
+.pdf-label { padding: 0 4px; min-width: 38px; text-align: center; cursor: text; font-variant-numeric: tabular-nums; }
+.pdf-input {
+  display: none; width: 34px; font: inherit; text-align: center; color: #fff;
+  background: transparent; border: 0; border-bottom: 1px solid #fff; outline: none; padding: 0;
+}
+.item-pdf-controls.editing .pdf-label { display: none; }
+.item-pdf-controls.editing .pdf-input { display: inline-block; }
 
 .item-placeholder {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 4px;
@@ -254,6 +302,20 @@ body {
   cursor: move;
 }
 .item.interact .item-shield { pointer-events: none; }
+/* Blink does not let a descendant re-enable selection under ANY ancestor with
+   user-select:none (body is none so drags never select chrome). While an item is in
+   INTERACT the whole chain html → body → … → .item must be 'text'. <html> carries
+   data-interact="1" (set by board.js) so this applies only in INTERACT; BOARD stays
+   unselectable. Chrome (rail, status, toolbar) re-asserts none itself below. */
+html[data-interact="1"],
+html[data-interact="1"] body,
+html[data-interact="1"] #app,
+html[data-interact="1"] #board,
+html[data-interact="1"] #item-layer,
+html[data-interact="1"] .item.interact,
+html[data-interact="1"] .item.interact .item-content { user-select: text; -webkit-user-select: text; }
+/* Chrome (rail, status, toolbar, toasts) is never selectable, interact or not. */
+.rail, .status, .toolbar, .toasts, .tab, .toast { user-select: none; -webkit-user-select: none; }
 /* The video replay button must be clickable in BOARD mode too, where the shield sits
    above it. Cut a top-left notch out of the shield's hit area (clip-path governs
    hit-testing) so the button is reachable; everything else on the item still drags. */

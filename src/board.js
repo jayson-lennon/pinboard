@@ -221,6 +221,9 @@ export class Board {
     if (this.interacted === id) return;
     const prev = this.interacted && this.itemById(this.interacted);
     this.interacted = id;
+    // Text selection inside an interacted item needs the whole ancestor chain to be
+    // user-select:text (see styles.css); flag it on <html> while any item is interacted.
+    document.documentElement.dataset.interact = id ? '1' : '0';
     if (prev) this.updateInteractClass(prev);
     const next = id && this.itemById(id);
     if (next) this.updateInteractClass(next);
@@ -451,6 +454,25 @@ export class Board {
     [items[i], items[j]] = [items[j], items[i]];
     this.store.history.push({ label: 'z-order', undo: () => { [items[i], items[j]] = [items[j], items[i]]; }, redo: () => { [items[i], items[j]] = [items[j], items[i]]; } });
     this.store.emit('change', { label: 'z-order' });
+  }
+
+  // Single entry point for "show page p of this PDF item" — used by the ‹ › buttons, the
+  // click-to-type input, the wheel, and the Ctrl+PageUp/Down keys. Records one history
+  // entry and toasts. Clamped by the view; no-op when already on that page.
+  pdfGoTo(item, p) {
+    const view = this.views.get(item.id);
+    if (!view?.setPage || !view.numPages) return;
+    const after = Math.min(view.numPages, Math.max(1, Math.floor(Number(p) || 1)));
+    const before = item.page ?? 1;
+    if (after === before) return;
+    view.setPage(after);
+    this.store.history.push({
+      label: 'pdf page',
+      undo: () => { item.page = before; this.views.get(item.id)?.setPage(before); },
+      redo: () => { item.page = after; this.views.get(item.id)?.setPage(after); },
+    });
+    this.store.emit('change', { label: 'pdf page' });
+    this.shell.toast(`${item.src.split('/').pop()} — page ${after} / ${view.numPages}`);
   }
 }
 

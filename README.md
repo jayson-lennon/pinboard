@@ -142,6 +142,7 @@ switch tabs or leave the page. There is no save button. The board is a single
 | `O` | Ellipse tool |
 | `E` | Eraser tool (click a stroke to delete it) |
 | `N` | New tab (inserted after the current tab) |
+| `Ctrl+Shift+D` | Duplicate the current tab (items, strokes and camera; inserted after it) |
 | `F2` | Rename the current tab |
 | `Page Up` | Previous tab |
 | `Page Down` | Next tab |
