@@ -2,7 +2,7 @@
 // media file as text. Nothing here touches the DOM; globalThis.fetch is swapped per test and restored.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TYPE_LABEL, decodeText, fetchText } from './common.js';
+import { TYPE_LABEL, decodeText, fetchText, isFileSrc } from './common.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -177,3 +177,38 @@ test('fetchText percent-encodes each segment of the request URL, keeping the sla
   // Then only those characters are escaped — the slashes stay, so the path still has two segments.
   assert.deepEqual(asked, ['media/a%20b/c%23d.txt']);
 });
+
+// ---------- isFileSrc: a file in the project, not an address ----------
+
+test('isFileSrc accepts a media path because an imported file is referenced by its copy in media/', () => {
+  // Given the src of an item made from a dropped file.
+  const src = 'media/two-lines.rs';
+
+  // When asking whether it names a file.
+  const file = isFileSrc(src);
+
+  // Then it does.
+  assert.equal(file, true);
+});
+
+// Addresses a link item can carry, and values that are not a src at all.
+const NOT_A_FILE = [
+  ['an https URL', 'https://example.com/docs/setup'],
+  ['an http URL', 'http://example.com/'],
+  ['a data URL', 'data:image/png;base64,AAAA'],
+  ['a blob URL', 'blob:http://localhost/9b1d'],
+  ['an empty string', ''],
+  ['null', null],
+  ['undefined', undefined],
+];
+
+for (const [what, src] of NOT_A_FILE) {
+  test(`isFileSrc rejects ${what}, so a link never grows a chip that reads like a file name`, () => {
+    // Given ${what} as an item's src.
+    // When asking whether it names a file.
+    const file = isFileSrc(src);
+
+    // Then it does not.
+    assert.equal(file, false);
+  });
+}

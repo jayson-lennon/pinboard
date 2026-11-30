@@ -222,6 +222,68 @@
 
 .item.interact { cursor: default; }
 
+/* The filename chip sits OUTSIDE the item, flush to its top-left corner and wholly above
+   its top edge, so it never covers the content. The shield is inset:0 — the item's own box
+   — so it never covers the chip, and the pushpin stays clickable in BOARD mode with no
+   notch. Shown while the item is interacted (persistent or modifier-held: both land the
+   same .interact class on the wrapper) and always once pinned.
+
+   The chip's hover reach must be continuous with the item. The chip is a child of the item
+   wrapper, so hovering it keeps the modifier-held interact alive — but only while the
+   pointer stays inside the wrapper. A visible gap between chip and item was a dead zone:
+   crossing it left the wrapper, interact dropped, and the chip vanished before the pointer
+   reached it. So the gap is the chip's own padding, not a margin: transparent, but part of
+   the element, so there is no pixel on the path from item to chip that leaves the wrapper.
+   The visible box is drawn on the inner .item-filename-box. */
+.item-filename {
+  position: absolute; left: 0; bottom: 100%;
+  z-index: 3;
+  display: none; align-items: center; gap: 4px;
+  max-width: 100%;
+  margin: 0; padding: 0 0 6px 0;
+  pointer-events: auto;
+}
+.item.interact .item-filename,
+.item.pinned .item-filename { display: flex; }
+/* An item with no file has nothing to name, and this must win over the two rules above
+   whatever the item's state: interact, pinned, or both. Each of those is a two-class
+   selector, so a one-class rule here loses on specificity however late it sits in the file.
+   A link item is the case that exposes it: it is not a file, and it can be interacted. */
+.item-filename.no-file,
+.item.interact .item-filename.no-file,
+.item.pinned .item-filename.no-file { display: none; }
+
+/* The visible chip: what the user sees as "the chip". It fills the hover reach above. */
+.item-filename-box {
+  display: flex; align-items: center; gap: 4px;
+  min-width: 0;
+  padding: 2px 8px 2px 3px;
+  border: 1px solid var(--border); border-radius: 3px;
+  background: var(--bg-panel); color: var(--fg);
+  font: 11px/16px var(--font);
+  box-shadow: 0 1px 3px var(--shadow);
+}
+
+.item-filename-name {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-width: 0;
+  pointer-events: none;
+}
+
+/* The pushpin, to the left of the name. Its glyph carries the text variation selector
+   (see makeFilenameChip), so it takes the button's colour: dim reads as out and amber as
+   in. The symbol fonts are listed first because they draw the monochrome form most crisply
+   at this size; the app font is the fallback. */
+.item-pin {
+  flex: none;
+  width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 3px;
+  background: none; color: var(--fg-dim);
+  font: 11px/16px "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", var(--font); text-align: center;
+  cursor: pointer;
+}
+.item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
+.item-pin[aria-pressed="true"] { color: var(--amber); }
 
 /* selection frame + handles (uniform across item types) */
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }

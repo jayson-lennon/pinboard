@@ -431,6 +431,18 @@ test('docStyles lets dark mode override the inline light colours with !important
   assert.equal((css.match(/!important/g) || []).length, 6, '!important only where it must beat inline styles');
 });
 
+test('docStyles keeps each highlighted line as an inline-block, never a block, so a line is followed by one break and not two', () => {
+  // Given the stylesheet every doc frame embeds. The highlighter writes one .line span per
+  // source line and keeps the newline after each one.
+  // When reading the rule for a line.
+  const css = docStyles();
+  const rule = /\.shiki \.line \{([^}]*)\}/.exec(css)?.[1] || '';
+
+  // Then the line is a box that does not itself break, so the kept newline is the only break.
+  assert.match(rule, /display:\s*inline-block/, 'a line is an inline-block');
+  assert.doesNotMatch(rule, /display:\s*block/, 'a block line plus the kept newline is the doubled gap');
+});
+
 // ---------- the frame: buildDoc ----------
 
 test('buildDoc produces a sandbox-ready srcdoc carrying both palettes and the mode', async () => {

@@ -151,6 +151,24 @@ test('a duplicate is offset by 24px so it can be seen', () => {
   assert.equal(c.y, 44);
 });
 
+test('a duplicate carries the pinned flag, because the pin is a field of the item', () => {
+  // Given one item whose filename chip is pinned
+  const s = storeWith(item('a', 10, 20, { pinned: true }));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then the copy is pinned too
+  assert.equal(c.pinned, true);
+});
+
+test('a duplicate of an unpinned item is unpinned', () => {
+  // Given one item that is not pinned
+  const s = storeWith(item('a', 10, 20, { pinned: false }));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then the copy is not pinned either
+  assert.equal(c.pinned, false);
+});
+
 test('a duplicate does not mutate the original', () => {
   // Given one item at (10, 20)
   const s = storeWith(item('a', 10, 20));

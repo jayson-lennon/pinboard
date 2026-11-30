@@ -30,6 +30,16 @@ export function placeholder(item, title, hint = '') {
   return el;
 }
 
+// Does this item's `src` name a file in the project rather than an address? Every imported
+// file is copied into media/ and referenced by a relative path; a link item's `src` is the
+// URL itself. The board asks this before it names a file (the filename chip), so a link
+// never grows a chip that reads like a file name. The scheme test is the same line
+// mediaUrl draws between a media path and a URL.
+export function isFileSrc(src) {
+  if (!src || typeof src !== 'string') return false;
+  return !/^(https?:|data:|blob:)/i.test(src);
+}
+
 // Resolve a media path relative to the app root, percent-encoding each segment.
 export function mediaUrl(src) {
   if (!src) return '';

@@ -218,7 +218,10 @@ export function docStyles({ prose = false } = {}) {
   const shiki = `
 .shiki { margin: 0; padding: 12px 14px; min-height: 100%; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; tab-size: 4; }
 .shiki code { display: block; font: inherit; background: none; }
-.shiki .line { display: block; }
+/* Each source line is a .line span AND the newline after it is kept, so a block-level
+   span would render two breaks per line. An inline-block is still a box (so a line can
+   carry a background or a border) while the kept newline is the one break. */
+.shiki .line { display: inline-block; width: 100%; }
 [data-mode="dark"] .shiki { background-color: var(--shiki-dark-bg) !important; color: var(--shiki-dark) !important; }
 [data-mode="dark"] .shiki span { color: var(--shiki-dark) !important; font-style: var(--shiki-dark-font-style, inherit) !important; font-weight: var(--shiki-dark-font-weight, inherit) !important; text-decoration: var(--shiki-dark-text-decoration, inherit) !important; }`;
   const base = `

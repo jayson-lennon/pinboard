@@ -1,8 +1,9 @@
 // Document items (markdown, code, plain text), the placeholder for an unreadable file, the
 // sandbox, and the theme system: the mode toggle, persistence, system-follows-OS, the picker,
 // and a theme dropped into the live project.
-import { test, expect, dropFiles } from './fixture.mjs';
-import { readFileSync } from 'node:fs';
+import { test, expect, dropFiles, holdAltOver, releaseAlt, selectItem, waitForSavedBoard, pasteClipboard } from './fixture.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
 const NOTES = fx('notes.md', 'text/markdown');
@@ -322,4 +323,263 @@ test('each of the four extra shipped themes can be selected and applies', async 
     // Then the app is on that theme
     expect(await theme(page)).toBe(v);
   }
+});
+
+// ---------- the filename chip ----------
+
+const CHIP = '.item-filename';
+const chipVisible = (page) => page.locator(CHIP).first().isVisible();
+// Drop a code file and wait for its frame to render (so the item is fully mounted).
+async function dropCode(page, name = 'two-lines.rs', mime = 'text/x-rust') {
+  await dropAndWait(page, [fx(name, mime)], 1);
+}
+// Double-click the item's shield to enter persistent INTERACT; asserts the badge.
+async function enterInteract(page) {
+  const b = await page.locator('.item-shield').first().boundingBox();
+  await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+}
+// Leave INTERACT by clicking the empty board, which is how a user leaves it. A second
+// double-click on the item would not do: in INTERACT the shield is click-through, so the
+// frame inside the item swallows the click and the item never sees it.
+async function leaveInteract(page) {
+  await page.mouse.click(700, 120);
+  await expect(page.locator('.status-mode')).toHaveText('BOARD');
+}
+
+test('a dropped code file shows no filename chip by default', async ({ page, pinboard }) => {
+  // Given an empty board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When two-lines.rs is dropped and rendered
+  await dropCode(page);
+  // Then no chip is visible on the item
+  await expect(page.locator(CHIP)).toHaveCount(1);
+  expect(await chipVisible(page)).toBe(false);
+});
+
+test('double-clicking a code item shows the chip and it names the file', async ({ page, pinboard }) => {
+  // Given a dropped code file
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  // When the item is put in INTERACT
+  await enterInteract(page);
+  // Then the chip is visible, reads the bare file name, and the pushpin sits to its left
+  await expect(page.locator(CHIP)).toBeVisible();
+  await expect(page.locator('.item-filename-name')).toHaveText('two-lines.rs');
+  const pin = await page.locator('.item-pin').boundingBox();
+  const name = await page.locator('.item-filename-name').boundingBox();
+  expect(pin.x + pin.width).toBeLessThanOrEqual(name.x + 1);
+});
+
+test('holding the interact modifier over a code item shows the chip, and releasing hides it', async ({ page, pinboard }) => {
+  // Given a dropped code file
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  // When Alt is held over the item
+  await holdAltOver(page, await page.evaluate(() => document.querySelector('.item').dataset.id));
+  // Then the chip is visible while held
+  await expect(page.locator(CHIP)).toBeVisible();
+  // And it hides again once Alt is released and the pointer has left
+  await releaseAlt(page);
+  await page.mouse.move(5, 5);
+  await expect(page.locator(CHIP)).toBeHidden();
+});
+
+test('a pasted link item shows no filename chip, even in INTERACT, because its src is an address not a file', async ({ page, pinboard }) => {
+  // Given a link item pasted from a URL whose last path segment looks like a file name
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await pasteClipboard(page, { text: 'https://example.com/docs/setup.rs' });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  // When the link item is put in INTERACT
+  await enterInteract(page);
+  // Then no chip is visible: the board names files, and a link is not one
+  await expect(page.locator('.item')).toHaveClass(/item-link/);
+  await expect(page.locator('.item-filename')).toBeHidden();
+  await expect(page.locator('.item-filename-name')).toHaveText('');
+});
+
+test('the chip sits outside the item, wholly above its top edge and flush to its left', async ({ page, pinboard }) => {
+  // Given a code item in INTERACT
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  // When the visible chip's box and the item's box are measured
+  const [chip, item] = await Promise.all([page.locator('.item-filename-box').boundingBox(), page.locator('.item').first().boundingBox()]);
+  // Then the visible chip ends above the item's top, and starts at the item's left
+  expect(chip.y + chip.height).toBeLessThanOrEqual(item.y);
+  expect(Math.abs(chip.x - item.x)).toBeLessThanOrEqual(1);
+});
+
+test('with the modifier held, the pointer can travel from the item into the chip without it vanishing, and pin it', async ({ page, pinboard }) => {
+  // Given a dropped code file, with Alt held over the item so its chip is showing
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  const item = await page.locator('.item').first().boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(item.x + 30, item.y + 40);
+  await expect(page.locator(CHIP)).toBeVisible();
+  // When the pointer walks straight up from inside the item toward the chip, one pixel at a time
+  const chip = await page.locator('.item-filename-box').boundingBox();
+  let hiddenAt = null;
+  for (let y = item.y + 20; y >= chip.y + chip.height / 2; y -= 1) {
+    await page.mouse.move(item.x + 30, y);
+    if (!(await chipVisible(page))) { hiddenAt = y; break; }
+  }
+  // Then it never left: the chip was still showing at every pixel on the way in
+  expect(hiddenAt).toBeNull();
+  // And the pushpin can be clicked while Alt is still held, and the pin takes
+  await page.locator('.item-pin').click();
+  await expect(page.locator('.item-pin')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Alt');
+});
+
+test('the pushpin shows a glyph, and pinning changes its colour', async ({ page, pinboard }) => {
+  // Given a code item in INTERACT with its chip showing
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  // When the pushpin's content and colour are read, then after pinning
+  const before = await page.locator('.item-pin').evaluate((el) => ({ text: el.textContent, color: getComputedStyle(el).color }));
+  await page.locator('.item-pin').click();
+  const after = await page.locator('.item-pin').evaluate((el) => ({ text: el.textContent, color: getComputedStyle(el).color }));
+  // Then the button is never an empty square, and the pin's colour changes to mark it as in
+  expect(before.text.length).toBeGreaterThan(0);
+  expect(after.text).toBe(before.text);
+  expect(before.color).not.toBe(after.color);
+});
+
+test('clicking the pushpin keeps the chip shown after leaving INTERACT', async ({ page, pinboard }) => {
+  // Given a code item in INTERACT with its chip showing
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  // When the pushpin is clicked and INTERACT is left
+  await page.locator('.item-pin').click();
+  await leaveInteract(page);
+  // Then the chip is still visible and the pin reads as in
+  await expect(page.locator(CHIP)).toBeVisible();
+  await expect(page.locator('.item-pin')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('clicking the pushpin again unpins the item, and the chip hides once no longer interacted', async ({ page, pinboard }) => {
+  // Given a pinned code item
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  await page.locator('.item-pin').click();
+  await leaveInteract(page);
+  // When the pin is clicked again
+  await page.locator('.item-pin').click();
+  // Then the chip hides, since the item is neither pinned nor interacted
+  await expect(page.locator(CHIP)).toBeHidden();
+  await expect(page.locator('.item-pin')).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('a pinned item shows its chip as soon as the board loads', async ({ page, pinboard }) => {
+  // Given a board whose one item is pinned on disk, with its file in media/
+  const RS = readFileSync(new URL('../test/fixtures/two-lines.rs', import.meta.url));
+  writeFileSync(join(pinboard.root, 'media', 'two-lines.rs'), RS);
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'p1', type: 'text', src: 'media/two-lines.rs', x: 200, y: 200, w: 720, h: 540, rotation: 0, pinned: true }] }]);
+  // When the board is opened
+  await pinboard.openPage();
+  // Then the chip is already visible, before any interaction, and its pin reads as in
+  await expect(page.locator(CHIP)).toBeVisible();
+  await expect(page.locator('.item-pin')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('pinning through the pushpin writes pinned: true to board.json', async ({ page, pinboard }) => {
+  // Given a code item in INTERACT
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When the pushpin is clicked
+  await page.locator('.item-pin').click();
+  // Then the saved board records the pin on that item
+  await waitForSavedBoard(pinboard, before);
+  const saved = pinboard.savedBoard();
+  expect(saved.tabs[0].items[0].pinned).toBe(true);
+});
+
+test('undo restores an unpinned item to pinned', async ({ page, pinboard }) => {
+  // Given a pinned code item
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  await page.locator('.item-pin').click();
+  await leaveInteract(page);
+  // When it is unpinned and then undone
+  await page.locator('.item-pin').click();
+  await expect(page.locator(CHIP)).toBeHidden();
+  await page.keyboard.press('Control+z');
+  // Then the chip is visible again
+  await expect(page.locator(CHIP)).toBeVisible();
+});
+
+test('a deleted item comes back from undo with its pin', async ({ page, pinboard }) => {
+  // Given a pinned code item
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  await enterInteract(page);
+  await page.locator('.item-pin').click();
+  await leaveInteract(page);
+  // When it is deleted and then undone
+  await selectItem(page, await page.evaluate(() => document.querySelector('.item').dataset.id));
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.item')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  // Then the item is back and its chip is still pinned
+  await expect(page.locator('.item')).toHaveCount(1);
+  await expect(page.locator(CHIP)).toBeVisible();
+  await expect(page.locator('.item-filename-name')).toHaveText('two-lines.rs');
+});
+
+// ---------- the line gap ----------
+
+// The top/bottom and text of the n-th highlighted line inside the first item's frame.
+// A direct page.evaluate, not inFrame: inFrame rebuilds a function from source text inside
+// the page and hands it only the document, so it cannot carry an argument such as an index.
+const lineBox = (page, n) => page.evaluate((n) => {
+  const el = document.querySelectorAll('.item iframe')[0]?.contentDocument?.querySelectorAll('.shiki .line')[n];
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, text: el.textContent };
+}, n);
+
+test('a code file renders one source line per screen line, with no gap between them', async ({ page, pinboard }) => {
+  // Given a dropped three-line Rust file
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropCode(page);
+  // When the first two highlighted lines are measured
+  const [a, b] = [await lineBox(page, 0), await lineBox(page, 1)];
+  // Then the second line starts where the first ends: no empty line between them
+  expect(a.text).toBe('fn main() {');
+  expect(b.text).toBe('    println!("two lines");');
+  expect(Math.abs(b.top - a.bottom)).toBeLessThanOrEqual(1);
+});
+
+test('a fenced code block in a markdown item renders with no gap between its lines', async ({ page, pinboard }) => {
+  // Given a dropped markdown file with a fenced code block
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropAndWait(page, [NOTES], 1);
+  // When the first two lines of its first fence are measured
+  const [a, b] = [await lineBox(page, 0), await lineBox(page, 1)];
+  // Then they are adjacent
+  expect(a).not.toBeNull();
+  expect(b).not.toBeNull();
+  expect(Math.abs(b.top - a.bottom)).toBeLessThanOrEqual(1);
 });
