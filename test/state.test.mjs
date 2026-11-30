@@ -137,7 +137,7 @@ test('Store.tab returns the current tab and normalizes on construction', () => {
 const QUADS = [71.96, 716.85, 428.51, 716.85, 71.96, 696.51, 428.51, 696.51];
 const HL = {
   id: 'hl_1', annotationType: 9, pageIndex: 0, rotation: 0,
-  rect: [71.3, 695.7, 429.1, 717.7], color: [1, 1, 0.6], opacity: 1, thickness: 12,
+  rect: [71.3, 695.7, 429.1, 717.7], color: [255, 255, 153], opacity: 1, thickness: 12,
   quadPoints: QUADS, outlines: [[0, 1, 1, 1, 1, 0, 0, 0]], deleted: false,
 };
 
@@ -186,9 +186,30 @@ test('v3 highlights round-trip through serialize → normalize with every field 
   assert.equal(pdf.highlights[1].pageIndex, 2);
 });
 
-test('a colour in 0..255 (the viewer\'s raw serialize) is divided to 0..1, never rejected', () => {
+test('a colour is stored as the viewer emits it — [r,g,b] 0..255 integers — and round-trips untouched', () => {
+  // HighlightEditor.deserialize() feeds each component to Util.makeHexColor(r, g, b), which
+  // indexes a hex table by INTEGER. A divided colour like [1, 1, 0.6] becomes #010100
+  // (near-black, and no swatch in the picker matches it). Never rescale.
   const [item] = [normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [{ ...HL, color: [255, 255, 152] }] })];
-  assert.deepEqual(item.highlights[0].color, [1, 1, 152 / 255]);
+  assert.deepEqual(item.highlights[0].color, [255, 255, 152]);
+  const back = normalize(JSON.parse(serialize(normalize({ ...emptyBoard(), tabs: [{ ...emptyBoard().tabs[0], items: [item] }] }))));
+  assert.deepEqual(back.tabs[0].items[0].highlights[0].color, [255, 255, 152]);
+});
+
+test('a colour divided by 255 (boards saved by the first v3 build) is repaired, so a duplicate is not near-black', () => {
+  // Exactly the reported bug: the first v3 build stored the viewer's [255,255,153] as
+  // [1,1,0.6]. Distinguishable from real 0..255 data because every component is <= 1 and at
+  // least one is fractional (a real highlight is never [0,0,0]).
+  const [item] = [normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [{ ...HL, id: 'a', color: [1, 1, 0.6] }, { ...HL, id: 'b', color: [0.23, 0.49, 0.81] }] })];
+  assert.deepEqual(item.highlights[0].color, [255, 255, 153]);
+  assert.deepEqual(item.highlights[1].color, [59, 125, 207]);
+});
+
+test('a malformed colour falls back to a valid 0..255 swatch instead of near-black', () => {
+  const [item] = [normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [{ ...HL, color: 'yellow' }, { ...HL, id: 'b', color: [1, 2] }, { ...HL, id: 'c', color: [300, -5, 20] }] })];
+  assert.deepEqual(item.highlights[0].color, [255, 58, 48]);
+  assert.deepEqual(item.highlights[1].color, [255, 58, 48]);
+  assert.deepEqual(item.highlights[2].color, [255, 0, 20]);
 });
 
 test('a PDF item with no highlights serialises without a highlights key (v1-shaped output)', () => {
@@ -216,6 +237,6 @@ test('normalize drops malformed highlights but keeps the good ones and never thr
   assert.equal(ids[0], 'hl_1');
   assert.equal(ids.length, 2, 'only the two well-formed survive');
   assert.ok(ids[1].startsWith('hl_'), 'a highlight without an id gets a generated one');
-  assert.deepEqual(item.highlights[1].color, [1, 0.23, 0.19]);
+  assert.deepEqual(item.highlights[1].color, [255, 58, 48]);
   assert.deepEqual(item.highlights[1].outlines, []);
 });

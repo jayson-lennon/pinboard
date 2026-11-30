@@ -14,6 +14,8 @@ const out = join(root, '.visual');
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = [];
+// Facts that must hold across consecutive checkpoints (each checkpoint gets a fresh ctx).
+const shared = {};
 const proj = join(out, 'project-pdf');
 rmSync(proj, { recursive: true, force: true });
 mkdirSync(join(proj, 'build'), { recursive: true }); mkdirSync(join(proj, 'media'), { recursive: true });
@@ -116,6 +118,53 @@ await checkpoint('persisted', 'Is the highlight serialised into board.json (page
   if (typeof ctx.hl[0].pageIndex !== 'number') throw new Error('no pageIndex');
 });
 
+// Every highlight editor in EVERY PDF frame on the board, with its rendered fill colour and the
+// swatch the viewer's colour picker marks as selected for it. Read across all frames because a
+// duplicated item/tab is a different iframe.
+const allHighlights = () => page.evaluate(() => [...document.querySelectorAll('iframe.item-pdf-frame')].flatMap((f) => {
+  const w = f.contentWindow; const a = w.PDFViewerApplication; const um = a.pdfViewer._layerProperties.annotationEditorUIManager;
+  const out = []; for (let i = 0; i < a.pdfViewer.pagesCount; i++) for (const e of um.getEditors(i)) {
+    const shape = e.div?.querySelector('path, rect, polygon');
+    let selected = null; try { selected = e._uiManager.getNonHCMColorName(e.color); } catch { /* not an editor with a colour */ }
+    // e.color is a hex STRING ("#RRGGBB") — HighlightEditor.color returns _drawingOptions.fill.
+    out.push({ page: i, color: String(e.color ?? ''), rendered: shape ? (shape.getAttribute('fill') || w.getComputedStyle(shape).fill) : null, swatch: selected });
+  }
+  return out;
+}));
+const storedColors = () => page.evaluate(() => document.getElementById('app').__pinboard.store.board.tabs.flatMap((t) => t.items.filter((i) => i.type === 'pdf').flatMap((i) => (i.highlights ?? []).map((h) => h.color))));
+
+await checkpoint('dup-item-color', 'Duplicate the item (Ctrl+D): is the copy\'s highlight the SAME colour as the original — in the model, as rendered, and as the picker\'s selected swatch?', 'stored 0..255 ints; rendered hex identical to the original; swatch name resolved', async (ctx) => {
+  ctx.before = await allHighlights(); ctx.storedBefore = await storedColors();
+  if (!ctx.before.length) throw new Error('no highlight to duplicate');
+  ctx.storedBefore.forEach((c) => { if (!c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) throw new Error('stored colour is not 0..255 integers: ' + JSON.stringify(c)); });
+  ctx.hexBefore = ctx.before[0].color.toLowerCase(); // the live editor upper-cases hex; a replayed one does not
+  shared.hexBefore = ctx.hexBefore;
+  // leave INTERACT, select the item, duplicate it
+  await page.mouse.click(40, 700); await sleep(150);
+  const fb = await page.locator('iframe.item-pdf-frame').first().boundingBox();
+  await page.mouse.click(fb.x + 4, fb.y + 4); await sleep(150);
+  await page.keyboard.press('Control+d'); await sleep(2500); await waitForViewer();
+  ctx.afterItem = await allHighlights();
+  if (ctx.afterItem.length !== ctx.before.length * 2) throw new Error('expected ' + ctx.before.length * 2 + ' highlight editors after Ctrl+D, have ' + ctx.afterItem.length);
+  ctx.itemOk = ctx.afterItem.every((h) => h.color.toLowerCase() === ctx.hexBefore);
+  ctx.afterItem.forEach((h) => { if (h.color.toLowerCase() !== ctx.hexBefore) throw new Error('duplicate renders ' + h.color + ' instead of ' + ctx.hexBefore + ' (swatch ' + h.swatch + ')'); });
+  ctx.swatches = ctx.afterItem.map((h) => h.swatch);
+  if (!ctx.itemOk) throw new Error('duplicate item colour differs: ' + JSON.stringify({ before: ctx.before, after: ctx.afterItem }));
+});
+
+await checkpoint('dup-tab-color', 'Duplicate the tab (Ctrl+Shift+D): does the copied tab\'s highlight keep the same colour and swatch?', 'every editor on every tab matches the original', async (ctx) => {
+  await page.keyboard.press('Escape'); await page.mouse.click(40, 700); await sleep(150);
+  await page.keyboard.press('Control+Shift+d'); await sleep(2500); await waitForViewer();
+  ctx.hexBefore = shared.hexBefore; ctx.afterTab = await allHighlights(); ctx.storedAfter = await storedColors();
+  const tabs = await page.evaluate(() => document.getElementById('app').__pinboard.store.board.tabs.length);
+  ctx.tabs = tabs;
+  if (tabs !== 2) throw new Error('Ctrl+Shift+D did not create a second tab (have ' + tabs + '); editors on board: ' + ctx.afterTab.length);
+  const ok = ctx.afterTab.length >= 1 && ctx.afterTab.every((h) => h.color.toLowerCase() === ctx.hexBefore);
+  if (!ok) throw new Error('duplicate tab colour differs: expected ' + ctx.hexBefore + ', editors: ' + JSON.stringify(ctx.afterTab.map((h) => h.color)));
+  // the copied tab's stored colour must still be 0..255 integers (not re-divided on save)
+  ctx.storedAfter.forEach((c) => { if (!c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) throw new Error('stored colour after tab duplicate is not 0..255: ' + JSON.stringify(c)); });
+});
+
 await checkpoint('reload', 'Save, reload the page: does the highlight come back in the viewer, and is the item still a viewer?', '1 highlight editor after reload, on the same page', async (ctx) => {
   await page.evaluate(() => document.getElementById('app').__pinboard.store.save?.());
   await page.reload(); await page.waitForSelector('iframe.item-pdf-frame', { timeout: 10000 }); await waitForViewer(); await sleep(800);
@@ -124,12 +173,21 @@ await checkpoint('reload', 'Save, reload the page: does the highlight come back 
 });
 
 await checkpoint('wheel-page', 'In INTERACT, mouse wheel over the viewer scrolls/pages (viewer own behaviour), and item.page follows the viewer.', 'page changes from 1', async (ctx) => {
-  const r = await page.locator('iframe.item-pdf-frame').boundingBox();
-  await page.mouse.dblclick(r.x + r.width * 0.5, r.y + r.height * 0.3); await sleep(200);
-  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.wheel(0, 3000); await sleep(1200);
-  ctx.state = await viewerState();
+  // After the duplicates there are several PDF items/tabs. Act on ONE item throughout: the one
+  // the double-click actually interacted (read back from the DOM, not assumed), then wheel over
+  // ITS centre and read THAT frame.
+  await page.mouse.click(40, 700); await sleep(150); // make sure nothing is interacted
+  const anyPdf = await page.locator('iframe.item-pdf-frame').first().boundingBox();
+  await page.mouse.dblclick(anyPdf.x + anyPdf.width * 0.5, anyPdf.y + anyPdf.height * 0.3); await sleep(300);
+  const idx = await page.evaluate(() => [...document.querySelectorAll('iframe.item-pdf-frame')].findIndex((f) => f.closest('.item')?.classList.contains('interact')));
+  ctx.interactedFrame = idx;
+  if (idx < 0) throw new Error('no PDF item is interacted after dblclick');
+  const b = await page.locator('iframe.item-pdf-frame').nth(idx).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.wheel(0, 3000); await sleep(1200);
+  const vf = page.frames().filter((f) => f.url().includes('viewer.html'))[idx];
+  ctx.state = await vf.evaluate(() => { const a = window.PDFViewerApplication; return { pages: a.pdfViewer.pagesCount, page: a.pdfViewer.currentPageNumber, scrollTop: document.getElementById('viewerContainer').scrollTop }; });
   ctx.modelPage = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page);
-  if (ctx.state.page === 1) throw new Error('still page 1');
+  if (ctx.state.page === 1) throw new Error('still page 1 (scrollTop ' + ctx.state.scrollTop + ', interacted frame ' + idx + ')');
 });
 
 await browser.close();

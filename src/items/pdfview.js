@@ -13,7 +13,7 @@
 //     <iframe>" (web/viewer.js webViewerLoad). Options are set on that event.
 //   - AnnotationEditorLayer.deserialize(data) + addOrRebuild(editor) is how the viewer itself
 //     re-creates stored editors (src/display/editor/annotation_editor_layer.js).
-//   - HighlightEditor.serialize() yields { annotationType, color, opacity, thickness,
+//   - HighlightEditor.serialize() yields { annotationType, color ([r,g,b] 0..255 ints), opacity, thickness,
 //     quadPoints, rect, outlines, id, deleted } in page space — a complete, restorable shape.
 //   - "editorsrendered" (a page's layer is ready) and "editingstateschanged" (the editor
 //     undo stack moved, i.e. something was added/removed/edited) on the viewer's eventBus.
@@ -69,7 +69,9 @@ export function connectViewer(frame, item, ctx) {
     pageIndex,
     rect: Array.from(data.rect ?? []),
     rotation: data.rotation ?? 0,
-    color: Array.from(data.color ?? [255, 255, 0]).map((c) => c / 255), // serialize() emits 0..255; deserialize() takes 0..1 — store 0..1
+    // serialize() emits [r,g,b] as 0..255 integers and deserialize() takes exactly that
+    // (Util.makeHexColor indexes a hex table by integer). Store it as-is — never rescale.
+    color: Array.from(data.color ?? [255, 255, 0]).map((c) => Math.round(c)),
     opacity: data.opacity ?? 1,
     thickness: data.thickness ?? 0,
     quadPoints: Array.from(data.quadPoints ?? []),
@@ -120,7 +122,7 @@ export function connectViewer(frame, item, ctx) {
       }
       for (const h of stored) {
         // deserialize() reads exactly the serialised shape (HighlightEditor.deserialize):
-        // annotationType, color (0..1), opacity, thickness, quadPoints, rect, rotation, outlines, id.
+        // annotationType, color ([r,g,b] 0..255 integers), opacity, thickness, quadPoints, rect, rotation, outlines, id.
         const ed = await layer.deserialize({
           annotationType: HIGHLIGHT_TYPE, color: h.color, opacity: h.opacity, thickness: h.thickness,
           quadPoints: Float32Array.from(h.quadPoints), rect: h.rect, rotation: h.rotation ?? 0,

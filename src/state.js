@@ -54,7 +54,7 @@ function num(v, fallback) {
 
 // Highlights belong to PDF items only. A highlight is a pdf.js highlight ANNOTATION in the
 // viewer's own serialised shape (HighlightEditor.serialize()): page-space `quadPoints`
-// (8 numbers per box: 4 corners x,y), `rect`, `outlines`, `color` [r,g,b] 0..1, `opacity`,
+// (8 numbers per box: 4 corners x,y), `rect`, `outlines`, `color` [r,g,b] 0..255 integers, `opacity`,
 // `thickness`, and a 0-based `pageIndex`. `id` is pinboard's. Malformed entries are dropped,
 // never thrown on.
 //
@@ -68,11 +68,18 @@ export function normalizeHighlight(h) {
   const rect = Array.isArray(h.rect) && h.rect.length === 4 && h.rect.every((v) => Number.isFinite(Number(v)))
     ? h.rect.map(Number) : null;
   if (!rect) return null;
-  // Colour is [r,g,b] in 0..1 (what HighlightEditor.deserialize takes). Values above 1
-  // are a 0..255 triple from the viewer's raw serialize() and are divided, not rejected.
+  // Colour is [r,g,b] as 0..255 integers — what HighlightEditor.serialize() emits and
+  // deserialize() takes. Boards saved by the first v3 build hold the value divided by 255
+  // (every component <= 1 with at least one fractional); those are multiplied back so they
+  // render as the colour that was picked instead of near-black.
   const rawColor = Array.isArray(h.color) ? h.color.map(Number) : [];
-  const color = rawColor.length === 3 && rawColor.every((c) => Number.isFinite(c) && c >= 0)
-    ? rawColor.map((c) => (c > 1 ? c / 255 : c)) : [1, 0.23, 0.19];
+  const isColor = rawColor.length === 3 && rawColor.every(Number.isFinite);
+  const clamp = (c) => Math.min(255, Math.max(0, Math.round(c)));
+  const color = !isColor
+    ? [255, 58, 48]
+    : rawColor.every((c) => c >= 0 && c <= 1) && rawColor.some((c) => !Number.isInteger(c))
+      ? rawColor.map((c) => Math.round(c * 255))
+      : rawColor.map(clamp);
   const outlines = Array.isArray(h.outlines)
     ? h.outlines.filter((o) => Array.isArray(o)).map((o) => o.map(Number))
     : [];
