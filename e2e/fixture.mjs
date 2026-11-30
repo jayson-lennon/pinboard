@@ -14,7 +14,8 @@ const VIEWPORT = { width: 1280, height: 800 };
 
 export const test = base.extend({
   // One project + server per worker. Playwright starts a new worker on failure; with
-  // workers: 1 and retries: 0 there is exactly one per run unless it crashes.
+  // retries: 0 there is exactly one per worker unless it crashes. Several workers never
+  // see each other's project, so nothing a test writes is visible to another worker.
   project: [async ({}, use) => {
     const h = await import('./harness.mjs');
     const dir = h.makeProject();
@@ -103,7 +104,19 @@ export async function dropFiles(page, files, at = { x: 640, y: 400 }) {
   await page.dispatchEvent('#app', 'drop', { dataTransfer: data, clientX: at.x, clientY: at.y });
 }
 
-// Wait for the debounced save (1 s) to have written the board.
-export async function waitForSave(page) {
-  await page.waitForTimeout(1300);
+// Wait for the debounced save (1 s) to have written a board.json that differs from
+// `before` — the JSON string read before the action under test. Polls the file, so it
+// waits on the condition and never on a clock, however loaded the machine is.
+//
+//   const before = JSON.stringify(pinboard.savedBoard());
+//   …the action…
+//   await waitForSavedBoard(pinboard, before);
+//   const saved = pinboard.savedBoard();
+//
+// Use this only when ONE save follows the snapshot. If the test triggers several changes
+// with a slow step between them (an async mount, a mode flip), an intermediate save can
+// land first and the poll resolves on it. Then poll on the fact itself instead:
+//   await expect.poll(() => pinboard.savedBoard()?.mode === 'light', { timeout: 8000 }).toBe(true);
+export async function waitForSavedBoard(pinboard, before) {
+  await expect.poll(() => JSON.stringify(pinboard.savedBoard()), { timeout: 8000 }).not.toBe(before);
 }

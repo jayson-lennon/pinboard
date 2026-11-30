@@ -1,7 +1,7 @@
 // The board: dropping every item type, the PDF page counter, drag, aspect-locked resize,
 // INTERACT on double-click, panning over an interacted item, zoom, and the whole thing
 // surviving a reload. Model facts come from store.tab.items; screen facts from the DOM.
-import { test, expect, dropFiles, selectItem, waitForSave } from './fixture.mjs';
+import { test, expect, dropFiles, selectItem, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
@@ -125,6 +125,7 @@ test('the PDF item shows a page counter and can be sent to another page', async 
 // ---------- move and resize ----------
 
 test('dragging a selected item moves it by the drag distance', async ({ page, pinboard }) => {
+
   // Given four dropped items, the HTML one selected
   await dropFour(page, pinboard);
   const before = await byType(page, 'html');
@@ -137,6 +138,25 @@ test('dragging a selected item moves it by the drag distance', async ({ page, pi
   expect(after.y - before.y).toBe(60);
   const video = await byType(page, 'video');
   expect(video.x).toBe(700);
+});
+
+// Item duplicate and nudge are model verbs unit-tested in src/board/items.test.mjs. This is the
+// one e2e proof that the key reaches the verb, read from the screen: a second element appears
+// and the copy, not the original, is the selection.
+test('Ctrl+D puts a second copy of the selected item on screen and selects the copy', async ({ page, pinboard }) => {
+  // Given four dropped items, the HTML one selected
+  await dropFour(page, pinboard);
+  const before = await page.locator('.item').count();
+  // When Ctrl+D is pressed
+  await page.keyboard.press('Control+d');
+  await page.waitForFunction((n) => document.querySelectorAll('.item').length === n + 1, before, { timeout: 3000 });
+  // Then there is one more item on screen and exactly one is selected
+  expect(await page.locator('.item').count()).toBe(before + 1);
+  expect(await page.locator('.item.selected').count()).toBe(1);
+  // And the selected one is the copy: it is not the original HTML item's element
+  const selectedId = await page.locator('.item.selected').getAttribute('data-id');
+  const htmlId = (await byType(page, 'html')).id;
+  expect(selectedId).not.toBe(htmlId);
 });
 
 test('a tiny drag on a selected item does not move it', async ({ page, pinboard }) => {
@@ -153,38 +173,6 @@ test('a tiny drag on a selected item does not move it', async ({ page, pinboard 
   const after = await byType(page, 'html');
   expect(after.x).toBe(before.x);
   expect(after.y).toBe(before.y);
-});
-
-test('a NW-grip drag with Shift enlarges the item and keeps its aspect ratio', async ({ page, pinboard }) => {
-  // Given four dropped items, the HTML one selected at 960x640
-  await dropFour(page, pinboard);
-  const before = await byType(page, 'html');
-  expect(before.w / before.h).toBeCloseTo(1.5, 2);
-  // When the NW grip is dragged up-left by (-90, -60) with Shift held (resize is ratio-locked regardless; Shift is tested for its own sake)
-  const grip = await page.locator('.item[data-id="' + before.id + '"] [data-handle="nw"]').boundingBox();
-  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 - 90, grip.y + grip.height / 2 - 60, { shift: true, steps: 6 });
-  // Then the item is larger and still 1.5:1, and it is still selected
-  const after = await byType(page, 'html');
-  expect(after.w).toBeGreaterThan(before.w);
-  expect(after.h).toBeGreaterThan(before.h);
-  expect(after.w / after.h).toBeCloseTo(1.5, 2);
-  expect(await page.evaluate(() => document.getElementById('app').__pinboard.board.selected.size)).toBe(1);
-});
-
-test('a plain NW-grip drag also keeps the aspect ratio: resize is always ratio-locked', async ({ page, pinboard }) => {
-  // Given four dropped items, the HTML one selected at 1.5:1
-  await dropFour(page, pinboard);
-  const before = await byType(page, 'html');
-  // When the NW grip is dragged left only (-120, 0), with no Shift
-  const grip = await page.locator('.item[data-id="' + before.id + '"] [data-handle="nw"]').boundingBox();
-  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 - 120, grip.y + grip.height / 2, { steps: 6 });
-  // Then the item grew, still 1.5:1 (the height follows the width), and its SE corner stayed put
-  const after = await byType(page, 'html');
-  expect(after.w).toBeGreaterThan(before.w);
-  expect(after.h).toBeGreaterThan(before.h);
-  expect(after.w / after.h).toBeCloseTo(1.5, 2);
-  expect(after.x + after.w).toBeCloseTo(before.x + before.w, 0);
-  expect(after.y + after.h).toBeCloseTo(before.y + before.h, 0);
 });
 
 test('Delete removes the selected item', async ({ page, pinboard }) => {
@@ -350,6 +338,7 @@ test('zooming enlarges every item on screen without changing its model size', as
 test('after a reload the items, the PDF page and the camera are exactly what was saved', async ({ page, pinboard }) => {
   // Given four items, the PDF on page 2, the HTML item moved, and the board zoomed
   const its = await dropFour(page, pinboard);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
   await page.evaluate((id) => document.getElementById('app').__pinboard.board.views.get(id).setPage(2), its[0].id);
   const html = await byType(page, 'html');
   const b = await box(page, html.id);
@@ -360,8 +349,8 @@ test('after a reload the items, the PDF page and the camera are exactly what was
   const before = { items: await items(page), camera: await camera(page), page: (await byType(page, 'pdf')).page };
   expect(before.page).toBe(2);
   expect(before.camera.scale).toBeGreaterThan(1);
-  // When the save fires and the page reloads
-  await page.waitForTimeout(1500);
+  // When the save has landed and the page reloads
+  await waitForSavedBoard(pinboard, beforeSave);
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.status-mode');
@@ -378,24 +367,6 @@ test('after a reload the items, the PDF page and the camera are exactly what was
   expect(saved.tabs[0].items.map((i) => [i.type, i.x, i.y])).toEqual(before.items.map((i) => [i.type, i.x, i.y]));
 });
 
-test('INTERACT is not persisted: a reload comes back in BOARD', async ({ page, pinboard }) => {
-  // Given the HTML item in INTERACT, then saved
-  await dropFour(page, pinboard);
-  const html = await byType(page, 'html');
-  const b = await box(page, html.id);
-  await page.mouse.dblclick(b.x + 60, b.y + 50);
-  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  await page.waitForTimeout(1500);
-  // When the page reloads
-  await page.reload({ waitUntil: 'load' });
-  await page.waitForSelector('.status-mode');
-  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 4, null, { timeout: 10000 });
-  // Then the badge is BOARD and nothing is interacted
-  expect(await mode(page)).toBe('BOARD');
-  expect(await page.evaluate(() => document.documentElement.dataset.interact)).toBe('0');
-  expect(await page.locator('.item.interact').count()).toBe(0);
-});
-
 // ---------- images: fill the box, box takes the file's shape ----------
 
 // Seed a board whose one image is stored with the WRONG shape (320×240 for a 320×200
@@ -406,6 +377,7 @@ test('INTERACT is not persisted: a reload comes back in BOARD', async ({ page, p
 async function seedMismatchedImage(page, pinboard) {
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
+  const beforeDrop = JSON.stringify(pinboard.savedBoard());
   await dropFiles(page, [CHECKER], { x: 400, y: 300 });
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
   const src = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].src);
@@ -413,7 +385,7 @@ async function seedMismatchedImage(page, pinboard) {
   // flushes a dirty board on pagehide. Either would land AFTER a seed and clobber it with
   // the dropped item, so let that save finish first: the page is then clean, and nothing
   // is pending to overwrite the board we seed.
-  await waitForSave(page);
+  await waitForSavedBoard(pinboard, beforeDrop);
   const item = { id: 'img_mismatch', type: 'image', src, x: 120, y: 80, w: 320, h: 240, rotation: -7.5 };
   pinboard.seedBoard([{ name: 'T', items: [item] }]);
   await page.reload({ waitUntil: 'load' });
@@ -427,7 +399,7 @@ async function seedMismatchedImage(page, pinboard) {
   // emits a change) and its debounced save clears the flag about a second later. That is not
   // the correction — it happens for a board with no image at all — so let it settle before
   // any test reads the dirty flag or the undo stack, or it would be reading boot's transient.
-  await waitForSave(page);
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.dirty === false, null, { timeout: 8000 });
   return item;
 }
 

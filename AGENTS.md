@@ -1,254 +1,163 @@
-# AGENTS.md — pinboard
+# Style Guide
 
-Guidance for agents working in this repository. Read this before changing code.
+This document defines the _coding conventions_, _patterns_, and _architecture_ for the `pinboard` codebase.
 
-## What pinboard is
+- IGNORE ALL CODE IN `vendor/` UNLESS IT'S SPECIFICALLY RELATED TO THE TASK.
+- ALWAYS USE `just` RECIPES TO BUILD, TEST, LINT, AND COMMIT. Every command you are told to run is a recipe in the `justfile`; do not invoke a compiler or test runner directly.
+- NEVER run the test suite directly. The e2e tier is slow; run it ONCE per check via `just test`, which captures every tier's full output to `.test-output.log` and prints a summary with the failing test names.
+- NEVER pipe the test run through `grep`/`awk`/`head` filters, and never invoke it twice in one command (e.g. once for a tally, once for failure names). The summary and `just test-failures` already provide this — re-deriving it re-runs the whole suite.
+- NEVER re-run the suite to "see if it was a flake". Read `.test-output.log`; a failure that only shows under load is a race in the test or the app, and it is a finding, not noise.
 
-A local web app for recording: a vertical tab rail where each tab is an infinite
-whiteboard holding PDF pages, images, video ranges, and live HTML, with a drawing
-layer on top. A Python-stdlib server (`server.py`) serves a vanilla-JS front end
-bundled with esbuild. All state is a single `board.json` in the project folder.
-The original contract is in `.plans/pinboard/plan.md`; the slice architecture was
-introduced by `.plans/pinboard-slices/contract.md`.
+### Test Discipline
 
-## Architecture: vertical slices
+The e2e tier takes about half a minute on four workers and every test in it pays for a page load. The unit tier is about eight hundred tests in just over a second. Treat the e2e suite as expensive and the unit suite as free:
 
-The front end is a set of **slices** under `src/`, each owning its state, view, key
-rows, styles, and tests. A slice contributes all of it through one `activate(host)`
-called from the boot list, and **nothing outside a slice names anything inside it.**
+1. **Prove a fact in the cheapest tier that can observe it.** A pure function, a model mutation, a key row's `run`, a serializer, a theme header, a grid angle, a tab rule: the unit tier, beside the module, under Node. An e2e test exists to observe what only a browser produces — pixels, hit-testing, CSS, an iframe, a `<video>`, a real drag — or what only the server produces — the file on disk, a `Range` response.
+2. **An e2e test asserts a screen fact or an on-disk fact.** Reading the live model through the test hook is how a spec *arranges* state, not how it *asserts*. A model fact with no screen projection (a stroke's point array, which is canvas pixels) is the one exception. If a behaviour's only observable is the model, it belongs in the unit tier.
+3. **No assertion depends on the clock.** Never `waitForTimeout` before an assertion — wait on the condition (`waitForFunction`, `toHaveText`, `expect.poll` on the saved file). Never assert a duration; if a thing must be cheap, assert what makes it cheap (a count of draw calls, a cache hit) rather than how long it took on this machine. A sleep is legitimate only when the elapsed time *is* the behaviour under test.
+4. **Tests share nothing.** Every test seeds its own board before the page opens and gets its own browser context and its own project per worker, so the runner uses several workers and shuffles the order. A test that passes only alone, or only in one order, is a bug in the test — never pin the order or lower the worker count to fix it.
+5. **The inner loop is one spec.** `just unit-one <filter>` for Node; `just e2e-one <spec> [grep]` for one Playwright spec. `just test` runs every tier and is for the commit gate — run it once, read the summary, get details from `just test-failures`.
 
-```
-src/
-  app/      composition: the host (the contribution surface), the boot list, assembled
-            bindings, persistence, the composition root. Names slices only via activate().
-  core/     shared vocabulary, pure (no DOM): state, camera, grid, keymap, theme-header.
-            Imports nothing from a slice. Has no activate.
-  shell/    tab rail, status strip, hide-for-recording, toasts, toolbar SLOTS.
-  board/    item layer, camera, selection, handles, shield, item verbs. Type-blind.
-  draw/     Konva layer, the tool table, tool buttons, stroke rendering.
-  import/   upload, de-dupe, drop/paste/picker. Type-blind.
-  themes/   discovery, mode resolve, the mode toggle + picker.
-  items/    the registry (index.js) + one directory per item type + shared doc machinery.
-```
+## 1. Overview
 
-The rules an agent must obey, all enforced by `scripts/check_architecture.mjs`:
+This guide covers the slice architecture, the host as the only cross-slice edge, the item-type registry, keys as data, the theme system, testing, documentation, and the recipes that tie them together.
 
-1. **No cross-slice import.** A file under `src/<slice>/` imports only `core/`, its own
-   slice, or an npm package. A slice that needs something from another slice goes through
-   `host`: `registerCell`/`cell` (a slice's published value), `registerSlot` (a toolbar
-   control), `setMode`/`onMode`, `onTheme`/`publishTheme`, `toast`, `store()`, `emit()`.
-   A slice never imports another slice's implementation.
-2. **Every slice except `core` exports exactly one `activate(host)`** from `index.js`, and
-   it is called only from `src/app/bootstrap.js`, which carries a comment at each call
-   naming the constraint that forces its order (which producer a consumer reads).
-3. **`core` imports nothing from a slice.** It is pure: no DOM, no Konva, no fetch.
-4. A new top-level directory under `src/` is a new slice: add it to the check's list and
-   the boot list in the same commit.
+## 2. Architecture: The Slice System
 
-### Working on one slice
+`pinboard` is assembled out of **slices** under `src/`. A slice is one self-contained domain feature: it owns its state, its view, its key rows, its stylesheet, and its tests, and it contributes all of it through a single `activate(host)` called from the boot list. Nothing outside a slice names anything inside it. The reason for the shape is concurrency: several agents work on separate branches at once, and a slice is the unit one agent can change without touching another's files.
 
-An agent working in one slice edits nothing outside it, plus at most one line each in
-`src/app/bootstrap.js` (to add the slice) and README's keybind table. If a change seems
-to need more than that, the knowledge belongs inside the slice: move it there.
+### The host is the only edge
 
-### Adding an item type
+A slice imports only `core/`, itself, or an npm package. Anything it needs from another slice goes through `host`: `registerCell`/`cell` for a published value, `registerSlot` for a toolbar control, `setMode`/`onMode`, `onTheme`/`publishTheme`, `toast`, `store()`, `emit()`. A slice emits a named kind (`change`, `tab`, `camera`) with no payload another slice reads. An import between slices is a merge collision waiting to happen; the host is what keeps the branches independent. This applies to test files too.
 
-A type is a directory `src/items/<type>/` whose `index.js` is **pure at import** (it must
-import in Node with no `document`/`window`; `core/state.js` imports every type). It
-exports `type`, `extensions`, `mime(file)`, `initialSize()`, `create()` (the geometry of
-a new item), `defaults()` (the type's own persisted fields), `normalize(raw)`,
-`serialize(item)`, `keys` (this type's own key rows), and `mount(item)` — the only
-DOM-touching export. Then add one line to `src/items/index.js` (most-specific first:
-`markdown` precedes `text` because both claim `.md`). Nothing else changes: `state.js`,
-`board/`, and `import/` derive everything from the registry.
+### `core` is pure
 
-### Keybinds are data
+`core` imports nothing from a slice and touches no DOM, no Konva, no fetch. It holds the model, the camera, the grid maths, the keymap, the ids, and the theme header — the vocabulary every slice uses. Its purity is what lets the model import in Node, which is what makes the unit tier free. A slice that needs to think about the model thinks in `core`'s terms.
 
-Each slice declares its rows in its own `keys.js` as pure data (`{ keys, desc, when, run }`,
-`when` being `'always'` or `'items'` — the latter runs only while something is selected).
-`src/app/bindings.js` assembles every slice's rows into one `BINDINGS` array, which is what
-`scripts/check_keybinds.mjs` reads. Key names are lowercase, modifiers alphabetical
-(`ctrl+shift+z`). Never bind a key inline in a handler; add a row.
+### Item types are pure at import
 
-### Styles
+An item type is the one thing that is not a slice but lives like one: a directory under `src/items/` whose `index.js` is **pure at import** — it must import in Node with no `document`/`window`, because `core/state.js` imports every type. Everything DOM-touching lives in its `mount`. The registry in `src/items/index.js` lists one line per type, most-specific first (`markdown` precedes `text` because both claim `.md`); `state.js`, `board/`, and `import/` derive everything else from it.
 
-One stylesheet per slice at `src/<slice>/<slice>.css`, plus `src/core/base.css`.
-`scripts/build.mjs` concatenates them in boot order into `build/styles.css`, and fails on
-a selector rooted in another slice's class or id.
+### `activate()` at composition
 
-## Roles
+The boot list lives in `src/app/bootstrap.js` and is written in dependency order, with a comment at each call naming the constraint that forces its place — a producer a consumer reads at activation. Every slice's `activate` is called from there and nowhere else; `scripts/check_architecture.mjs` fails on a call anywhere else. Read those comments before moving a line.
 
-Two roles gate completion. Both must pass with **zero errors and zero warnings**
-before any commit and before declaring work done.
+### Module System
 
-### `lint`
+There is no rule about _where_ a slice's files go, because the tree does not follow one. It uses several shapes, and all are correct:
 
-```
-npm run lint
-```
+- **A few flat siblings** — `import/` is three files. The common case.
+- **A registry plus one directory per entry** — `items/` holds a registry at its root and a directory per type beneath it. Used wherever the parent is a list and the children are self-contained.
+- **A stylesheet in a pure module** — `core/` holds `base.css` beside the model, because the base rules are vocabulary every slice builds on.
 
-Three checks, all of which must be clean:
+**Pick the shape that matches what the slice actually is**, and do not convert one shape to another as a matter of tidiness. Locate a concern by convention and `grep`, not by a path you remember — the tree shifts as the domain grows.
 
-1. **ESLint** (flat config in `eslint.config.js`) over `src/`, `scripts/`, `e2e/` (`test/`
-   holds only Python and fixtures, so it is not linted). Rules: `no-unused-vars`, `no-undef`. Warnings are failures. New browser
-   globals go in `eslint.config.js`'s `globals` — never disable the rule.
-2. **`scripts/check_architecture.mjs`** — the slice rules above (no cross-slice import,
-   `core` imports no slice, every slice has one `activate`, `activate` is called only
-   from the boot list).
-3. **`scripts/check_bdd.mjs`** — every test is one Given/When/Then behaviour that asserts
-   (see Tests).
+## 3. Core Patterns
 
-### `test`
+### Keys Are Data
 
-```
-npm test
-```
+Each slice declares its rows in its own `keys.js` as pure data: `{ keys, desc, when, run }`, with `when` being `'always'` or `'items'` (the latter runs only while something is selected). `src/app/bindings.js` assembles every slice's rows into one `BINDINGS` array, which is what `scripts/check_keybinds.mjs` reads and what README's keybind table must agree with exactly. Key names are lowercase, modifiers alphabetical (`ctrl+shift+z`). Never bind a key inline in a handler; add a row. A row's `run` is a pure function over the model, which is why it is unit-testable without a browser.
 
-Runs every tier and reports the union of failures (no `&&` short-circuit: a failing
-unit tier does not hide a failing e2e tier). **Requires `build/`** — it fails fast with
-a message naming `npm run build` when `build/index.html` is absent.
+### A View Never Throws for a Bad File
 
-1. **Unit** — `node --test --test-randomize` over every `*.test.mjs` under `src/`. Tests
-   live beside the module they test, inside its slice. The run prints
-   `Randomized test order seed: <n>`; pin it with `npm run test:unit -- --test-random-seed=<n>`.
-2. **E2E** — `@playwright/test` under `e2e/`, run with `--shuffle` (the seed is printed).
-3. **Keybinds** — `node scripts/check_keybinds.mjs`: README's table must agree exactly
-   with the assembled bindings. Add the row in the slice's `keys.js` first, then paste
-   `node scripts/check_keybinds.mjs --print-table` output into README.
-4. **Server** — `python3 -m unittest discover -s test -p "test_*.py"`: `server.py` tests
-   (atomic `/save`, `/import` traversal safety, HTTP `Range`, 404s) and `test_cli.py`.
+A view must render a placeholder for a file it cannot read — never throw. `items/common.js` holds the placeholder helper; a text item that is not UTF-8 says so on screen. A type's `normalize(raw)` is likewise total: junk in loads the default, never a crash.
 
-Sub-commands: `npm run test:unit`, `npm run test:e2e`, `npm run test:keybinds`,
-`npm run test:server`, `npm run test:arch` (the two static checks).
+### A Theme Is Its `tm=` Header
 
-## Tests
+A theme file's `tm=` header is the single source of truth for document colours. NEVER map a mode to a palette or hard-code a document colour: palettes come from the generated registry (edit `scripts/tm-registry.template.js`, not the generated file) and prose accents are derived from the palette. The build splits each palette into its own chunk, so anything that copies `build/` into a temp project must copy `chunks/` too.
 
-Every test, unit and e2e, is **one behaviour** in this shape — `check_bdd.mjs` rejects
-anything else:
+### `board.json` Is the Only Home for Board State
 
-```js
-test('a standalone sentence naming the behaviour', async () => {
-  // Given <the starting state the test builds itself>
-  // When <the one action>
-  // Then <one or more asserts on a DOM fact or a model fact>
-});
-```
+No board state in `localStorage`. Every item, stroke, camera, mark, mode, and theme lives in `board.json` in the project folder, written through `/save`, which is atomic (temp file + `os.replace`). The save is debounced; a test that reads the file waits on the file, never on a clock. Undo/redo is one stack of plain `{ label, undo(), redo() }` entries over the model — never DOM or Konva nodes in history.
 
-- Exactly one `Given`, one `When`, one `Then`. `// And` lines may follow `Then` to
-  elaborate the same behaviour. Never two `When`s or two `Then`s — split the test.
-- Every test asserts. A test that only drives the UI is not a test.
-- **Tests are isolated and order-independent.** No `beforeAll`/`afterAll`/`before`/`after`
-  with shared state, no module-scope `let` a test writes (only `const` at module scope).
-  Both tiers run randomized by default; a test that only passes in one order is a bug in
-  the test — fix the test, never pin the order.
-- Use a `CASES` loop (one `test()` per case) for identical shapes; see
-  `src/items/lang.test.mjs`.
+### The Test Hook
 
-### E2E harness
+The composition root exposes one object for tests — the live store, every slice's handles, and the host. It is how a spec *arranges* state and, for the one sanctioned exception, reads a stroke's points. It is not how a spec asserts; see Test Discipline.
 
-- `e2e/fixture.mjs` is the one place a test's environment is built. Specs import `test`
-  and `expect` from it, never from `@playwright/test`. It provides the `pinboard` handle
-  (`baseUrl`), a **fresh browser context per test**, and the setup verbs: `seedBoard(tabs,
-  board)` (write `board.json` before the page loads), `openPage()`, `dropFiles()`,
-  `selectItem()`, `setTool()`, `press()`, `waitForSave()`, `savedBoard()`,
-  `dropInTheme(file, css)`. A spec never spells a port, a base URL, or an on-disk path.
-- `e2e/harness.mjs` boots **one `server.py` per run** over a scratch project holding a
-  copy of `build/` and `test/fixtures/` (served at `/fixtures/`). The server is stateless
-  over a folder, so isolation comes from each test seeding its own `board.json` and getting
-  its own context — nothing is copied per test.
-- **Any page error or `console.error` fails the test that was running.** The fixture
-  listens and fails at teardown; nothing is merely printed.
-- `workers: 1`, `retries: 0`, no trace, no video, no screenshots. There is no image-model
-  check and no human gate: a fact is asserted in the spec or it is not a fact.
-- Run one spec: `npx playwright test --config e2e/playwright.config.mjs e2e/pdf.spec.mjs`.
-  The harness uses the system Chromium at `CHROME_PATH` (default `/usr/bin/chromium`) when it
-  exists, and falls back to Playwright's own browser otherwise.
+## 4. Tests
 
-## Build
+Important:
 
-```
-npm install && npm run build && python3 server.py
-```
+- Tests verify _observable behaviour_ only. Testing an internal detail through the browser is an anti-pattern; the unit tier is where a model fact is proved.
+- Every test is **one Given/When/Then behaviour that asserts**. Exactly one `Given`, one `When`, one `Then`; `// And` lines may follow `Then` to elaborate the same behaviour. Never two `When`s or two `Then`s — split the test. `scripts/check_bdd.mjs` rejects anything else.
+- Tests are isolated and order-independent. No `beforeAll`/`afterAll`/`before`/`after` with shared state, no module-scope `let` a test writes (only `const`). Both tiers run randomized; a test that only passes in one order is a bug in the test.
+- Use a `CASES` loop (one `test()` per case) for identical shapes; a `CASES` loop expands, so count its entries when you estimate a suite.
 
-`npm run build` writes `build/` (git-ignored) and copies `vendor/pdfjs/` (the official
-mozilla/pdf.js GENERIC release) to `build/pdfjs/`. PDF items embed its `viewer.html` in an
-iframe, so it must be served as real files, not bundled — `viewer.html`, `viewer.mjs`,
-the worker and the cmaps / standard_fonts / wasm it resolves relative to itself.
+### The Tiers
 
-## Invariants — check before every commit
+- **Unit** — `node --test --test-randomize` over every `*.test.mjs` under `src/`, beside the module it tests, inside its slice. The run prints its seed; pin it with `node --test --test-randomize --test-random-seed=<n>`. No DOM, no build, about a second.
+- **E2E** — `@playwright/test` under `e2e/`, several workers, shuffled, no retries, no trace, no screenshots — nothing reads them, so they are cost without a gate. Every test gets its own browser context over a **project per worker**: a scratch folder holding a copy of `build/` and the fixtures, its own `board.json`, its own `media/`, and its own `server.py` on a free port. The isolation is structural, not a rule anyone has to remember.
+- **Keybinds** — `scripts/check_keybinds.mjs`: README's table must agree exactly with the assembled bindings.
+- **Server** — `python3 -m unittest discover -s test -p "test_*.py"`: `server.py` and the CLI.
 
-1. `board.json` is the only home for board state. No board state in `localStorage`.
-2. `server.py` imports only the Python standard library. No `requirements.txt`.
-3. No runtime network fetches: everything is served from `build/` or `media/`.
-4. **Space is not bound anywhere.** `Shift` is a constraint key only; `Ctrl` is for
-   app-wide shortcuts; `Alt` is the interact modifier.
-5. Strokes render above items; items above the board background.
-6. Dropped files are copied into `media/`; items reference `media/...` paths.
-7. Undo/redo is one stack covering strokes and item changes.
-8. `/save` is atomic (temp file + `os.replace`).
-9. Every keybind is in README's table and every README keybind exists in a slice's rows.
-10. No slice imports another slice; `core` imports no slice (enforced: `check_architecture`).
-11. Every item type's `index.js` is pure at import (enforced: a per-type test that imports it in Node).
+### The E2E Harness
 
-Quick checks:
+Specs import `test` and `expect` from `e2e/fixture.mjs`, never from `@playwright/test`. The fixture provides the `pinboard` handle and the setup verbs, and a spec never spells a port, a base URL, or an on-disk path. **Any page error or `console.error` fails the test that was running** — the fixture collects them and asserts at teardown; nothing is merely printed. The tier serves `build/`, so `just test` and `just e2e` build first.
 
-```
-npm run test:arch                                # the slice rules + test shape
-grep -rn "localStorage" src/                      # expect: nothing board-related
-grep -rnE "'(Space| )'|code === 'Space'" src/     # expect: nothing that acts/prevents default
-grep -nE "'(pdf|video|image|html|text|markdown)'" src/core/state.js   # expect: nothing
-python3 -c "import ast,sys; ..."                   # see test_server / stdlib audit
-```
+## 5. Documentation
 
-## Conventions
+- Module docs explain a module's **purpose and high-level behaviour**, not its implementation. Type docs describe what a thing is for and how it is meant to be used.
+- Comments describe why the code is the way it is — the constraint, the invariant, the trap — never what the next line does.
+- This guide describes `pinboard` as it is **now**. When a feature changes, change the line that describes it in the same commit; when a feature is removed, delete its line. A guide that inventories the tree is stale within weeks, which is why this one names a file only where the file *is* the convention.
 
-- Vanilla JS ES modules. No framework, no state library, no CSS framework.
-- Runtime npm dependencies are `konva`, `shiki` (+ `@shikijs/langs`, `@shikijs/themes`) for
-  syntax highlighting in text/markdown items, and `markdown-it` for the markdown item. pdf.js
-  is vendored under `vendor/pdfjs` (see Build). The only test dependency is `@playwright/test`
-  (dev). No jsdom, no vitest.
-- Text and markdown items render in a sandboxed srcdoc iframe (`src/items/docframe.js`) with
-  `allow-same-origin` only — never add `allow-scripts`.
-- A theme file's `tm=` header is the single source of truth for document colours. NEVER map a
-  mode to a palette or hard-code a document colour: palettes come from
-  `src/core/tm-registry.generated.js` (generated — edit `scripts/tm-registry.template.js`
-  instead) and prose accents are derived from the palette (`proseFromTm`). The build uses
-  `splitting:` so each palette is its own chunk under `build/chunks/`; anything that copies
-  `build/` into a temp project must copy `chunks/` too.
-- A view must never throw for a bad file — render a placeholder (`items/common.js`).
-- History entries (`core/state.js` `History`) are plain `{ label, undo(), redo() }` over the
-  model. Never store DOM or Konva nodes in history.
-- `src/app/main.js` is the only file that reads DOM ids from `index.html`. It contains no
-  tool names, type names, mode names, or key handlers.
-- Cross-slice communication is `host` only. A slice emits a named kind (`change`, `tab`,
-  `camera`) with no payload another slice reads; there is no `extra.label` anywhere.
-- Divergences from a contract are logged in `DIVERGENCES.md` in the same commit.
+## 6. Modification Guide
 
-## Files
+When implementing features, locate each concern by convention rather than hardcoded paths — the tree shifts as the domain grows. Use `grep` to find the current location if unsure.
 
-```
-server.py              stdlib HTTP server: static + /save + /import, /themes, Range support
-src/index.html         the page; #app → #board → #draw-layer → chrome, in that DOM order
-src/app/               main.js (composition root)  bootstrap.js (boot list)  host.js
-                       bindings.js (assembled BINDINGS)  persist.js
-src/core/              state.js  camera.js  grid.js  keymap.js  keys.js  ids.js  tm.js
-                       theme-header.js  tm-registry.generated.js (GENERATED)  base.css
-src/shell/             index.js  tabs.js  status.js  hide.js  toast.js  toolbar.js  keys.js
-src/board/             index.js  board.js  geometry.js  items.js  keys.js  board.css
-src/draw/              index.js  tools.js  strokes.js  toolbar.js  keys.js  draw.css
-src/import/            index.js  upload.js  keys.js
-src/themes/            index.js  themes.js  toggle.js  themes.css
-src/items/             index.js (registry)  common.js  docframe.js  lang.js
-  pdf/                 index.js  viewer.js (pdf.js viewer bridge)  size.js
-  video/  image/  html/  text/  markdown/     index.js each
-e2e/                   fixture.mjs  harness.mjs  playwright.config.mjs
-                       shell  board  draw  video  pdf  text  grid .spec.mjs
-test/                  test_server.py  test_cli.py (unittest)  fixtures/
-scripts/               build.mjs  styles.mjs  tm-registry.template.js
-                       check_keybinds.mjs  check_architecture.mjs  check_bdd.mjs
-                       test-all.mjs  net.mjs
-themes/                one CSS file per theme (header: name/mode/tm) + vendored sonokai json
-```
+**Adding a new slice:**
 
-Unit tests sit beside their module as `<module>.test.mjs` (e.g. `src/core/state.test.mjs`,
-`src/items/pdf/pdf.test.mjs`); the tree above lists only the modules.
+1. **Create the directory** under `src/` with an `index.js` that exports exactly one `activate(host)`.
+2. **Add it to the checker's list** in `scripts/check_architecture.mjs` — a new top-level directory under `src/` is a new slice.
+3. **Add the call to the boot list** in `src/app/bootstrap.js`, in the place its constraints put it, with a comment naming what it provides and what consumes it.
+4. **Declare its key rows** in its own `keys.js`, its stylesheet beside it, and its tests beside its modules.
+
+**Adding an item type:**
+
+1. **Create the directory** `src/items/<type>/` with an `index.js` that is pure at import (it must import in Node with no `document`/`window`). `mount` is the only DOM-touching export.
+2. **Add one line to the registry** in `src/items/index.js`, most-specific first. Nothing else changes: `state.js`, `board/`, and `import/` derive everything from the registry.
+
+**Adding a keybind to an existing slice:**
+
+1. **Add a row** to the slice's `keys.js`: `{ keys, desc, when, run }`, keys lowercase, modifiers alphabetical.
+2. **Paste the table** — `node scripts/check_keybinds.mjs --print-table` into README. `just check` fails until they agree.
+
+**Adding a style rule:**
+
+1. **Put it in the slice's stylesheet** at `src/<slice>/<slice>.css`. `scripts/build.mjs` concatenates the stylesheets in boot order into `build/styles.css` and fails on a selector rooted in another slice's class or id.
+
+**In every case:** write tests with Given/When/Then structure, in the tier that can observe the fact; add module and type docs describing behaviour and purpose, not implementation.
+
+## 7. Tooling
+
+Read the `justfile` to see what else is available. Prioritize running recipes from the `justfile` instead of manual invocation.
+
+### Project Commands
+
+Skills refer to commands by **role**; the table below resolves each role to this project's actual command.
+
+| Role             | Command                        | Description                                                                                                                 |
+| ---------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `vcs`            | `git`                          | This project uses git for version control.                                                                                  |
+| `check`          | `just check`                   | The static guards: slice architecture, test shape, keybind table. Fast; use it instead of a speculative test run.           |
+| `lint`           | `just lint`                    | ESLint over `src/`, `scripts/`, `e2e/`, then the static guards. Zero errors, zero warnings.                                 |
+| `test`           | `just test`                    | Run every tier once, capture to `.test-output.log`, print a summary with failing names. **All tests must pass before committing.** |
+| `test-failures`  | `just test-failures`           | Show failing test names from the last run. Reads the captured log; re-runs nothing.                                          |
+| `unit`           | `just unit`                    | The unit tier alone, randomized. About a second.                                                                            |
+| `unit-one`       | `just unit-one <filter>`       | Only unit tests whose file path or name matches. The cheap fix loop.                                                         |
+| `e2e`            | `just e2e`                     | Build, then the e2e tier: several workers, shuffled.                                                                         |
+| `e2e-one`        | `just e2e-one <spec> [grep]`   | Build, then one spec (optionally narrowed by title).                                                                        |
+| `server`         | `just server`                  | The server tier: `server.py` and the CLI.                                                                                    |
+| `build`          | `just build`                   | Build the front end into `build/`.                                                                                           |
+| `commit`         | `just commit '<message>'`      | Stage everything (dotfiles included) and commit.                                                                            |
+
+## 8. Misc
+
+- `Space` is not bound anywhere. `Shift` is a constraint key only; `Ctrl` is for app-wide shortcuts; `Alt` is the interact modifier.
+- Strokes render above items; items above the board background.
+- Dropped files are copied into `media/`; items reference `media/...` paths.
+- `server.py` imports only the Python standard library. No `requirements.txt`.
+- No runtime network fetches: everything is served from `build/` or `media/`.
+- Text and markdown items render in a sandboxed `srcdoc` iframe with `allow-same-origin` only — never add `allow-scripts`.
+- Vanilla JS ES modules. No framework, no state library, no CSS framework. Runtime npm dependencies are `konva`, `shiki` (plus its langs and themes), and `markdown-it`; pdf.js is vendored. The only test dependency is `@playwright/test`. No jsdom, no vitest.
+- `src/app/main.js` is the only file that reads DOM ids from `index.html`. It contains no tool names, type names, mode names, or key handlers.
+- DO NOT USE CODE COMMENTS TO WRITE ABOUT "SPEC DIVERGENCES" OR "DIVERGENCES". Code comments in the codebase are not the place to discuss planning information. PLANS ARE NOT PERSISTED.
