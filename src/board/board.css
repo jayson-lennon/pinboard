@@ -252,10 +252,6 @@
 .item-filename.no-file,
 .item.interact .item-filename.no-file,
 .item.pinned .item-filename.no-file { display: none; }
-/* …except while the item's capture runs. A link has no file to name yet, but the capture
-   bar (below) sits on the same row and shows the spinner, so the chip stays hidden and the
-   bar alone speaks. */
-.item.capturing .item-filename.no-file { display: none; }
 
 /* The visible chip: what the user sees as "the chip". It fills the hover reach above. */
 .item-filename-box {
@@ -289,27 +285,44 @@
 .item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
 .item-pin[aria-pressed="true"] { color: var(--amber); }
 
-/* The re-download button, after the pin (or the spinner) and before the name: for an item
-   fetched from a web address, a second click fetches it again over the same file. Same
-   glyph discipline as the pin; dim until hovered, so it reads as an affordance, not state. */
-/* The capture bar: the row above the item, flush with its top-RIGHT edge, a sibling of the
-   top-left filename chip and on the same row. It lives outside the item's box (bottom:
-   100%) like the chip, with the same panel look. Shown only by styleCaptureControls (the
-   hidden attribute), so it needs no :hover rule of its own — but a capturing item shows it
-   even when it would otherwise be hidden, so the spinner is never invisible. */
+/* The capture bar: the filename chip's mirror at the item's top-RIGHT. Exactly the chip's
+   two-part shape — an outer hover reach that is shown only in INTERACT or while pinned, and
+   the panel box inside it — with `right` where the chip has `left`, so the two share a row
+   and a height. The bar exists only on an item that came from a web address, so it has no
+   no-file case; and it is shown while the item's capture runs whatever the mode, so the
+   spinner is visible on a link the moment it is pasted. */
 .item-capture-bar {
   position: absolute; right: 0; bottom: 100%;
   z-index: 3;
-  display: flex; align-items: center; gap: 6px;
-  padding: 2px 8px 2px 3px;
+  display: none; align-items: center; gap: 4px;
+  max-width: 100%;
+  /* The reach hugs the item's top edge and extends down to it, exactly as the chip's does,
+     so the two boxes sit on one line and the pointer never leaves the wrapper on the way. */
+  margin: 0; padding: 0 0 6px 0;
+  pointer-events: auto;
+}
+.item.interact .item-capture-bar,
+.item.pinned .item-capture-bar,
+.item.capturing .item-capture-bar { display: flex; }
+/* An item with no address has nothing to offer, and this must win over the three rules
+   above in every state: each is a three-class selector, so each gets its own here. */
+.item-capture-bar.unused,
+.item.interact .item-capture-bar.unused,
+.item.pinned .item-capture-bar.unused,
+.item.capturing .item-capture-bar.unused { display: none; }
+
+.item-capture-bar-box {
+  display: flex; align-items: center; gap: 4px;
+  min-width: 0;
+  padding: 2px 3px 2px 8px;
   border: 1px solid var(--border); border-radius: 3px;
   background: var(--bg-panel); color: var(--fg);
   font: 11px/16px var(--font);
   box-shadow: 0 1px 3px var(--shadow);
-  pointer-events: auto;
 }
-.item-capture-bar[hidden] { display: none; }
 
+/* The re-download button: the pin's twin, in the bar. Same box, same glyph font and line,
+   same dim-until-hovered. */
 .item-redo {
   flex: none;
   width: 16px; height: 16px; padding: 0;
@@ -320,26 +333,29 @@
 }
 .item-redo:hover { background: var(--bg-panel-2); color: var(--fg); }
 
-/* The scripts checkbox: a small box and its word, the chip's type. The label is the click
-   target for the box, so the word is part of it; disabled while a capture runs. */
+/* The scripts checkbox: a 16px slot like the pin's, so the bar's height is the chip's. The
+   box itself is 12px, centred in the slot; the label is the click target for it. */
 .item-scripts {
   display: flex; align-items: center; gap: 3px;
+  height: 16px;
   cursor: pointer; user-select: none;
   color: var(--fg-dim);
 }
 .item-scripts:hover { color: var(--fg); }
 .item-scripts-box {
+  flex: none;
   margin: 0; width: 12px; height: 12px;
   accent-color: var(--accent);
   cursor: pointer;
 }
 .item-scripts-box:disabled { cursor: default; opacity: 0.5; }
 .item-scripts:has(.item-scripts-box:disabled) { color: var(--fg-dim); cursor: default; }
+.item-scripts-text { line-height: 16px; }
 
 /* The spinner, rightmost in the bar, only while capturing. */
 .item-capture-spin {
   flex: none; display: none;
-  width: 12px; height: 12px;
+  width: 12px; height: 12px; margin: 0 2px;
   border: 2px solid var(--fg-dim); border-top-color: var(--accent);
   border-radius: 50%;
   animation: item-capture-spin 0.8s linear infinite;

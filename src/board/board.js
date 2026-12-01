@@ -213,7 +213,9 @@ export class Board {
   // or a toggle of INTERACT must not start from them.
   makeCaptureBar(item) {
     const bar = document.createElement('div');
-    bar.className = 'item-capture-bar';
+    bar.className = 'item-capture-bar unused';
+    const box = document.createElement('div');
+    box.className = 'item-capture-bar-box';
     const redo = document.createElement('button');
     redo.type = 'button';
     redo.className = 'item-redo';
@@ -222,25 +224,26 @@ export class Board {
     redo.title = 'Download again';
     const scripts = document.createElement('label');
     scripts.className = 'item-scripts';
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.className = 'item-scripts-box';
-    box.title = 'Keep the page\'s scripts in the capture (otherwise they are blocked and stripped)';
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.className = 'item-scripts-box';
+    tick.title = 'Keep the page\'s scripts in the capture (otherwise they are blocked and stripped)';
     const text = document.createElement('span');
     text.className = 'item-scripts-text';
     text.textContent = 'scripts';
-    scripts.append(box, text);
+    scripts.append(tick, text);
     const spin = document.createElement('span');
     spin.className = 'item-capture-spin';
     spin.setAttribute('aria-hidden', 'true');
-    bar.append(redo, scripts, spin);
-    for (const el of [redo, box]) {
+    box.append(redo, scripts, spin);
+    bar.append(box);
+    for (const el of [redo, scripts, spin]) {
       for (const type of ['pointerdown', 'dblclick']) el.addEventListener(type, (e) => e.stopPropagation());
     }
     scripts.addEventListener('pointerdown', (e) => e.stopPropagation());
     scripts.addEventListener('dblclick', (e) => e.stopPropagation());
     redo.addEventListener('click', (e) => { e.stopPropagation(); this.host.cell('capture')?.(item); });
-    box.addEventListener('change', () => this.setScripts(item, box.checked));
+    tick.addEventListener('change', () => this.setScripts(item, tick.checked));
     return bar;
   }
 
@@ -404,12 +407,12 @@ export class Board {
   styleCaptureControls(w, item) {
     const { spinner, redo } = captureControls(item);
     w.classList.toggle('capturing', spinner);
-    // The bar shows while a capture runs (for its spinner) and on an item with an address
-    // (for its button and checkbox); a dropped file with no address has neither.
+    // The bar's visibility is CSS's, on the wrapper's own state (interact, pinned,
+    // capturing) — the same rules as the chip. The model only says whether the bar has
+    // anything to offer: an item with no address never shows it (`.unused`).
     const bar = w.querySelector('.item-capture-bar');
-    if (!bar) return;
-    bar.hidden = !(redo || spinner);
-    const box = bar.querySelector('.item-scripts-box');
+    if (bar) bar.classList.toggle('unused', !redo && !spinner);
+    const box = bar?.querySelector('.item-scripts-box');
     if (box) {
       box.checked = item.scripts === true;
       box.disabled = spinner;

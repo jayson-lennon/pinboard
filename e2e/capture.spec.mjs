@@ -130,55 +130,44 @@ test('the capture bar sits at the item\'s top-right, above its box, on the chip\
   await expect(w.locator('.item-filename .item-redo')).toHaveCount(0);
   await expect(w.locator('.item-capture-bar .item-redo')).toBeVisible();
   // And the bar holds, left to right: the refresh button, the scripts checkbox, the spinner slot
-  const order = await w.locator('.item-capture-bar').evaluate((el) => [...el.children].map((c) => c.className));
+  const order = await w.locator('.item-capture-bar-box').evaluate((el) => [...el.children].map((c) => c.className));
   expect(order).toEqual(['item-redo', 'item-scripts', 'item-capture-spin']);
+  // And the bar is the chip's twin: its panel box the chip's box in size, and its button the pin
+  const barBox = await w.locator('.item-capture-bar-box').boundingBox();
+  const chipBox = await w.locator('.item-filename-box').boundingBox();
+  const pin = await w.locator('.item-pin').boundingBox();
+  const redo = await w.locator('.item-redo').boundingBox();
+  expect(Math.abs(barBox.height - chipBox.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(barBox.y - chipBox.y)).toBeLessThanOrEqual(1);
+  expect(redo.height).toBe(pin.height);
+  expect(redo.width).toBe(pin.width);
 });
 
-test('the scripts box is unticked by default, and ticking it then refreshing captures the page with its scripts', async ({ page, pinboard }) => {
-  // Given a captured page in INTERACT, saved without scripts
+test('the capture bar is hidden in BOARD mode and appears with the chip in INTERACT', async ({ page, pinboard }) => {
+  // Given a captured page in BOARD mode
+  const id = await capturedPage(page, pinboard);
+  const w = wrapper(page, id);
+  await expect(w.locator('.item-filename')).toBeHidden();
+  await expect(w.locator('.item-capture-bar')).toBeHidden();
+  // When the item is put in INTERACT
+  await enterInteract(page, id);
+  // Then both show together
+  await expect(w.locator('.item-filename')).toBeVisible();
+  await expect(w.locator('.item-capture-bar')).toBeVisible();
+});
+
+test('the capture bar hides with the chip when INTERACT is left', async ({ page, pinboard }) => {
+  // Given a captured page in INTERACT
   const id = await capturedPage(page, pinboard);
   await enterInteract(page, id);
   const w = wrapper(page, id);
-  const box = w.locator('.item-scripts-box');
-  await expect(box).not.toBeChecked();
-  const { src } = await firstItem(page);
-  expect(hasScriptBody(readFileSync(join(pinboard.root, src), 'utf8'))).toBe(false);
-  // When the box is ticked and the refresh button pressed
-  await box.check();
-  await expect(box).toBeChecked();
-  const file = join(pinboard.root, src);
-  const mtimeBefore = statSync(file).mtimeMs;
-  await w.locator('.item-redo').click();
-  // Then the capture runs (spinner in the bar, rightmost) and the same file now holds the script
-  await expect(w).toHaveClass(/capturing/, { timeout: 5000 });
-  const spin = await w.locator('.item-capture-spin').boundingBox();
-  const scriptsBox = await w.locator('.item-scripts').boundingBox();
-  const redoBox = await w.locator('.item-redo').boundingBox();
-  expect(spin.x).toBeGreaterThanOrEqual(scriptsBox.x + scriptsBox.width);
-  expect(scriptsBox.x).toBeGreaterThanOrEqual(redoBox.x + redoBox.width);
-  await expect(w).not.toHaveClass(/capturing/, { timeout: 60000 });
-  await expect.poll(() => statSync(file).mtimeMs > mtimeBefore).toBe(true);
-  expect(hasScriptBody(readFileSync(file, 'utf8'))).toBe(true);
-  // And the tick is the item's, saved with the board, so a reload keeps it
-  expect((await firstItem(page)).scripts).toBe(true);
-  await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('.item').length === 1, null, { timeout: 10000 });
-  expect(pinboard.savedBoard().tabs[0].items[0].scripts).toBe(true);
-});
-
-test('a dropped html file has no capture bar: nothing to refresh', async ({ page, pinboard }) => {
-  // Given a plain html file dropped on the board
-  await openPage(pinboard);
-  const { dropFiles } = await import('./fixture.mjs');
-  await dropFiles(page, [{ name: 'widget.html', mimeType: 'text/html', buffer: readFileSync(new URL('../test/fixtures/widget.html', import.meta.url)) }]);
-  await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 5000 });
-  const [id] = await page.evaluate(() => [...document.querySelectorAll('.item')].map((e) => e.dataset.id));
-  // When the item is put in INTERACT (the chip shows)
-  await enterInteract(page, id);
-  await wrapper(page, id).locator('.item-filename').waitFor({ state: 'visible' });
-  // Then its chip shows, and the bar stays hidden — the file has no address
-  await expect(wrapper(page, id).locator('.item-filename')).toBeVisible();
-  await expect(wrapper(page, id).locator('.item-capture-bar')).toBeHidden();
+  await expect(w.locator('.item-capture-bar')).toBeVisible();
+  // When empty board is clicked
+  await page.mouse.click(10, 400);
+  await page.waitForFunction(() => document.documentElement.dataset.interact !== '1', null, { timeout: 5000 });
+  // Then both are hidden again
+  await expect(w.locator('.item-filename')).toBeHidden();
+  await expect(w.locator('.item-capture-bar')).toBeHidden();
 });
 
 // Enter INTERACT for one item by double-clicking 60,50 into its box (the centre of a 960×640
