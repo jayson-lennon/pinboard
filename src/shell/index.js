@@ -1,7 +1,7 @@
 // The shell slice: tab rail, hide-for-recording, toasts, the shortcuts popup, the rail's
-// resize handle, and the toolbar container. It contributes all of it through activate(host)
-// and names no tool, item type, or theme mode — those belong to the slices that register
-// toolbar slots and key rows.
+// resize handle, the toolbar container, and the server-offline overlay. It contributes all
+// of it through activate(host) and names no tool, item type, or theme mode — those belong
+// to the slices that register toolbar slots and key rows.
 //
 // It also mirrors the current mode onto #app as data-mode (board | interact | draw). That is
 // the one thing the mode is written to the page for: the stylesheet keys off it. The mode is
@@ -17,6 +17,7 @@ import { Hide } from './hide.js';
 import { Toasts } from './toast.js';
 import { Toolbar } from './toolbar.js';
 import { Help } from './help.js';
+import { Offline } from './offline.js';
 import { bindRows } from './keys.js';
 
 export function activate(host) {
@@ -34,7 +35,10 @@ export function activate(host) {
   const toolbar = new Toolbar();
   // Built before the rows are attached: the help row's run closes over it.
   const help = new Help(host);
-  const handles = { tabs, railResize, hide, toasts, toolbar, help };
+  // The server-offline overlay. Built here so its 'offline' cell exists before app's key
+  // dispatcher and the heartbeat (installed later in bootstrap) read it.
+  const offline = new Offline(host);
+  const handles = { tabs, railResize, hide, toasts, toolbar, help, offline };
 
   const board = host.store().board;
   host.attachRows(bindRows({

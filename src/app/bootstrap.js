@@ -4,6 +4,7 @@
 // The order is a dependency order, top down: what a slice PUBLISHES must exist before the
 // slice that READS it activates.
 import * as persist from './persist.js';
+import { installHeartbeat } from './heartbeat.js';
 import * as themes from '../themes/index.js';
 import * as shell from '../shell/index.js';
 import * as board from '../board/index.js';
@@ -22,8 +23,9 @@ export async function activateAll(host) {
   }
   // 1. Persistence first. It listens to the store for 'change'/'camera' and schedules the
   //    save; board.persistCamera() emits 'camera' during ITS activate and relies on a
-  //    listener already being registered (Trap 4 in the contract).
-  persist.installPersistence(host);
+  //    listener already being registered (Trap 4 in the contract). Its handle is kept: the
+  //    heartbeat (below) saves through it when the server comes back.
+  const persistApi = persist.installPersistence(host);
 
   // 2. Themes before anything is BUILT: the saved look is on screen for the very first
   //    paint (no dark-then-light flash), and the grid's first draw already reads the right
@@ -33,6 +35,17 @@ export async function activateAll(host) {
   // 3. The shell renders the rail/toolbar and installs the toaster. It must exist
   //    before any slice calls host.toast() (board's key actions do).
   const shellHandles = shell.activate(host);
+
+  // 3b. The heartbeat: the ONE thing that decides the server is down. A failed probe raises
+  //     the shell's overlay; a recovered one lowers it and saves the board unconditionally —
+  //     a save refused during the outage is not rescheduled on its own, so the first moment
+  //     the server is back is when the work must land. Installed here because both of its
+  //     callbacks close over things that must already exist: the shell's overlay (step 3)
+  //     and persistence's handle (step 1). app is the only place that may name both.
+  const heartbeat = installHeartbeat({
+    onOffline: () => shellHandles.offline.show(),
+    onOnline: () => { shellHandles.offline.hide(); persistApi.saveNow(); },
+  });
 
   // 4. The board publishes the camera, 'interacted' and 'add' cells that draw and import
   //    read. It subscribes to onMode/onTheme, which only fire later, so it is safe here.
@@ -58,5 +71,5 @@ export async function activateAll(host) {
   // name both slices.
   laserHandle.attachUi(shellHandles.toolbar.handle('laser'));
 
-  return { shell: shellHandles, board: boardHandle, draw: drawHandle, laser: laserHandle, import: importHandles };
+  return { shell: shellHandles, board: boardHandle, draw: drawHandle, laser: laserHandle, import: importHandles, heartbeat };
 }

@@ -10,6 +10,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from '../scripts/net.mjs';
 
+// The fixture reaches these through the harness and never through scripts/ itself, so the
+// harness is the one import a spec's environment has.
+export { freePort, waitFor } from '../scripts/net.mjs';
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium';
 
@@ -55,9 +59,11 @@ export function removeProject(dir) {
   rmSync(dir, { recursive: true, force: true });
 }
 
-// Start server.py over `dir` on a free port. Resolves { baseUrl, stop }.
-export async function startServer(dir) {
-  const port = await freePort();
+// Start server.py over `dir`. With `port`, bind THAT port (a test restarting a killed server
+// on the same address so the open page's heartbeat reaches it); otherwise a free one.
+// Resolves { baseUrl, stop }.
+export async function startServer(dir, port = null) {
+  port = port ?? await freePort();
   const proc = spawn('python3', [join(root, 'server.py'), String(port)], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });

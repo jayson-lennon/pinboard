@@ -31,6 +31,11 @@ async function main() {
   // The scope is 'items' while something is selected (the board publishes that).
   host.registerCell('selection', { size: () => handles.board.selected.size });
   const onKeydown = (e) => {
+    // While the server is offline the overlay is modal with NO escape: every key is swallowed
+    // before anything else looks at it — before isTextInput, so a note that held focus cannot
+    // keep taking text under the overlay, and before the help gate, so Escape cannot close
+    // help or anything else run. The cell is a getter, like 'helpOpen', read live.
+    if (host.cell('offline')?.get()) { e.preventDefault(); return; }
     if (isTextInput(e.target)) return;
     const key = eventToKey(e);
     if (!key) return;

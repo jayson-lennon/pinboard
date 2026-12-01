@@ -16,12 +16,22 @@ export const test = base.extend({
   // One project + server per worker. Playwright starts a new worker on failure; with
   // retries: 0 there is exactly one per worker unless it crashes. Several workers never
   // see each other's project, so nothing a test writes is visible to another worker.
+  //
+  // The worker's port is chosen once and pinned, so a test that kills the server (the
+  // offline overlay's trigger) can restart it on the SAME address and the open page's
+  // heartbeat reaches it. `stop` is idempotent: teardown's stop after a test's own stop must
+  // not wait on an exit that already happened.
   project: [async ({}, use) => {
     const h = await import('./harness.mjs');
     const dir = h.makeProject();
-    const server = await h.startServer(dir);
-    await use({ dir, baseUrl: server.baseUrl, log: server.log });
-    await server.stop();
+    const port = await h.freePort();
+    let server = null;
+    let running = false;
+    const start = async () => { if (running) return server; server = await h.startServer(dir, port); running = true; return server; };
+    const stop = async () => { if (!running) return; running = false; await server.stop(); };
+    const first = await start();
+    await use({ dir, baseUrl: first.baseUrl, log: () => server.log(), stop, start, restart: async () => { await stop(); return start(); } });
+    await stop();
     h.removeProject(dir);
   }, { scope: 'worker' }],
 
@@ -47,8 +57,15 @@ export const test = base.extend({
   },
 
   // What a spec drives the app through: the project, the URL, and the setup verbs.
+  //
+  // The fixture guarantees the worker's server is RUNNING when the test ends, whatever the
+  // test did to it: tests in one spec share the worker's server and run in order, so a test
+  // that killed it (and then failed before restarting) must not leave the next one with a
+  // dead server. A test that restarts it itself costs nothing here: start is idempotent
+  // through the project's `running` guard.
   pinboard: async ({ page, project }, use) => {
-    await use({
+    try {
+      await use({
       root: project.dir,
       baseUrl: project.baseUrl,
       // Write the starting board. Call BEFORE openPage(). Returns the board written.
@@ -66,7 +83,15 @@ export const test = base.extend({
       },
       // Read state from the app through its one sanctioned back-door.
       evaluate: (fn, arg) => page.evaluate(fn, arg),
-    });
+      // Kill the worker's server mid-test (the offline overlay's trigger). Resolves once the
+      // process has exited, so the port is free.
+      stopServer: () => project.stop(),
+      // Restart it on the SAME port, so the open page's heartbeat reaches it.
+      restartServer: () => project.restart(),
+      });
+    } finally {
+      await project.start();
+    }
   },
 });
 

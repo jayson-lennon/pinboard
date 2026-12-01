@@ -27,3 +27,4 @@
 - Imported markdown files now adhere to theme colors.
 - Remove black & white colors for strokes.
 - Erasing strokes now works while dragging.
+- Add "server offline" overlay

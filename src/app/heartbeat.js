@@ -1,0 +1,72 @@
+// The heartbeat: the ONE thing that decides the server is down. It probes /ping on a timer
+// and tells its two callbacks about the edges — nothing else in the app knows the overlay
+// exists, and no request site is consulted: a failed probe is the whole rule.
+//
+// A plain module like persist.js: it owns no view, no keys, and no styles. fetch and the
+// timers are injected so the state machine is unit-testable in Node with no clock.
+//
+// Cadence: every ONLINE_MS while the server answers, every OFFLINE_MS once it has stopped,
+// so a dead server is noticed within one healthy interval and a recovered one is picked up
+// fast. A probe that never answers (a wedged server, not a dead one) is aborted after
+// PROBE_TIMEOUT_MS so the in-flight lock can never be held forever.
+
+const ONLINE_MS = 5000;
+const OFFLINE_MS = 2000;
+const PROBE_TIMEOUT_MS = 2000;
+
+// installHeartbeat({ fetchFn, setTimer, clearTimer, onOffline, onOnline }) → { beat, state, stop }
+//
+//   onOffline()  fires once on the online → offline edge
+//   onOnline()   fires once on the offline → online edge
+//   beat()       one probe; resolves once the edge callbacks have run and the next probe is
+//                scheduled. Safe to call at any time: a probe already in flight makes it a
+//                no-op, so the interval can never stack requests.
+//   state()      'online' | 'offline'
+//   stop()       cancels the next probe; the heartbeat stays down until beat() is called again
+//
+// The first probe fires on install, so the app is never blind for its first interval.
+export function installHeartbeat({
+  fetchFn = fetch,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  onOffline = () => {},
+  onOnline = () => {},
+} = {}) {
+  let state = 'online';
+  let inFlight = false;
+  let timer = null;
+
+  async function beat() {
+    if (inFlight) return;
+    inFlight = true;
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+
+    let ok;
+    try {
+      // One AbortController per probe: the timeout aborts THIS request and nothing else.
+      const ctrl = new AbortController();
+      const abortTimer = setTimer(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+      const r = await fetchFn('ping', { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
+      clearTimer(abortTimer);
+      ok = r.ok;
+    } catch {
+      // A refused connection, a reset, or the abort above: all mean "no answer".
+      ok = false;
+    } finally {
+      inFlight = false;
+    }
+
+    if (ok && state === 'offline') { state = 'online'; onOnline(); }
+    if (!ok && state === 'online') { state = 'offline'; onOffline(); }
+    timer = setTimer(beat, state === 'offline' ? OFFLINE_MS : ONLINE_MS);
+  }
+
+  function stop() {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  }
+
+  beat();
+  return { beat, state: () => state, stop };
+}
