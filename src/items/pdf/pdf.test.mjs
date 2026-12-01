@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { normalizeHighlight } from '../../core/state.js';
 import * as pdf from './index.js';
+import { themeFor, ZOTERO_DARK } from './viewer.js';
 
 const F = (name, type = '') => ({ name, type });
 
@@ -279,4 +280,39 @@ test('viewerUrl reads document.baseURI only when called, not at import', () => {
   // Then the import succeeded and the call, not the import, is what touches the DOM.
   assert.equal(r.status, 3, r.stderr);
   assert.match(r.stderr, /document is not defined/);
+});
+
+// ---------- dark mode: the board's mode is the only switch (viewer.js themeFor) ----------
+
+test('a dark board maps to the viewer dark chrome and Zotero\'s Dark page palette', () => {
+  // Given the board's resolved mode is dark.
+  // When the theme mapping is computed for it.
+  const t = themeFor('dark');
+
+  // Then the viewer's chrome is forced dark and the page is painted with Zotero's colours.
+  assert.equal(t.cssTheme, 2);
+  assert.equal(t.theme, ZOTERO_DARK);
+  assert.equal(t.theme.background, '#2E3440');
+  assert.equal(t.theme.foreground, '#D8DEE9');
+});
+
+test('a light board maps to the viewer light chrome and no page palette (stock pdf.js)', () => {
+  // Given the board's resolved mode is light.
+  // When the theme mapping is computed for it.
+  const t = themeFor('light');
+
+  // Then the viewer's chrome is forced light and the page is painted with no theme at all.
+  assert.equal(t.cssTheme, 1);
+  assert.equal(t.theme, null);
+});
+
+test('the dark page palette is frozen so it can never drift from Zotero\'s colours', () => {
+  // Given the exported palette.
+  // When checked for mutability.
+  const frozen = Object.isFrozen(ZOTERO_DARK);
+
+  // Then it is frozen, and a write leaves the values untouched.
+  assert.equal(frozen, true);
+  try { ZOTERO_DARK.background = '#000000'; } catch { /* strict mode throws; either way */ }
+  assert.equal(ZOTERO_DARK.background, '#2E3440');
 });

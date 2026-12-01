@@ -86,10 +86,16 @@ the new item simply points at the existing one.
 
 To put the same PDF on the board at several pages, add it several times (or duplicate
 an item with `Ctrl+D`) and change the page on each copy. A PDF item **is** the pdf.js
-viewer (the same one Firefox uses), embedded in the item: it has its own toolbar with
-page number, zoom, print and find (`Ctrl+F`), the mouse wheel scrolls and turns pages,
-and `Ctrl+Page Up` / `Ctrl+Page Down` step pages for the selected item. Hold `Alt` over
-it to interact without double-clicking (see below).
+viewer — the [Zotero fork of pdf.js](https://github.com/zotero/pdf.js), which is what
+gives it dark mode — embedded in the item: it has its own toolbar with page number, zoom,
+print and find (`Ctrl+F`), the mouse wheel scrolls and turns pages, and `Ctrl+Page Up` /
+`Ctrl+Page Down` step pages for the selected item.
+
+A PDF follows the board's theme mode. On a dark board the page is painted in Zotero's
+reader dark colours (dark paper, light ink; photos are dimmed rather than inverted) and
+the viewer's toolbar is dark; on a light board it is the ordinary white page. Switching
+the mode repaints an open PDF in place. Hold `Alt` over a PDF to interact without
+double-clicking (see below).
 
 ## Working with items
 
@@ -160,6 +166,8 @@ A few values that are not key bindings live in `src/keys.js` (`CONFIG`); edit an
 
 Double-click a PDF (or hold `Alt` over it) to interact. It's the real pdf.js viewer, so
 text selection is the real thing: drag over the page with the cursor and copy as usual.
+On a dark board the page is dark (Zotero's reader dark mode, painted into the page by the
+pdf.js fork); selecting and highlighting work exactly the same either way.
 
 To highlight: select some text and click **Highlight** on the small floating toolbar
 that appears over the selection. Highlights are saved with the board and come back after

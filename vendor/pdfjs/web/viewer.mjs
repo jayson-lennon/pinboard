@@ -15,14 +15,37 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
  * @licend The above is the entire license notice for the
  * JavaScript code in this page
  */
 
 /**
- * pdfjsVersion = 6.5.438
- * pdfjsBuild = 0a4153349
+ * pdfjsVersion = 5.7.330
+ * pdfjsBuild = 5f95f712b
  */
+/******/ // The require scope
+/******/ var __webpack_require__ = {};
+/******/ 
+/************************************************************************/
+/******/ /* webpack/runtime/define property getters */
+/******/ (() => {
+/******/ 	// define getter functions for harmony exports
+/******/ 	__webpack_require__.d = (exports, definition) => {
+/******/ 		for(var key in definition) {
+/******/ 			if(__webpack_require__.o(definition, key) && !__webpack_require__.o(exports, key)) {
+/******/ 				Object.defineProperty(exports, key, { enumerable: true, get: definition[key] });
+/******/ 			}
+/******/ 		}
+/******/ 	};
+/******/ })();
+/******/ 
+/******/ /* webpack/runtime/hasOwnProperty shorthand */
+/******/ (() => {
+/******/ 	__webpack_require__.o = (obj, prop) => (Object.prototype.hasOwnProperty.call(obj, prop))
+/******/ })();
+/******/ 
+/************************************************************************/
 
 ;// ./web/ui_utils.js
 const DEFAULT_SCALE_VALUE = "auto";
@@ -100,32 +123,36 @@ function scrollIntoView(element, spot) {
   parent.scrollTop = offsetY;
 }
 function watchScroll(viewAreaElement, callback, abortSignal = undefined) {
-  function onRAF() {
-    rAF = null;
-    const currentX = viewAreaElement.scrollLeft;
-    const lastX = state.lastX;
-    if (currentX !== lastX) {
-      state.right = currentX > lastX;
+  const debounceScroll = function (evt) {
+    if (rAF) {
+      return;
     }
-    state.lastX = currentX;
-    const currentY = viewAreaElement.scrollTop;
-    const lastY = state.lastY;
-    if (currentY !== lastY) {
-      state.down = currentY > lastY;
-    }
-    state.lastY = currentY;
-    callback(state);
-  }
+    rAF = window.requestAnimationFrame(function viewAreaElementScrolled() {
+      rAF = null;
+      const currentX = viewAreaElement.scrollLeft;
+      const lastX = state.lastX;
+      if (currentX !== lastX) {
+        state.right = currentX > lastX;
+      }
+      state.lastX = currentX;
+      const currentY = viewAreaElement.scrollTop;
+      const lastY = state.lastY;
+      if (currentY !== lastY) {
+        state.down = currentY > lastY;
+      }
+      state.lastY = currentY;
+      callback(state);
+    });
+  };
   const state = {
     right: true,
     down: true,
     lastX: viewAreaElement.scrollLeft,
-    lastY: viewAreaElement.scrollTop
+    lastY: viewAreaElement.scrollTop,
+    _eventHandler: debounceScroll
   };
   let rAF = null;
-  viewAreaElement.addEventListener("scroll", () => {
-    rAF ??= window.requestAnimationFrame(onRAF);
-  }, {
+  viewAreaElement.addEventListener("scroll", debounceScroll, {
     useCapture: true,
     signal: abortSignal
   });
@@ -146,7 +173,10 @@ function removeNullCharacters(str, replaceInvisible = false) {
   if (!InvisibleCharsRegExp.test(str)) {
     return str;
   }
-  return replaceInvisible ? str.replaceAll(InvisibleCharsRegExp, m => m === "\x00" ? "" : " ") : str.replaceAll("\x00", "");
+  if (replaceInvisible) {
+    return str.replaceAll(InvisibleCharsRegExp, m => m === "\x00" ? "" : " ");
+  }
+  return str.replaceAll("\x00", "");
 }
 function binarySearchFirstItem(items, condition, start = 0) {
   let minIndex = start;
@@ -198,10 +228,13 @@ function approximateFraction(x) {
       b = q;
     }
   }
+  let result;
   if (x_ - a / b < c / d - x_) {
-    return x_ === x ? [a, b] : [b, a];
+    result = x_ === x ? [a, b] : [b, a];
+  } else {
+    result = x_ === x ? [c, d] : [d, c];
   }
-  return x_ === x ? [c, d] : [d, c];
+  return result;
 }
 function floorToDivide(x, div) {
   return x - x % div;
@@ -238,10 +271,6 @@ function backtrackBeforeAllVisibleElements(index, views, top) {
     index = i;
   }
   return index;
-}
-function visibleSort(a, b) {
-  const pc = a.percent - b.percent;
-  return Math.abs(pc) > 0.001 ? -pc : a.id - b.id;
 }
 function getVisibleElements({
   scrollEl,
@@ -318,7 +347,13 @@ function getVisibleElements({
   const first = visible[0],
     last = visible.at(-1);
   if (sortByVisibility) {
-    visible.sort(visibleSort);
+    visible.sort(function (a, b) {
+      const pc = a.percent - b.percent;
+      if (Math.abs(pc) > 0.001) {
+        return -pc;
+      }
+      return a.id - b.id;
+    });
   }
   return {
     first,
@@ -502,7 +537,7 @@ const calcRound = function () {
     userAgent
   } = navigator;
   const isAndroid = /Android/.test(userAgent);
-  const isIOS = /\b(?:iPad|iPhone|iPod)(?=;)/.test(userAgent) || platform === "MacIntel" && maxTouchPoints > 1;
+  const isIOS = /\b(iPad|iPhone|iPod)(?=;)/.test(userAgent) || platform === "MacIntel" && maxTouchPoints > 1;
   if (isIOS || isAndroid) {
     compatParams.set("maxCanvasPixels", 5242880);
   }
@@ -525,298 +560,369 @@ const Type = {
   STRING: 0x08,
   UNDEFINED: 0x10
 };
-const defaultOptions = new Map([["allowedGlobalEvents", {
-  value: null,
-  kind: OptionKind.BROWSER
-}], ["canvasMaxAreaInBytes", {
-  value: -1,
-  kind: OptionKind.BROWSER + OptionKind.API
-}], ["isInAutomation", {
-  value: false,
-  kind: OptionKind.BROWSER
-}], ["localeProperties", {
-  value: {
-    lang: navigator.language || "en-US"
+const defaultOptions = {
+  allowedGlobalEvents: {
+    value: null,
+    kind: OptionKind.BROWSER
   },
-  kind: OptionKind.BROWSER
-}], ["maxCanvasDim", {
-  value: 32767,
-  kind: OptionKind.BROWSER + OptionKind.VIEWER
-}], ["nimbusDataStr", {
-  value: "",
-  kind: OptionKind.BROWSER
-}], ["supportsCaretBrowsingMode", {
-  value: false,
-  kind: OptionKind.BROWSER
-}], ["supportsDocumentFonts", {
-  value: true,
-  kind: OptionKind.BROWSER
-}], ["supportsDownloading", {
-  value: true,
-  kind: OptionKind.BROWSER
-}], ["supportsIntegratedFind", {
-  value: false,
-  kind: OptionKind.BROWSER
-}], ["supportsMouseWheelZoomCtrlKey", {
-  value: true,
-  kind: OptionKind.BROWSER
-}], ["supportsMouseWheelZoomMetaKey", {
-  value: true,
-  kind: OptionKind.BROWSER
-}], ["supportsPinchToZoom", {
-  value: true,
-  kind: OptionKind.BROWSER
-}], ["supportsPrinting", {
-  value: true,
-  kind: OptionKind.BROWSER
-}], ["toolbarDensity", {
-  value: 0,
-  kind: OptionKind.BROWSER + OptionKind.EVENT_DISPATCH
-}], ["altTextLearnMoreUrl", {
-  value: "",
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["annotationEditorMode", {
-  value: 0,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["annotationMode", {
-  value: 2,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["capCanvasAreaFactor", {
-  value: 200,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["commentLearnMoreUrl", {
-  value: "",
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["cursorToolOnLoad", {
-  value: 0,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["debuggerSrc", {
-  value: "./debugger.mjs",
-  kind: OptionKind.VIEWER
-}], ...[["defaultUrl", {
-  value: "compressed.tracemonkey-pldi-09.pdf",
-  kind: OptionKind.VIEWER
-}]], ["defaultZoomDelay", {
-  value: 400,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["defaultZoomValue", {
-  value: "",
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["disableHistory", {
-  value: false,
-  kind: OptionKind.VIEWER
-}], ["disablePageLabels", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ...[["disablePreferences", {
-  value: false,
-  kind: OptionKind.VIEWER
-}]], ...[], ["enableAltText", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableAltTextModelDownload", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE + OptionKind.EVENT_DISPATCH
-}], ["enableAutoLinking", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableComment", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableDetailCanvas", {
-  value: true,
-  kind: OptionKind.VIEWER
-}], ...[], ["enableGuessAltText", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE + OptionKind.EVENT_DISPATCH
-}], ["enableHighlightFloatingButton", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableMerge", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableNewAltTextWhenAddingImage", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableNewBadge", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableNova", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableOptimizedPartialRendering", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enablePermissions", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enablePrintAutoRotate", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableScripting", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableSelectionRendering", {
-  value: true,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableSignatureEditor", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableSignatureVerification", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableSplitMerge", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["enableUpdatedAddImage", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["externalLinkRel", {
-  value: "noopener noreferrer nofollow",
-  kind: OptionKind.VIEWER
-}], ["externalLinkTarget", {
-  value: 0,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ...[], ["highlightEditorColors", {
-  value: "yellow=#FFFF98,green=#53FFBC,blue=#80EBFF,pink=#FFCBE6,red=#FF4F5F," + "yellow_HCM=#FFFFCC,green_HCM=#53FFBC,blue_HCM=#80EBFF,pink_HCM=#F6B8FF,red_HCM=#C50043",
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["historyUpdateUrl", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["ignoreDestinationZoom", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["imageResourcesPath", {
-  value: "./images/",
-  kind: OptionKind.VIEWER
-}], ["imagesRightClickMinSize", {
-  value: -1,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["maxCanvasPixels", {
-  value: 2 ** 25,
-  kind: OptionKind.VIEWER
-}], ["minDurationToUpdateCanvas", {
-  value: 500,
-  kind: OptionKind.VIEWER
-}], ["forcePageColors", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["pageColorsBackground", {
-  value: "Canvas",
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["pageColorsForeground", {
-  value: "CanvasText",
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["pdfBugEnabled", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["postMessageAfterPrintCallback", {
-  value: false,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["printResolution", {
-  value: 150,
-  kind: OptionKind.VIEWER
-}], ...[], ...[["sandboxBundleSrc", {
-  value: "../build/pdf.sandbox.mjs",
-  kind: OptionKind.VIEWER
-}]], ["sidebarViewOnLoad", {
-  value: -1,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["scrollModeOnLoad", {
-  value: -1,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["spreadModeOnLoad", {
-  value: -1,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["textLayerMode", {
-  value: 1,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["viewerCssTheme", {
-  value: 0,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["viewOnLoad", {
-  value: 0,
-  kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["cMapPacked", {
-  value: true,
-  kind: OptionKind.API
-}], ["cMapUrl", {
-  value: "../web/cmaps/",
-  kind: OptionKind.API
-}], ["disableAutoFetch", {
-  value: false,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["disableFontFace", {
-  value: false,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["disableRange", {
-  value: false,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["disableStream", {
-  value: false,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["disableWorkerRendering", {
-  value: true,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["docBaseUrl", {
-  value: "",
-  kind: OptionKind.API
-}], ["enableHWA", {
-  value: true,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["enableWebGPU", {
-  value: true,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["enableXfa", {
-  value: true,
-  kind: OptionKind.API + OptionKind.PREFERENCE
-}], ["fontExtraProperties", {
-  value: false,
-  kind: OptionKind.API
-}], ["iccUrl", {
-  value: "../web/iccs/",
-  kind: OptionKind.API
-}], ["isOffscreenCanvasSupported", {
-  value: true,
-  kind: OptionKind.API
-}], ["maxImageSize", {
-  value: -1,
-  kind: OptionKind.API
-}], ["pdfBug", {
-  value: false,
-  kind: OptionKind.API
-}], ["standardFontDataUrl", {
-  value: "../web/standard_fonts/",
-  kind: OptionKind.API
-}], ["useSystemFonts", {
-  value: undefined,
-  kind: OptionKind.API,
-  type: Type.BOOLEAN + Type.UNDEFINED
-}], ["verbosity", {
-  value: 1,
-  kind: OptionKind.API
-}], ["wasmUrl", {
-  value: "../web/wasm/",
-  kind: OptionKind.API
-}], ["rendererPorts", {
-  value: [],
-  kind: OptionKind.WORKER
-}], ["rendererSrc", {
-  value: "../build/pdf.renderer.mjs",
-  kind: OptionKind.WORKER
-}], ["workerPort", {
-  value: null,
-  kind: OptionKind.WORKER
-}], ["workerSrc", {
-  value: "../build/pdf.worker.mjs",
-  kind: OptionKind.WORKER
-}]]);
+  canvasMaxAreaInBytes: {
+    value: -1,
+    kind: OptionKind.BROWSER + OptionKind.API
+  },
+  isInAutomation: {
+    value: false,
+    kind: OptionKind.BROWSER
+  },
+  localeProperties: {
+    value: {
+      lang: navigator.language || "en-US"
+    },
+    kind: OptionKind.BROWSER
+  },
+  maxCanvasDim: {
+    value: 32767,
+    kind: OptionKind.BROWSER + OptionKind.VIEWER
+  },
+  nimbusDataStr: {
+    value: "",
+    kind: OptionKind.BROWSER
+  },
+  supportsCaretBrowsingMode: {
+    value: false,
+    kind: OptionKind.BROWSER
+  },
+  supportsDocumentFonts: {
+    value: true,
+    kind: OptionKind.BROWSER
+  },
+  supportsIntegratedFind: {
+    value: false,
+    kind: OptionKind.BROWSER
+  },
+  supportsMouseWheelZoomCtrlKey: {
+    value: true,
+    kind: OptionKind.BROWSER
+  },
+  supportsMouseWheelZoomMetaKey: {
+    value: true,
+    kind: OptionKind.BROWSER
+  },
+  supportsPinchToZoom: {
+    value: true,
+    kind: OptionKind.BROWSER
+  },
+  supportsPrinting: {
+    value: true,
+    kind: OptionKind.BROWSER
+  },
+  toolbarDensity: {
+    value: 0,
+    kind: OptionKind.BROWSER + OptionKind.EVENT_DISPATCH
+  },
+  altTextLearnMoreUrl: {
+    value: "",
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  annotationEditorMode: {
+    value: 0,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  annotationMode: {
+    value: 2,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  capCanvasAreaFactor: {
+    value: 200,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  commentLearnMoreUrl: {
+    value: "",
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  cursorToolOnLoad: {
+    value: 0,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  debuggerSrc: {
+    value: "./debugger.mjs",
+    kind: OptionKind.VIEWER
+  },
+  defaultZoomDelay: {
+    value: 400,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  defaultZoomValue: {
+    value: "",
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  disableHistory: {
+    value: false,
+    kind: OptionKind.VIEWER
+  },
+  disablePageLabels: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableAltText: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableAltTextModelDownload: {
+    value: true,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE + OptionKind.EVENT_DISPATCH
+  },
+  enableAutoLinking: {
+    value: true,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableComment: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableDetailCanvas: {
+    value: true,
+    kind: OptionKind.VIEWER
+  },
+  enableGuessAltText: {
+    value: true,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE + OptionKind.EVENT_DISPATCH
+  },
+  enableHighlightFloatingButton: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableMerge: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableNewAltTextWhenAddingImage: {
+    value: true,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableNewBadge: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableOptimizedPartialRendering: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enablePermissions: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enablePrintAutoRotate: {
+    value: true,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableScripting: {
+    value: true,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableSignatureEditor: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableSplitMerge: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  enableUpdatedAddImage: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  externalLinkRel: {
+    value: "noopener noreferrer nofollow",
+    kind: OptionKind.VIEWER
+  },
+  externalLinkTarget: {
+    value: 0,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  highlightEditorColors: {
+    value: "yellow=#FFFF98,green=#53FFBC,blue=#80EBFF,pink=#FFCBE6,red=#FF4F5F," + "yellow_HCM=#FFFFCC,green_HCM=#53FFBC,blue_HCM=#80EBFF,pink_HCM=#F6B8FF,red_HCM=#C50043",
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  historyUpdateUrl: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  ignoreDestinationZoom: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  imageResourcesPath: {
+    value: "./images/",
+    kind: OptionKind.VIEWER
+  },
+  imagesRightClickMinSize: {
+    value: -1,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  maxCanvasPixels: {
+    value: 2 ** 25,
+    kind: OptionKind.VIEWER
+  },
+  minDurationToUpdateCanvas: {
+    value: 500,
+    kind: OptionKind.VIEWER
+  },
+  forcePageColors: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  pageColorsBackground: {
+    value: "Canvas",
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  pageColorsForeground: {
+    value: "CanvasText",
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  pdfBugEnabled: {
+    value: false,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  printResolution: {
+    value: 150,
+    kind: OptionKind.VIEWER
+  },
+  sidebarViewOnLoad: {
+    value: -1,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  scrollModeOnLoad: {
+    value: -1,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  spreadModeOnLoad: {
+    value: -1,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  textLayerMode: {
+    value: 1,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  viewerCssTheme: {
+    value: 0,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  viewOnLoad: {
+    value: 0,
+    kind: OptionKind.VIEWER + OptionKind.PREFERENCE
+  },
+  cMapPacked: {
+    value: true,
+    kind: OptionKind.API
+  },
+  cMapUrl: {
+    value: "../web/cmaps/",
+    kind: OptionKind.API
+  },
+  disableAutoFetch: {
+    value: false,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  disableFontFace: {
+    value: false,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  disableRange: {
+    value: false,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  disableStream: {
+    value: false,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  docBaseUrl: {
+    value: "",
+    kind: OptionKind.API
+  },
+  enableHWA: {
+    value: true,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  enableWebGPU: {
+    value: true,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  enableXfa: {
+    value: true,
+    kind: OptionKind.API + OptionKind.PREFERENCE
+  },
+  fontExtraProperties: {
+    value: false,
+    kind: OptionKind.API
+  },
+  iccUrl: {
+    value: "../web/iccs/",
+    kind: OptionKind.API
+  },
+  isOffscreenCanvasSupported: {
+    value: true,
+    kind: OptionKind.API
+  },
+  maxImageSize: {
+    value: -1,
+    kind: OptionKind.API
+  },
+  pdfBug: {
+    value: false,
+    kind: OptionKind.API
+  },
+  standardFontDataUrl: {
+    value: "../web/standard_fonts/",
+    kind: OptionKind.API
+  },
+  useSystemFonts: {
+    value: undefined,
+    kind: OptionKind.API,
+    type: Type.BOOLEAN + Type.UNDEFINED
+  },
+  verbosity: {
+    value: 1,
+    kind: OptionKind.API
+  },
+  wasmUrl: {
+    value: "../web/wasm/",
+    kind: OptionKind.API
+  },
+  workerPort: {
+    value: null,
+    kind: OptionKind.WORKER
+  },
+  workerSrc: {
+    value: "../build/pdf.worker.mjs",
+    kind: OptionKind.WORKER
+  }
+};
+{
+  defaultOptions.defaultUrl = {
+    value: "compressed.tracemonkey-pldi-09.pdf",
+    kind: OptionKind.VIEWER
+  };
+  defaultOptions.sandboxBundleSrc = {
+    value: "../build/pdf.sandbox.mjs",
+    kind: OptionKind.VIEWER
+  };
+  defaultOptions.enableFakeMLManager = {
+    value: true,
+    kind: OptionKind.VIEWER
+  };
+}
+{
+  defaultOptions.disablePreferences = {
+    value: false,
+    kind: OptionKind.VIEWER
+  };
+}
 class AppOptions {
   static eventBus;
   static #opts = new Map();
   static {
-    for (const [name, defaultOpt] of defaultOptions) {
-      this.#opts.set(name, defaultOpt.value);
+    for (const name in defaultOptions) {
+      this.#opts.set(name, defaultOptions[name].value);
     }
     for (const [name, value] of compatParams) {
       this.#opts.set(name, value);
@@ -837,7 +943,8 @@ class AppOptions {
   }
   static getAll(kind = null, defaultOnly = false) {
     const options = Object.create(null);
-    for (const [name, defaultOpt] of defaultOptions) {
+    for (const name in defaultOptions) {
+      const defaultOpt = defaultOptions[name];
       if (kind && !(kind & defaultOpt.kind)) {
         continue;
       }
@@ -854,7 +961,7 @@ class AppOptions {
     this._hasInvokedSet ||= true;
     let events;
     for (const name in options) {
-      const defaultOpt = defaultOptions.get(name),
+      const defaultOpt = defaultOptions[name],
         userOpt = options[name];
       if (!defaultOpt || !(typeof userOpt === typeof defaultOpt.value || Type[(typeof userOpt).toUpperCase()] & defaultOpt.type)) {
         continue;
@@ -866,16 +973,18 @@ class AppOptions {
         continue;
       }
       if (this.eventBus && kind & OptionKind.EVENT_DISPATCH) {
-        (events ??= new Map()).set(name, userOpt);
+        (events ||= new Map()).set(name, userOpt);
       }
       this.#opts.set(name, userOpt);
     }
-    events?.forEach((value, name) => {
-      this.eventBus.dispatch(name.toLowerCase(), {
-        source: this,
-        value
-      });
-    });
+    if (events) {
+      for (const [name, value] of events) {
+        this.eventBus.dispatch(name.toLowerCase(), {
+          source: this,
+          value
+        });
+      }
+    }
   }
 }
 
@@ -905,6 +1014,7 @@ const {
   getRGB,
   getRGBA,
   getUuid,
+  getXfaPageViewport,
   GlobalWorkerOptions,
   ImageKind,
   InvalidPDFException,
@@ -914,13 +1024,11 @@ const {
   makeArr,
   makeMap,
   makeObj,
-  makeSet,
   MathClamp,
   noContextMenu,
   normalizeUnicode,
   OPS,
   OutputScale,
-  PasswordException,
   PasswordResponses,
   PDFDataRangeTransport,
   PDFDateString,
@@ -945,14 +1053,7 @@ const {
   XfaLayer
 } = globalThis.pdfjsLib;
 
-;// ./web/internal_evt.js
-const INTERNAL_EVT = "da0de832-0602-4da0-9ece-da36fcb1e1e0";
-const internalOpt = Object.freeze({
-  internal: INTERNAL_EVT
-});
-
 ;// ./web/pdf_link_service.js
-
 
 
 const DEFAULT_LINK_REL = "noopener noreferrer nofollow";
@@ -1060,14 +1161,13 @@ class PDFLinkService {
       ignoreDestinationZoom: this._ignoreDestinationZoom
     });
     const ac = new AbortController();
-    this.eventBus.on("textlayerrendered", evt => {
+    this.eventBus._on("textlayerrendered", evt => {
       if (evt.pageNumber === pageNumber) {
         evt.source.textLayer.div.focus();
         ac.abort();
       }
     }, {
-      signal: ac.signal,
-      ...internalOpt
+      signal: ac.signal
     });
   }
   goToPage(val) {
@@ -1096,16 +1196,6 @@ class PDFLinkService {
       ignoreDestinationZoom: true,
       ...options
     });
-  }
-  async getAttachmentContent(id) {
-    try {
-      return await this.pdfDocument?.getAttachmentContent(id);
-    } catch (error) {
-      if (!(error instanceof PasswordException)) {
-        console.warn(`Unable to load attachment content: ${error}`);
-      }
-    }
-    return null;
   }
   addLinkAttributes(link, url, newWindow = false) {
     if (!url || typeof url !== "string") {
@@ -1291,8 +1381,6 @@ class SimpleLinkService extends PDFLinkService {
 }
 
 ;// ./web/event_utils.js
-
-
 const WaitOnType = {
   EVENT: "event",
   TIMEOUT: "timeout"
@@ -1315,23 +1403,53 @@ async function waitOnEventOrTimeout({
     clearTimeout(timeout);
     resolve(type);
   }
-  const evtMethod = target instanceof EventBus ? "on" : "addEventListener";
-  const evtOpts = target instanceof EventBus ? {
-    signal: ac.signal,
-    ...internalOpt
-  } : {
+  const evtMethod = target instanceof EventBus ? "_on" : "addEventListener";
+  target[evtMethod](name, handler.bind(null, WaitOnType.EVENT), {
     signal: ac.signal
-  };
-  target[evtMethod](name, handler.bind(null, WaitOnType.EVENT), evtOpts);
+  });
   const timeout = setTimeout(handler.bind(null, WaitOnType.TIMEOUT), delay);
   return promise;
 }
 class EventBus {
-  #listeners = new Map();
-  constructor() {
-    Object.seal(this);
-  }
+  #listeners = Object.create(null);
   on(eventName, listener, options = null) {
+    this._on(eventName, listener, {
+      external: true,
+      once: options?.once,
+      signal: options?.signal
+    });
+  }
+  off(eventName, listener, options = null) {
+    this._off(eventName, listener);
+  }
+  dispatch(eventName, data) {
+    const eventListeners = this.#listeners[eventName];
+    if (!eventListeners || eventListeners.length === 0) {
+      return;
+    }
+    let externalListeners;
+    for (const {
+      listener,
+      external,
+      once
+    } of eventListeners.slice(0)) {
+      if (once) {
+        this._off(eventName, listener);
+      }
+      if (external) {
+        (externalListeners ||= []).push(listener);
+        continue;
+      }
+      listener(data);
+    }
+    if (externalListeners) {
+      for (const listener of externalListeners) {
+        listener(data);
+      }
+      externalListeners = null;
+    }
+  }
+  _on(eventName, listener, options = null) {
     let rmAbort = null;
     if (options?.signal instanceof AbortSignal) {
       const {
@@ -1341,48 +1459,29 @@ class EventBus {
         console.error("Cannot use an `aborted` signal.");
         return;
       }
-      const onAbort = () => this.off(eventName, listener);
+      const onAbort = () => this._off(eventName, listener);
       rmAbort = () => signal.removeEventListener("abort", onAbort);
       signal.addEventListener("abort", onAbort);
     }
-    this.#listeners.getOrInsertComputed(eventName, makeSet).add({
+    const eventListeners = this.#listeners[eventName] ||= [];
+    eventListeners.push({
       listener,
-      internal: options?.internal === INTERNAL_EVT,
+      external: options?.external === true,
       once: options?.once === true,
       rmAbort
     });
   }
-  off(eventName, listener, options = null) {
-    const eventListeners = this.#listeners.get(eventName);
-    const evt = eventListeners?.keys().find(e => e.listener === listener);
-    if (evt) {
-      evt.rmAbort?.();
-      eventListeners.delete(evt);
-    }
-  }
-  dispatch(eventName, data) {
-    const eventListeners = this.#listeners.get(eventName);
-    if (!eventListeners?.size) {
+  _off(eventName, listener, options = null) {
+    const eventListeners = this.#listeners[eventName];
+    if (!eventListeners) {
       return;
     }
-    let extListeners;
-    for (const {
-      listener,
-      internal,
-      once
-    } of new Set(eventListeners)) {
-      if (once) {
-        this.off(eventName, listener);
-      }
-      if (!internal) {
-        (extListeners ??= []).push(listener);
-        continue;
-      }
-      listener(data);
-    }
-    if (extListeners) {
-      for (const listener of extListeners) {
-        listener(data);
+    for (let i = 0, ii = eventListeners.length; i < ii; i++) {
+      const evt = eventListeners[i];
+      if (evt.listener === listener) {
+        evt.rmAbort?.();
+        eventListeners.splice(i, 1);
+        return;
       }
     }
   }
@@ -1418,10 +1517,6 @@ class BaseExternalServices {
   createSignatureStorage() {
     throw new Error("Not implemented: createSignatureStorage");
   }
-  createSignatureVerifier() {
-    return null;
-  }
-  printToPDF = null;
   updateEditorStates(data) {
     throw new Error("Not implemented: updateEditorStates");
   }
@@ -2865,7 +2960,7 @@ class L10n {
   getDirection() {
     return this.#dir;
   }
-  async get(ids, args = null) {
+  async get(ids, args = null, fallback) {
     if (Array.isArray(ids)) {
       ids = ids.map(id => ({
         id
@@ -2877,7 +2972,7 @@ class L10n {
       id: ids,
       args
     }]);
-    return messages[0]?.value;
+    return messages[0]?.value || fallback;
   }
   async translate(element) {
     (this.#elements ||= new Set()).add(element);
@@ -2957,7 +3052,10 @@ function PLATFORM() {
   if (isMac) {
     return "macos";
   }
-  return isAndroid ? "android" : "other";
+  if (isAndroid) {
+    return "android";
+  }
+  return "other";
 }
 function createBundle(lang, text) {
   const resource = new FluentResource(text);
@@ -3032,7 +3130,7 @@ class genericl10n_GenericL10n extends L10n {
     yield this.#createBundleFallback(lang);
   }
   static async #createBundleFallback(lang) {
-    const text = "pdfjs-previous-button =\n    .title = Previous Page\npdfjs-previous-button-label = Previous\npdfjs-next-button =\n    .title = Next Page\npdfjs-next-button-label = Next\npdfjs-page-input =\n    .title = Page\npdfjs-of-pages = of { $pagesCount }\npdfjs-page-of-pages = ({ $pageNumber } of { $pagesCount })\npdfjs-zoom-out-button =\n    .title = Zoom Out\npdfjs-zoom-out-button-label = Zoom Out\npdfjs-zoom-in-button =\n    .title = Zoom In\npdfjs-zoom-in-button-label = Zoom In\npdfjs-zoom-select =\n    .title = Zoom\npdfjs-presentation-mode-button =\n    .title = Switch to Presentation Mode\npdfjs-presentation-mode-button-label = Presentation Mode\npdfjs-open-file-button =\n    .title = Open File\npdfjs-open-file-button-label = Open\npdfjs-print-button =\n    .title = Print\npdfjs-print-button-label = Print\npdfjs-save-button =\n    .title = Save\npdfjs-save-button-label = Save\npdfjs-download-button =\n    .title = Download\npdfjs-download-button-label = Download\npdfjs-bookmark-button =\n    .title = Current Page (View URL from Current Page)\npdfjs-bookmark-button-label = Current Page\npdfjs-tools-button =\n    .title = Tools\npdfjs-tools-button-label = Tools\npdfjs-first-page-button =\n    .title = Go to First Page\npdfjs-first-page-button-label = Go to First Page\npdfjs-last-page-button =\n    .title = Go to Last Page\npdfjs-last-page-button-label = Go to Last Page\npdfjs-page-rotate-cw-button =\n    .title = Rotate Clockwise\npdfjs-page-rotate-cw-button-label = Rotate Clockwise\npdfjs-page-rotate-ccw-button =\n    .title = Rotate Counterclockwise\npdfjs-page-rotate-ccw-button-label = Rotate Counterclockwise\npdfjs-cursor-text-select-tool-button =\n    .title = Enable Text Selection Tool\npdfjs-cursor-text-select-tool-button-label = Text Selection Tool\npdfjs-cursor-hand-tool-button =\n    .title = Enable Hand Tool\npdfjs-cursor-hand-tool-button-label = Hand Tool\npdfjs-scroll-page-button =\n    .title = Use Page Scrolling\npdfjs-scroll-page-button-label = Page Scrolling\npdfjs-scroll-vertical-button =\n    .title = Use Vertical Scrolling\npdfjs-scroll-vertical-button-label = Vertical Scrolling\npdfjs-scroll-horizontal-button =\n    .title = Use Horizontal Scrolling\npdfjs-scroll-horizontal-button-label = Horizontal Scrolling\npdfjs-scroll-wrapped-button =\n    .title = Use Wrapped Scrolling\npdfjs-scroll-wrapped-button-label = Wrapped Scrolling\npdfjs-spread-none-button =\n    .title = Do not join page spreads\npdfjs-spread-none-button-label = No Spreads\npdfjs-spread-odd-button =\n    .title = Join page spreads starting with odd-numbered pages\npdfjs-spread-odd-button-label = Odd Spreads\npdfjs-spread-even-button =\n    .title = Join page spreads starting with even-numbered pages\npdfjs-spread-even-button-label = Even Spreads\npdfjs-document-properties-button =\n    .title = Document Properties…\npdfjs-document-properties-button-label = Document Properties…\npdfjs-document-properties-file-name = File name:\npdfjs-document-properties-file-size = File size:\npdfjs-document-properties-size-kb = { NUMBER($kb, maximumSignificantDigits: 3) } KB ({ $b } bytes)\npdfjs-document-properties-size-mb = { NUMBER($mb, maximumSignificantDigits: 3) } MB ({ $b } bytes)\npdfjs-document-properties-title = Title:\npdfjs-document-properties-author = Author:\npdfjs-document-properties-subject = Subject:\npdfjs-document-properties-keywords = Keywords:\npdfjs-document-properties-creation-date = Creation Date:\npdfjs-document-properties-modification-date = Modification Date:\npdfjs-document-properties-date-time-string = { DATETIME($dateObj, dateStyle: \"short\", timeStyle: \"medium\") }\npdfjs-document-properties-creator = Creator:\npdfjs-document-properties-producer = PDF Producer:\npdfjs-document-properties-version = PDF Version:\npdfjs-document-properties-page-count = Page Count:\npdfjs-document-properties-page-size = Page Size:\npdfjs-document-properties-page-size-unit-inches = in\npdfjs-document-properties-page-size-unit-millimeters = mm\npdfjs-document-properties-page-size-orientation-portrait = portrait\npdfjs-document-properties-page-size-orientation-landscape = landscape\npdfjs-document-properties-page-size-name-a-three = A3\npdfjs-document-properties-page-size-name-a-four = A4\npdfjs-document-properties-page-size-name-letter = Letter\npdfjs-document-properties-page-size-name-legal = Legal\npdfjs-document-properties-page-size-dimension-string = { $width } × { $height } { $unit } ({ $orientation })\npdfjs-document-properties-page-size-dimension-name-string = { $width } × { $height } { $unit } ({ $name }, { $orientation })\npdfjs-document-properties-linearized = Fast Web View:\npdfjs-document-properties-linearized-yes = Yes\npdfjs-document-properties-linearized-no = No\npdfjs-document-properties-close-button = Close\npdfjs-print-progress-message = Preparing document for printing…\npdfjs-print-progress-percent = { $progress }%\npdfjs-print-progress-close-button = Cancel\npdfjs-printing-not-supported = Warning: Printing is not fully supported by this browser.\npdfjs-printing-not-ready = Warning: The PDF is not fully loaded for printing.\npdfjs-current-outline-item-button =\n    .title = Find Current Outline Item\npdfjs-current-outline-item-button-label = Current Outline Item\npdfjs-findbar-button =\n    .title = Find in Document\npdfjs-findbar-button-label = Find\npdfjs-additional-layers = Additional Layers\npdfjs-thumb-page-title1 =\n    .title = Page { $page } of { $total }\npdfjs-thumb-page-canvas =\n    .aria-label = Thumbnail of Page { $page }\npdfjs-thumb-page-checkbox1 =\n    .title = Select page { $page }\npdfjs-find-input =\n    .title = Find\n    .placeholder = Find in document…\npdfjs-find-previous-button =\n    .title = Find the previous occurrence of the phrase\npdfjs-find-previous-button-label = Previous\npdfjs-find-next-button =\n    .title = Find the next occurrence of the phrase\npdfjs-find-next-button-label = Next\npdfjs-find-highlight-checkbox = Highlight All\npdfjs-find-match-case-checkbox-label = Match Case\npdfjs-find-match-diacritics-checkbox-label = Match Diacritics\npdfjs-find-entire-word-checkbox-label = Whole Words\npdfjs-find-reached-top = Reached top of document, continued from bottom\npdfjs-find-reached-bottom = Reached end of document, continued from top\npdfjs-find-match-count =\n    { $total ->\n        [one] { $current } of { $total } match\n       *[other] { $current } of { $total } matches\n    }\npdfjs-find-match-count-limit =\n    { $limit ->\n        [one] More than { $limit } match\n       *[other] More than { $limit } matches\n    }\npdfjs-find-not-found = Phrase not found\npdfjs-page-scale-width = Page Width\npdfjs-page-scale-fit = Page Fit\npdfjs-page-scale-auto = Automatic Zoom\npdfjs-page-scale-actual = Actual Size\npdfjs-page-scale-percent = { $scale }%\npdfjs-page-landmark =\n    .aria-label = Page { $page }\npdfjs-loading-error = An error occurred while loading the PDF.\npdfjs-invalid-file-error = Invalid or corrupted PDF file.\npdfjs-missing-file-error = Missing PDF file.\npdfjs-unexpected-response-error = Unexpected server response.\npdfjs-rendering-error = An error occurred while rendering the page.\npdfjs-annotation-date-time-string = { DATETIME($dateObj, dateStyle: \"short\", timeStyle: \"medium\") }\npdfjs-text-annotation-type =\n    .alt = [{ $type } Annotation]\npdfjs-password-label = Enter the password to open this PDF file.\npdfjs-password-invalid = Invalid password. Please try again.\npdfjs-password-ok-button = OK\npdfjs-password-cancel-button = Cancel\npdfjs-web-fonts-disabled = Web fonts are disabled: unable to use embedded PDF fonts.\npdfjs-editor-free-text-button =\n    .title = Text\npdfjs-editor-color-picker-free-text-input =\n    .title = Change text color\npdfjs-editor-free-text-button-label = Text\npdfjs-editor-ink-button =\n    .title = Draw\npdfjs-editor-color-picker-ink-input =\n    .title = Change drawing color\npdfjs-editor-ink-button-label = Draw\npdfjs-editor-stamp-button =\n    .title = Add or edit images\npdfjs-editor-stamp-button-label = Add or edit images\npdfjs-editor-highlight-button =\n    .title = Highlight\npdfjs-editor-highlight-button-label = Highlight\npdfjs-highlight-floating-button1 =\n    .title = Highlight\n    .aria-label = Highlight\npdfjs-highlight-floating-button-label = Highlight\npdfjs-comment-floating-button =\n    .title = Comment\n    .aria-label = Comment\npdfjs-comment-floating-button-label = Comment\npdfjs-editor-comment-button =\n    .title = Comment\n    .aria-label = Comment\npdfjs-editor-comment-button-label = Comment\npdfjs-editor-signature-button =\n    .title = Add signature\npdfjs-editor-signature-button-label = Add signature\npdfjs-editor-highlight-editor =\n    .aria-label = Highlight editor\npdfjs-editor-ink-editor =\n    .aria-label = Drawing editor\npdfjs-editor-signature-editor1 =\n    .aria-description = Signature editor: { $description }\npdfjs-editor-stamp-editor =\n    .aria-label = Image editor\npdfjs-editor-remove-ink-button =\n    .title = Remove drawing\npdfjs-editor-remove-freetext-button =\n    .title = Remove text\npdfjs-editor-remove-stamp-button =\n    .title = Remove image\npdfjs-editor-remove-highlight-button =\n    .title = Remove highlight\npdfjs-editor-remove-signature-button =\n    .title = Remove signature\npdfjs-editor-free-text-color-input = Color\npdfjs-editor-free-text-size-input = Size\npdfjs-editor-ink-color-input = Color\npdfjs-editor-ink-thickness-input = Thickness\npdfjs-editor-ink-opacity-input = Opacity\npdfjs-editor-stamp-add-image-button =\n    .title = Add image\npdfjs-editor-stamp-add-image-button-label = Add image\npdfjs-editor-free-highlight-thickness-input = Thickness\npdfjs-editor-free-highlight-thickness-title =\n    .title = Change thickness when highlighting items other than text\npdfjs-editor-add-signature-container =\n    .aria-label = Signature controls and saved signatures\npdfjs-editor-signature-add-signature-button =\n    .title = Add new signature\npdfjs-editor-signature-add-signature-button-label = Add new signature\npdfjs-editor-add-saved-signature-button =\n    .title = Saved signature: { $description }\npdfjs-free-text2 =\n    .aria-label = Text Editor\n    .default-content = Start typing…\npdfjs-editor-comments-sidebar-title =\n    { $count ->\n        [one] Comment\n       *[other] Comments\n    }\npdfjs-editor-comments-sidebar-close-button =\n    .title = Close the sidebar\n    .aria-label = Close the sidebar\npdfjs-editor-comments-sidebar-close-button-label = Close the sidebar\npdfjs-editor-comments-sidebar-no-comments1 = See something noteworthy? Highlight it and leave a comment.\npdfjs-editor-comments-sidebar-no-comments-link = Learn more\npdfjs-editor-alt-text-button =\n    .aria-label = Alt text\npdfjs-editor-alt-text-button-label = Alt text\npdfjs-editor-alt-text-edit-button =\n    .aria-label = Edit alt text\npdfjs-editor-alt-text-dialog-label = Choose an option\npdfjs-editor-alt-text-dialog-description = Alt text (alternative text) helps when people can’t see the image or when it doesn’t load.\npdfjs-editor-alt-text-add-description-label = Add a description\npdfjs-editor-alt-text-add-description-description = Aim for 1-2 sentences that describe the subject, setting, or actions.\npdfjs-editor-alt-text-mark-decorative-label = Mark as decorative\npdfjs-editor-alt-text-mark-decorative-description = This is used for ornamental images, like borders or watermarks.\npdfjs-editor-alt-text-cancel-button = Cancel\npdfjs-editor-alt-text-save-button = Save\npdfjs-editor-alt-text-decorative-tooltip = Marked as decorative\npdfjs-editor-alt-text-textarea =\n    .placeholder = For example, “A young man sits down at a table to eat a meal”\npdfjs-editor-resizer-top-left =\n    .aria-label = Top left corner — resize\npdfjs-editor-resizer-top-middle =\n    .aria-label = Top middle — resize\npdfjs-editor-resizer-top-right =\n    .aria-label = Top right corner — resize\npdfjs-editor-resizer-middle-right =\n    .aria-label = Middle right — resize\npdfjs-editor-resizer-bottom-right =\n    .aria-label = Bottom right corner — resize\npdfjs-editor-resizer-bottom-middle =\n    .aria-label = Bottom middle — resize\npdfjs-editor-resizer-bottom-left =\n    .aria-label = Bottom left corner — resize\npdfjs-editor-resizer-middle-left =\n    .aria-label = Middle left — resize\npdfjs-editor-highlight-colorpicker-label = Highlight color\npdfjs-editor-colorpicker-button =\n    .title = Change color\npdfjs-editor-colorpicker-dropdown =\n    .aria-label = Color choices\npdfjs-editor-colorpicker-yellow =\n    .title = Yellow\npdfjs-editor-colorpicker-green =\n    .title = Green\npdfjs-editor-colorpicker-blue =\n    .title = Blue\npdfjs-editor-colorpicker-pink =\n    .title = Pink\npdfjs-editor-colorpicker-red =\n    .title = Red\npdfjs-editor-highlight-show-all-button-label = Show all\npdfjs-editor-highlight-show-all-button =\n    .title = Show all\npdfjs-editor-new-alt-text-dialog-edit-label = Edit alt text (image description)\npdfjs-editor-new-alt-text-dialog-add-label = Add alt text (image description)\npdfjs-editor-new-alt-text-textarea =\n    .placeholder = Write your description here…\npdfjs-editor-new-alt-text-description = Short description for people who can’t see the image or when the image doesn’t load.\npdfjs-editor-new-alt-text-disclaimer1 = This alt text was created automatically and may be inaccurate.\npdfjs-editor-new-alt-text-disclaimer-learn-more-url = Learn more\npdfjs-editor-new-alt-text-create-automatically-button-label = Create alt text automatically\npdfjs-editor-new-alt-text-not-now-button = Not now\npdfjs-editor-new-alt-text-error-title = Couldn’t create alt text automatically\npdfjs-editor-new-alt-text-error-description = Please write your own alt text or try again later.\npdfjs-editor-new-alt-text-error-close-button = Close\npdfjs-editor-new-alt-text-ai-model-downloading-progress = Downloading alt text AI model ({ $downloadedSize } of { $totalSize } MB)\n    .aria-valuetext = Downloading alt text AI model ({ $downloadedSize } of { $totalSize } MB)\npdfjs-editor-new-alt-text-added-button =\n    .aria-label = Alt text added\npdfjs-editor-new-alt-text-added-button-label = Alt text added\npdfjs-editor-new-alt-text-missing-button =\n    .aria-label = Missing alt text\npdfjs-editor-new-alt-text-missing-button-label = Missing alt text\npdfjs-editor-new-alt-text-to-review-button =\n    .aria-label = Review alt text\npdfjs-editor-new-alt-text-to-review-button-label = Review alt text\npdfjs-editor-new-alt-text-generated-alt-text-with-disclaimer = Created automatically: { $generatedAltText }\npdfjs-image-alt-text-settings-button =\n    .title = Image alt text settings\npdfjs-image-alt-text-settings-button-label = Image alt text settings\npdfjs-editor-alt-text-settings-dialog-label = Image alt text settings\npdfjs-editor-alt-text-settings-automatic-title = Automatic alt text\npdfjs-editor-alt-text-settings-create-model-button-label = Create alt text automatically\npdfjs-editor-alt-text-settings-create-model-description = Suggests descriptions to help people who can’t see the image or when the image doesn’t load.\npdfjs-editor-alt-text-settings-editor-title = Alt text editor\npdfjs-editor-alt-text-settings-show-dialog-button-label = Show alt text editor right away when adding an image\npdfjs-editor-alt-text-settings-show-dialog-description = Helps you make sure all your images have alt text.\npdfjs-editor-alt-text-settings-close-button = Close\npdfjs-editor-highlight-added-alert = Highlight added\npdfjs-editor-freetext-added-alert = Text added\npdfjs-editor-ink-added-alert = Drawing added\npdfjs-editor-stamp-added-alert = Image added\npdfjs-editor-signature-added-alert = Signature added\npdfjs-editor-undo-bar-message-highlight = Highlight removed\npdfjs-editor-undo-bar-message-freetext = Text removed\npdfjs-editor-undo-bar-message-ink = Drawing removed\npdfjs-editor-undo-bar-message-stamp = Image removed\npdfjs-editor-undo-bar-message-signature = Signature removed\npdfjs-editor-undo-bar-message-comment = Comment removed\npdfjs-editor-undo-bar-message-multiple =\n    { $count ->\n        [one] { $count } annotation removed\n       *[other] { $count } annotations removed\n    }\npdfjs-editor-undo-bar-undo-button =\n    .title = Undo\npdfjs-editor-undo-bar-undo-button-label = Undo\npdfjs-editor-undo-bar-close-button =\n    .title = Close\npdfjs-editor-undo-bar-close-button-label = Close\npdfjs-editor-add-signature-dialog-label = This modal allows the user to create a signature to add to a PDF document. The user can edit the name (which also serves as the alt text), and optionally save the signature for repeated use.\npdfjs-editor-add-signature-dialog-title = Add a signature\npdfjs-editor-add-signature-type-button = Type\n    .title = Type\npdfjs-editor-add-signature-draw-button = Draw\n    .title = Draw\npdfjs-editor-add-signature-image-button = Image\n    .title = Image\npdfjs-editor-add-signature-type-input =\n    .aria-label = Type your signature\n    .placeholder = Type your signature\npdfjs-editor-add-signature-draw-placeholder = Draw your signature\npdfjs-editor-add-signature-draw-thickness-range-label = Thickness\npdfjs-editor-add-signature-draw-thickness-range =\n    .title = Drawing thickness: { $thickness }\npdfjs-editor-add-signature-image-placeholder = Drag a file here to upload\npdfjs-editor-add-signature-image-browse-link =\n    { PLATFORM() ->\n        [macos] Or choose image files\n       *[other] Or browse image files\n    }\npdfjs-editor-add-signature-description-label = Description (alt text)\npdfjs-editor-add-signature-description-input =\n    .title = Description (alt text)\npdfjs-editor-add-signature-description-default-when-drawing = Signature\npdfjs-editor-add-signature-clear-button-label = Clear signature\npdfjs-editor-add-signature-clear-button =\n    .title = Clear signature\npdfjs-editor-add-signature-save-checkbox = Save signature\npdfjs-editor-add-signature-save-warning-message = You’ve reached the limit of 5 saved signatures. Remove one to save more.\npdfjs-editor-add-signature-image-upload-error-title = Couldn’t upload image\npdfjs-editor-add-signature-image-upload-error-description = Check your network connection or try another image.\npdfjs-editor-add-signature-image-no-data-error-title = Can’t convert this image into a signature\npdfjs-editor-add-signature-image-no-data-error-description = Please try uploading a different image.\npdfjs-editor-add-signature-error-close-button = Close\npdfjs-editor-add-signature-cancel-button = Cancel\npdfjs-editor-add-signature-add-button = Add\npdfjs-editor-delete-signature-button1 =\n    .title = Remove saved signature\npdfjs-editor-delete-signature-button-label1 = Remove saved signature\npdfjs-editor-add-signature-edit-button-label = Edit description\npdfjs-editor-edit-signature-dialog-title = Edit description\npdfjs-editor-edit-signature-update-button = Update\npdfjs-show-comment-button =\n    .title = Show comment\npdfjs-editor-edit-comment-popup-button-label = Edit comment\npdfjs-editor-edit-comment-popup-button =\n    .title = Edit comment\npdfjs-editor-delete-comment-popup-button-label = Remove comment\npdfjs-editor-delete-comment-popup-button =\n    .title = Remove comment\npdfjs-editor-edit-comment-dialog-title-when-editing = Edit comment\npdfjs-editor-edit-comment-dialog-save-button-when-editing = Update\npdfjs-editor-edit-comment-dialog-title-when-adding = Add comment\npdfjs-editor-edit-comment-dialog-save-button-when-adding = Add\npdfjs-editor-edit-comment-dialog-text-input =\n    .placeholder = Start typing…\npdfjs-editor-edit-comment-dialog-cancel-button = Cancel\npdfjs-editor-add-comment-button =\n    .title = Add comment\npdfjs-toggle-views-manager-button1 =\n    .title = Manage pages\npdfjs-toggle-views-manager-notification-button =\n    .title = Toggle Sidebar (document contains thumbnails/outline/attachments/layers)\npdfjs-toggle-views-manager-button1-label = Manage pages\npdfjs-views-manager-sidebar =\n    .aria-label = Sidebar\npdfjs-views-manager-sidebar-resizer =\n    .aria-label = Sidebar resizer\npdfjs-views-manager-view-selector-button =\n    .title = Views\npdfjs-views-manager-view-selector-button-label = Views\npdfjs-views-manager-pages-title = Pages\npdfjs-views-manager-outlines-title1 = Document outline\n    .title = Document outline (double-click to expand/collapse all items)\npdfjs-views-manager-attachments-title = Attachments\npdfjs-views-manager-layers-title1 = Layers\n    .title = Layers (double-click to reset all layers to the default state)\npdfjs-views-manager-pages-option-label = Pages\npdfjs-views-manager-outlines-option-label = Document outline\npdfjs-views-manager-attachments-option-label = Attachments\npdfjs-views-manager-layers-option-label = Layers\npdfjs-views-manager-add-file-button =\n    .title = Add file\npdfjs-views-manager-add-file-button-label = Add file\npdfjs-views-manager-pages-status-action-label =\n    { $count ->\n        [one] { $count } selected\n        *[other] { $count } selected\n    }\npdfjs-views-manager-pages-status-none-action-label = Select pages\npdfjs-views-manager-pages-status-action-button-label = Manage\npdfjs-views-manager-pages-status-copy-button-label = Copy\npdfjs-views-manager-pages-status-cut-button-label = Cut\npdfjs-views-manager-pages-status-delete-button-label = Delete\npdfjs-views-manager-pages-status-export-selected-button-label = Export selected…\npdfjs-views-manager-status-undo-cut-label =\n    { $count ->\n        [one] 1 page cut\n        *[other] { $count } pages cut\n    }\npdfjs-views-manager-pages-status-undo-copy-label =\n    { $count ->\n        [one] 1 page copied\n        *[other] { $count } pages copied\n    }\npdfjs-views-manager-pages-status-undo-delete-label =\n    { $count ->\n        [one] 1 page deleted\n        *[other] { $count } pages deleted\n    }\npdfjs-views-manager-status-undo-button-label = Undo\npdfjs-views-manager-status-done-button-label = Done\npdfjs-views-manager-status-close-button =\n    .title = Close\npdfjs-views-manager-status-close-button-label = Close\npdfjs-views-manager-paste-button-label = Paste\npdfjs-views-manager-paste-button-before =\n    .title = Paste before the first page\npdfjs-views-manager-paste-button-after =\n    .title = Paste after page { $page }\npdfjs-new-badge-content = NEW\npdfjs-views-manager-waiting-for-file = Uploading file…\npdfjs-digital-signature-properties-button =\n    .title = Digital signature properties\n    .aria-label = Digital signature properties\npdfjs-digital-signature-properties-button-label = Digital signature properties\npdfjs-digital-signature-properties-banner-verified = Document was signed with a valid digital signature\npdfjs-digital-signature-properties-banner-unknown =\n    { $count ->\n        [one] Document signed but { $count } digital signature could not be verified\n       *[other] Document signed but { $count } digital signatures could not be verified\n    }\npdfjs-digital-signature-properties-banner-untrusted =\n    { $count ->\n        [one] Document signed with { $count } certificate that is not trusted\n       *[other] Document signed with { $count } certificates that are not trusted\n    }\npdfjs-digital-signature-properties-banner-expired =\n    { $count ->\n        [one] Document signed with { $count } expired certificate\n       *[other] Document signed with { $count } expired certificates\n    }\npdfjs-digital-signature-properties-banner-invalid =\n    { $count ->\n        [one] Document has { $count } invalid digital signature\n       *[other] Document has { $count } invalid digital signatures\n    }\npdfjs-digital-signature-properties-banner-revoked =\n    { $count ->\n        [one] Document signed with { $count } revoked certificate\n       *[other] Document signed with { $count } revoked certificates\n    }\npdfjs-digital-signature-properties-status-verified = Status: Signature verified\npdfjs-digital-signature-properties-status-invalid = Status: Signature invalid\npdfjs-digital-signature-properties-status-unknown = Status: Unable to verify (unsupported)\npdfjs-digital-signature-properties-certificate-trusted = Certificate: Trusted ({ $issuer })\npdfjs-digital-signature-properties-certificate-unknown = Certificate: Unavailable\npdfjs-digital-signature-properties-certificate-untrusted = Certificate: Untrusted\npdfjs-digital-signature-properties-certificate-untrusted-unknown-issuer = Certificate: Unknown issuer ({ $issuer })\npdfjs-digital-signature-properties-certificate-untrusted-self-signed = Certificate: Self-signed ({ $issuer })\npdfjs-digital-signature-properties-certificate-untrusted-untrusted-issuer = Certificate: Untrusted issuer ({ $issuer })\npdfjs-digital-signature-properties-certificate-expired = Certificate: Expired\npdfjs-digital-signature-properties-certificate-expired-with-date = Certificate: Expired ({ DATETIME($dateObj, dateStyle: \"medium\") })\npdfjs-digital-signature-properties-certificate-revoked = Certificate: Revoked\npdfjs-digital-signature-properties-view-certificate = View certificate\npdfjs-digital-signature-properties-reason = Reason: { $reason }\npdfjs-digital-signature-properties-timestamp = Timestamp: { DATETIME($dateObj, dateStyle: \"short\", timeStyle: \"medium\") }\npdfjs-digital-signature-properties-sub-signatures =\n    { $count ->\n        [one] Sub-signature ({ $count })\n       *[other] Sub-signatures ({ $count })\n    }";
+    const text = "pdfjs-previous-button =\n    .title = Previous Page\npdfjs-previous-button-label = Previous\npdfjs-next-button =\n    .title = Next Page\npdfjs-next-button-label = Next\npdfjs-page-input =\n    .title = Page\npdfjs-of-pages = of { $pagesCount }\npdfjs-page-of-pages = ({ $pageNumber } of { $pagesCount })\npdfjs-zoom-out-button =\n    .title = Zoom Out\npdfjs-zoom-out-button-label = Zoom Out\npdfjs-zoom-in-button =\n    .title = Zoom In\npdfjs-zoom-in-button-label = Zoom In\npdfjs-zoom-select =\n    .title = Zoom\npdfjs-presentation-mode-button =\n    .title = Switch to Presentation Mode\npdfjs-presentation-mode-button-label = Presentation Mode\npdfjs-open-file-button =\n    .title = Open File\npdfjs-open-file-button-label = Open\npdfjs-print-button =\n    .title = Print\npdfjs-print-button-label = Print\npdfjs-save-button =\n    .title = Save\npdfjs-save-button-label = Save\npdfjs-download-button =\n    .title = Download\npdfjs-download-button-label = Download\npdfjs-bookmark-button =\n    .title = Current Page (View URL from Current Page)\npdfjs-bookmark-button-label = Current Page\npdfjs-tools-button =\n    .title = Tools\npdfjs-tools-button-label = Tools\npdfjs-first-page-button =\n    .title = Go to First Page\npdfjs-first-page-button-label = Go to First Page\npdfjs-last-page-button =\n    .title = Go to Last Page\npdfjs-last-page-button-label = Go to Last Page\npdfjs-page-rotate-cw-button =\n    .title = Rotate Clockwise\npdfjs-page-rotate-cw-button-label = Rotate Clockwise\npdfjs-page-rotate-ccw-button =\n    .title = Rotate Counterclockwise\npdfjs-page-rotate-ccw-button-label = Rotate Counterclockwise\npdfjs-cursor-text-select-tool-button =\n    .title = Enable Text Selection Tool\npdfjs-cursor-text-select-tool-button-label = Text Selection Tool\npdfjs-cursor-hand-tool-button =\n    .title = Enable Hand Tool\npdfjs-cursor-hand-tool-button-label = Hand Tool\npdfjs-scroll-page-button =\n    .title = Use Page Scrolling\npdfjs-scroll-page-button-label = Page Scrolling\npdfjs-scroll-vertical-button =\n    .title = Use Vertical Scrolling\npdfjs-scroll-vertical-button-label = Vertical Scrolling\npdfjs-scroll-horizontal-button =\n    .title = Use Horizontal Scrolling\npdfjs-scroll-horizontal-button-label = Horizontal Scrolling\npdfjs-scroll-wrapped-button =\n    .title = Use Wrapped Scrolling\npdfjs-scroll-wrapped-button-label = Wrapped Scrolling\npdfjs-spread-none-button =\n    .title = Do not join page spreads\npdfjs-spread-none-button-label = No Spreads\npdfjs-spread-odd-button =\n    .title = Join page spreads starting with odd-numbered pages\npdfjs-spread-odd-button-label = Odd Spreads\npdfjs-spread-even-button =\n    .title = Join page spreads starting with even-numbered pages\npdfjs-spread-even-button-label = Even Spreads\npdfjs-document-properties-button =\n    .title = Document Properties\u2026\npdfjs-document-properties-button-label = Document Properties\u2026\npdfjs-document-properties-file-name = File name:\npdfjs-document-properties-file-size = File size:\npdfjs-document-properties-size-kb = { NUMBER($kb, maximumSignificantDigits: 3) } KB ({ $b } bytes)\npdfjs-document-properties-size-mb = { NUMBER($mb, maximumSignificantDigits: 3) } MB ({ $b } bytes)\npdfjs-document-properties-title = Title:\npdfjs-document-properties-author = Author:\npdfjs-document-properties-subject = Subject:\npdfjs-document-properties-keywords = Keywords:\npdfjs-document-properties-creation-date = Creation Date:\npdfjs-document-properties-modification-date = Modification Date:\npdfjs-document-properties-date-time-string = { DATETIME($dateObj, dateStyle: \"short\", timeStyle: \"medium\") }\npdfjs-document-properties-creator = Creator:\npdfjs-document-properties-producer = PDF Producer:\npdfjs-document-properties-version = PDF Version:\npdfjs-document-properties-page-count = Page Count:\npdfjs-document-properties-page-size = Page Size:\npdfjs-document-properties-page-size-unit-inches = in\npdfjs-document-properties-page-size-unit-millimeters = mm\npdfjs-document-properties-page-size-orientation-portrait = portrait\npdfjs-document-properties-page-size-orientation-landscape = landscape\npdfjs-document-properties-page-size-name-a-three = A3\npdfjs-document-properties-page-size-name-a-four = A4\npdfjs-document-properties-page-size-name-letter = Letter\npdfjs-document-properties-page-size-name-legal = Legal\npdfjs-document-properties-page-size-dimension-string = { $width } \xD7 { $height } { $unit } ({ $orientation })\npdfjs-document-properties-page-size-dimension-name-string = { $width } \xD7 { $height } { $unit } ({ $name }, { $orientation })\npdfjs-document-properties-linearized = Fast Web View:\npdfjs-document-properties-linearized-yes = Yes\npdfjs-document-properties-linearized-no = No\npdfjs-document-properties-close-button = Close\npdfjs-print-progress-message = Preparing document for printing\u2026\npdfjs-print-progress-percent = { $progress }%\npdfjs-print-progress-close-button = Cancel\npdfjs-printing-not-supported = Warning: Printing is not fully supported by this browser.\npdfjs-printing-not-ready = Warning: The PDF is not fully loaded for printing.\npdfjs-current-outline-item-button =\n    .title = Find Current Outline Item\npdfjs-current-outline-item-button-label = Current Outline Item\npdfjs-findbar-button =\n    .title = Find in Document\npdfjs-findbar-button-label = Find\npdfjs-additional-layers = Additional Layers\npdfjs-thumb-page-title1 =\n    .title = Page { $page } of { $total }\npdfjs-thumb-page-canvas =\n    .aria-label = Thumbnail of Page { $page }\npdfjs-thumb-page-checkbox1 =\n    .title = Select page { $page }\npdfjs-find-input =\n    .title = Find\n    .placeholder = Find in document\u2026\npdfjs-find-previous-button =\n    .title = Find the previous occurrence of the phrase\npdfjs-find-previous-button-label = Previous\npdfjs-find-next-button =\n    .title = Find the next occurrence of the phrase\npdfjs-find-next-button-label = Next\npdfjs-find-highlight-checkbox = Highlight All\npdfjs-find-match-case-checkbox-label = Match Case\npdfjs-find-match-diacritics-checkbox-label = Match Diacritics\npdfjs-find-entire-word-checkbox-label = Whole Words\npdfjs-find-reached-top = Reached top of document, continued from bottom\npdfjs-find-reached-bottom = Reached end of document, continued from top\npdfjs-find-match-count =\n    { $total ->\n        [one] { $current } of { $total } match\n       *[other] { $current } of { $total } matches\n    }\npdfjs-find-match-count-limit =\n    { $limit ->\n        [one] More than { $limit } match\n       *[other] More than { $limit } matches\n    }\npdfjs-find-not-found = Phrase not found\npdfjs-page-scale-width = Page Width\npdfjs-page-scale-fit = Page Fit\npdfjs-page-scale-auto = Automatic Zoom\npdfjs-page-scale-actual = Actual Size\npdfjs-page-scale-percent = { $scale }%\npdfjs-page-landmark =\n    .aria-label = Page { $page }\npdfjs-loading-error = An error occurred while loading the PDF.\npdfjs-invalid-file-error = Invalid or corrupted PDF file.\npdfjs-missing-file-error = Missing PDF file.\npdfjs-unexpected-response-error = Unexpected server response.\npdfjs-rendering-error = An error occurred while rendering the page.\npdfjs-annotation-date-time-string = { DATETIME($dateObj, dateStyle: \"short\", timeStyle: \"medium\") }\npdfjs-text-annotation-type =\n    .alt = [{ $type } Annotation]\npdfjs-password-label = Enter the password to open this PDF file.\npdfjs-password-invalid = Invalid password. Please try again.\npdfjs-password-ok-button = OK\npdfjs-password-cancel-button = Cancel\npdfjs-web-fonts-disabled = Web fonts are disabled: unable to use embedded PDF fonts.\npdfjs-editor-free-text-button =\n    .title = Text\npdfjs-editor-color-picker-free-text-input =\n    .title = Change text color\npdfjs-editor-free-text-button-label = Text\npdfjs-editor-ink-button =\n    .title = Draw\npdfjs-editor-color-picker-ink-input =\n    .title = Change drawing color\npdfjs-editor-ink-button-label = Draw\npdfjs-editor-stamp-button =\n    .title = Add or edit images\npdfjs-editor-stamp-button-label = Add or edit images\npdfjs-editor-highlight-button =\n    .title = Highlight\npdfjs-editor-highlight-button-label = Highlight\npdfjs-highlight-floating-button1 =\n    .title = Highlight\n    .aria-label = Highlight\npdfjs-highlight-floating-button-label = Highlight\npdfjs-comment-floating-button =\n    .title = Comment\n    .aria-label = Comment\npdfjs-comment-floating-button-label = Comment\npdfjs-editor-comment-button =\n    .title = Comment\n    .aria-label = Comment\npdfjs-editor-comment-button-label = Comment\npdfjs-editor-signature-button =\n    .title = Add signature\npdfjs-editor-signature-button-label = Add signature\npdfjs-editor-highlight-editor =\n    .aria-label = Highlight editor\npdfjs-editor-ink-editor =\n    .aria-label = Drawing editor\npdfjs-editor-signature-editor1 =\n    .aria-description = Signature editor: { $description }\npdfjs-editor-stamp-editor =\n    .aria-label = Image editor\npdfjs-editor-remove-ink-button =\n    .title = Remove drawing\npdfjs-editor-remove-freetext-button =\n    .title = Remove text\npdfjs-editor-remove-stamp-button =\n    .title = Remove image\npdfjs-editor-remove-highlight-button =\n    .title = Remove highlight\npdfjs-editor-remove-signature-button =\n    .title = Remove signature\npdfjs-editor-free-text-color-input = Color\npdfjs-editor-free-text-size-input = Size\npdfjs-editor-ink-color-input = Color\npdfjs-editor-ink-thickness-input = Thickness\npdfjs-editor-ink-opacity-input = Opacity\npdfjs-editor-stamp-add-image-button =\n    .title = Add image\npdfjs-editor-stamp-add-image-button-label = Add image\npdfjs-editor-free-highlight-thickness-input = Thickness\npdfjs-editor-free-highlight-thickness-title =\n    .title = Change thickness when highlighting items other than text\npdfjs-editor-add-signature-container =\n    .aria-label = Signature controls and saved signatures\npdfjs-editor-signature-add-signature-button =\n    .title = Add new signature\npdfjs-editor-signature-add-signature-button-label = Add new signature\npdfjs-editor-add-saved-signature-button =\n    .title = Saved signature: { $description }\npdfjs-free-text2 =\n    .aria-label = Text Editor\n    .default-content = Start typing\u2026\npdfjs-editor-comments-sidebar-title =\n    { $count ->\n        [one] Comment\n       *[other] Comments\n    }\npdfjs-editor-comments-sidebar-close-button =\n    .title = Close the sidebar\n    .aria-label = Close the sidebar\npdfjs-editor-comments-sidebar-close-button-label = Close the sidebar\npdfjs-editor-comments-sidebar-no-comments1 = See something noteworthy? Highlight it and leave a comment.\npdfjs-editor-comments-sidebar-no-comments-link = Learn more\npdfjs-editor-alt-text-button =\n    .aria-label = Alt text\npdfjs-editor-alt-text-button-label = Alt text\npdfjs-editor-alt-text-edit-button =\n    .aria-label = Edit alt text\npdfjs-editor-alt-text-dialog-label = Choose an option\npdfjs-editor-alt-text-dialog-description = Alt text (alternative text) helps when people can\u2019t see the image or when it doesn\u2019t load.\npdfjs-editor-alt-text-add-description-label = Add a description\npdfjs-editor-alt-text-add-description-description = Aim for 1-2 sentences that describe the subject, setting, or actions.\npdfjs-editor-alt-text-mark-decorative-label = Mark as decorative\npdfjs-editor-alt-text-mark-decorative-description = This is used for ornamental images, like borders or watermarks.\npdfjs-editor-alt-text-cancel-button = Cancel\npdfjs-editor-alt-text-save-button = Save\npdfjs-editor-alt-text-decorative-tooltip = Marked as decorative\npdfjs-editor-alt-text-textarea =\n    .placeholder = For example, \u201CA young man sits down at a table to eat a meal\u201D\npdfjs-editor-resizer-top-left =\n    .aria-label = Top left corner \u2014 resize\npdfjs-editor-resizer-top-middle =\n    .aria-label = Top middle \u2014 resize\npdfjs-editor-resizer-top-right =\n    .aria-label = Top right corner \u2014 resize\npdfjs-editor-resizer-middle-right =\n    .aria-label = Middle right \u2014 resize\npdfjs-editor-resizer-bottom-right =\n    .aria-label = Bottom right corner \u2014 resize\npdfjs-editor-resizer-bottom-middle =\n    .aria-label = Bottom middle \u2014 resize\npdfjs-editor-resizer-bottom-left =\n    .aria-label = Bottom left corner \u2014 resize\npdfjs-editor-resizer-middle-left =\n    .aria-label = Middle left \u2014 resize\npdfjs-editor-highlight-colorpicker-label = Highlight color\npdfjs-editor-colorpicker-button =\n    .title = Change color\npdfjs-editor-colorpicker-dropdown =\n    .aria-label = Color choices\npdfjs-editor-colorpicker-yellow =\n    .title = Yellow\npdfjs-editor-colorpicker-green =\n    .title = Green\npdfjs-editor-colorpicker-blue =\n    .title = Blue\npdfjs-editor-colorpicker-pink =\n    .title = Pink\npdfjs-editor-colorpicker-red =\n    .title = Red\npdfjs-editor-highlight-show-all-button-label = Show all\npdfjs-editor-highlight-show-all-button =\n    .title = Show all\npdfjs-editor-new-alt-text-dialog-edit-label = Edit alt text (image description)\npdfjs-editor-new-alt-text-dialog-add-label = Add alt text (image description)\npdfjs-editor-new-alt-text-textarea =\n    .placeholder = Write your description here\u2026\npdfjs-editor-new-alt-text-description = Short description for people who can\u2019t see the image or when the image doesn\u2019t load.\npdfjs-editor-new-alt-text-disclaimer1 = This alt text was created automatically and may be inaccurate.\npdfjs-editor-new-alt-text-disclaimer-learn-more-url = Learn more\npdfjs-editor-new-alt-text-create-automatically-button-label = Create alt text automatically\npdfjs-editor-new-alt-text-not-now-button = Not now\npdfjs-editor-new-alt-text-error-title = Couldn\u2019t create alt text automatically\npdfjs-editor-new-alt-text-error-description = Please write your own alt text or try again later.\npdfjs-editor-new-alt-text-error-close-button = Close\npdfjs-editor-new-alt-text-ai-model-downloading-progress = Downloading alt text AI model ({ $downloadedSize } of { $totalSize } MB)\n    .aria-valuetext = Downloading alt text AI model ({ $downloadedSize } of { $totalSize } MB)\npdfjs-editor-new-alt-text-added-button =\n    .aria-label = Alt text added\npdfjs-editor-new-alt-text-added-button-label = Alt text added\npdfjs-editor-new-alt-text-missing-button =\n    .aria-label = Missing alt text\npdfjs-editor-new-alt-text-missing-button-label = Missing alt text\npdfjs-editor-new-alt-text-to-review-button =\n    .aria-label = Review alt text\npdfjs-editor-new-alt-text-to-review-button-label = Review alt text\npdfjs-editor-new-alt-text-generated-alt-text-with-disclaimer = Created automatically: { $generatedAltText }\npdfjs-image-alt-text-settings-button =\n    .title = Image alt text settings\npdfjs-image-alt-text-settings-button-label = Image alt text settings\npdfjs-editor-alt-text-settings-dialog-label = Image alt text settings\npdfjs-editor-alt-text-settings-automatic-title = Automatic alt text\npdfjs-editor-alt-text-settings-create-model-button-label = Create alt text automatically\npdfjs-editor-alt-text-settings-create-model-description = Suggests descriptions to help people who can\u2019t see the image or when the image doesn\u2019t load.\npdfjs-editor-alt-text-settings-editor-title = Alt text editor\npdfjs-editor-alt-text-settings-show-dialog-button-label = Show alt text editor right away when adding an image\npdfjs-editor-alt-text-settings-show-dialog-description = Helps you make sure all your images have alt text.\npdfjs-editor-alt-text-settings-close-button = Close\npdfjs-editor-highlight-added-alert = Highlight added\npdfjs-editor-freetext-added-alert = Text added\npdfjs-editor-ink-added-alert = Drawing added\npdfjs-editor-stamp-added-alert = Image added\npdfjs-editor-signature-added-alert = Signature added\npdfjs-editor-undo-bar-message-highlight = Highlight removed\npdfjs-editor-undo-bar-message-freetext = Text removed\npdfjs-editor-undo-bar-message-ink = Drawing removed\npdfjs-editor-undo-bar-message-stamp = Image removed\npdfjs-editor-undo-bar-message-signature = Signature removed\npdfjs-editor-undo-bar-message-comment = Comment removed\npdfjs-editor-undo-bar-message-multiple =\n    { $count ->\n        [one] { $count } annotation removed\n       *[other] { $count } annotations removed\n    }\npdfjs-editor-undo-bar-undo-button =\n    .title = Undo\npdfjs-editor-undo-bar-undo-button-label = Undo\npdfjs-editor-undo-bar-close-button =\n    .title = Close\npdfjs-editor-undo-bar-close-button-label = Close\npdfjs-editor-add-signature-dialog-label = This modal allows the user to create a signature to add to a PDF document. The user can edit the name (which also serves as the alt text), and optionally save the signature for repeated use.\npdfjs-editor-add-signature-dialog-title = Add a signature\npdfjs-editor-add-signature-type-button = Type\n    .title = Type\npdfjs-editor-add-signature-draw-button = Draw\n    .title = Draw\npdfjs-editor-add-signature-image-button = Image\n    .title = Image\npdfjs-editor-add-signature-type-input =\n    .aria-label = Type your signature\n    .placeholder = Type your signature\npdfjs-editor-add-signature-draw-placeholder = Draw your signature\npdfjs-editor-add-signature-draw-thickness-range-label = Thickness\npdfjs-editor-add-signature-draw-thickness-range =\n    .title = Drawing thickness: { $thickness }\npdfjs-editor-add-signature-image-placeholder = Drag a file here to upload\npdfjs-editor-add-signature-image-browse-link =\n    { PLATFORM() ->\n        [macos] Or choose image files\n       *[other] Or browse image files\n    }\npdfjs-editor-add-signature-description-label = Description (alt text)\npdfjs-editor-add-signature-description-input =\n    .title = Description (alt text)\npdfjs-editor-add-signature-description-default-when-drawing = Signature\npdfjs-editor-add-signature-clear-button-label = Clear signature\npdfjs-editor-add-signature-clear-button =\n    .title = Clear signature\npdfjs-editor-add-signature-save-checkbox = Save signature\npdfjs-editor-add-signature-save-warning-message = You\u2019ve reached the limit of 5 saved signatures. Remove one to save more.\npdfjs-editor-add-signature-image-upload-error-title = Couldn\u2019t upload image\npdfjs-editor-add-signature-image-upload-error-description = Check your network connection or try another image.\npdfjs-editor-add-signature-image-no-data-error-title = Can\u2019t convert this image into a signature\npdfjs-editor-add-signature-image-no-data-error-description = Please try uploading a different image.\npdfjs-editor-add-signature-error-close-button = Close\npdfjs-editor-add-signature-cancel-button = Cancel\npdfjs-editor-add-signature-add-button = Add\npdfjs-editor-delete-signature-button1 =\n    .title = Remove saved signature\npdfjs-editor-delete-signature-button-label1 = Remove saved signature\npdfjs-editor-add-signature-edit-button-label = Edit description\npdfjs-editor-edit-signature-dialog-title = Edit description\npdfjs-editor-edit-signature-update-button = Update\npdfjs-show-comment-button =\n    .title = Show comment\npdfjs-editor-edit-comment-popup-button-label = Edit comment\npdfjs-editor-edit-comment-popup-button =\n    .title = Edit comment\npdfjs-editor-delete-comment-popup-button-label = Remove comment\npdfjs-editor-delete-comment-popup-button =\n    .title = Remove comment\npdfjs-editor-edit-comment-dialog-title-when-editing = Edit comment\npdfjs-editor-edit-comment-dialog-save-button-when-editing = Update\npdfjs-editor-edit-comment-dialog-title-when-adding = Add comment\npdfjs-editor-edit-comment-dialog-save-button-when-adding = Add\npdfjs-editor-edit-comment-dialog-text-input =\n    .placeholder = Start typing\u2026\npdfjs-editor-edit-comment-dialog-cancel-button = Cancel\npdfjs-editor-add-comment-button =\n    .title = Add comment\npdfjs-toggle-views-manager-button1 =\n    .title = Manage pages\npdfjs-toggle-views-manager-notification-button =\n    .title = Toggle Sidebar (document contains thumbnails/outline/attachments/layers)\npdfjs-toggle-views-manager-button1-label = Manage pages\npdfjs-views-manager-sidebar =\n    .aria-label = Sidebar\npdfjs-views-manager-sidebar-resizer =\n    .aria-label = Sidebar resizer\npdfjs-views-manager-view-selector-button =\n    .title = Views\npdfjs-views-manager-view-selector-button-label = Views\npdfjs-views-manager-pages-title = Pages\npdfjs-views-manager-outlines-title1 = Document outline\n    .title = Document outline (double-click to expand/collapse all items)\npdfjs-views-manager-attachments-title = Attachments\npdfjs-views-manager-layers-title1 = Layers\n    .title = Layers (double-click to reset all layers to the default state)\npdfjs-views-manager-pages-option-label = Pages\npdfjs-views-manager-outlines-option-label = Document outline\npdfjs-views-manager-attachments-option-label = Attachments\npdfjs-views-manager-layers-option-label = Layers\npdfjs-views-manager-add-file-button =\n    .title = Add file\npdfjs-views-manager-add-file-button-label = Add file\npdfjs-views-manager-pages-status-action-label =\n    { $count ->\n        [one] { $count } selected\n        *[other] { $count } selected\n    }\npdfjs-views-manager-pages-status-none-action-label = Select pages\npdfjs-views-manager-pages-status-action-button-label = Manage\npdfjs-views-manager-pages-status-copy-button-label = Copy\npdfjs-views-manager-pages-status-cut-button-label = Cut\npdfjs-views-manager-pages-status-delete-button-label = Delete\npdfjs-views-manager-pages-status-export-selected-button-label = Export selected\u2026\npdfjs-views-manager-status-undo-cut-label =\n    { $count ->\n        [one] 1 page cut\n        *[other] { $count } pages cut\n    }\npdfjs-views-manager-pages-status-undo-copy-label =\n    { $count ->\n        [one] 1 page copied\n        *[other] { $count } pages copied\n    }\npdfjs-views-manager-pages-status-undo-delete-label =\n    { $count ->\n        [one] 1 page deleted\n        *[other] { $count } pages deleted\n    }\npdfjs-views-manager-pages-status-waiting-ready-label = Getting your file ready\u2026\npdfjs-views-manager-pages-status-waiting-uploading-label = Uploading file\u2026\npdfjs-views-manager-status-warning-cut-label = Couldn\u2019t cut. Refresh page and try again.\npdfjs-views-manager-status-warning-copy-label = Couldn\u2019t copy. Refresh page and try again.\npdfjs-views-manager-status-warning-delete-label = Couldn\u2019t delete. Refresh page and try again.\npdfjs-views-manager-status-warning-save-label = Couldn\u2019t save. Refresh page and try again.\npdfjs-views-manager-status-undo-button-label = Undo\npdfjs-views-manager-status-done-button-label = Done\npdfjs-views-manager-status-close-button =\n    .title = Close\npdfjs-views-manager-status-close-button-label = Close\npdfjs-views-manager-paste-button-label = Paste\npdfjs-views-manager-paste-button-before =\n    .title = Paste before the first page\npdfjs-views-manager-paste-button-after =\n    .title = Paste after page { $page }\npdfjs-new-badge-content = NEW\npdfjs-views-manager-waiting-for-file = Uploading file\u2026";
     return createBundle(lang, text);
   }
 }
@@ -3162,19 +3260,12 @@ class SignatureStorage {
 
 function initCom(app) {}
 class Preferences extends BasePreferences {
-  async _writeToStorage(prefObj) {
-    localStorage.setItem("pdfjs.preferences", JSON.stringify(prefObj));
-  }
+  async _writeToStorage(prefObj) {}
   async _readFromStorage(prefObj) {
-    return {
-      prefs: JSON.parse(localStorage.getItem("pdfjs.preferences"))
-    };
+    return {};
   }
 }
 class ExternalServices extends BaseExternalServices {
-  constructor() {
-    super();
-  }
   async createL10n() {
     return new genericl10n_GenericL10n(AppOptions.get("localeProperties")?.lang);
   }
@@ -3183,9 +3274,6 @@ class ExternalServices extends BaseExternalServices {
   }
   createSignatureStorage(eventBus, signal) {
     return new SignatureStorage(eventBus, signal);
-  }
-  createSignatureVerifier() {
-    return null;
   }
 }
 class MLManager {
@@ -3203,7 +3291,6 @@ class MLManager {
 }
 
 ;// ./web/new_alt_text_manager.js
-
 
 class NewAltTextManager {
   #boundCancel = this.#cancel.bind(this);
@@ -3319,11 +3406,11 @@ class NewAltTextManager {
         this.#save();
       }
     });
-    eventBus.on("enableguessalttext", ({
+    eventBus._on("enableguessalttext", ({
       value
     }) => {
       this.#toggleGuessAltText(value, false);
-    }, internalOpt);
+    });
     this.#overlayManager.register(dialog);
     this.#learnMore.addEventListener("click", () => {
       this.#currentEditor._reportTelemetry({
@@ -3460,7 +3547,7 @@ class NewAltTextManager {
       if (!finished) {
         return;
       }
-      this.#eventBus.off("loadaiengineprogress", callback);
+      this.#eventBus._off("loadaiengineprogress", callback);
       this.#downloadModel.classList.toggle("hidden", true);
       this.#toggleAI(true);
       if (!this.#uiManager) {
@@ -3472,7 +3559,7 @@ class NewAltTextManager {
       mlManager.toggleService("altText", true);
       this.#toggleGuessAltText(await mlManager.isEnabledFor("altText"), true);
     };
-    this.#eventBus.on("loadaiengineprogress", callback, internalOpt);
+    this.#eventBus._on("loadaiengineprogress", callback);
   }
   async editAltText(uiManager, editor, firstTime) {
     if (this.#currentEditor || !editor) {
@@ -3579,7 +3666,7 @@ class NewAltTextManager {
     this.#uiManager = null;
   }
   #extractWords(text) {
-    return new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/gu).filter(Boolean));
+    return new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/gu).filter(x => !!x));
   }
   #save() {
     const altText = this.#textarea.value.trim();
@@ -3680,7 +3767,7 @@ class ImageAltTextSettings {
         }
       });
     });
-    eventBus.on("enablealttextmodeldownload", ({
+    eventBus._on("enablealttextmodeldownload", ({
       value
     }) => {
       if (value) {
@@ -3688,7 +3775,7 @@ class ImageAltTextSettings {
       } else {
         this.#delete(false);
       }
-    }, internalOpt);
+    });
     this.#overlayManager.register(dialog);
   }
   #reportTelemetry(data) {
@@ -3752,7 +3839,6 @@ class ImageAltTextSettings {
 }
 
 ;// ./web/alt_text_manager.js
-
 
 class AltTextManager {
   #clickAC = null;
@@ -3865,9 +3951,8 @@ class AltTextManager {
     this.#uiManager = uiManager;
     this.#uiManager.removeEditListeners();
     this.#resizeAC = new AbortController();
-    this.#eventBus.on("resize", this.#setPosition.bind(this), {
-      signal: this.#resizeAC.signal,
-      ...internalOpt
+    this.#eventBus._on("resize", this.#setPosition.bind(this), {
+      signal: this.#resizeAC.signal
     });
     try {
       await this.#overlayManager.open(this.#dialog);
@@ -4010,7 +4095,6 @@ class AltTextManager {
 
 ;// ./web/annotation_editor_params.js
 
-
 class AnnotationEditorParams {
   constructor(options, eventBus) {
     this.eventBus = eventBus;
@@ -4113,7 +4197,7 @@ class AnnotationEditorParams {
     editorSignatureAddSignature.addEventListener("click", () => {
       dispatchEvent("CREATE");
     });
-    eventBus.on("annotationeditorparamschanged", evt => {
+    eventBus._on("annotationeditorparamschanged", evt => {
       for (const [type, value] of evt.details) {
         switch (type) {
           case AnnotationEditorParamsType.FREETEXT_SIZE:
@@ -4148,7 +4232,7 @@ class AnnotationEditorParams {
             break;
         }
       }
-    }, internalOpt);
+    });
   }
 }
 
@@ -4682,7 +4766,7 @@ class CommentSidebar extends Sidebar {
     if (ids.length === 0 || !this.#idsToElements) {
       return;
     }
-    if (new Set(this.#idsToElements.keys()).isSubsetOf(new Set(ids))) {
+    if (new Set(this.#idsToElements.keys()).difference(new Set(ids)).size === 0) {
       this.#removeAll();
       return;
     }
@@ -4949,7 +5033,10 @@ class CommentSidebar extends Sidebar {
     if (a.rect[1] !== b.rect[1]) {
       return b.rect[1] - a.rect[1];
     }
-    return a.rect[2] !== b.rect[2] ? a.rect[2] - b.rect[2] : a.id.localeCompare(b.id);
+    if (a.rect[2] !== b.rect[2]) {
+      return a.rect[2] - b.rect[2];
+    }
+    return a.id.localeCompare(b.id);
   }
 }
 class CommentDialog {
@@ -4961,7 +5048,6 @@ class CommentDialog {
   #textInput;
   #title;
   #saveButton;
-  #saveButtonLabel;
   #uiManager;
   #prevDragX = 0;
   #prevDragY = 0;
@@ -4982,7 +5068,6 @@ class CommentDialog {
     this.#overlayManager = overlayManager;
     this.#eventBus = eventBus;
     this.#saveButton = saveButton;
-    this.#saveButtonLabel = saveButton.firstElementChild;
     this.#title = title;
     this.#isLTR = ltr;
     const finishBound = this.#finish.bind(this);
@@ -5084,10 +5169,10 @@ class CommentDialog {
     textInput.value = this.#previousText = this.#commentText;
     if (str) {
       this.#title.setAttribute("data-l10n-id", "pdfjs-editor-edit-comment-dialog-title-when-editing");
-      this.#saveButtonLabel.setAttribute("data-l10n-id", "pdfjs-editor-edit-comment-dialog-save-button-when-editing");
+      this.#saveButton.setAttribute("data-l10n-id", "pdfjs-editor-edit-comment-dialog-save-button-when-editing");
     } else {
       this.#title.setAttribute("data-l10n-id", "pdfjs-editor-edit-comment-dialog-title-when-adding");
-      this.#saveButtonLabel.setAttribute("data-l10n-id", "pdfjs-editor-edit-comment-dialog-save-button-when-adding");
+      this.#saveButton.setAttribute("data-l10n-id", "pdfjs-editor-edit-comment-dialog-save-button-when-adding");
     }
     if (options?.height) {
       textInput.style.height = `${options.height}px`;
@@ -5494,7 +5579,7 @@ class CommentPopup {
 
 class BaseDownloadManager {
   #openBlobUrls = new WeakMap();
-  _triggerDownload(blobUrl, originalUrl, filename, isAttachment = false, isModified = false) {
+  _triggerDownload(blobUrl, originalUrl, filename, isAttachment = false) {
     throw new Error("Not implemented: _triggerDownload");
   }
   _getOpenDataUrl(blobUrl, filename, dest = null) {
@@ -5526,11 +5611,11 @@ class BaseDownloadManager {
     this.downloadData(data, filename, contentType);
     return false;
   }
-  download(data, url, filename, isModified = false) {
+  download(data, url, filename) {
     const blobUrl = data ? URL.createObjectURL(new Blob([data], {
       type: "application/pdf"
     })) : null;
-    this._triggerDownload(blobUrl, url, filename, false, isModified);
+    this._triggerDownload(blobUrl, url, filename);
   }
 }
 
@@ -5565,7 +5650,6 @@ class DownloadManager extends BaseDownloadManager {
 }
 
 ;// ./web/editor_undo_bar.js
-
 
 class EditorUndoBar {
   #closeButton = null;
@@ -5606,18 +5690,14 @@ class EditorUndoBar {
   show(undoAction, messageData) {
     if (!this.#initController) {
       this.#initController = new AbortController();
-      const domOpts = {
+      const opts = {
         signal: this.#initController.signal
       };
-      const evtOpts = {
-        signal: this.#initController.signal,
-        ...internalOpt
-      };
       const boundHide = this.hide.bind(this);
-      this.#container.addEventListener("contextmenu", noContextMenu, domOpts);
-      this.#closeButton.addEventListener("click", boundHide, domOpts);
-      this.#eventBus.on("beforeprint", boundHide, evtOpts);
-      this.#eventBus.on("download", boundHide, evtOpts);
+      this.#container.addEventListener("contextmenu", noContextMenu, opts);
+      this.#closeButton.addEventListener("click", boundHide, opts);
+      this.#eventBus._on("beforeprint", boundHide, opts);
+      this.#eventBus._on("download", boundHide, opts);
     }
     this.hide();
     if (typeof messageData === "string") {
@@ -5735,7 +5815,6 @@ class PasswordPrompt {
     this.input.addEventListener("keydown", e => {
       if (e.keyCode === 13) {
         this.#verify();
-        e.preventDefault();
       }
     });
     this.overlayManager.register(this.dialog, true);
@@ -5897,13 +5976,11 @@ class BaseTreeViewer {
 ;// ./web/pdf_attachment_viewer.js
 
 
-
 class PDFAttachmentViewer extends BaseTreeViewer {
   constructor(options) {
     super(options);
     this.downloadManager = options.downloadManager;
-    this.linkService = options.linkService;
-    this.eventBus.on("fileattachmentannotation", this.#appendAttachment.bind(this), internalOpt);
+    this.eventBus._on("fileattachmentannotation", this.#appendAttachment.bind(this));
   }
   reset(keepRenderedCapability = false) {
     super.reset();
@@ -5933,22 +6010,15 @@ class PDFAttachmentViewer extends BaseTreeViewer {
     });
   }
   _bindLink(element, {
-    attachmentId,
-    content: fallbackContent,
+    content,
     description,
     filename
   }) {
     if (description) {
       element.title = description;
     }
-    const openAttachment = async () => {
-      const content = attachmentId ? await this.linkService.getAttachmentContent(attachmentId) : fallbackContent;
-      if (content) {
-        this.downloadManager?.openOrDownloadData(content, filename);
-      }
-    };
     element.onclick = () => {
-      openAttachment();
+      this.downloadManager.openOrDownloadData(content, filename);
       return false;
     };
   }
@@ -5968,15 +6038,13 @@ class PDFAttachmentViewer extends BaseTreeViewer {
     const ul = document.createElement("ul");
     fragment.append(ul);
     let attachmentsCount = 0;
-    for (const [name, item] of attachments) {
+    for (const name in attachments) {
+      const item = attachments[name];
       const li = document.createElement("li");
       ul.append(li);
       const element = document.createElement("a");
       li.append(element);
-      this._bindLink(element, {
-        ...item,
-        attachmentId: item.attachmentId ?? name
-      });
+      this._bindLink(element, item);
       element.textContent = this._normalizeTextContent(item.filename);
       attachmentsCount++;
     }
@@ -5988,11 +6056,13 @@ class PDFAttachmentViewer extends BaseTreeViewer {
       if (renderedPromise !== this._renderedCapability.promise) {
         return;
       }
-      const attachments = new Map(this._attachments);
-      if (attachments.has(item.filename)) {
-        return;
+      const attachments = this._attachments || Object.create(null);
+      for (const name in attachments) {
+        if (item.filename === name) {
+          return;
+        }
       }
-      attachments.set(item.filename, item);
+      attachments[item.filename] = item;
       this.render({
         attachments,
         keepRenderedCapability: true
@@ -6032,6 +6102,13 @@ class GrabToPan {
       this.#activateAC = null;
       this.#endPan();
       this.element.classList.remove(CSS_CLASS_GRAB);
+    }
+  }
+  toggle() {
+    if (this.#activateAC) {
+      this.deactivate();
+    } else {
+      this.activate();
     }
   }
   ignoreTarget(node) {
@@ -6102,7 +6179,6 @@ class GrabToPan {
 
 
 
-
 class PDFCursorTools {
   #active = CursorTool.SELECT;
   #prevActive = null;
@@ -6169,10 +6245,7 @@ class PDFCursorTools {
     });
   }
   #addEventListeners() {
-    const {
-      eventBus
-    } = this;
-    eventBus.on("switchcursortool", evt => {
+    this.eventBus._on("switchcursortool", evt => {
       if (!evt.reset) {
         this.switchTool(evt.tool);
       } else if (this.#prevActive !== null) {
@@ -6180,7 +6253,7 @@ class PDFCursorTools {
         presentationModeState = PresentationModeState.NORMAL;
         enableActive();
       }
-    }, internalOpt);
+    });
     let annotationEditorMode = AnnotationEditorType.NONE,
       presentationModeState = PresentationModeState.NORMAL;
     const disableActive = () => {
@@ -6193,7 +6266,7 @@ class PDFCursorTools {
         this.#prevActive = null;
       }
     };
-    eventBus.on("annotationeditormodechanged", ({
+    this.eventBus._on("annotationeditormodechanged", ({
       mode
     }) => {
       annotationEditorMode = mode;
@@ -6202,8 +6275,8 @@ class PDFCursorTools {
       } else {
         disableActive();
       }
-    }, internalOpt);
-    eventBus.on("presentationmodechanged", ({
+    });
+    this.eventBus._on("presentationmodechanged", ({
       state
     }) => {
       presentationModeState = state;
@@ -6212,7 +6285,7 @@ class PDFCursorTools {
       } else if (state === PresentationModeState.FULLSCREEN) {
         disableActive();
       }
-    }, internalOpt);
+    });
   }
   get _handTool() {
     return shadow(this, "_handTool", new GrabToPan({
@@ -6222,7 +6295,6 @@ class PDFCursorTools {
 }
 
 ;// ./web/pdf_document_properties.js
-
 
 
 const NON_METRIC_LOCALES = ["en-us", "en-lr", "my"];
@@ -6255,12 +6327,12 @@ class PDFDocumentProperties {
     this.#reset();
     closeButton.addEventListener("click", this.close.bind(this));
     this.overlayManager.register(this.dialog);
-    eventBus.on("pagechanging", evt => {
+    eventBus._on("pagechanging", evt => {
       this._currentPageNumber = evt.pageNumber;
-    }, internalOpt);
-    eventBus.on("rotationchanging", evt => {
+    });
+    eventBus._on("rotationchanging", evt => {
       this._pagesRotation = evt.pagesRotation;
-    }, internalOpt);
+    });
   }
   async open() {
     await Promise.all([this.overlayManager.open(this.dialog), this._dataAvailableCapability.promise]);
@@ -6274,25 +6346,23 @@ class PDFDocumentProperties {
       info,
       metadata,
       contentLength
-    }, pageSize] = await Promise.all([this.pdfDocument.getMetadata(), this.pdfDocument.getPage(currentPageNumber).then(pdfPage => this.#parsePageSize(pdfPage, pagesRotation), reason => {
-      console.error(`PDFDocumentProperties - unable to get page ${currentPageNumber}.`, reason);
-      return undefined;
-    })]);
+    }, pdfPage] = await Promise.all([this.pdfDocument.getMetadata(), this.pdfDocument.getPage(currentPageNumber)]);
+    const [fileName, fileSize, title, creationDate, modificationDate, pageSize, isLinearized] = await Promise.all([this._fileNameLookup(), this.#parseFileSize(contentLength), this._titleLookup(), this.#parseDate(metadata?.get("xmp:createdate"), info.CreationDate), this.#parseDate(metadata?.get("xmp:modifydate"), info.ModDate), this.#parsePageSize(getPageSizeInches(pdfPage), pagesRotation), this.#parseLinearization(info.IsLinearized)]);
     this.#fieldData = Object.freeze({
-      fileName: this._fileNameLookup(),
-      fileSize: this.#parseFileSize(contentLength),
-      title: this._titleLookup(),
+      fileName,
+      fileSize,
+      title,
       author: metadata?.get("dc:creator")?.join("\n") || info.Author,
       subject: metadata?.get("dc:subject")?.join("\n") || info.Subject,
       keywords: metadata?.get("pdf:keywords") || info.Keywords,
-      creationDate: this.#parseDate(metadata?.get("xmp:createdate"), info.CreationDate),
-      modificationDate: this.#parseDate(metadata?.get("xmp:modifydate"), info.ModDate),
+      creationDate,
+      modificationDate,
       creator: metadata?.get("xmp:creatortool") || info.Creator,
       producer: metadata?.get("pdf:producer") || info.Producer,
       version: info.PDFFormatVersion,
       pageCount: this.pdfDocument.numPages,
       pageSize,
-      linearized: this.#parseLinearization(info.IsLinearized),
+      linearized: isLinearized,
       _currentPageNumber: currentPageNumber,
       _pagesRotation: pagesRotation
     });
@@ -6304,7 +6374,7 @@ class PDFDocumentProperties {
       return;
     }
     const data = Object.assign(Object.create(null), this.#fieldData);
-    data.fileSize = this.#parseFileSize(length);
+    data.fileSize = await this.#parseFileSize(length);
     this.#fieldData = Object.freeze(data);
     this.#updateUI();
   }
@@ -6334,34 +6404,23 @@ class PDFDocumentProperties {
       return;
     }
     for (const id in this.fields) {
-      const field = this.fields[id],
-        data = this.#fieldData?.[id];
-      if (data?.id) {
-        field.setAttribute("data-l10n-id", data.id);
-        if (data.args) {
-          field.setAttribute("data-l10n-args", JSON.stringify(data.args));
-        }
-      } else {
-        field.removeAttribute("data-l10n-id");
-        field.removeAttribute("data-l10n-args");
-        field.textContent = data || data === 0 ? data : "-";
-      }
+      const content = this.#fieldData?.[id];
+      this.fields[id].textContent = content || content === 0 ? content : "-";
     }
   }
-  #parseFileSize(b = 0) {
+  async #parseFileSize(b = 0) {
     const kb = b / 1024,
       mb = kb / 1024;
-    return kb ? {
-      id: mb >= 1 ? "pdfjs-document-properties-size-mb" : "pdfjs-document-properties-size-kb",
-      args: {
-        mb,
-        kb,
-        b
-      }
-    } : undefined;
+    return kb ? this.l10n.get(mb >= 1 ? "pdfjs-document-properties-size-mb" : "pdfjs-document-properties-size-kb", {
+      mb,
+      kb,
+      b
+    }) : undefined;
   }
-  async #parsePageSize(pdfPage, pagesRotation) {
-    let pageSizeInches = getPageSizeInches(pdfPage);
+  async #parsePageSize(pageSizeInches, pagesRotation) {
+    if (!pageSizeInches) {
+      return undefined;
+    }
     if (pagesRotation % 180 !== 0) {
       pageSizeInches = {
         width: pageSizeInches.height,
@@ -6399,78 +6458,103 @@ class PDFDocumentProperties {
         }
       }
     }
-    const {
+    const [{
       width,
       height
-    } = nonMetric ? sizeInches : sizeMillimeters;
-    const ids = [nonMetric ? "pdfjs-document-properties-page-size-unit-inches" : "pdfjs-document-properties-page-size-unit-millimeters", isPortrait ? "pdfjs-document-properties-page-size-orientation-portrait" : "pdfjs-document-properties-page-size-orientation-landscape"];
-    if (nameId) {
-      ids.push(nameId);
-    }
-    const [unit, orientation, name] = await this.l10n.get(ids);
-    return {
-      id: name ? "pdfjs-document-properties-page-size-dimension-name-string" : "pdfjs-document-properties-page-size-dimension-string",
-      args: {
-        width,
-        height,
-        unit,
-        name,
-        orientation
-      }
-    };
+    }, unit, name, orientation] = await Promise.all([nonMetric ? sizeInches : sizeMillimeters, this.l10n.get(nonMetric ? "pdfjs-document-properties-page-size-unit-inches" : "pdfjs-document-properties-page-size-unit-millimeters"), nameId && this.l10n.get(nameId), this.l10n.get(isPortrait ? "pdfjs-document-properties-page-size-orientation-portrait" : "pdfjs-document-properties-page-size-orientation-landscape")]);
+    return this.l10n.get(name ? "pdfjs-document-properties-page-size-dimension-name-string" : "pdfjs-document-properties-page-size-dimension-string", {
+      width,
+      height,
+      unit,
+      name,
+      orientation
+    });
   }
-  #parseDate(metadataDate, infoDate) {
+  async #parseDate(metadataDate, infoDate) {
     const dateObj = Date.parse(metadataDate) || PDFDateString.toDateObject(infoDate);
-    return dateObj ? {
-      id: "pdfjs-document-properties-date-time-string",
-      args: {
-        dateObj: dateObj.valueOf()
-      }
-    } : undefined;
+    return dateObj ? this.l10n.get("pdfjs-document-properties-date-time-string", {
+      dateObj: dateObj.valueOf()
+    }) : undefined;
   }
   #parseLinearization(isLinearized) {
-    return {
-      id: isLinearized ? "pdfjs-document-properties-linearized-yes" : "pdfjs-document-properties-linearized-no"
-    };
+    return this.l10n.get(isLinearized ? "pdfjs-document-properties-linearized-yes" : "pdfjs-document-properties-linearized-no");
   }
 }
 
 ;// ./web/pdf_find_utils.js
 
-let wordSegmenter = null;
-let graphemeSegmenter = null;
-function isWordBreakAt(content, pos) {
-  graphemeSegmenter ||= new Intl.Segmenter(undefined, {
-    granularity: "grapheme"
-  });
-  const graphemes = graphemeSegmenter.segment(content);
-  const after = graphemes.containing(pos);
-  if (after.index !== pos) {
-    return false;
-  }
-  wordSegmenter ||= new Intl.Segmenter(undefined, {
-    granularity: "word"
-  });
-  const before = graphemes.containing(pos - 1).segment;
-  return wordSegmenter.segment(before + after.segment).containing(before.length).index === before.length;
+const CharacterType = {
+  SPACE: 0,
+  ALPHA_LETTER: 1,
+  PUNCT: 2,
+  HAN_LETTER: 3,
+  KATAKANA_LETTER: 4,
+  HIRAGANA_LETTER: 5,
+  HALFWIDTH_KATAKANA_LETTER: 6,
+  THAI_LETTER: 7
+};
+function isAlphabeticalScript(charCode) {
+  return charCode < 0x2e80;
 }
-function isEntireWord(content, startIdx, length) {
-  const endIdx = startIdx + length;
-  return (startIdx === 0 || isWordBreakAt(content, startIdx)) && (endIdx === content.length || isWordBreakAt(content, endIdx));
+function isAscii(charCode) {
+  return (charCode & 0xff80) === 0;
+}
+function isAsciiAlpha(charCode) {
+  return charCode >= 0x61 && charCode <= 0x7a || charCode >= 0x41 && charCode <= 0x5a;
+}
+function isAsciiDigit(charCode) {
+  return charCode >= 0x30 && charCode <= 0x39;
+}
+function isAsciiSpace(charCode) {
+  return charCode === 0x20 || charCode === 0x09 || charCode === 0x0d || charCode === 0x0a;
+}
+function isHan(charCode) {
+  return charCode >= 0x3400 && charCode <= 0x9fff || charCode >= 0xf900 && charCode <= 0xfaff;
+}
+function isKatakana(charCode) {
+  return charCode >= 0x30a0 && charCode <= 0x30ff;
+}
+function isHiragana(charCode) {
+  return charCode >= 0x3040 && charCode <= 0x309f;
+}
+function isHalfwidthKatakana(charCode) {
+  return charCode >= 0xff60 && charCode <= 0xff9f;
+}
+function isThai(charCode) {
+  return (charCode & 0xff80) === 0x0e00;
+}
+function getCharacterType(charCode) {
+  if (isAlphabeticalScript(charCode)) {
+    if (isAscii(charCode)) {
+      if (isAsciiSpace(charCode)) {
+        return CharacterType.SPACE;
+      } else if (isAsciiAlpha(charCode) || isAsciiDigit(charCode) || charCode === 0x5f) {
+        return CharacterType.ALPHA_LETTER;
+      }
+      return CharacterType.PUNCT;
+    } else if (isThai(charCode)) {
+      return CharacterType.THAI_LETTER;
+    } else if (charCode === 0xa0) {
+      return CharacterType.SPACE;
+    }
+    return CharacterType.ALPHA_LETTER;
+  }
+  if (isHan(charCode)) {
+    return CharacterType.HAN_LETTER;
+  } else if (isKatakana(charCode)) {
+    return CharacterType.KATAKANA_LETTER;
+  } else if (isHiragana(charCode)) {
+    return CharacterType.HIRAGANA_LETTER;
+  } else if (isHalfwidthKatakana(charCode)) {
+    return CharacterType.HALFWIDTH_KATAKANA_LETTER;
+  }
+  return CharacterType.ALPHA_LETTER;
 }
 let NormalizeWithNFKC;
 function getNormalizeWithNFKC() {
   if (!NormalizeWithNFKC) {
     const ranges = [];
     const range = [];
-    const flushRange = () => {
-      if (range.length !== 2) {
-        return;
-      }
-      const [start, end] = range;
-      const first = String.fromCharCode(start);
-      ranges.push(start === end ? first : `${first}-${String.fromCharCode(end)}`);
-    };
     const diacriticsRegex = /^\p{M}$/u;
     for (let i = 0; i < 65536; i++) {
       if (i >= 0xd800 && i <= 0xdfff) {
@@ -6478,15 +6562,22 @@ function getNormalizeWithNFKC() {
       }
       const c = String.fromCharCode(i);
       if (c.normalize("NFKC") !== c && !diacriticsRegex.test(c)) {
-        if (range.length === 2 && range[1] + 1 === i) {
-          range[1] = i;
-        } else {
-          flushRange();
+        if (range.length !== 2) {
           range[0] = range[1] = i;
+          continue;
+        }
+        if (range[1] + 1 !== i) {
+          if (range[0] === range[1]) {
+            ranges.push(String.fromCharCode(range[0]));
+          } else {
+            ranges.push(`${String.fromCharCode(range[0])}-${String.fromCharCode(range[1])}`);
+          }
+          range[0] = range[1] = i;
+        } else {
+          range[1] = i;
         }
       }
     }
-    flushRange();
     const rangesStr = ranges.join("");
     if (!NormalizeWithNFKC) {
       NormalizeWithNFKC = rangesStr;
@@ -6506,18 +6597,33 @@ function getNormalizeWithNFKC() {
 ;// ./web/pdf_find_controller.js
 
 
-
 const FindState = {
   FOUND: 0,
   NOT_FOUND: 1,
   WRAPPED: 2,
   PENDING: 3
 };
-const CHARACTERS_TO_NORMALIZE = new Map([["\u2010", "-"], ["\u2018", "'"], ["\u2019", "'"], ["\u201A", "'"], ["\u201B", "'"], ["\u201C", '"'], ["\u201D", '"'], ["\u201E", '"'], ["\u201F", '"'], ["\u00BC", "1/4"], ["\u00BD", "1/2"], ["\u00BE", "3/4"]]);
+const FIND_TIMEOUT = 250;
+const CHARACTERS_TO_NORMALIZE = {
+  "\u2010": "-",
+  "\u2018": "'",
+  "\u2019": "'",
+  "\u201A": "'",
+  "\u201B": "'",
+  "\u201C": '"',
+  "\u201D": '"',
+  "\u201E": '"',
+  "\u201F": '"',
+  "\u00BC": "1/4",
+  "\u00BD": "1/2",
+  "\u00BE": "3/4"
+};
 const DIACRITICS_EXCEPTION = new Set([0x3099, 0x309a, 0x094d, 0x09cd, 0x0a4d, 0x0acd, 0x0b4d, 0x0bcd, 0x0c4d, 0x0ccd, 0x0d3b, 0x0d3c, 0x0d4d, 0x0dca, 0x0e3a, 0x0eba, 0x0f84, 0x1039, 0x103a, 0x1714, 0x1734, 0x17d2, 0x1a60, 0x1b44, 0x1baa, 0x1bab, 0x1bf2, 0x1bf3, 0x2d7f, 0xa806, 0xa82c, 0xa8c4, 0xa953, 0xa9c0, 0xaaf6, 0xabed, 0x0c56, 0x0f71, 0x0f72, 0x0f7a, 0x0f7b, 0x0f7c, 0x0f7d, 0x0f80, 0x0f74]);
 let DIACRITICS_EXCEPTION_STR;
 const DIACRITICS_REG_EXP = /\p{M}+/gu;
 const SPECIAL_CHARS_REG_EXP = /([+^$|])|(\p{P}+)|(\s+)|(\p{M})|(\p{L})/gu;
+const NOT_DIACRITIC_FROM_END_REG_EXP = /([^\p{M}])\p{M}*$/u;
+const NOT_DIACRITIC_FROM_START_REG_EXP = /^\p{M}*([^\p{M}])/u;
 const SYLLABLES_REG_EXP = /[\uAC00-\uD7AF\uFA6C\uFACF-\uFAD1\uFAD5-\uFAD7]+/g;
 const SYLLABLES_LENGTHS = new Map();
 const FIRST_CHAR_SYLLABLES_REG_EXP = "[\\u1100-\\u1112\\ud7a4-\\ud7af\\ud84a\\ud84c\\ud850\\ud854\\ud857\\ud85f]";
@@ -6548,13 +6654,13 @@ function normalize(text, options = {}) {
   } else if (hasSyllables && withSyllablesRegExp) {
     normalizationRegex = withSyllablesRegExp;
   } else {
-    const replace = CHARACTERS_TO_NORMALIZE.keys().join("");
+    const replace = Object.keys(CHARACTERS_TO_NORMALIZE).join("");
     const toNormalizeWithNFKC = getNormalizeWithNFKC();
     const CJK = "(?:\\p{Ideographic}|[\u3040-\u30FF])";
     const HKDiacritics = "(?:\u3099|\u309A)";
     const BrokenWord = `\\p{Ll}-\\n(?=\\p{Ll})|\\p{Lu}-\\n(?=\\p{L})`;
     const regexps = [`[${replace}]`, `[${toNormalizeWithNFKC}]`, `${HKDiacritics}\\n`, "\\p{M}+(?:-\\n)?", `${BrokenWord}`, "\\S-\\n", `${CJK}\\n`, "\\n", hasSyllables ? FIRST_CHAR_SYLLABLES_REG_EXP : "\\u0000"];
-    normalizationRegex = new RegExp(regexps.map(r => `(${r})`).join("|"), "gmu");
+    normalizationRegex = new RegExp(regexps.map(r => `(${r})`).join("|"), "gum");
     if (hasSyllables) {
       withSyllablesRegExp = normalizationRegex;
     } else {
@@ -6576,7 +6682,7 @@ function normalize(text, options = {}) {
   normalized = normalized.replace(normalizationRegex, (match, p1, p2, p3, p4, p5, p6, p7, p8, p9, i) => {
     i -= shiftOrigin;
     if (p1) {
-      const replacement = CHARACTERS_TO_NORMALIZE.get(p1);
+      const replacement = CHARACTERS_TO_NORMALIZE[p1];
       const jj = replacement.length;
       for (let j = 1; j < jj; j++) {
         positions.push(i - shift + j, shift - j);
@@ -6585,7 +6691,11 @@ function normalize(text, options = {}) {
       return replacement;
     }
     if (p2) {
-      const replacement = NFKC_CHARS_TO_NORMALIZE.getOrInsertComputed(p2, () => p2.normalize("NFKC"));
+      let replacement = NFKC_CHARS_TO_NORMALIZE.get(p2);
+      if (!replacement) {
+        replacement = p2.normalize("NFKC");
+        NFKC_CHARS_TO_NORMALIZE.set(p2, replacement);
+      }
       const jj = replacement.length;
       for (let j = 1; j < jj; j++) {
         positions.push(i - shift + j, shift - j);
@@ -6706,25 +6816,22 @@ function getOriginalIndex(diffs, pos, len) {
 class PDFFindController {
   #state = null;
   #updateMatchesCountOnProgress = true;
-  #delay = 0;
   #visitedPagesCount = 0;
   #copiedPageData = null;
   #savedPageData = null;
   constructor({
     linkService,
     eventBus,
-    delay = 250,
     updateMatchesCountOnProgress = true
   }) {
     this._linkService = linkService;
     this._eventBus = eventBus;
     this.#updateMatchesCountOnProgress = updateMatchesCountOnProgress;
-    this.#delay = delay;
     this.onIsPageVisible = null;
     this.#reset();
-    eventBus.on("find", this.#onFind.bind(this), internalOpt);
-    eventBus.on("findbarclose", this.#onFindBarClose.bind(this), internalOpt);
-    eventBus.on("pagesedited", this.#onPagesEdited.bind(this), internalOpt);
+    eventBus._on("find", this.#onFind.bind(this));
+    eventBus._on("findbarclose", this.#onFindBarClose.bind(this));
+    eventBus._on("pagesedited", this.#onPagesEdited.bind(this));
   }
   get highlightMatches() {
     return this._highlightMatches;
@@ -6781,7 +6888,7 @@ class PDFFindController {
         this._findTimeout = setTimeout(() => {
           this.#nextMatch();
           this._findTimeout = null;
-        }, this.#delay);
+        }, FIND_TIMEOUT);
       } else if (this._dirtyMatch) {
         this.#nextMatch();
       } else if (type === "again") {
@@ -6861,7 +6968,7 @@ class PDFFindController {
       }
       return this._normalizedQuery;
     }
-    return (query || []).filter(Boolean).map(q => normalize(q)[0]);
+    return (query || []).filter(q => !!q).map(q => normalize(q)[0]);
   }
   #shouldDirtyMatch(state) {
     const newQuery = state.query,
@@ -6888,6 +6995,25 @@ class PDFFindController {
     }
     return true;
   }
+  #isEntireWord(content, startIdx, length) {
+    let match = content.slice(0, startIdx).match(NOT_DIACRITIC_FROM_END_REG_EXP);
+    if (match) {
+      const first = content.charCodeAt(startIdx);
+      const limit = match[1].charCodeAt(0);
+      if (getCharacterType(first) === getCharacterType(limit)) {
+        return false;
+      }
+    }
+    match = content.slice(startIdx + length).match(NOT_DIACRITIC_FROM_START_REG_EXP);
+    if (match) {
+      const last = content.charCodeAt(startIdx + length - 1);
+      const limit = match[1].charCodeAt(0);
+      if (getCharacterType(last) === getCharacterType(limit)) {
+        return false;
+      }
+    }
+    return true;
+  }
   #convertToRegExpString(query, hasDiacritics) {
     const {
       matchDiacritics
@@ -6900,7 +7026,10 @@ class PDFFindController {
       if (query.startsWith(original)) {
         return `${fixed}[ ]*`;
       }
-      return query.endsWith(original) ? `[ ]*${fixed}` : `[ ]*${fixed}[ ]*`;
+      if (query.endsWith(original)) {
+        return `[ ]*${fixed}`;
+      }
+      return `[ ]*${fixed}[ ]*`;
     };
     query = query.replaceAll(SPECIAL_CHARS_REG_EXP, (match, p1, p2, p3, p4, p5) => {
       if (p1) {
@@ -6924,16 +7053,9 @@ class PDFFindController {
       }
       return p5;
     });
-    if (!query) {
-      return [false, ""];
-    }
     const trailingSpaces = "[ ]*";
     if (query.endsWith(trailingSpaces)) {
       query = query.slice(0, query.length - trailingSpaces.length);
-    }
-    query = query.replaceAll(/(?:\[ \][*+]){2,}/g, spaces => `[ ]{${spaces.split("+").length - 1},}`);
-    if (query.startsWith("[ ]")) {
-      query = `(?:(?<![ ])|(?![ ]{2}))${query}`;
     }
     if (matchDiacritics) {
       if (hasDiacritics) {
@@ -6993,8 +7115,8 @@ class PDFFindController {
       query = query.sort().reverse().map(q => {
         const [isUnicodePart, queryPart] = this.#convertToRegExpString(q, hasDiacritics);
         isUnicode ||= isUnicodePart;
-        return queryPart && `(${queryPart})`;
-      }).filter(Boolean).join("|");
+        return `(${queryPart})`;
+      }).join("|");
     }
     if (!query) {
       return undefined;
@@ -7008,7 +7130,7 @@ class PDFFindController {
     const matches = [];
     let match;
     while ((match = query.exec(pageContent)) !== null) {
-      if (entireWord && !isEntireWord(pageContent, match.index, match[0].length)) {
+      if (entireWord && !this.#isEntireWord(pageContent, match.index, match[0].length)) {
         continue;
       }
       matches.push({
@@ -7038,13 +7160,7 @@ class PDFFindController {
           resolve();
           return;
         }
-        try {
-          const pdfPage = await pdfDoc.getPage(i + 1);
-          const textContent = await pdfPage.getTextContent(textOptions);
-          if (pdfDoc !== this._pdfDocument) {
-            resolve();
-            return;
-          }
+        await pdfDoc.getPage(i + 1).then(pdfPage => pdfPage.getTextContent(textOptions)).then(textContent => {
           const strBuf = [];
           for (const textItem of textContent.items) {
             strBuf.push(textItem.str);
@@ -7053,15 +7169,14 @@ class PDFFindController {
             }
           }
           [this._pageContents[i], this._pageDiffs[i], this._hasDiacritics[i]] = normalize(strBuf.join(""));
-        } catch (ex) {
-          if (pdfDoc !== this._pdfDocument) {
-            resolve();
-            return;
-          }
-          console.error(`Unable to get text content for page ${i + 1}`, ex);
-          [this._pageContents[i], this._pageDiffs[i], this._hasDiacritics[i]] = ["", null, false];
-        }
-        resolve();
+          resolve();
+        }, reason => {
+          console.error(`Unable to get text content for page ${i + 1}`, reason);
+          this._pageContents[i] = "";
+          this._pageDiffs[i] = null;
+          this._hasDiacritics[i] = false;
+          resolve();
+        });
       });
     }
   }
@@ -7508,7 +7623,6 @@ class PDFFindBar {
 
 
 
-
 const HASH_CHANGE_TIMEOUT = 1000;
 const POSITION_UPDATED_THRESHOLD = 50;
 const UPDATE_VIEWAREA_TIMEOUT = 1000;
@@ -7516,7 +7630,7 @@ function getCurrentHash() {
   return document.location.hash;
 }
 class PDFHistory {
-  #eventAC = null;
+  #eventAbortController = null;
   constructor({
     linkService,
     eventBus
@@ -7526,15 +7640,14 @@ class PDFHistory {
     this._initialized = false;
     this._fingerprint = "";
     this.reset();
-    this.eventBus.on("pagesinit", () => {
+    this.eventBus._on("pagesinit", () => {
       this._isPagesLoaded = false;
-      this.eventBus.on("pagesloaded", evt => {
+      this.eventBus._on("pagesloaded", evt => {
         this._isPagesLoaded = !!evt.pagesCount;
       }, {
-        once: true,
-        ...internalOpt
+        once: true
       });
-    }, internalOpt);
+    });
   }
   initialize({
     fingerprint,
@@ -7756,7 +7869,7 @@ class PDFHistory {
     if (this._destination.hash === position.hash) {
       return;
     }
-    if (!this._destination.page && ( false || this._numPositionUpdates <= POSITION_UPDATED_THRESHOLD)) {
+    if (!this._destination.page && (POSITION_UPDATED_THRESHOLD <= 0 || this._numPositionUpdates <= POSITION_UPDATED_THRESHOLD)) {
       return;
     }
     let forceReplace = false;
@@ -7788,7 +7901,10 @@ class PDFHistory {
         return false;
       }
     }
-    if (!Number.isInteger(state.uid) || state.uid < 0 || state.destination === null || typeof state.destination !== "object") {
+    if (!Number.isInteger(state.uid) || state.uid < 0) {
+      return false;
+    }
+    if (state.destination === null || typeof state.destination !== "object") {
       return false;
     }
     return true;
@@ -7836,10 +7952,10 @@ class PDFHistory {
     if (this._popStateInProgress) {
       return;
     }
-    if ( true && this._isPagesLoaded && this._destination && !this._destination.page) {
+    if (POSITION_UPDATED_THRESHOLD > 0 && this._isPagesLoaded && this._destination && !this._destination.page) {
       this._numPositionUpdates++;
     }
-    if (true) {
+    if (UPDATE_VIEWAREA_TIMEOUT > 0) {
       this._updateViewareaTimeout = setTimeout(() => {
         if (!this._popStateInProgress) {
           this.#tryPushCurrentPosition(true);
@@ -7904,16 +8020,15 @@ class PDFHistory {
     }
   }
   #bindEvents() {
-    if (this.#eventAC) {
+    if (this.#eventAbortController) {
       return;
     }
-    this.#eventAC = new AbortController();
+    this.#eventAbortController = new AbortController();
     const {
       signal
-    } = this.#eventAC;
-    this.eventBus.on("updateviewarea", this.#updateViewarea.bind(this), {
-      signal,
-      ...internalOpt
+    } = this.#eventAbortController;
+    this.eventBus._on("updateviewarea", this.#updateViewarea.bind(this), {
+      signal
     });
     window.addEventListener("popstate", this.#popState.bind(this), {
       signal
@@ -7923,8 +8038,8 @@ class PDFHistory {
     });
   }
   #unbindEvents() {
-    this.#eventAC?.abort();
-    this.#eventAC = null;
+    this.#eventAbortController?.abort();
+    this.#eventAbortController = null;
   }
 }
 function isDestHashesEqual(destHash, pushHash) {
@@ -7942,7 +8057,10 @@ function isDestHashesEqual(destHash, pushHash) {
 }
 function isDestArraysEqual(firstDest, secondDest) {
   function isEntryEqual(first, second) {
-    if (typeof first !== typeof second || Array.isArray(first) || Array.isArray(second)) {
+    if (typeof first !== typeof second) {
+      return false;
+    }
+    if (Array.isArray(first) || Array.isArray(second)) {
       return false;
     }
     if (first !== null && typeof first === "object" && second !== null) {
@@ -7974,20 +8092,16 @@ function isDestArraysEqual(firstDest, secondDest) {
 
 ;// ./web/pdf_layer_viewer.js
 
-
 class PDFLayerViewer extends BaseTreeViewer {
   constructor(options) {
     super(options);
-    const {
-      eventBus
-    } = this;
-    eventBus.on("optionalcontentconfigchanged", evt => {
+    this.eventBus._on("optionalcontentconfigchanged", evt => {
       this.#updateLayers(evt.promise);
-    }, internalOpt);
-    eventBus.on("resetlayers", () => {
+    });
+    this.eventBus._on("resetlayers", () => {
       this.#updateLayers();
-    }, internalOpt);
-    eventBus.on("togglelayerstree", this._toggleAllTreeItems.bind(this), internalOpt);
+    });
+    this.eventBus._on("togglelayerstree", this._toggleAllTreeItems.bind(this));
   }
   reset() {
     super.reset();
@@ -8148,27 +8262,23 @@ class PDFLayerViewer extends BaseTreeViewer {
 ;// ./web/pdf_outline_viewer.js
 
 
-
 class PDFOutlineViewer extends BaseTreeViewer {
   constructor(options) {
     super(options);
     this.linkService = options.linkService;
     this.downloadManager = options.downloadManager;
-    const {
-      eventBus
-    } = this;
-    eventBus.on("toggleoutlinetree", this._toggleAllTreeItems.bind(this), internalOpt);
-    eventBus.on("currentoutlineitem", this._currentOutlineItem.bind(this), internalOpt);
-    eventBus.on("pagechanging", evt => {
+    this.eventBus._on("toggleoutlinetree", this._toggleAllTreeItems.bind(this));
+    this.eventBus._on("currentoutlineitem", this._currentOutlineItem.bind(this));
+    this.eventBus._on("pagechanging", evt => {
       this._currentPageNumber = evt.pageNumber;
-    }, internalOpt);
-    eventBus.on("pagesloaded", evt => {
+    });
+    this.eventBus._on("pagesloaded", evt => {
       this._isPagesLoaded = !!evt.pagesCount;
       this._currentOutlineItemCapability?.resolve(this._isPagesLoaded);
-    }, internalOpt);
-    eventBus.on("sidebarviewchanged", evt => {
+    });
+    this.eventBus._on("sidebarviewchanged", evt => {
       this._sidebarView = evt.view;
-    }, internalOpt);
+    });
   }
   reset() {
     super.reset();
@@ -8196,7 +8306,6 @@ class PDFOutlineViewer extends BaseTreeViewer {
     url,
     newWindow,
     action,
-    attachmentId,
     attachment,
     dest,
     setOCGState
@@ -8216,16 +8325,10 @@ class PDFOutlineViewer extends BaseTreeViewer {
       };
       return;
     }
-    if (attachmentId && attachment) {
+    if (attachment) {
       element.href = linkService.getAnchorUrl("");
-      const openAttachment = async () => {
-        const content = await linkService.getAttachmentContent(attachmentId);
-        if (content) {
-          this.downloadManager?.openOrDownloadData(content, attachment.filename);
-        }
-      };
       element.onclick = () => {
-        openAttachment();
+        this.downloadManager.openOrDownloadData(attachment.content, attachment.filename);
         return false;
       };
       return;
@@ -8431,8 +8534,8 @@ const SWIPE_ANGLE_THRESHOLD = Math.PI / 6;
 class PDFPresentationMode {
   #state = PresentationModeState.UNKNOWN;
   #args = null;
-  #fullscreenChangeAC = null;
-  #windowAC = null;
+  #fullscreenChangeAbortController = null;
+  #windowAbortController = null;
   constructor({
     container,
     pdfViewer,
@@ -8485,7 +8588,7 @@ class PDFPresentationMode {
     return this.#state === PresentationModeState.CHANGING || this.#state === PresentationModeState.FULLSCREEN;
   }
   #mouseWheel(evt) {
-    if (!this.active || evt.target.closest?.(".mediaAnnotation")) {
+    if (!this.active) {
       return;
     }
     evt.preventDefault();
@@ -8572,9 +8675,6 @@ class PDFPresentationMode {
     if (evt.target.href && evt.target.parentNode?.hasAttribute("data-internal-link")) {
       return;
     }
-    if (evt.target.closest?.(".mediaAnnotation")) {
-      return;
-    }
     evt.preventDefault();
     if (evt.shiftKey) {
       this.pdfViewer.previousPage();
@@ -8610,10 +8710,6 @@ class PDFPresentationMode {
   }
   #touchSwipe(evt) {
     if (!this.active) {
-      return;
-    }
-    if (evt.target.closest?.(".mediaAnnotation")) {
-      this.touchSwipeState = null;
       return;
     }
     if (evt.touches.length > 1) {
@@ -8659,13 +8755,13 @@ class PDFPresentationMode {
     }
   }
   #addWindowListeners() {
-    if (this.#windowAC) {
+    if (this.#windowAbortController) {
       return;
     }
-    this.#windowAC = new AbortController();
+    this.#windowAbortController = new AbortController();
     const {
       signal
-    } = this.#windowAC;
+    } = this.#windowAbortController;
     const touchSwipeBind = this.#touchSwipe.bind(this);
     window.addEventListener("mousemove", this.#showControls.bind(this), {
       signal
@@ -8694,14 +8790,14 @@ class PDFPresentationMode {
     });
   }
   #removeWindowListeners() {
-    this.#windowAC?.abort();
-    this.#windowAC = null;
+    this.#windowAbortController?.abort();
+    this.#windowAbortController = null;
   }
   #addFullscreenChangeListeners() {
-    if (this.#fullscreenChangeAC) {
+    if (this.#fullscreenChangeAbortController) {
       return;
     }
-    this.#fullscreenChangeAC = new AbortController();
+    this.#fullscreenChangeAbortController = new AbortController();
     window.addEventListener("fullscreenchange", () => {
       if (document.fullscreenElement) {
         this.#enter();
@@ -8709,20 +8805,18 @@ class PDFPresentationMode {
         this.#exit();
       }
     }, {
-      signal: this.#fullscreenChangeAC.signal
+      signal: this.#fullscreenChangeAbortController.signal
     });
   }
   #removeFullscreenChangeListeners() {
-    this.#fullscreenChangeAC?.abort();
-    this.#fullscreenChangeAC = null;
+    this.#fullscreenChangeAbortController?.abort();
+    this.#fullscreenChangeAbortController = null;
   }
 }
 
 ;// ./web/xfa_layer_builder.js
 
 class XfaLayerBuilder {
-  #cancelled = false;
-  div = null;
   constructor({
     pdfPage,
     annotationStorage = null,
@@ -8733,37 +8827,53 @@ class XfaLayerBuilder {
     this.annotationStorage = annotationStorage;
     this.linkService = linkService;
     this.xfaHtml = xfaHtml;
+    this.div = null;
+    this._cancelled = false;
   }
   async render({
     viewport,
     intent = "display"
   }) {
-    let xfaHtml;
     if (intent === "print") {
-      xfaHtml = this.xfaHtml;
-    } else {
-      xfaHtml = await this.pdfPage.getXfa();
-      if (this.#cancelled || !xfaHtml) {
-        return {
-          textDivs: []
-        };
-      }
+      const parameters = {
+        viewport: viewport.clone({
+          dontFlip: true
+        }),
+        div: this.div,
+        xfaHtml: this.xfaHtml,
+        annotationStorage: this.annotationStorage,
+        linkService: this.linkService,
+        intent
+      };
+      this.div = document.createElement("div");
+      parameters.div = this.div;
+      return XfaLayer.render(parameters);
     }
-    const hasDiv = !!this.div;
-    const params = {
+    const xfaHtml = await this.pdfPage.getXfa();
+    if (this._cancelled || !xfaHtml) {
+      return {
+        textDivs: []
+      };
+    }
+    const parameters = {
       viewport: viewport.clone({
         dontFlip: true
       }),
-      div: this.div ??= document.createElement("div"),
+      div: this.div,
       xfaHtml,
       annotationStorage: this.annotationStorage,
       linkService: this.linkService,
       intent
     };
-    return hasDiv ? XfaLayer.update(params) : XfaLayer.render(params);
+    if (this.div) {
+      return XfaLayer.update(parameters);
+    }
+    this.div = document.createElement("div");
+    parameters.div = this.div;
+    return XfaLayer.render(parameters);
   }
   cancel() {
-    this.#cancelled = true;
+    this._cancelled = true;
   }
   hide() {
     if (!this.div) {
@@ -8800,7 +8910,7 @@ function getXfaHtmlForPrinting(printContainer, pdfDocument) {
       linkService,
       xfaHtml: xfaPage
     });
-    const viewport = XfaLayer.getPageViewport(xfaPage, {
+    const viewport = getXfaPageViewport(xfaPage, {
       scale
     });
     builder.render({
@@ -8883,9 +8993,9 @@ class PDFPrintService {
     if (!hasEqualPageSizes) {
       console.warn("Not all pages have the same size. The printed result may be incorrect!");
     }
-    this.pageStyleSheet = new CSSStyleSheet();
-    this.pageStyleSheet.replaceSync(`@page { size: ${width}pt ${height}pt;}`);
-    document.adoptedStyleSheets.push(this.pageStyleSheet);
+    this.pageStyleSheet = document.createElement("style");
+    this.pageStyleSheet.textContent = `@page { size: ${width}pt ${height}pt;}`;
+    body.append(this.pageStyleSheet);
   }
   destroy() {
     if (activeService !== this) {
@@ -8895,7 +9005,7 @@ class PDFPrintService {
     const body = document.querySelector("body");
     body.removeAttribute("data-pdfjsprinting");
     if (this.pageStyleSheet) {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(styleSheet => styleSheet !== this.pageStyleSheet);
+      this.pageStyleSheet.remove();
       this.pageStyleSheet = null;
     }
     if (this._blobURLs) {
@@ -9029,13 +9139,7 @@ function renderProgress(index, total) {
     progress
   }));
 }
-window.addEventListener("keydown", function (event) {
-  if (event.keyCode === 80 && (event.ctrlKey || event.metaKey) && !event.altKey && (!event.shiftKey || window.chrome || window.opera)) {
-    window.print();
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-}, true);
+window.addEventListener("keydown", function (event) {}, true);
 if ("onbeforeprint" in window) {
   const stopPropagationIfNeeded = function (event) {
     if (event.detail !== "custom") {
@@ -9225,21 +9329,18 @@ class PDFRenderingQueue {
 
 
 
-
 class PDFScriptingManager {
   #closeCapability = null;
   #destroyCapability = null;
   #docProperties = null;
-  #eventAC = null;
+  #eventAbortController = null;
   #eventBus = null;
   #externalServices = null;
-  #objectIds = null;
   #pdfDocument = null;
   #pdfViewer = null;
   #ready = false;
-  #sandboxCreated = false;
   #scripting = null;
-  #pendingDocEvents = new Map();
+  #willPrintCapability = null;
   constructor({
     eventBus,
     externalServices = null,
@@ -9268,16 +9369,6 @@ class PDFScriptingManager {
     if (pdfDocument !== this.#pdfDocument) {
       return;
     }
-    if (objects) {
-      this.#objectIds = new Set();
-      for (const fields of objects.values()) {
-        for (const {
-          id
-        } of fields) {
-          this.#objectIds.add(id);
-        }
-      }
-    }
     try {
       this.#scripting = this.#initScripting();
     } catch (error) {
@@ -9286,20 +9377,23 @@ class PDFScriptingManager {
       return;
     }
     const eventBus = this.#eventBus;
-    this.#eventAC = new AbortController();
-    const evtOpts = {
-      signal: this.#eventAC.signal,
-      ...internalOpt
-    };
-    eventBus.on("updatefromsandbox", event => {
+    this.#eventAbortController = new AbortController();
+    const {
+      signal
+    } = this.#eventAbortController;
+    eventBus._on("updatefromsandbox", event => {
       if (event?.source === window) {
         this.#updateFromSandbox(event.detail);
       }
-    }, evtOpts);
-    eventBus.on("dispatcheventinsandbox", event => {
+    }, {
+      signal
+    });
+    eventBus._on("dispatcheventinsandbox", event => {
       this.#scripting?.dispatchEventInSandbox(event.detail);
-    }, evtOpts);
-    eventBus.on("pagechanging", ({
+    }, {
+      signal
+    });
+    eventBus._on("pagechanging", ({
       pageNumber,
       previous
     }) => {
@@ -9308,8 +9402,10 @@ class PDFScriptingManager {
       }
       this.#dispatchPageClose(previous);
       this.#dispatchPageOpen(pageNumber);
-    }, evtOpts);
-    eventBus.on("pagerendered", ({
+    }, {
+      signal
+    });
+    eventBus._on("pagerendered", ({
       pageNumber
     }) => {
       if (!this._pageOpenPending.has(pageNumber)) {
@@ -9319,15 +9415,19 @@ class PDFScriptingManager {
         return;
       }
       this.#dispatchPageOpen(pageNumber);
-    }, evtOpts);
-    eventBus.on("pagesdestroy", async () => {
+    }, {
+      signal
+    });
+    eventBus._on("pagesdestroy", async () => {
       await this.#dispatchPageClose(this.#pdfViewer.currentPageNumber);
       await this.#scripting?.dispatchEventInSandbox({
         id: "doc",
         name: "WillClose"
       });
       this.#closeCapability?.resolve();
-    }, evtOpts);
+    }, {
+      signal
+    });
     try {
       const docProperties = await this.#docProperties(pdfDocument);
       if (pdfDocument !== this.#pdfDocument) {
@@ -9345,9 +9445,6 @@ class PDFScriptingManager {
           actions: docActions
         }
       });
-      if (pdfDocument === this.#pdfDocument) {
-        this.#sandboxCreated = true;
-      }
       eventBus.dispatch("sandboxcreated", {
         source: this
       });
@@ -9368,7 +9465,10 @@ class PDFScriptingManager {
     });
   }
   async dispatchWillSave() {
-    return this.#dispatchDocEventAndWait("WillSave");
+    return this.#scripting?.dispatchEventInSandbox({
+      id: "doc",
+      name: "WillSave"
+    });
   }
   async dispatchDidSave() {
     return this.#scripting?.dispatchEventInSandbox({
@@ -9377,28 +9477,22 @@ class PDFScriptingManager {
     });
   }
   async dispatchWillPrint() {
-    return this.#dispatchDocEventAndWait("WillPrint");
-  }
-  async #dispatchDocEventAndWait(name) {
-    if (!this.#scripting || !this.#sandboxCreated) {
+    if (!this.#scripting) {
       return;
     }
-    const capability = Promise.withResolvers();
-    const pendingEvents = this.#pendingDocEvents.getOrInsertComputed(name, makeArr);
-    pendingEvents.push(capability);
+    await this.#willPrintCapability?.promise;
+    this.#willPrintCapability = Promise.withResolvers();
     try {
       await this.#scripting.dispatchEventInSandbox({
         id: "doc",
-        name
+        name: "WillPrint"
       });
     } catch (ex) {
-      const index = pendingEvents.indexOf(capability);
-      if (index >= 0) {
-        pendingEvents.splice(index, 1);
-      }
+      this.#willPrintCapability.resolve();
+      this.#willPrintCapability = null;
       throw ex;
     }
-    await capability.promise;
+    await this.#willPrintCapability.promise;
   }
   async dispatchDidPrint() {
     return this.#scripting?.dispatchEventInSandbox({
@@ -9486,12 +9580,9 @@ class PDFScriptingManager {
           }
           break;
         case "WillPrintFinished":
-        case "WillSaveFinished":
-          {
-            const name = command.slice(0, -"Finished".length);
-            this.#pendingDocEvents.get(name)?.shift()?.resolve();
-            break;
-          }
+          this.#willPrintCapability?.resolve();
+          this.#willPrintCapability = null;
+          break;
       }
       return;
     }
@@ -9502,9 +9593,6 @@ class PDFScriptingManager {
     delete detail.siblings;
     const ids = siblings ? [id, ...siblings] : [id];
     for (const elementId of ids) {
-      if (!this.#objectIds?.has(elementId)) {
-        continue;
-      }
       const element = document.querySelector(`[data-element-id="${elementId}"]`);
       if (element) {
         element.dispatchEvent(new CustomEvent("updatefromsandbox", {
@@ -9576,8 +9664,6 @@ class PDFScriptingManager {
     return this.#externalServices.createScripting();
   }
   async #destroyScripting() {
-    this.#objectIds = null;
-    this.#sandboxCreated = false;
     if (!this.#scripting) {
       this.#pdfDocument = null;
       this.#destroyCapability?.resolve();
@@ -9593,60 +9679,15 @@ class PDFScriptingManager {
     try {
       await this.#scripting.destroySandbox();
     } catch {}
-    for (const pendingEvents of this.#pendingDocEvents.values()) {
-      for (const capability of pendingEvents) {
-        capability.reject(new Error("Scripting destroyed."));
-      }
-    }
-    this.#pendingDocEvents.clear();
-    this.#eventAC?.abort();
-    this.#eventAC = null;
+    this.#willPrintCapability?.reject(new Error("Scripting destroyed."));
+    this.#willPrintCapability = null;
+    this.#eventAbortController?.abort();
+    this.#eventAbortController = null;
     this._pageOpenPending.clear();
     this._visitedPages.clear();
     this.#scripting = null;
     this.#ready = false;
     this.#destroyCapability?.resolve();
-  }
-}
-
-;// ./web/pdf_text_extractor.js
-/* unused harmony import specifier */ var pdf_text_extractor_internalOpt;
-
-class PdfTextExtractor {
-  #externalServices;
-  #textPromise;
-  #capability = Promise.withResolvers();
-  constructor(externalServices, pdfViewer, eventBus) {
-    this.#externalServices = externalServices;
-    eventBus.on("pagesinit", () => {
-      this.#capability.resolve(pdfViewer);
-    }, pdf_text_extractor_internalOpt);
-    eventBus.on("pagesdestroy", () => {
-      this.#capability.reject(new Error("pagesdestroy"));
-      this.#textPromise = null;
-      this.#capability = Promise.withResolvers();
-    }, pdf_text_extractor_internalOpt);
-    window.addEventListener("requestTextContent", ({
-      detail
-    }) => {
-      this.extractTextContent(detail.requestId);
-    });
-  }
-  async extractTextContent(requestId) {
-    if (!this.#textPromise) {
-      const textPromise = this.#textPromise = this.#capability.promise.then(pdfViewer => pdfViewer.getAllText());
-      textPromise.then(() => {
-        setTimeout(() => {
-          if (this.#textPromise === textPromise) {
-            this.#textPromise = null;
-          }
-        }, 5000);
-      });
-    }
-    this.#externalServices.reportText({
-      text: await this.#textPromise,
-      requestId
-    });
   }
 }
 
@@ -9663,7 +9704,14 @@ class Menu {
   constructor(menuContainer, triggeringButton, menuItems) {
     this.#menu = menuContainer;
     this.#triggeringButton = triggeringButton;
-    this.#menuItems = Array.isArray(menuItems) ? menuItems : [...this.#menu.querySelectorAll("button")];
+    if (Array.isArray(menuItems)) {
+      this.#menuItems = menuItems;
+    } else {
+      this.#menuItems = [];
+      for (const button of this.#menu.querySelectorAll("button")) {
+        this.#menuItems.push(button);
+      }
+    }
     this.#setUpMenu();
   }
   #closeMenu() {
@@ -9742,11 +9790,11 @@ class Menu {
           stopEvent(e);
           break;
         case "Home":
-          this.#goToFirstLast(false);
+          this.#menuItems.find(item => !item.disabled && !item.classList.contains("hidden"))?.focus();
           stopEvent(e);
           break;
         case "End":
-          this.#goToFirstLast(true);
+          this.#menuItems.findLast(item => !item.disabled && !item.classList.contains("hidden"))?.focus();
           stopEvent(e);
           break;
         default:
@@ -9782,7 +9830,7 @@ class Menu {
           if (!this.#openMenuAC) {
             this.#openMenu();
           }
-          this.#goToFirstLast(false);
+          this.#menuItems.find(item => !item.disabled && !item.classList.contains("hidden"))?.focus();
           break;
         case "ArrowUp":
         case "End":
@@ -9790,7 +9838,7 @@ class Menu {
           if (!this.#openMenuAC) {
             this.#openMenu();
           }
-          this.#goToFirstLast(true);
+          this.#menuItems.findLast(item => !item.disabled && !item.classList.contains("hidden"))?.focus();
           break;
         case "Escape":
           this.#closeMenu();
@@ -9812,13 +9860,6 @@ class Menu {
         this.#lastIndex = i;
         break;
       }
-    }
-  }
-  #goToFirstLast(last = false) {
-    const i = this.#menuItems[last ? "findLastIndex" : "findIndex"](item => !item.disabled && !item.classList.contains("hidden"));
-    if (i >= 0) {
-      this.#menuItems[i].focus();
-      this.#lastIndex = i;
     }
   }
   destroy() {
@@ -9934,7 +9975,9 @@ class PDFThumbnailView extends RenderableView {
     pasteButton.classList.add("thumbnailPasteButton", "viewsManagerButton");
     pasteButton.tabIndex = 0;
     pasteButton.setAttribute("data-l10n-id", "pdfjs-views-manager-paste-button-after");
-    pasteButton.setAttribute("data-l10n-args", this.#getPageL10nArgs());
+    pasteButton.setAttribute("data-l10n-args", JSON.stringify({
+      page: this.pageLabel ?? this.id
+    }));
     const span = document.createElement("span");
     span.setAttribute("data-l10n-id", "pdfjs-views-manager-paste-button-label");
     pasteButton.append(span);
@@ -10231,7 +10274,6 @@ class PDFThumbnailView extends RenderableView {
 
 
 
-
 const SCROLL_OPTIONS = {
   behavior: "instant",
   block: "nearest",
@@ -10246,8 +10288,6 @@ class PDFThumbnailViewer {
   #enableMerge = false;
   #enableSplitMerge = false;
   #dragAC = null;
-  #abortSignal = undefined;
-  #externalDragActive = false;
   #draggedContainer = null;
   #thumbnailsPositions = null;
   #lastDraggedOverIndex = NaN;
@@ -10287,14 +10327,11 @@ class PDFThumbnailViewer {
   #isInPasteMode = false;
   #hasUndoBarVisible = false;
   #newBadge = null;
-  #l10n = null;
-  #toggleBarId = 0;
   constructor({
     container,
     eventBus,
     linkService,
     renderingQueue,
-    l10n,
     maxCanvasPixels,
     maxCanvasDim,
     pageColors,
@@ -10313,11 +10350,9 @@ class PDFThumbnailViewer {
     this.eventBus = eventBus;
     this.linkService = linkService;
     this.renderingQueue = renderingQueue;
-    this.#l10n = l10n;
     this.maxCanvasPixels = maxCanvasPixels;
     this.maxCanvasDim = maxCanvasDim;
     this.pageColors = pageColors || null;
-    this.#abortSignal = abortSignal;
     this.#enableMerge = enableMerge || false;
     this.#enableSplitMerge = enableSplitMerge || false;
     this.#statusLabel = statusBar?.viewsManagerStatusActionLabel || null;
@@ -10344,11 +10379,10 @@ class PDFThumbnailViewer {
         menuButton.parentElement.before(newSpan);
         this.#newBadge = newSpan;
       }
-      eventBus.on("pagesloaded", () => {
+      this.eventBus.on("pagesloaded", () => {
         menuButton.disabled = false;
       }, {
-        once: true,
-        ...internalOpt
+        once: true
       });
       this._manageMenu = new Menu(menu, menuButton, [copy, cut, del, exportSelected]);
       this.#manageExportButton = exportSelected;
@@ -10361,7 +10395,7 @@ class PDFThumbnailViewer {
       cut.addEventListener("click", this.#cutPages.bind(this));
       this.#toggleMenuEntries(false);
       menuButton.disabled = true;
-      eventBus.on("editingaction", ({
+      this.eventBus.on("editingaction", ({
         name
       }) => {
         switch (name) {
@@ -10378,9 +10412,9 @@ class PDFThumbnailViewer {
             this.#saveExtractedPages();
             break;
         }
-      }, internalOpt);
+      });
       this.container.addEventListener("contextmenu", e => {
-        eventBus.dispatch("editingstateschanged", {
+        this.eventBus.dispatch("editingstateschanged", {
           source: this,
           details: {
             thumbnailId: parseInt(e.target.closest(".thumbnailImageContainer")?.parentElement.getAttribute("page-number"), 10) ?? -1,
@@ -10405,11 +10439,51 @@ class PDFThumbnailViewer {
           picker,
           button
         } = addFileComponent;
-        picker.addEventListener("change", () => {
-          const files = Array.from(picker.files ?? []);
-          if (files.length) {
-            this.#mergeFiles(files, this._currentPageNumber - 1);
+        picker.addEventListener("change", async () => {
+          const file = picker.files?.[0];
+          if (!file) {
+            return;
           }
+          if (file.type !== "application/pdf") {
+            const magic = await file.slice(0, 5).text();
+            if (magic !== "%PDF-") {
+              return;
+            }
+          }
+          this.#toggleBar("waiting", "pdfjs-views-manager-waiting-for-file");
+          const currentPageIndex = this._currentPageNumber - 1;
+          const buffer = await file.bytes();
+          const pagesCount = this.#pagesMapper.pagesNumber;
+          const data = this.hasStructuralChanges() ? this.getStructuralChanges() : [{
+            document: null
+          }];
+          data.push({
+            document: buffer,
+            insertAfter: currentPageIndex ?? -1
+          });
+          this.eventBus._on("thumbnailsloaded", () => {
+            this.#selectedPages = null;
+            this.#updateMenuEntries();
+            this.#toggleBar("status");
+            const newPagesCount = this.#pagesMapper.pagesNumber;
+            const insertedPagesCount = newPagesCount - pagesCount;
+            for (let i = currentPageIndex + 1, ii = currentPageIndex + 1 + insertedPagesCount; i < ii; i++) {
+              this._thumbnails[i].checkbox.checked = true;
+              this.#selectPage(i + 1, true);
+            }
+            if (insertedPagesCount) {
+              this.#updateCurrentPage(currentPageIndex + 2);
+            }
+          }, {
+            once: true
+          });
+          this.#reportTelemetry({
+            action: "merge"
+          });
+          this.eventBus.dispatch("saveandload", {
+            source: this,
+            data
+          });
         });
         button.addEventListener("click", () => {
           picker.click();
@@ -10428,72 +10502,6 @@ class PDFThumbnailViewer {
   }
   #scrollUpdated() {
     this.renderingQueue.renderHighestPriority();
-  }
-  async #mergeFiles(files, insertAfter) {
-    this.#toggleBar("waiting", "pdfjs-views-manager-waiting-for-file");
-    const entries = [];
-    for (const file of files) {
-      const isImage = file.type?.startsWith("image/");
-      if (!isImage && file.type !== "application/pdf") {
-        const magic = await file.slice(0, 5).text();
-        if (magic !== "%PDF-") {
-          continue;
-        }
-      }
-      if (isImage) {
-        let bitmap;
-        try {
-          bitmap = await PDFThumbnailViewer.#fileToImageBitmap(file);
-        } catch {
-          continue;
-        }
-        entries.push({
-          image: bitmap,
-          insertAfter
-        });
-      } else {
-        entries.push({
-          document: await file.bytes(),
-          insertAfter
-        });
-      }
-    }
-    if (entries.length === 0) {
-      this.#toggleBar("status");
-      return;
-    }
-    const pagesCount = this.#pagesMapper.pagesNumber;
-    const data = this.hasStructuralChanges() ? this.getStructuralChanges() : {
-      pageInfos: [{
-        document: null
-      }],
-      copyLevels: null
-    };
-    data.pageInfos.push(...entries);
-    this.eventBus.on("pagesloaded", () => {
-      this.#selectedPages = null;
-      this.#updateMenuEntries();
-      this.#toggleBar("status");
-      const newPagesCount = this.#pagesMapper.pagesNumber;
-      const insertedPagesCount = newPagesCount - pagesCount;
-      for (let i = insertAfter + 1, ii = insertAfter + 1 + insertedPagesCount; i < ii; i++) {
-        this._thumbnails[i].checkbox.checked = true;
-        this.#selectPage(i + 1, true);
-      }
-      if (insertedPagesCount) {
-        this.#updateCurrentPage(insertAfter + 2, true);
-      }
-    }, {
-      once: true,
-      ...internalOpt
-    });
-    this.#reportTelemetry({
-      action: "merge"
-    });
-    this.eventBus.dispatch("saveandload", {
-      source: this,
-      data
-    });
   }
   getThumbnail(index) {
     return this._thumbnails[index];
@@ -10698,65 +10706,6 @@ class PDFThumbnailViewer {
   }
   static #getScaleFactor(image) {
     return PDFThumbnailViewer.#draggingScaleFactor ||= parseFloat(getComputedStyle(image).getPropertyValue("--thumbnail-dragging-scale"));
-  }
-  static #fitImageDimensions(width, height, {
-    minSide = 0,
-    maxSide
-  }) {
-    const longest = Math.max(width, height);
-    let scale = 1;
-    if (minSide > 0 && longest < minSide) {
-      scale = minSide / longest;
-    } else if (longest > maxSide) {
-      scale = maxSide / longest;
-    }
-    return scale === 1 ? {
-      width,
-      height
-    } : {
-      width: Math.max(1, Math.round(width * scale)),
-      height: Math.max(1, Math.round(height * scale))
-    };
-  }
-  static async #fileToImageBitmap(file) {
-    const MIN_RASTER_SIDE = 1024;
-    const MAX_RASTER_SIDE = 4096;
-    if (file.type !== "image/svg+xml") {
-      const bitmap = await createImageBitmap(file);
-      const {
-        width,
-        height
-      } = PDFThumbnailViewer.#fitImageDimensions(bitmap.width, bitmap.height, {
-        maxSide: MAX_RASTER_SIDE
-      });
-      if (width === bitmap.width && height === bitmap.height) {
-        return bitmap;
-      }
-      const canvas = new OffscreenCanvas(width, height);
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(bitmap, 0, 0, width, height);
-      bitmap.close();
-      return canvas.transferToImageBitmap();
-    }
-    const url = URL.createObjectURL(file);
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      const {
-        width,
-        height
-      } = PDFThumbnailViewer.#fitImageDimensions(image.naturalWidth || MIN_RASTER_SIDE, image.naturalHeight || MIN_RASTER_SIDE, {
-        minSide: MIN_RASTER_SIDE,
-        maxSide: MAX_RASTER_SIDE
-      });
-      const canvas = new OffscreenCanvas(width, height);
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(image, 0, 0, width, height);
-      return canvas.transferToImageBitmap();
-    } finally {
-      URL.revokeObjectURL(url);
-    }
   }
   #updateThumbnails(currentPageNumber) {
     this.#resetCurrentThumbnail(0);
@@ -10975,7 +10924,9 @@ class PDFThumbnailViewer {
     return size > 0 && size < this._thumbnails.length;
   }
   #toggleBar(type, message, args) {
-    const id = ++this.#toggleBarId;
+    this.#statusBar.classList.toggle("hidden", type !== "status");
+    this.#waitingBar.container.classList.toggle("hidden", type !== "waiting");
+    this.#undoBar.classList.toggle("hidden", type !== "undo");
     this.#hasUndoBarVisible = type === "undo";
     switch (type) {
       case "waiting":
@@ -10988,36 +10939,14 @@ class PDFThumbnailViewer {
         }
         break;
       case "status":
-        {
-          const label = this.#statusLabel;
-          message ||= label.getAttribute("data-l10n-id");
-          this.#l10n.get(message, args).then(text => {
-            if (id !== this.#toggleBarId) {
-              return;
-            }
-            this.#l10n.pause();
-            label.setAttribute("data-l10n-id", message);
-            if (args) {
-              label.setAttribute("data-l10n-args", JSON.stringify(args));
-            } else {
-              label.removeAttribute("data-l10n-args");
-            }
-            label.textContent = text;
-            this.#l10n.resume();
-            this.#showBar(type, !!args);
-          });
-          return;
+        if (args) {
+          this.#statusLabel.setAttribute("data-l10n-args", JSON.stringify(args));
+        } else {
+          this.#statusLabel.removeAttribute("data-l10n-args");
         }
-    }
-    this.#showBar(type);
-  }
-  #showBar(type, hasSelection = false) {
-    this.#statusBar.classList.toggle("hidden", type !== "status");
-    this.#waitingBar.container.classList.toggle("hidden", type !== "waiting");
-    this.#undoBar.classList.toggle("hidden", type !== "undo");
-    if (type === "status") {
-      this.#newBadge?.classList.toggle("hidden", hasSelection);
-      this.#deselectButton.classList.toggle("hidden", !hasSelection);
+        this.#newBadge?.classList.toggle("hidden", !!args);
+        this.#deselectButton.classList.toggle("hidden", !args);
+        break;
     }
   }
   #togglePasteMode(enable) {
@@ -11155,7 +11084,8 @@ class PDFThumbnailViewer {
     }
     const count = this.#selectedPages?.size || 0;
     if (type === "select") {
-      this.#toggleBar("status", count ? "pdfjs-views-manager-pages-status-action-label" : "pdfjs-views-manager-pages-status-none-action-label", count ? {
+      this.#statusLabel.setAttribute("data-l10n-id", count ? "pdfjs-views-manager-pages-status-action-label" : "pdfjs-views-manager-pages-status-none-action-label");
+      this.#toggleBar("status", "", count ? {
         count
       } : null);
       return;
@@ -11175,9 +11105,13 @@ class PDFThumbnailViewer {
     this.#toggleBar("undo", l10nId, {
       count
     });
-    const isCopy = type === "copy";
-    this.#undoButton.firstElementChild.setAttribute("data-l10n-id", isCopy ? "pdfjs-views-manager-status-done-button-label" : "pdfjs-views-manager-status-undo-button-label");
-    this.#undoCloseButton.classList.toggle("hidden", isCopy);
+    if (type === "copy") {
+      this.#undoButton.firstElementChild.setAttribute("data-l10n-id", "pdfjs-views-manager-status-done-button-label");
+      this.#undoCloseButton.classList.toggle("hidden", true);
+    } else {
+      this.#undoButton.firstElementChild.setAttribute("data-l10n-id", "pdfjs-views-manager-status-undo-button-label");
+      this.#undoCloseButton.classList.toggle("hidden", false);
+    }
   }
   #moveDraggedContainer(dx, dy) {
     if (this.#isOneColumnView) {
@@ -11200,9 +11134,6 @@ class PDFThumbnailViewer {
       this.scrollableContainer.scrollTop = Math.max(this.scrollableContainer.scrollTop - PIXELS_TO_SCROLL_WHEN_DRAGGING, 0);
     }
     const positionData = this.#findClosestThumbnail(this.#draggedImageX + this.#draggedImageWidth / 2, this.#draggedImageY + this.#draggedImageHeight / 2);
-    this.#positionDragMarker(positionData);
-  }
-  #positionDragMarker(positionData) {
     if (!positionData) {
       return;
     }
@@ -11222,7 +11153,7 @@ class PDFThumbnailViewer {
     if (index < 0) {
       if (xPos.length === 1) {
         y = bbox[1] - SPACE_FOR_DRAG_MARKER_WHEN_NO_NEXT_ELEMENT;
-        x = bbox[0];
+        x = bbox[4];
         width = bbox[2];
       } else {
         y = bbox[1];
@@ -11289,20 +11220,13 @@ class PDFThumbnailViewer {
         lastRightX ??= cx + w;
       }
     }
-    let space;
-    if (positionsX.length > 1) {
-      space = (positionsX[1] - firstRightX) / 2;
-    } else if (positionsY.length > 1) {
-      space = (positionsY[1] - firstBottomY) / 2;
-    } else {
-      space = SPACE_FOR_DRAG_MARKER_WHEN_NO_NEXT_ELEMENT;
-    }
+    const space = positionsX.length > 1 ? (positionsX[1] - firstRightX) / 2 : (positionsY[1] - firstBottomY) / 2;
     this.#thumbnailsPositions = {
       x: positionsX,
       y: positionsY,
       lastX: positionsLastX,
       space,
-      lastSpace: positionsLastX.length ? (positionsLastX.at(-1) - lastRightX) / 2 : space,
+      lastSpace: (positionsLastX.at(-1) - lastRightX) / 2,
       bbox
     };
     this.#isOneColumnView = positionsX.length === 1;
@@ -11318,7 +11242,7 @@ class PDFThumbnailViewer {
       if (source.thumbnailsView === this.container) {
         this.#computeThumbnailsPosition();
       }
-    }, internalOpt);
+    });
     this.container.addEventListener("keydown", e => {
       const {
         target
@@ -11388,7 +11312,6 @@ class PDFThumbnailViewer {
       this.#goToPage(e);
     });
     this.#addDragListeners();
-    this.#addExternalFileDropListeners();
   }
   #selectPage(pageNumber, checked) {
     if (this.#hasUndoBarVisible) {
@@ -11534,106 +11457,6 @@ class PDFThumbnailViewer {
       });
     });
   }
-  #addExternalFileDropListeners() {
-    if (!this.#enableMerge) {
-      return;
-    }
-    const container = this.container;
-    const signal = this.#abortSignal;
-    const hasMergeableItem = dataTransfer => {
-      if (!dataTransfer) {
-        return false;
-      }
-      for (const item of dataTransfer.items) {
-        if (item.kind === "file" && (item.type === "application/pdf" || item.type.startsWith("image/"))) {
-          return true;
-        }
-      }
-      return false;
-    };
-    const pointerInContainer = ({
-      clientX,
-      clientY
-    }) => {
-      const {
-        left,
-        right,
-        top,
-        bottom
-      } = container.getBoundingClientRect();
-      return clientX >= left && clientX < right && clientY >= top && clientY < bottom;
-    };
-    container.addEventListener("dragenter", e => {
-      if (this.#externalDragActive || !isNaN(this.#lastDraggedOverIndex) || !this._thumbnails.length || !hasMergeableItem(e.dataTransfer)) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = "copy";
-      this.#externalDragActive = true;
-      this.container.classList.add("isDraggingFile");
-      this.#thumbnailsPositions = null;
-      this.#computeThumbnailsPosition();
-      this.#lastDraggedOverIndex = NaN;
-    }, {
-      signal
-    });
-    container.addEventListener("dragover", e => {
-      if (!this.#externalDragActive) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = "copy";
-      if (!this.#thumbnailsPositions) {
-        return;
-      }
-      const rect = container.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const positionData = this.#findClosestThumbnail(x, y);
-      this.#positionDragMarker(positionData);
-    }, {
-      signal
-    });
-    container.addEventListener("dragleave", e => {
-      if (!this.#externalDragActive) {
-        return;
-      }
-      if (e.relatedTarget && container.contains(e.relatedTarget) || pointerInContainer(e)) {
-        return;
-      }
-      this.#endExternalFileDrag();
-    }, {
-      signal
-    });
-    container.addEventListener("drop", e => {
-      if (!this.#externalDragActive) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      const files = Array.from(e.dataTransfer.files ?? []);
-      if (isNaN(this.#lastDraggedOverIndex) && this.#thumbnailsPositions) {
-        const rect = container.getBoundingClientRect();
-        this.#findClosestThumbnail(e.clientX - rect.left, e.clientY - rect.top);
-      }
-      const insertAfter = isNaN(this.#lastDraggedOverIndex) ? -1 : this.#lastDraggedOverIndex;
-      this.#endExternalFileDrag();
-      if (files.length) {
-        this.#mergeFiles(files, insertAfter);
-      }
-    }, {
-      signal
-    });
-  }
-  #endExternalFileDrag() {
-    this.#externalDragActive = false;
-    this.container.classList.remove("isDraggingFile");
-    this.#dragMarker?.remove();
-    this.#dragMarker = null;
-    this.#lastDraggedOverIndex = NaN;
-  }
   #goToPage(e) {
     const container = e.target.closest(".thumbnailImageContainer");
     if (container) {
@@ -11680,7 +11503,9 @@ class PDFThumbnailViewer {
           break;
         }
       }
-      nextThumbnail ??= firstWithDifferentY;
+      if (!nextThumbnail) {
+        nextThumbnail = firstWithDifferentY;
+      }
     }
     if (nextThumbnail) {
       this.#focusThumbnailElement(nextThumbnail, navigateCheckboxes);
@@ -11768,7 +11593,10 @@ class AnnotationEditorLayerBuilder {
     viewport,
     intent = "display"
   }) {
-    if (intent !== "display" || this._cancelled) {
+    if (intent !== "display") {
+      return;
+    }
+    if (this._cancelled) {
       return;
     }
     const clonedViewport = viewport.clone({
@@ -11807,15 +11635,6 @@ class AnnotationEditorLayerBuilder {
     await this.annotationEditorLayer.render(parameters);
     this.show();
   }
-  update(viewport) {
-    if (this.div) {
-      this.annotationEditorLayer.update({
-        viewport: viewport.clone({
-          dontFlip: true
-        })
-      });
-    }
-  }
   cancel() {
     this._cancelled = true;
     if (!this.div) {
@@ -11842,12 +11661,12 @@ class AnnotationEditorLayerBuilder {
 ;// ./web/annotation_layer_builder.js
 
 
-
 class AnnotationLayerBuilder {
   #annotations = null;
   #commentManager = null;
+  #externalHide = false;
   #onAppend = null;
-  #eventAC = null;
+  #eventAbortController = null;
   #linksInjected = false;
   constructor({
     pdfPage,
@@ -11889,33 +11708,62 @@ class AnnotationLayerBuilder {
   async render({
     viewport,
     intent = "display",
-    structTreeLayer = null,
-    optionalContentConfigPromise = null
+    structTreeLayer = null
   }) {
     if (this.div) {
-      const optionalContentConfig = await optionalContentConfigPromise;
       if (this._cancelled || !this.annotationLayer) {
         return;
       }
       this.annotationLayer.update({
         viewport: viewport.clone({
           dontFlip: true
-        }),
-        optionalContentConfig
+        })
       });
       return;
     }
-    const [annotations, hasJSActions, fieldObjects, optionalContentConfig] = await Promise.all([this.pdfPage.getAnnotations({
+    let [annotations, hasJSActions, fieldObjects] = await Promise.all([this.pdfPage.getAnnotations({
       intent
-    }), this._hasJSActionsPromise, this._fieldObjectsPromise, optionalContentConfigPromise]);
+    }), this._hasJSActionsPromise, this._fieldObjectsPromise]);
     if (this._cancelled) {
       return;
     }
+    const allowedSubtypes = ['Link', 'Widget', 'Line', 'Circle', 'PolyLine', 'Polygon', 'Caret', 'Squiggly', 'StrikeOut', 'Stamp'];
+    annotations = annotations.filter(x => allowedSubtypes.includes(x.subtype) || ['Square', 'Ink', 'FreeText'].includes(x.subtype) && !x.isZotero);
     const div = this.div = document.createElement("div");
     div.className = "annotationLayer";
     this.#onAppend?.(div);
+    this.#initAnnotationLayer(viewport, structTreeLayer);
+    if (annotations.length === 0) {
+      this.#annotations = annotations;
+      setLayerDimensions(this.div, viewport);
+      return;
+    }
+    await this.annotationLayer.render({
+      annotations,
+      imageResourcesPath: this.imageResourcesPath,
+      renderForms: this.renderForms,
+      downloadManager: this.downloadManager,
+      enableComment: this.enableComment,
+      enableScripting: this.enableScripting,
+      hasJSActions,
+      fieldObjects
+    });
+    this.#annotations = annotations;
+    if (this.linkService.isInPresentationMode) {
+      this.#updatePresentationModeState(PresentationModeState.FULLSCREEN);
+    }
+    if (!this.#eventAbortController) {
+      this.#eventAbortController = new AbortController();
+      this._eventBus?._on("presentationmodechanged", evt => {
+        this.#updatePresentationModeState(evt.state);
+      }, {
+        signal: this.#eventAbortController.signal
+      });
+    }
+  }
+  #initAnnotationLayer(viewport, structTreeLayer) {
     this.annotationLayer = new AnnotationLayer({
-      div,
+      div: this.div,
       accessibilityManager: this._accessibilityManager,
       annotationCanvasMap: this._annotationCanvasMap,
       annotationEditorUIManager: this._annotationEditorUIManager,
@@ -11928,47 +11776,14 @@ class AnnotationLayerBuilder {
       commentManager: this.#commentManager,
       linkService: this.linkService
     });
-    if (annotations.length === 0) {
-      this.#annotations = annotations;
-      setLayerDimensions(this.div, viewport);
-      return;
-    }
-    await this.annotationLayer.render({
-      annotations,
-      imageResourcesPath: this.imageResourcesPath,
-      renderForms: this.renderForms,
-      downloadManager: this.downloadManager,
-      enableComment: this.enableComment,
-      enableAnnotationEditing: true,
-      enableScripting: this.enableScripting,
-      hasJSActions,
-      fieldObjects,
-      optionalContentConfig
-    });
-    this.#annotations = annotations;
-    if (this.linkService.isInPresentationMode) {
-      this.#updatePresentationModeState(PresentationModeState.FULLSCREEN);
-    }
-    if (!this.#eventAC) {
-      this.#eventAC = new AbortController();
-      this._eventBus?.on("presentationmodechanged", evt => {
-        this.#updatePresentationModeState(evt.state);
-      }, {
-        signal: this.#eventAC.signal,
-        ...internalOpt
-      });
-    }
   }
   cancel() {
     this._cancelled = true;
-    this.#eventAC?.abort();
-    this.#eventAC = null;
-    this.annotationLayer?.destroy();
+    this.#eventAbortController?.abort();
+    this.#eventAbortController = null;
   }
-  refreshCanvases() {
-    this.annotationLayer?.refreshCanvases();
-  }
-  hide() {
+  hide(internal = false) {
+    this.#externalHide = !internal;
     if (!this.div) {
       return;
     }
@@ -11985,22 +11800,14 @@ class AnnotationLayerBuilder {
       return;
     }
     this.#linksInjected = true;
-    if (!inferredLinks.length) {
+    const newLinks = this.#annotations.length ? this.#checkInferredLinks(inferredLinks) : inferredLinks;
+    if (!newLinks.length) {
       return;
     }
-    let newLinks;
-    if (this.#annotations.length) {
-      newLinks = this.#checkInferredLinks(inferredLinks);
-      if (!newLinks.length) {
-        return;
-      }
-    } else {
-      newLinks = inferredLinks;
-    }
     await this.annotationLayer.addLinkAnnotations(newLinks);
-  }
-  get linksInjected() {
-    return this.#linksInjected;
+    if (!this.#externalHide) {
+      this.div.hidden = false;
+    }
   }
   #updatePresentationModeState(state) {
     if (!this.div) {
@@ -12017,7 +11824,7 @@ class AnnotationLayerBuilder {
         return;
     }
     for (const section of this.div.childNodes) {
-      if (section.hasAttribute("data-internal-link") || section.classList.contains("mediaAnnotation")) {
+      if (section.hasAttribute("data-internal-link")) {
         continue;
       }
       section.inert = disableFormElements;
@@ -12062,7 +11869,7 @@ class AnnotationLayerBuilder {
     return inferredLinks.filter(link => {
       let linkAreaRects;
       for (const annotation of this.#annotations) {
-        if (annotation.annotationType !== AnnotationType.LINK) {
+        if (annotation.annotationType !== AnnotationType.LINK || !annotation.url) {
           continue;
         }
         const intersections = intersectAnnotations(annotation, link);
@@ -12145,12 +11952,35 @@ function textPosition(container, offset) {
   } while (currentContainer !== container);
   throw new Error("Offset is bigger than container's contents length.");
 }
+function createLinkAnnotation({
+  url,
+  index,
+  length
+}, pdfPageView, id) {
+  const highlighter = pdfPageView._textHighlighter;
+  const [{
+    begin,
+    end
+  }] = highlighter._convertMatches([index], [length]);
+  const range = new Range();
+  range.setStart(...textPosition(highlighter.textDivs[begin.divIdx], begin.offset));
+  range.setEnd(...textPosition(highlighter.textDivs[end.divIdx], end.offset));
+  return {
+    id: `inferred_link_${id}`,
+    unsafeUrl: url,
+    url,
+    annotationType: AnnotationType.LINK,
+    rotation: 0,
+    ...calculateLinkPosition(range, pdfPageView),
+    borderStyle: null
+  };
+}
 class Autolinker {
   static #index = 0;
   static #regex;
   static #numericTLDRegex;
   static findLinks(text) {
-    this.#regex ??= /\b(?:https?:\/\/|mailto:|www\.)(?:[\S--[\p{P}<>]]|\/|[\S--[\[\]]]+[\S--[\p{P}<>]])+|(?=\p{L})[\S--[@\p{Ps}\p{Pe}<>]]{1,64}@([\S--[[\p{P}--\-]<>]]{1,63}(?:\.[\S--[[\p{P}--\-]<>]]{1,63})+)/gv;
+    this.#regex ??= /\b(?:https?:\/\/|mailto:|www\.)(?:[\S--[\p{P}<>]]|\/|[\S--[\[\]]]+[\S--[\p{P}<>]])+|(?=\p{L})[\S--[@\p{Ps}\p{Pe}<>]]+@([\S--[[\p{P}--\-]<>]]+(?:\.[\S--[[\p{P}--\-]<>]]+)+)/gmv;
     const [normalizedText, diffs] = normalize(text, {
       ignoreDashEOL: true
     });
@@ -12187,43 +12017,7 @@ class Autolinker {
     return links;
   }
   static processLinks(pdfPageView) {
-    const highlighter = pdfPageView._textHighlighter;
-    const textContent = highlighter.textContentItemsStr.join("\n");
-    if (!textContent) {
-      return [];
-    }
-    const links = this.findLinks(textContent);
-    if (!links.length) {
-      return [];
-    }
-    const matches = highlighter._convertMatches(links.map(({
-      index
-    }) => index), links.map(({
-      length
-    }) => length));
-    const {
-      textDivs
-    } = highlighter;
-    const range = new Range();
-    return links.map(({
-      url
-    }, i) => {
-      const {
-        begin,
-        end
-      } = matches[i];
-      range.setStart(...textPosition(textDivs[begin.divIdx], begin.offset));
-      range.setEnd(...textPosition(textDivs[end.divIdx], end.offset));
-      return {
-        id: `inferred_link_${this.#index++}`,
-        unsafeUrl: url,
-        url,
-        annotationType: AnnotationType.LINK,
-        rotation: 0,
-        ...calculateLinkPosition(range, pdfPageView),
-        borderStyle: null
-      };
-    });
+    return this.findLinks(pdfPageView._textHighlighter.textContentItemsStr.join("\n")).map(link => createLinkAnnotation(link, pdfPageView, this.#index++));
   }
 }
 
@@ -12240,7 +12034,6 @@ class BasePDFPageView extends RenderableView {
   canvas = null;
   div = null;
   enableOptimizedPartialRendering = false;
-  enableSelectionRendering = true;
   imagesRightClickMinSize = -1;
   eventBus = null;
   id = null;
@@ -12255,7 +12048,6 @@ class BasePDFPageView extends RenderableView {
     this.pageColors = options.pageColors || null;
     this.renderingQueue = options.renderingQueue;
     this.enableOptimizedPartialRendering = options.enableOptimizedPartialRendering ?? false;
-    this.enableSelectionRendering = options.enableSelectionRendering !== false && FeatureTest.isBackdropFilterSupported;
     this.imagesRightClickMinSize = options.imagesRightClickMinSize ?? -1;
     this.minDurationToUpdateCanvas = options.minDurationToUpdateCanvas ?? 500;
   }
@@ -12275,9 +12067,7 @@ class BasePDFPageView extends RenderableView {
       case RenderingStates.PAUSED:
         this.div.classList.remove("loading");
         this.#startTime = 0;
-        if (!this.renderTask?.isWorkerRendering) {
-          this.#showCanvas?.(false);
-        }
+        this.#showCanvas?.(false);
         break;
       case RenderingStates.RUNNING:
         this.div.classList.add("loadingIcon");
@@ -12305,7 +12095,7 @@ class BasePDFPageView extends RenderableView {
     this.#showCanvas = isLastShow => {
       if (updateOnFirstShow) {
         let tempCanvas = this.#tempCanvas;
-        if (!isLastShow && this.minDurationToUpdateCanvas > 0 && !this.renderTask?.isWorkerRendering) {
+        if (!isLastShow && this.minDurationToUpdateCanvas > 0) {
           if (Date.now() - this.#startTime < this.minDurationToUpdateCanvas) {
             return;
           }
@@ -12347,9 +12137,7 @@ class BasePDFPageView extends RenderableView {
     };
   }
   #renderContinueCallback = cont => {
-    if (!this.renderTask?.isWorkerRendering) {
-      this.#showCanvas?.(false);
-    }
+    this.#showCanvas?.(false);
     if (this.renderingQueue && !this.renderingQueue.isHighestPriority(this)) {
       this.renderingState = RenderingStates.PAUSED;
       this.resume = () => {
@@ -12381,7 +12169,6 @@ class BasePDFPageView extends RenderableView {
   async _drawCanvas(options, onCancel, onFinish) {
     const renderTask = this.renderTask = this.pdfPage.render(options);
     renderTask.onContinue = this.#renderContinueCallback;
-    renderTask.onFrame = () => this.#showCanvas?.(false);
     renderTask.onError = error => {
       if (error instanceof RenderingCancelledException) {
         onCancel();
@@ -12411,7 +12198,7 @@ class BasePDFPageView extends RenderableView {
       }
     }
     this.renderingState = RenderingStates.FINISHED;
-    onFinish(renderTask);
+    onFinish(renderTask, error);
     if (error) {
       throw error;
     }
@@ -12447,28 +12234,20 @@ class BasePDFPageView extends RenderableView {
 
 class DrawLayerBuilder {
   #drawLayer = null;
-  constructor(options) {
-    this.pageIndex = options.pageIndex;
-    this.textLayer = options.textLayer || null;
-    this.filterFactory = options.filterFactory || null;
-    this.pageColors = options.pageColors || null;
-  }
   async render({
     intent = "display"
   }) {
     if (intent !== "display" || this.#drawLayer || this._cancelled) {
       return;
     }
-    this.#drawLayer = new DrawLayer({
-      pageIndex: this.pageIndex,
-      textLayer: this.textLayer,
-      filterFactory: this.filterFactory,
-      pageColors: this.pageColors
-    });
+    this.#drawLayer = new DrawLayer();
   }
   cancel() {
     this._cancelled = true;
-    this.#drawLayer?.destroy();
+    if (!this.#drawLayer) {
+      return;
+    }
+    this.#drawLayer.destroy();
     this.#drawLayer = null;
   }
   setParent(parent) {
@@ -12496,6 +12275,9 @@ class PDFPageDetailView extends BasePDFPageView {
   }
   setPdfPage(pdfPage) {
     this.pageView.setPdfPage(pdfPage);
+  }
+  get detailArea() {
+    return this.#detailArea;
   }
   get pdfPage() {
     return this.pageView.pdfPage;
@@ -12595,6 +12377,7 @@ class PDFPageDetailView extends BasePDFPageView {
   }
   _getRenderingContext(canvas, transform) {
     const baseContext = this.pageView._getRenderingContext(canvas, transform, false);
+    baseContext.textColorRegions = this.pageView.renderedTextColorRegions;
     const recordedBBoxes = this.pdfPage.recordedBBoxes;
     if (!recordedBBoxes || !this.enableOptimizedPartialRendering) {
       return baseContext;
@@ -12678,10 +12461,9 @@ class PDFPageDetailView extends BasePDFPageView {
     style.top = `${area.minY * 100 / height}%`;
     style.left = `${area.minX * 100 / width}%`;
     const renderingPromise = this._drawCanvas(this._getRenderingContext(canvas, transform), () => {
-      this._resetCanvas();
+      this.canvas?.remove();
       this.canvas = prevCanvas;
     }, () => {
-      this.pageView._refreshAnnotationLayer();
       this.dispatchPageRendered(false, true);
     });
     div.setAttribute("data-loaded", true);
@@ -12697,23 +12479,19 @@ const PDF_ROLE_TO_HTML_ROLE = {
   Document: null,
   DocumentFragment: null,
   Part: "group",
-  Art: "article",
   Sect: "group",
   Div: "group",
-  BlockQuote: "blockquote",
   Aside: "note",
   NonStruct: "none",
-  P: "paragraph",
+  P: null,
   H: "heading",
   Title: null,
   FENote: "note",
   Sub: "group",
   Lbl: null,
   Span: null,
-  Em: "emphasis",
-  Strong: "strong",
-  Note: "note",
-  Code: "code",
+  Em: null,
+  Strong: null,
   Link: "link",
   Annot: "note",
   Form: "form",
@@ -12733,19 +12511,18 @@ const PDF_ROLE_TO_HTML_ROLE = {
   TD: "cell",
   THead: "rowgroup",
   TBody: "rowgroup",
-  TFoot: "rowgroup",
-  Caption: "caption",
+  TFoot: null,
+  Caption: null,
   Figure: "figure",
   Formula: null,
   Artifact: null
 };
-const ARIA_ROLES_WITH_PROHIBITED_NAMES = new Set(["caption", "code", "emphasis", "generic", "none", "paragraph", "strong"]);
 const MathMLElements = new Set(["math", "merror", "mfrac", "mi", "mmultiscripts", "mn", "mo", "mover", "mpadded", "mprescripts", "mroot", "mrow", "ms", "mspace", "msqrt", "mstyle", "msub", "msubsup", "msup", "mtable", "mtd", "mtext", "mtr", "munder", "munderover", "semantics"]);
 const MathMLNamespace = "http://www.w3.org/1998/Math/MathML";
 class MathMLSanitizer {
   static get sanitizer() {
     return shadow(this, "sanitizer", FeatureTest.isSanitizerSupported ? new Sanitizer({
-      elements: Array.from(MathMLElements.keys(), name => ({
+      elements: [...MathMLElements].map(name => ({
         name,
         namespace: MathMLNamespace
       })),
@@ -12763,13 +12540,7 @@ class StructTreeLayerBuilder {
   #promise;
   #treeDom = null;
   #treePromise;
-  #annotationIds = new Set();
   #elementAttributes = new Map();
-  #pendingLinkOwnership = new Map();
-  #linkTextId = 0;
-  #structElementIdPrefix = `pdfjs_internal_struct_${getUuid()}_`;
-  #structElementIds = new Map();
-  #structElements = new Map();
   #rawDims;
   #elementsToAddToTextLayer = null;
   #elementsToHideInTextLayer = null;
@@ -12789,10 +12560,7 @@ class StructTreeLayerBuilder {
     } = Promise.withResolvers();
     this.#treePromise = promise;
     try {
-      const tree = await this.#promise;
-      this.#collectStructElements(tree);
-      this.#collectAnnotations(tree);
-      this.#treeDom = this.#walk(tree);
+      this.#treeDom = this.#walk(await this.#promise);
     } catch (ex) {
       reject(ex);
     }
@@ -12801,31 +12569,10 @@ class StructTreeLayerBuilder {
     resolve(this.#treeDom);
     return promise;
   }
-  async getAriaAttributes(annotationId, {
-    enableLinkOwnership = false
-  } = {}) {
+  async getAriaAttributes(annotationId) {
     try {
       await this.render();
-      const ownership = this.#pendingLinkOwnership.get(annotationId);
-      if (ownership && enableLinkOwnership) {
-        const {
-          element,
-          ids
-        } = ownership;
-        element.removeAttribute("role");
-        if (ids.length > 0) {
-          this.#elementAttributes.getOrInsertComputed(annotationId, makeMap).set("aria-owns", ids.join(" "));
-        }
-        this.#pendingLinkOwnership.delete(annotationId);
-      }
       return this.#elementAttributes.get(annotationId);
-    } catch {}
-    return null;
-  }
-  async getAnnotationIds() {
-    try {
-      await this.render();
-      return this.#annotationIds;
     } catch {}
     return null;
   }
@@ -12839,66 +12586,11 @@ class StructTreeLayerBuilder {
       this.#treeDom.hidden = false;
     }
   }
-  #collectStructElements(node) {
-    if (!node) {
-      return;
-    }
-    if (node.structId) {
-      this.#structElements.getOrInsert(node.structId, node);
-    }
-    for (const child of node.children || []) {
-      this.#collectStructElements(child);
-    }
-  }
-  #collectAnnotations(node) {
-    if (!node) {
-      return;
-    }
-    if (node.type === "annotation") {
-      this.#annotationIds.add(node.id);
-      return;
-    }
-    for (const child of node.children || []) {
-      this.#collectAnnotations(child);
-    }
-  }
-  #getStructElementId(structId) {
-    return this.#structElementIds.getOrInsertComputed(structId, () => `${this.#structElementIdPrefix}${this.#structElementIds.size}`);
-  }
-  #getHeaderIds(headers) {
-    const result = [],
-      visited = new Set(),
-      pending = headers.toReversed();
-    while (pending.length > 0) {
-      const structId = pending.pop();
-      if (visited.has(structId)) {
-        continue;
-      }
-      visited.add(structId);
-      const header = this.#structElements.get(structId);
-      if (header?.role !== "TH") {
-        continue;
-      }
-      result.push(this.#getStructElementId(structId));
-      if (header.headers) {
-        for (let i = header.headers.length - 1; i >= 0; i--) {
-          pending.push(header.headers[i]);
-        }
-      }
-    }
-    return result;
-  }
   #setAttributes(structElement, htmlElement) {
     const {
       alt,
-      colSpan,
-      headers,
       id,
-      lang,
-      rowSpan,
-      short,
-      structId,
-      summary
+      lang
     } = structElement;
     if (alt !== undefined) {
       let added = false;
@@ -12909,43 +12601,15 @@ class StructTreeLayerBuilder {
           added = true;
         }
       }
-      const role = htmlElement.getAttribute("role") || (htmlElement.localName === "span" ? "generic" : null);
-      if (!added && role !== "none") {
-        htmlElement.setAttribute(ARIA_ROLES_WITH_PROHIBITED_NAMES.has(role) ? "aria-description" : "aria-label", label);
+      if (!added) {
+        htmlElement.setAttribute("aria-label", label);
       }
     }
     if (id !== undefined) {
       htmlElement.setAttribute("aria-owns", id);
     }
-    if (structId !== undefined && this.#structElements.get(structId) === structElement) {
-      const elementId = this.#getStructElementId(structId);
-      if (short !== undefined) {
-        const abbreviation = document.createElement("span");
-        abbreviation.setAttribute("id", elementId);
-        abbreviation.setAttribute("aria-hidden", "true");
-        abbreviation.textContent = removeNullCharacters(short);
-        htmlElement.append(abbreviation);
-      } else {
-        htmlElement.setAttribute("id", elementId);
-      }
-    }
     if (lang !== undefined) {
       htmlElement.setAttribute("lang", removeNullCharacters(lang, true));
-    }
-    if (rowSpan !== undefined) {
-      htmlElement.setAttribute("aria-rowspan", rowSpan);
-    }
-    if (colSpan !== undefined) {
-      htmlElement.setAttribute("aria-colspan", colSpan);
-    }
-    if (headers?.length > 0) {
-      const headerIds = this.#getHeaderIds(headers);
-      if (headerIds.length > 0) {
-        htmlElement.setAttribute("aria-describedby", headerIds.join(" "));
-      }
-    }
-    if (summary !== undefined) {
-      htmlElement.setAttribute("aria-description", removeNullCharacters(summary));
     }
   }
   #addImageInTextLayer(node, element) {
@@ -13063,24 +12727,7 @@ class StructTreeLayerBuilder {
         element.setAttribute("role", "heading");
         element.setAttribute("aria-level", match[1]);
       } else if (PDF_ROLE_TO_HTML_ROLE[role]) {
-        let htmlRole = PDF_ROLE_TO_HTML_ROLE[role];
-        if (role === "TH") {
-          if (node.scope === "Row") {
-            htmlRole = "rowheader";
-          } else if (node.scope === "Column") {
-            htmlRole = "columnheader";
-          } else if (parentNodes.at(-1)?.role === "TR" && parentNodes.at(-2)?.role === "TBody") {
-            htmlRole = "rowheader";
-          }
-        } else if (role === "Caption") {
-          const parentRole = parentNodes.at(-1)?.role;
-          if (parentRole !== "Table" && parentRole !== "Figure") {
-            htmlRole = null;
-          }
-        }
-        if (htmlRole) {
-          element.setAttribute("role", htmlRole);
-        }
+        element.setAttribute("role", role === "TH" && parentNodes.at(-1)?.role === "TR" && parentNodes.at(-2)?.role === "TBody" ? "rowheader" : PDF_ROLE_TO_HTML_ROLE[role]);
       }
       if (role === "Figure" && this.#addImageInTextLayer(node, element)) {
         return element;
@@ -13103,7 +12750,7 @@ class StructTreeLayerBuilder {
     element ||= document.createElement("span");
     this.#setAttributes(node, element);
     if (node.children) {
-      if (node.children.length === 1 && !("role" in node.children[0]) && "id" in node.children[0] && element.getAttribute("role") !== "none") {
+      if (node.children.length === 1 && "id" in node.children[0]) {
         this.#setAttributes(node.children[0], element);
       } else if (visitChildren) {
         parentNodes.push(node);
@@ -13111,24 +12758,6 @@ class StructTreeLayerBuilder {
           element.append(this.#walk(kid, parentNodes));
         }
         parentNodes.pop();
-      }
-    }
-    if (node.role === "Link") {
-      const annotations = node.children?.filter(child => child.type === "annotation");
-      if (annotations?.length === 1) {
-        const annotation = annotations[0];
-        const ids = [];
-        for (const child of element.children) {
-          if (child.getAttribute("aria-owns") === annotation.id) {
-            continue;
-          }
-          child.id ||= `${this.#structElementIdPrefix}link_${this.#linkTextId++}`;
-          ids.push(child.id);
-        }
-        this.#pendingLinkOwnership.set(annotation.id, {
-          element,
-          ids
-        });
       }
     }
     return element;
@@ -13210,7 +12839,7 @@ class TextAccessibilityManager {
       return;
     }
     const children = this.#textChildren;
-    if (!children?.length) {
+    if (!children || children.length === 0) {
       return;
     }
     const {
@@ -13255,7 +12884,7 @@ class TextAccessibilityManager {
       this.removePointerInTextLayer(element);
     }
     const children = this.#textChildren;
-    if (!children?.length) {
+    if (!children || children.length === 0) {
       return null;
     }
     const index = binarySearchFirstItem(children, node => TextAccessibilityManager.#compareElementPositions(element, node) < 0);
@@ -13287,9 +12916,8 @@ class TextAccessibilityManager {
 }
 
 ;// ./web/text_highlighter.js
-
 class TextHighlighter {
-  #eventAC = null;
+  #eventAbortController = null;
   constructor({
     findController,
     eventBus,
@@ -13315,15 +12943,14 @@ class TextHighlighter {
       throw new Error("TextHighlighter is already enabled.");
     }
     this.enabled = true;
-    if (!this.#eventAC) {
-      this.#eventAC = new AbortController();
-      this.eventBus.on("updatetextlayermatches", evt => {
+    if (!this.#eventAbortController) {
+      this.#eventAbortController = new AbortController();
+      this.eventBus._on("updatetextlayermatches", evt => {
         if (evt.pageIndex === this.pageIdx || evt.pageIndex === -1) {
           this._updateMatches();
         }
       }, {
-        signal: this.#eventAC.signal,
-        ...internalOpt
+        signal: this.#eventAbortController.signal
       });
     }
     this._updateMatches();
@@ -13333,8 +12960,8 @@ class TextHighlighter {
       return;
     }
     this.enabled = false;
-    this.#eventAC?.abort();
-    this.#eventAC = null;
+    this.#eventAbortController?.abort();
+    this.#eventAbortController = null;
     this._updateMatches(true);
   }
   _convertMatches(matches, matchesLength) {
@@ -13417,7 +13044,10 @@ class TextHighlighter {
         span.className = `${className} appended`;
         span.append(node);
         div.append(span);
-        return className.includes("selected") ? span : null;
+        if (className.includes("selected")) {
+          return span;
+        }
+        return null;
       }
       div.append(node);
       return 0;
@@ -13517,7 +13147,7 @@ class TextLayerBuilder {
   #renderingDone = false;
   #textLayer = null;
   static #textLayers = new Map();
-  static #selectionChangeAC = null;
+  static #selectionChangeAbortController = null;
   constructor({
     pdfPage,
     highlighter = null,
@@ -13543,7 +13173,8 @@ class TextLayerBuilder {
   }) {
     if (this.#renderingDone && this.#textLayer) {
       this.#textLayer.update({
-        viewport
+        viewport,
+        onBefore: this.hide.bind(this)
       });
       this.show();
       return;
@@ -13589,8 +13220,6 @@ class TextLayerBuilder {
   cancel() {
     this.#textLayer?.cancel();
     this.#textLayer = null;
-    this.#renderingDone = false;
-    this.div.replaceChildren();
     this.highlighter?.disable();
     this.accessibilityManager?.disable();
     TextLayerBuilder.#removeGlobalSelectionListener(this.div);
@@ -13619,16 +13248,16 @@ class TextLayerBuilder {
   static #removeGlobalSelectionListener(textLayerDiv) {
     this.#textLayers.delete(textLayerDiv);
     if (this.#textLayers.size === 0) {
-      this.#selectionChangeAC?.abort();
-      this.#selectionChangeAC = null;
+      this.#selectionChangeAbortController?.abort();
+      this.#selectionChangeAbortController = null;
     }
   }
   static #enableGlobalSelectionListener(globalAbortSignal) {
-    if (this.#selectionChangeAC) {
+    if (this.#selectionChangeAbortController) {
       return;
     }
-    this.#selectionChangeAC = new AbortController();
-    const signal = globalAbortSignal ? AbortSignal.any([this.#selectionChangeAC.signal, globalAbortSignal]) : this.#selectionChangeAC.signal;
+    this.#selectionChangeAbortController = new AbortController();
+    const signal = globalAbortSignal ? AbortSignal.any([this.#selectionChangeAbortController.signal, globalAbortSignal]) : this.#selectionChangeAbortController.signal;
     const reset = (end, textLayer) => {
       textLayer.append(end);
       end.style.width = "";
@@ -13660,7 +13289,7 @@ class TextLayerBuilder {
     }, {
       signal
     });
-    var isFirefoxOrModernChromium, prevRange;
+    var isFirefox, prevRange;
     document.addEventListener("selectionchange", () => {
       const selection = document.getSelection();
       if (selection.rangeCount === 0) {
@@ -13670,9 +13299,6 @@ class TextLayerBuilder {
       const activeTextLayers = new Set();
       for (let i = 0; i < selection.rangeCount; i++) {
         const range = selection.getRangeAt(i);
-        if (range.collapsed && !isPointerDown) {
-          continue;
-        }
         for (const textLayerDiv of this.#textLayers.keys()) {
           if (!activeTextLayers.has(textLayerDiv) && range.intersectsNode(textLayerDiv)) {
             activeTextLayers.add(textLayerDiv);
@@ -13686,16 +13312,8 @@ class TextLayerBuilder {
           reset(endDiv, textLayerDiv);
         }
       }
-      if (isFirefoxOrModernChromium === undefined) {
-        isFirefoxOrModernChromium = getComputedStyle(this.#textLayers.values().next().value).getPropertyValue("-moz-user-select") === "none";
-        if (!isFirefoxOrModernChromium) {
-          const chromiumVersion = navigator.userAgentData ? navigator.userAgentData.brands.find(({
-            brand
-          }) => brand === "Chromium")?.version : /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
-          isFirefoxOrModernChromium = !!chromiumVersion && parseInt(chromiumVersion, 10) >= 148;
-        }
-      }
-      if (isFirefoxOrModernChromium) {
+      isFirefox ??= getComputedStyle(this.#textLayers.values().next().value).getPropertyValue("-moz-user-select") === "none";
+      if (isFirefox) {
         return;
       }
       const range = selection.getRangeAt(0);
@@ -13751,6 +13369,9 @@ class TextLayerBuilder {
 const DEFAULT_LAYER_PROPERTIES = null;
 const LAYERS_ORDER = new Map([["canvasWrapper", 0], ["textLayer", 1], ["annotationLayer", 2], ["annotationEditorLayer", 3], ["xfaLayer", 3]]);
 class PDFPageView extends BasePDFPageView {
+  #requestedTextColorRegions = [];
+  #displayedCanvas = null;
+  #textColorTask = null;
   #abortSignal = null;
   #annotationMode = AnnotationMode.ENABLE_FORMS;
   #canvasWrapper = null;
@@ -13784,7 +13405,7 @@ class PDFPageView extends BasePDFPageView {
     this.pdfPage = null;
     this.pageLabel = null;
     this.rotation = 0;
-    this.scale = options.scale || (/* inlined export .DEFAULT_SCALE */1);
+    this.scale = options.scale || DEFAULT_SCALE;
     this.viewport = defaultViewport;
     this.pdfPageRotate = defaultViewport.rotation;
     this._optionalContentConfigPromise = options.optionalContentConfigPromise || null;
@@ -13908,26 +13529,28 @@ class PDFPageView extends BasePDFPageView {
     setLayerDimensions(div, viewport, true, false);
   }
   updatePageNumber(newPageNumber) {
-    const oldPageNumber = this.id;
-    if (oldPageNumber !== newPageNumber) {
-      this.id = newPageNumber;
-      this.renderingId = `page${newPageNumber}`;
-      if (this.pdfPage) {
-        this.pdfPage.pageNumber = newPageNumber;
-      }
-      this.setPageLabel(this.pageLabel);
-      const {
-        div
-      } = this;
-      div.setAttribute("data-page-number", newPageNumber);
-      div.setAttribute("data-l10n-args", JSON.stringify({
-        page: newPageNumber
-      }));
-      this._textHighlighter.pageIdx = newPageNumber - 1;
+    if (this.id === newPageNumber) {
+      return;
     }
+    const oldPageNumber = this.id;
+    this.id = newPageNumber;
+    this.renderingId = `page${newPageNumber}`;
+    if (this.pdfPage) {
+      this.pdfPage.pageNumber = newPageNumber;
+    }
+    this.setPageLabel(this.pageLabel);
+    const {
+      div
+    } = this;
+    div.setAttribute("data-page-number", newPageNumber);
+    div.setAttribute("data-l10n-args", JSON.stringify({
+      page: newPageNumber
+    }));
+    this._textHighlighter.pageIdx = newPageNumber - 1;
     this.#layerProperties.annotationEditorUIManager?.updatePageIndex(oldPageNumber - 1, newPageNumber - 1);
   }
   setPdfPage(pdfPage) {
+    this.#requestedTextColorRegions = [];
     if (this._isStandalone && (this.pageColors?.foreground === "CanvasText" || this.pageColors?.background === "Canvas")) {
       this._container?.style.setProperty("--hcm-highlight-filter", pdfPage.filterFactory.addHighlightHCMFilter("highlight", "CanvasText", "Canvas", "HighlightText", "Highlight"));
       this._container?.style.setProperty("--hcm-highlight-selected-filter", pdfPage.filterFactory.addHighlightHCMFilter("highlight_selected", "CanvasText", "Canvas", "HighlightText", "Highlight"));
@@ -13943,6 +13566,7 @@ class PDFPageView extends BasePDFPageView {
     this.reset();
   }
   destroy() {
+    window.onDestroyPage && window.onDestroyPage(this);
     this.reset();
     this.pdfPage?.cleanup();
   }
@@ -13971,32 +13595,19 @@ class PDFPageView extends BasePDFPageView {
       error
     });
   }
-  async #renderAnnotationLayer(textLayerPromise = null) {
-    const {
-      annotationLayer,
-      textLayer
-    } = this;
+  async #renderAnnotationLayer() {
     let error = null;
     try {
       await this.annotationLayer.render({
         viewport: this.viewport,
-        intent: "display",
-        structTreeLayer: this.structTreeLayer,
-        optionalContentConfigPromise: this._optionalContentConfigPromise
+        intent: "print",
+        structTreeLayer: this.structTreeLayer
       });
     } catch (ex) {
       console.error("#renderAnnotationLayer:", ex);
       error = ex;
     } finally {
       this.#dispatchLayerRendered("annotationlayerrendered", error);
-    }
-    if (this.#enableAutoLinking && textLayerPromise && !annotationLayer.linksInjected) {
-      this.#injectLinkAnnotations(textLayerPromise, annotationLayer, textLayer);
-    }
-  }
-  _refreshAnnotationLayer() {
-    if (this._annotationCanvasMap?.size) {
-      this.annotationLayer?.refreshCanvases();
     }
   }
   async #renderAnnotationEditorLayer() {
@@ -14045,6 +13656,9 @@ class PDFPageView extends BasePDFPageView {
     }
   }
   async #renderTextLayer() {
+    if (!this.textLayer) {
+      return;
+    }
     let error = null;
     try {
       await this.textLayer.render({
@@ -14053,16 +13667,18 @@ class PDFPageView extends BasePDFPageView {
       });
     } catch (ex) {
       if (ex instanceof AbortException) {
-        return true;
+        return;
       }
       console.error("#renderTextLayer:", ex);
       error = ex;
     }
     this.#dispatchLayerRendered("textlayerrendered", error);
     this.#renderStructTreeLayer();
-    return false;
   }
   async #renderStructTreeLayer() {
+    if (!this.textLayer) {
+      return;
+    }
     const treeDom = await this.structTreeLayer?.render();
     if (treeDom) {
       this.l10n.pause();
@@ -14083,23 +13699,23 @@ class PDFPageView extends BasePDFPageView {
     this._textHighlighter.setTextMapping(textDivs, items);
     this._textHighlighter.enable();
   }
-  async #injectLinkAnnotations(textLayerPromise, annotationLayer, textLayer) {
+  async #injectLinkAnnotations(textLayerPromise) {
     let error = null;
     try {
-      const textLayerAborted = await textLayerPromise;
-      if (textLayerAborted || annotationLayer !== this.annotationLayer || textLayer !== this.textLayer || annotationLayer.linksInjected) {
+      await textLayerPromise;
+      if (!this.annotationLayer) {
         return;
       }
-      await annotationLayer.injectLinkAnnotations(Autolinker.processLinks(this));
+      await this.annotationLayer.injectLinkAnnotations(Autolinker.processLinks(this));
     } catch (ex) {
       console.error("#injectLinkAnnotations:", ex);
       error = ex;
     }
-    this.#dispatchLayerRendered("linkannotationsadded", error);
   }
   _resetCanvas() {
     super._resetCanvas();
     this.#originalViewport = null;
+    this.#displayedCanvas = null;
   }
   reset({
     keepAnnotationLayer = false,
@@ -14211,6 +13827,8 @@ class PDFPageView extends BasePDFPageView {
       this.rotation = rotation;
     }
     if (optionalContentConfigPromise instanceof Promise) {
+      this.#textColorTask?.cancel();
+      this.#textColorTask = null;
       this._optionalContentConfigPromise = optionalContentConfigPromise;
       optionalContentConfigPromise.then(optionalContentConfig => {
         if (optionalContentConfigPromise !== this._optionalContentConfigPromise) {
@@ -14262,7 +13880,6 @@ class PDFPageView extends BasePDFPageView {
       }
     }
     this.cssTransform({});
-    this.annotationEditorLayer?.update(this.viewport);
     this.reset({
       keepAnnotationLayer: true,
       keepAnnotationEditorLayer: true,
@@ -14302,6 +13919,8 @@ class PDFPageView extends BasePDFPageView {
     keepTextLayer = false,
     cancelExtraDelay = 0
   } = {}) {
+    this.#textColorTask?.cancel();
+    this.#textColorTask = null;
     super.cancelRendering({
       cancelExtraDelay
     });
@@ -14317,17 +13936,13 @@ class PDFPageView extends BasePDFPageView {
     if (this.structTreeLayer && !this.textLayer) {
       this.structTreeLayer = null;
     }
-    if (this.annotationEditorLayer && (!keepAnnotationEditorLayer || !this.annotationEditorLayer.div || !this.textLayer)) {
+    if (this.annotationEditorLayer && (!keepAnnotationEditorLayer || !this.annotationEditorLayer.div)) {
       if (this.drawLayer) {
         this.drawLayer.cancel();
         this.drawLayer = null;
       }
       this.annotationEditorLayer.cancel();
       this.annotationEditorLayer = null;
-    }
-    if (this.drawLayer && !this.textLayer) {
-      this.drawLayer.cancel();
-      this.drawLayer = null;
     }
     if (this.xfaLayer && (!keepXfaLayer || !this.xfaLayer.div)) {
       this.xfaLayer.cancel();
@@ -14409,13 +14024,74 @@ class PDFPageView extends BasePDFPageView {
       viewport: this.viewport,
       annotationMode: this.#annotationMode,
       optionalContentConfigPromise: this._optionalContentConfigPromise,
-      annotationCanvasMap: this._annotationCanvasMap,
+      annotationCanvasMap: null,
       pageColors: this.pageColors,
       isEditing: this.#isEditing,
       recordOperations,
       recordImages,
-      partialFrames: true
+      textColorRegions: this.#requestedTextColorRegions
     };
+  }
+  get coloredTextRegions() {
+    return this.#displayedCanvas?.colored || [];
+  }
+  get renderedTextColorRegions() {
+    return this.#displayedCanvas?.context.textColorRegions || [];
+  }
+  setTextColorRegions(regions) {
+    if (JSON.stringify(regions) === JSON.stringify(this.#requestedTextColorRegions)) {
+      return;
+    }
+    this.#requestedTextColorRegions = regions;
+    this.#textColorTask?.cancel();
+    this.#textColorTask = null;
+    this.#renderTextColors();
+  }
+  async #renderTextColors() {
+    if (!this.#displayedCanvas || this.renderingState !== RenderingStates.FINISHED || this.#textColorTask || JSON.stringify(this.renderedTextColorRegions) === JSON.stringify(this.#requestedTextColorRegions)) {
+      return;
+    }
+    const previousCanvas = this.canvas;
+    const canvas = previousCanvas.cloneNode(false);
+    const context = {
+      ...this.#displayedCanvas.context,
+      canvas,
+      recordOperations: false,
+      recordImages: false,
+      textColorRegions: this.#requestedTextColorRegions
+    };
+    let task;
+    try {
+      task = this.#textColorTask = this.pdfPage.render(context);
+      await task.promise;
+      if (task !== this.#textColorTask || this.canvas !== previousCanvas) {
+        return;
+      }
+      this.detailView?.reset();
+      canvas.style.cssText = previousCanvas.style.cssText;
+      canvas.append(...previousCanvas.childNodes);
+      previousCanvas.replaceWith(canvas);
+      previousCanvas.width = previousCanvas.height = 0;
+      this.canvas = canvas;
+      this.#displayedCanvas = {
+        context,
+        colored: task.coloredTextRegions
+      };
+      this.#textColorTask = null;
+      this.dispatchPageRendered(false, false);
+      this.renderingQueue?.renderHighestPriority();
+    } catch (error) {
+      if (!(error instanceof RenderingCancelledException)) {
+        console.error("Unable to color page text:", error);
+      }
+    } finally {
+      if (this.canvas !== canvas) {
+        canvas.width = canvas.height = 0;
+      }
+      if (task === this.#textColorTask) {
+        this.#textColorTask = null;
+      }
+    }
   }
   async draw() {
     if (this.renderingState !== RenderingStates.INITIAL) {
@@ -14432,6 +14108,7 @@ class PDFPageView extends BasePDFPageView {
       this.renderingState = RenderingStates.FINISHED;
       throw new Error("pdfPage is not loaded");
     }
+    this.#requestedTextColorRegions = window.getPageTextColorRegions?.(this) || this.#requestedTextColorRegions;
     this.renderingState = RenderingStates.RUNNING;
     const canvasWrapper = this._ensureCanvasWrapper();
     if (!this.textLayer && this.#textLayerMode !== TextLayerMode.DISABLE && !pdfPage.isPureXfa) {
@@ -14448,9 +14125,6 @@ class PDFPageView extends BasePDFPageView {
         },
         abortSignal: this.#abortSignal
       });
-      if (this.enableSelectionRendering) {
-        this.textLayer.div.classList.add("selectionRendering");
-      }
     }
     if (!this.annotationLayer && this.#annotationMode !== AnnotationMode.DISABLE) {
       const {
@@ -14503,6 +14177,7 @@ class PDFPageView extends BasePDFPageView {
       outputScale
     } = this;
     this.#hasRestrictedScaling = this.#needsRestrictedScaling;
+    this.currentCanvasWidth = width * outputScale.sx;
     const sfx = approximateFraction(outputScale.sx);
     const sfy = approximateFraction(outputScale.sy);
     const canvasWidth = canvas.width = floorToDivide(calcRound(width * outputScale.sx), sfx[0]);
@@ -14522,38 +14197,44 @@ class PDFPageView extends BasePDFPageView {
     const recordBBoxes = this.enableOptimizedPartialRendering && this.#hasRestrictedScaling && !this.recordedBBoxes;
     const recordImages = this.imagesRightClickMinSize !== -1 && !this.imageCoordinates;
     const transform = outputScale.scaled ? [outputScale.sx, 0, 0, outputScale.sy, 0, 0] : null;
-    const resultPromise = this._drawCanvas(this._getRenderingContext(canvas, transform, recordBBoxes, recordImages), () => {
-      if (prevCanvas) {
-        prevCanvas.remove();
-        prevCanvas.width = prevCanvas.height = 0;
-      }
+    const renderContext = this._getRenderingContext(canvas, transform, recordBBoxes, recordImages);
+    const resultPromise = this._drawCanvas(renderContext, () => {
+      prevCanvas?.remove();
       this._resetCanvas();
-    }, renderTask => {
+    }, (renderTask, error) => {
+      if (!error && JSON.stringify(this.renderedTextColorRegions) !== JSON.stringify(renderContext.textColorRegions)) {
+        this.detailView?.reset();
+      }
+      this.#displayedCanvas = error ? null : {
+        context: renderContext,
+        colored: renderTask.coloredTextRegions
+      };
       this.#useThumbnailCanvas.regularAnnotations = !renderTask.separateAnnots;
       this.dispatchPageRendered(false, false);
+      if (!error) {
+        this.#renderTextColors();
+      }
     }).then(async () => {
       if (this.renderingState !== RenderingStates.FINISHED) {
         return;
       }
       this.structTreeLayer ||= new StructTreeLayerBuilder(pdfPage, viewport.rawDims);
-      const textLayerPromise = this.textLayer ? this.#renderTextLayer() : null;
+      const textLayerPromise = this.#renderTextLayer();
       if (this.annotationLayer) {
-        await this.#renderAnnotationLayer(textLayerPromise);
+        await this.#renderAnnotationLayer();
+        if (this.#enableAutoLinking && this.annotationLayer && this.textLayer) {
+          await this.#injectLinkAnnotations(textLayerPromise);
+        }
       }
-      this.drawLayer ||= new DrawLayerBuilder({
-        pageIndex: this.id,
-        textLayer: this.enableSelectionRendering ? this.textLayer?.div : null,
-        filterFactory: this.pdfPage?.filterFactory,
-        pageColors: this.pageColors
-      });
-      await this.#renderDrawLayer();
-      this.drawLayer.setParent(canvasWrapper);
       const {
         annotationEditorUIManager
       } = this.#layerProperties;
       if (!annotationEditorUIManager) {
         return;
       }
+      this.drawLayer ||= new DrawLayerBuilder();
+      await this.#renderDrawLayer();
+      this.drawLayer.setParent(canvasWrapper);
       if (this.annotationLayer || this.#annotationMode === AnnotationMode.DISABLE) {
         this.annotationEditorLayer ||= new AnnotationEditorLayerBuilder({
           uiManager: annotationEditorUIManager,
@@ -14606,12 +14287,11 @@ class PDFPageView extends BasePDFPageView {
       initialOptionalContent,
       regularAnnotations
     } = this.#useThumbnailCanvas;
-    return directDrawing && initialOptionalContent && regularAnnotations ? this.canvas : null;
+    return directDrawing && initialOptionalContent && regularAnnotations && !this.renderedTextColorRegions.length ? this.canvas : null;
   }
 }
 
 ;// ./web/pdf_viewer.js
-
 
 
 
@@ -14692,13 +14372,11 @@ class PDFViewer {
   #enableNewAltTextWhenAddingImage = false;
   #enableAutoLinking = true;
   #abortSignal = null;
-  #eventAC = null;
+  #eventAbortController = null;
   #minDurationToUpdateCanvas = 0;
   #mlManager = null;
-  #panPosition = [NaN, NaN];
   #printingAllowed = true;
   #scrollTimeoutId = null;
-  #staleLocation = false;
   #switchAnnotationEditorModeAC = null;
   #switchAnnotationEditorModeTimeoutId = null;
   #copyAllInProgress = false;
@@ -14715,7 +14393,7 @@ class PDFViewer {
   #savedPageViews = null;
   #deletedPageNumbers = null;
   constructor(options) {
-    const viewerVersion = "6.5.438";
+    const viewerVersion = "5.7.330";
     if (version !== viewerVersion) {
       throw new Error(`The API version "${version}" does not match the Viewer version "${viewerVersion}".`);
     }
@@ -14756,7 +14434,6 @@ class PDFViewer {
     this.capCanvasAreaFactor = options.capCanvasAreaFactor;
     this.enableDetailCanvas = options.enableDetailCanvas ?? true;
     this.enableOptimizedPartialRendering = options.enableOptimizedPartialRendering ?? false;
-    this.enableSelectionRendering = options.enableSelectionRendering !== false;
     this.imagesRightClickMinSize = options.imagesRightClickMinSize ?? -1;
     this.l10n = options.l10n;
     this.l10n ||= new genericl10n_GenericL10n();
@@ -14790,7 +14467,7 @@ class PDFViewer {
       this.viewer.classList.add("removePageBorders");
     }
     this.#updateContainerHeightCss();
-    this.eventBus.on("thumbnailrendered", ({
+    this.eventBus._on("thumbnailrendered", ({
       pageNumber,
       pdfPage
     }) => {
@@ -14798,7 +14475,7 @@ class PDFViewer {
       if (!this.#buffer.has(pageView)) {
         pdfPage?.cleanup();
       }
-    }, internalOpt);
+    });
     if (!options.l10n) {
       this.l10n.translate(this.container);
     }
@@ -14818,19 +14495,6 @@ class PDFViewer {
   get pageViewsReady() {
     return this._pages.every(pageView => pageView?.pdfPage);
   }
-  clearSelection() {
-    const selection = document.getSelection();
-    if (!selection || selection.isCollapsed) {
-      return;
-    }
-    for (let i = 0, ii = selection.rangeCount; i < ii; i++) {
-      if (selection.getRangeAt(i).intersectsNode(this.viewer)) {
-        selection.removeAllRanges?.();
-        selection.empty?.();
-        return;
-      }
-    }
-  }
   get renderForms() {
     return this.#annotationMode === AnnotationMode.ENABLE_FORMS;
   }
@@ -14846,9 +14510,6 @@ class PDFViewer {
     }
     if (!this.pdfDocument) {
       return;
-    }
-    if (this._currentPageNumber !== val) {
-      this.clearSelection();
     }
     if (!this._setCurrentPageNumber(val, true)) {
       console.error(`currentPageNumber: "${val}" is not a valid page.`);
@@ -14891,15 +14552,12 @@ class PDFViewer {
         page = i + 1;
       }
     }
-    if (this._currentPageNumber !== page) {
-      this.clearSelection();
-    }
     if (!this._setCurrentPageNumber(page, true)) {
       console.error(`currentPageLabel: "${val}" is not a valid page.`);
     }
   }
   get currentScale() {
-    return this._currentScale !== (/* inlined export .UNKNOWN_SCALE */0) ? this._currentScale : (/* inlined export .DEFAULT_SCALE */1);
+    return this._currentScale !== UNKNOWN_SCALE ? this._currentScale : DEFAULT_SCALE;
   }
   set currentScale(val) {
     if (isNaN(val)) {
@@ -14940,7 +14598,6 @@ class PDFViewer {
     if (this._pagesRotation === rotation) {
       return;
     }
-    this.clearSelection();
     this._pagesRotation = rotation;
     const pageNumber = this._currentPageNumber;
     this.refresh(true, {
@@ -15001,13 +14658,6 @@ class PDFViewer {
       }
     });
   }
-  #setPrintingAllowed(isAllowed) {
-    this.#printingAllowed = isAllowed;
-    this.eventBus.dispatch("printingallowed", {
-      source: this,
-      isAllowed
-    });
-  }
   #initializePermissions(permissions) {
     const params = {
       annotationEditorMode: this.#annotationEditorMode,
@@ -15015,17 +14665,25 @@ class PDFViewer {
       textLayerMode: this.#textLayerMode
     };
     if (!permissions) {
-      this.#setPrintingAllowed(true);
+      this.#printingAllowed = true;
+      this.eventBus.dispatch("printingallowed", {
+        source: this,
+        isAllowed: this.#printingAllowed
+      });
       return params;
     }
-    this.#setPrintingAllowed(permissions.has(PermissionFlag.PRINT_HIGH_QUALITY) || permissions.has(PermissionFlag.PRINT));
-    if (!permissions.has(PermissionFlag.COPY) && this.#textLayerMode === TextLayerMode.ENABLE) {
+    this.#printingAllowed = permissions.includes(PermissionFlag.PRINT_HIGH_QUALITY) || permissions.includes(PermissionFlag.PRINT);
+    this.eventBus.dispatch("printingallowed", {
+      source: this,
+      isAllowed: this.#printingAllowed
+    });
+    if (!permissions.includes(PermissionFlag.COPY) && this.#textLayerMode === TextLayerMode.ENABLE) {
       params.textLayerMode = TextLayerMode.ENABLE_PERMISSIONS;
     }
-    if (!permissions.has(PermissionFlag.MODIFY_CONTENTS)) {
+    if (!permissions.includes(PermissionFlag.MODIFY_CONTENTS)) {
       params.annotationEditorMode = AnnotationEditorType.DISABLE;
     }
-    if (!permissions.has(PermissionFlag.MODIFY_ANNOTATIONS) && !permissions.has(PermissionFlag.FILL_INTERACTIVE_FORMS) && this.#annotationMode === AnnotationMode.ENABLE_FORMS) {
+    if (!permissions.includes(PermissionFlag.MODIFY_ANNOTATIONS) && !permissions.includes(PermissionFlag.FILL_INTERACTIVE_FORMS) && this.#annotationMode === AnnotationMode.ENABLE_FORMS) {
       params.annotationMode = AnnotationMode.ENABLE;
     }
     return params;
@@ -15120,9 +14778,7 @@ class PDFViewer {
       this._scriptingManager?.setDocument(null);
       this.#annotationEditorUIManager?.destroy();
       this.#annotationEditorUIManager = null;
-      if (this.#annotationEditorMode !== AnnotationEditorType.DISABLE) {
-        this.#annotationEditorMode = AnnotationEditorType.NONE;
-      }
+      this.#annotationEditorMode = AnnotationEditorType.NONE;
       this.#printingAllowed = true;
     }
     this.pdfDocument = pdfDocument;
@@ -15134,22 +14790,16 @@ class PDFViewer {
     const optionalContentConfigPromise = pdfDocument.getOptionalContentConfig({
       intent: "display"
     });
-    const permissionsPromise = this.#enablePermissions ? pdfDocument.getPermissions().catch(reason => {
-      console.error("getPermissions", reason);
-    }) : Promise.resolve();
+    const permissionsPromise = this.#enablePermissions ? pdfDocument.getPermissions() : Promise.resolve();
     const {
       eventBus,
       pageColors,
       viewer
     } = this;
-    this.#eventAC = new AbortController();
+    this.#eventAbortController = new AbortController();
     const {
       signal
-    } = this.#eventAC;
-    const evtOpts = {
-      signal,
-      ...internalOpt
-    };
+    } = this.#eventAbortController;
     if (pagesCount > PagesCountLimit.FORCE_SCROLL_MODE_PAGE) {
       console.warn("Forcing PAGE-scrolling for performance reasons, given the length of the document.");
       const mode = this._scrollMode = ScrollMode.PAGE;
@@ -15171,7 +14821,9 @@ class PDFViewer {
       }
       this.#buffer.push(pageView);
     };
-    eventBus.on("pagerender", onBeforeDraw, evtOpts);
+    eventBus._on("pagerender", onBeforeDraw, {
+      signal
+    });
     const onAfterDraw = evt => {
       if (evt.cssTransform || evt.isDetailView) {
         return;
@@ -15179,9 +14831,11 @@ class PDFViewer {
       this._onePageRenderedCapability.resolve({
         timestamp: evt.timestamp
       });
-      eventBus.off("pagerendered", onAfterDraw);
+      eventBus._off("pagerendered", onAfterDraw);
     };
-    eventBus.on("pagerendered", onAfterDraw, evtOpts);
+    eventBus._on("pagerendered", onAfterDraw, {
+      signal
+    });
     Promise.all([firstPagePromise, permissionsPromise]).then(([firstPdfPage, permissions]) => {
       if (pdfDocument !== this.pdfDocument) {
         return;
@@ -15196,7 +14850,6 @@ class PDFViewer {
       if (textLayerMode !== TextLayerMode.DISABLE) {
         const element = this.#hiddenCopyElement = document.createElement("div");
         element.id = "hiddenCopyElement";
-        element.style.cssText = "position:absolute;top:0;left:0;width:0;height:0;display:none";
         viewer.before(element);
       }
       if (annotationEditorMode !== AnnotationEditorType.DISABLE) {
@@ -15204,7 +14857,7 @@ class PDFViewer {
         if (pdfDocument.isPureXfa) {
           console.warn("Warning: XFA-editing is not implemented.");
         } else if (isValidAnnotationEditorMode(mode)) {
-          this.#annotationEditorUIManager = new AnnotationEditorUIManager(this.container, viewer, this.#viewerAlert, this.#altTextManager, this.#commentManager, this.#signatureManager, eventBus, pdfDocument, pageColors, this.#annotationEditorHighlightColors, this.#enableHighlightFloatingButton, this.#enableUpdatedAddImage, this.#enableNewAltTextWhenAddingImage, this.#mlManager, this.#editorUndoBar, this.#supportsPinchToZoom, false);
+          this.#annotationEditorUIManager = new AnnotationEditorUIManager(this.container, viewer, this.#viewerAlert, this.#altTextManager, this.#commentManager, this.#signatureManager, eventBus, pdfDocument, pageColors, this.#annotationEditorHighlightColors, this.#enableHighlightFloatingButton, this.#enableUpdatedAddImage, this.#enableNewAltTextWhenAddingImage, this.#mlManager, this.#editorUndoBar, this.#supportsPinchToZoom);
           eventBus.dispatch("annotationeditoruimanager", {
             source: this,
             uiManager: this.#annotationEditorUIManager
@@ -15247,7 +14900,6 @@ class PDFViewer {
           capCanvasAreaFactor: this.capCanvasAreaFactor,
           enableDetailCanvas: this.enableDetailCanvas,
           enableOptimizedPartialRendering: this.enableOptimizedPartialRendering,
-          enableSelectionRendering: this.enableSelectionRendering,
           imagesRightClickMinSize: this.imagesRightClickMinSize,
           pageColors,
           l10n: this.l10n,
@@ -15265,7 +14917,7 @@ class PDFViewer {
       } else if (this._spreadMode !== SpreadMode.NONE) {
         this._updateSpreadMode();
       }
-      eventBus.on("annotationeditorlayerrendered", evt => {
+      eventBus._on("annotationeditorlayerrendered", evt => {
         if (this.#annotationEditorUIManager) {
           eventBus.dispatch("annotationeditormodechanged", {
             source: this,
@@ -15274,8 +14926,7 @@ class PDFViewer {
         }
       }, {
         once: true,
-        signal,
-        ...internalOpt
+        signal
       });
       this.#onePageRenderedOrForceFetch(signal).then(async () => {
         if (pdfDocument !== this.pdfDocument) {
@@ -15451,7 +15102,7 @@ class PDFViewer {
   _resetView() {
     this._pages = [];
     this._currentPageNumber = 1;
-    this._currentScale = (/* inlined export .UNKNOWN_SCALE */0);
+    this._currentScale = UNKNOWN_SCALE;
     this._currentScaleValue = null;
     this._pageLabels = null;
     this.#buffer = new PDFPageViewBuffer(DEFAULT_CACHE_SIZE);
@@ -15469,8 +15120,8 @@ class PDFViewer {
       scrollDown: true,
       pages: []
     };
-    this.#eventAC?.abort();
-    this.#eventAC = null;
+    this.#eventAbortController?.abort();
+    this.#eventAbortController = null;
     this.viewer.textContent = "";
     this._updateScrollMode();
     this.viewer.removeAttribute("lang");
@@ -15486,7 +15137,6 @@ class PDFViewer {
     const pageNumber = this._currentPageNumber,
       state = this.#scrollModePageState,
       viewer = this.viewer;
-    this.l10n.pause();
     viewer.textContent = "";
     state.pages.length = 0;
     if (this._spreadMode === SpreadMode.NONE && !this.isInPresentationMode) {
@@ -15522,7 +15172,6 @@ class PDFViewer {
       }
       viewer.append(spread);
     }
-    this.l10n.resume();
     state.scrollDown = pageNumber >= state.previousPageNumber;
     state.previousPageNumber = pageNumber;
   }
@@ -15573,46 +15222,14 @@ class PDFViewer {
   #isSameScale(newScale) {
     return newScale === this._currentScale || Math.abs(newScale - this._currentScale) < 1e-15;
   }
-  panBy(dx, dy) {
-    const {
-      container
-    } = this;
-    const position = this.#panPosition;
-    const {
-      scrollLeft,
-      scrollTop
-    } = container;
-    const left = (Math.abs(scrollLeft - position[0]) < 1 ? position[0] : scrollLeft) - dx;
-    const top = (Math.abs(scrollTop - position[1]) < 1 ? position[1] : scrollTop) - dy;
-    position[0] = left;
-    position[1] = top;
-    container.scrollLeft = left;
-    container.scrollTop = top;
-    this.#staleLocation = true;
-  }
-  #refreshLocation() {
-    if (!this.#staleLocation) {
-      return;
-    }
-    const {
-      first
-    } = this._getVisiblePages();
-    if (first) {
-      this._updateLocation(first);
-    }
-  }
   #setScaleUpdatePages(newScale, newValue, {
     noScroll = false,
     preset = false,
     drawingDelay = -1,
-    origin = null,
-    pan = null
+    origin = null
   }) {
     this._currentScaleValue = newValue.toString();
     if (this.#isSameScale(newScale)) {
-      if (pan && !noScroll) {
-        this.panBy(pan[0], pan[1]);
-      }
       if (preset) {
         this.eventBus.dispatch("scalechanging", {
           source: this,
@@ -15622,7 +15239,6 @@ class PDFViewer {
       }
       return;
     }
-    this.clearSelection();
     this.viewer.style.setProperty("--scale-factor", newScale * PixelsPerInch.PDF_TO_CSS_UNITS);
     const postponeDrawing = drawingDelay >= 0 && drawingDelay < 1000;
     this.refresh(true, {
@@ -15638,7 +15254,6 @@ class PDFViewer {
     const previousScale = this._currentScale;
     this._currentScale = newScale;
     if (!noScroll) {
-      this.#refreshLocation();
       let page = this._currentPageNumber,
         dest;
       if (this._location && !(this.isInPresentationMode || this.isChangingPresentationMode)) {
@@ -15652,16 +15267,11 @@ class PDFViewer {
         destArray: dest,
         allowNegativeOffset: true
       });
-      let dx = pan?.[0] ?? 0,
-        dy = pan?.[1] ?? 0;
       if (Array.isArray(origin)) {
         const scaleDiff = newScale / previousScale - 1;
         const [top, left] = this.containerTopLeft;
-        dx -= (origin[0] - left) * scaleDiff;
-        dy -= (origin[1] - top) * scaleDiff;
-      }
-      if (dx || dy) {
-        this.panBy(dx, dy);
+        this.container.scrollLeft += (origin[0] - left) * scaleDiff;
+        this.container.scrollTop += (origin[1] - top) * scaleDiff;
       }
     }
     this.eventBus.dispatch("scalechanging", {
@@ -15674,7 +15284,10 @@ class PDFViewer {
     }
   }
   get #pageWidthScaleFactor() {
-    return this._spreadMode !== SpreadMode.NONE && this._scrollMode !== ScrollMode.HORIZONTAL ? 2 : 1;
+    if (this._spreadMode !== SpreadMode.NONE && this._scrollMode !== ScrollMode.HORIZONTAL) {
+      return 2;
+    }
+    return 1;
   }
   #setScale(value, options) {
     let scale = parseFloat(value);
@@ -15686,8 +15299,8 @@ class PDFViewer {
       if (!currentPage) {
         return;
       }
-      let hPadding = (/* inlined export .SCROLLBAR_PADDING */40),
-        vPadding = (/* inlined export .VERTICAL_PADDING */5);
+      let hPadding = SCROLLBAR_PADDING,
+        vPadding = VERTICAL_PADDING;
       if (this.isInPresentationMode) {
         hPadding = vPadding = 4;
         if (this._spreadMode !== SpreadMode.NONE) {
@@ -15715,7 +15328,7 @@ class PDFViewer {
           break;
         case "auto":
           const horizontalScale = isPortraitOrientation(currentPage) ? pageWidthScale : Math.min(pageHeightScale, pageWidthScale);
-          scale = Math.min((/* inlined export .MAX_AUTO_SCALE */1.25), horizontalScale);
+          scale = Math.min(MAX_AUTO_SCALE, horizontalScale);
           break;
         default:
           console.error(`#setScale: "${value}" is an unknown zoom value.`);
@@ -15739,7 +15352,10 @@ class PDFViewer {
       return null;
     }
     const i = this._pageLabels.indexOf(label);
-    return i < 0 ? null : i + 1;
+    if (i < 0) {
+      return null;
+    }
+    return i + 1;
   }
   scrollPageIntoView({
     pageNumber,
@@ -15805,8 +15421,8 @@ class PDFViewer {
         y = destArray[3];
         width = destArray[4] - x;
         height = destArray[5] - y;
-        let hPadding = (/* inlined export .SCROLLBAR_PADDING */40),
-          vPadding = (/* inlined export .VERTICAL_PADDING */5);
+        let hPadding = SCROLLBAR_PADDING,
+          vPadding = VERTICAL_PADDING;
         if (this.removePageBorders) {
           hPadding = vPadding = 0;
         }
@@ -15821,8 +15437,8 @@ class PDFViewer {
     if (!ignoreDestinationZoom) {
       if (scale && scale !== this._currentScale) {
         this.currentScaleValue = scale;
-      } else if (this._currentScale === (/* inlined export .UNKNOWN_SCALE */0)) {
-        this.currentScaleValue = (/* inlined export .DEFAULT_SCALE_VALUE */"auto");
+      } else if (this._currentScale === UNKNOWN_SCALE) {
+        this.currentScaleValue = DEFAULT_SCALE_VALUE;
       }
     }
     if (scale === "page-fit" && !destArray[4]) {
@@ -15849,7 +15465,6 @@ class PDFViewer {
     });
   }
   _updateLocation(firstPage) {
-    this.#staleLocation = false;
     const currentScale = this._currentScale;
     const currentScaleValue = this._currentScaleValue;
     const normalizedScaleValue = parseFloat(currentScaleValue) === currentScale ? Math.round(currentScale * 10000) / 100 : currentScaleValue;
@@ -15857,16 +15472,17 @@ class PDFViewer {
     const currentPageView = this._pages[pageNumber - 1];
     const container = this.container;
     const topLeft = currentPageView.getPagePoint(container.scrollLeft - firstPage.x, container.scrollTop - firstPage.y);
-    const [left, top] = topLeft;
+    const intLeft = Math.round(topLeft[0]);
+    const intTop = Math.round(topLeft[1]);
     let pdfOpenParams = `#page=${pageNumber}`;
     if (!this.isInPresentationMode) {
-      pdfOpenParams += `&zoom=${normalizedScaleValue},` + `${Math.round(left)},${Math.round(top)}`;
+      pdfOpenParams += `&zoom=${normalizedScaleValue},${intLeft},${intTop}`;
     }
     this._location = {
       pageNumber,
       scale: normalizedScaleValue,
-      top,
-      left,
+      top: intTop,
+      left: intLeft,
       rotation: this._pagesRotation,
       pdfOpenParams
     };
@@ -15955,10 +15571,10 @@ class PDFViewer {
     return this.presentationModeState === PresentationModeState.CHANGING;
   }
   get isHorizontalScrollbarEnabled() {
-    return !this.isInPresentationMode && this.container.scrollWidth > this.container.clientWidth;
+    return this.isInPresentationMode ? false : this.container.scrollWidth > this.container.clientWidth;
   }
   get isVerticalScrollbarEnabled() {
-    return !this.isInPresentationMode && this.container.scrollHeight > this.container.clientHeight;
+    return this.isInPresentationMode ? false : this.container.scrollHeight > this.container.clientHeight;
   }
   _getVisiblePages() {
     const views = this._scrollMode === ScrollMode.PAGE ? this.#scrollModePageState.pages : this._pages,
@@ -16105,7 +15721,6 @@ class PDFViewer {
       return;
     }
     this._previousScrollMode = this._scrollMode;
-    this.clearSelection();
     this._scrollMode = mode;
     this.eventBus.dispatch("scrollmodechanged", {
       source: this,
@@ -16144,7 +15759,6 @@ class PDFViewer {
     if (!isValidSpreadMode(mode)) {
       throw new Error(`Invalid spread mode: ${mode}`);
     }
-    this.clearSelection();
     this._spreadMode = mode;
     this.eventBus.dispatch("spreadmodechanged", {
       source: this,
@@ -16161,7 +15775,6 @@ class PDFViewer {
     if (this._scrollMode === ScrollMode.PAGE) {
       this.#ensurePageViewVisible();
     } else {
-      this.l10n.pause();
       viewer.textContent = "";
       if (this._spreadMode === SpreadMode.NONE) {
         for (const pageView of this._pages) {
@@ -16182,7 +15795,6 @@ class PDFViewer {
           spread.append(pages[i].div);
         }
       }
-      this.l10n.resume();
     }
     if (!pageNumber) {
       return;
@@ -16232,7 +15844,7 @@ class PDFViewer {
                 }
               }
             } else {
-              for (let i = currentIndex + 1; i < numPages; i++) {
+              for (let i = currentIndex + 1, ii = numPages; i < ii; i++) {
                 const currentId = yArray[i],
                   expectedId = yArray[i - 1] + 1;
                 if (currentId > expectedId) {
@@ -16316,8 +15928,7 @@ class PDFViewer {
     drawingDelay,
     scaleFactor = null,
     steps = null,
-    origin,
-    pan = null
+    origin
   }) {
     if (steps === null && scaleFactor === null) {
       throw new Error("Invalid updateScale options: either `steps` or `scaleFactor` must be provided.");
@@ -16329,19 +15940,18 @@ class PDFViewer {
     if (scaleFactor > 0 && scaleFactor !== 1) {
       newScale = Math.round(newScale * scaleFactor * 100) / 100;
     } else if (steps) {
-      const delta = steps > 0 ? (/* inlined export .DEFAULT_SCALE_DELTA */1.1) : 1 / (/* inlined export .DEFAULT_SCALE_DELTA */1.1);
+      const delta = steps > 0 ? DEFAULT_SCALE_DELTA : 1 / DEFAULT_SCALE_DELTA;
       const round = steps > 0 ? Math.ceil : Math.floor;
       steps = Math.abs(steps);
       do {
         newScale = round((newScale * delta).toFixed(2) * 10) / 10;
       } while (--steps > 0);
     }
-    newScale = MathClamp(newScale, (/* inlined export .MIN_SCALE */0.1), (/* inlined export .MAX_SCALE */25));
+    newScale = MathClamp(newScale, MIN_SCALE, MAX_SCALE);
     this.#setScale(newScale, {
       noScroll: false,
       drawingDelay,
-      origin,
-      pan
+      origin
     });
   }
   increaseScale(options = {}) {
@@ -16454,8 +16064,8 @@ class PDFViewer {
       if (isEditing && idsToRefresh) {
         this.#cleanupSwitchAnnotationEditorMode();
         this.#switchAnnotationEditorModeAC = new AbortController();
-        const signal = AbortSignal.any([this.#eventAC.signal, this.#switchAnnotationEditorModeAC.signal]);
-        eventBus.on("pagerendered", ({
+        const signal = AbortSignal.any([this.#eventAbortController.signal, this.#switchAnnotationEditorModeAC.signal]);
+        eventBus._on("pagerendered", ({
           pageNumber
         }) => {
           idsToRefresh.delete(pageNumber);
@@ -16463,8 +16073,7 @@ class PDFViewer {
             this.#switchAnnotationEditorModeTimeoutId = setTimeout(updater, 0);
           }
         }, {
-          signal,
-          ...internalOpt
+          signal
         });
         return;
       }
@@ -16486,7 +16095,6 @@ class PDFViewer {
 }
 
 ;// ./web/secondary_toolbar.js
-
 
 
 class SecondaryToolbar {
@@ -16680,9 +16288,9 @@ class SecondaryToolbar {
         });
       });
     }
-    eventBus.on("cursortoolchanged", this.#cursorToolChanged.bind(this), internalOpt);
-    eventBus.on("scrollmodechanged", this.#scrollModeChanged.bind(this), internalOpt);
-    eventBus.on("spreadmodechanged", this.#spreadModeChanged.bind(this), internalOpt);
+    eventBus._on("cursortoolchanged", this.#cursorToolChanged.bind(this));
+    eventBus._on("scrollmodechanged", this.#scrollModeChanged.bind(this));
+    eventBus._on("spreadmodechanged", this.#spreadModeChanged.bind(this));
   }
   #cursorToolChanged({
     tool,
@@ -16767,7 +16375,6 @@ class SecondaryToolbar {
 }
 
 ;// ./web/signature_manager.js
-
 
 const DEFAULT_HEIGHT_IN_PAGE = 40;
 class SignatureManager {
@@ -16910,8 +16517,8 @@ class SignatureManager {
       passive: true
     });
     this.#initTabButtons(typeButton, drawButton, imageButton, panels);
-    imagePicker.accept = SupportedImageMimeTypes.keys().join(",");
-    eventBus.on("storedsignatureschanged", this.#signaturesChanged.bind(this), internalOpt);
+    imagePicker.accept = SupportedImageMimeTypes.join(",");
+    eventBus._on("storedsignatureschanged", this.#signaturesChanged.bind(this));
     overlayManager.register(dialog);
   }
   #initTabButtons(typeButton, drawButton, imageButton, panels) {
@@ -17198,7 +16805,7 @@ class SignatureManager {
     }, passiveOptions);
     this.#imagePicker.addEventListener("change", async () => {
       const file = this.#imagePicker.files?.[0];
-      if (!file || !SupportedImageMimeTypes.has(file.type)) {
+      if (!file || !SupportedImageMimeTypes.includes(file.type)) {
         this.#showError("Upload");
         this.#dialog.classList.toggle("waiting", false);
         return;
@@ -17215,7 +16822,7 @@ class SignatureManager {
       for (const {
         type
       } of dataTransfer.items) {
-        if (!SupportedImageMimeTypes.has(type)) {
+        if (!SupportedImageMimeTypes.includes(type)) {
           continue;
         }
         dataTransfer.dropEffect = dataTransfer.effectAllowed === "copy" ? "copy" : "move";
@@ -17234,7 +16841,7 @@ class SignatureManager {
         return;
       }
       for (const file of files) {
-        if (SupportedImageMimeTypes.has(file.type)) {
+        if (SupportedImageMimeTypes.includes(file.type)) {
           this.#extractSignature(file);
           break;
         }
@@ -17659,526 +17266,7 @@ class EditDescriptionDialog {
   }
 }
 
-;// ./web/digital_signature_properties_manager.js
-
-const STATUS_ROW_VERIFIED = "pdfjs-digital-signature-properties-status-verified";
-const STATUS_ROW_INVALID = "pdfjs-digital-signature-properties-status-invalid";
-const STATUS_ROW_UNKNOWN = "pdfjs-digital-signature-properties-status-unknown";
-const STATUS_INFO = {
-  verified: {
-    priority: 0,
-    severity: "verified",
-    bannerId: "pdfjs-digital-signature-properties-banner-verified",
-    statusId: STATUS_ROW_VERIFIED
-  },
-  unknown: {
-    priority: 1,
-    severity: "error",
-    bannerId: "pdfjs-digital-signature-properties-banner-unknown",
-    statusId: STATUS_ROW_UNKNOWN
-  },
-  untrusted: {
-    priority: 2,
-    severity: "warn",
-    bannerId: "pdfjs-digital-signature-properties-banner-untrusted",
-    statusId: STATUS_ROW_VERIFIED
-  },
-  expired: {
-    priority: 3,
-    severity: "warn",
-    bannerId: "pdfjs-digital-signature-properties-banner-expired",
-    statusId: STATUS_ROW_VERIFIED
-  },
-  revoked: {
-    priority: 4,
-    severity: "error",
-    bannerId: "pdfjs-digital-signature-properties-banner-revoked",
-    statusId: STATUS_ROW_VERIFIED
-  },
-  invalid: {
-    priority: 5,
-    severity: "error",
-    bannerId: "pdfjs-digital-signature-properties-banner-invalid",
-    statusId: STATUS_ROW_INVALID
-  }
-};
-const CERT_L10N_IDS = {
-  trusted: "pdfjs-digital-signature-properties-certificate-trusted",
-  unknown: "pdfjs-digital-signature-properties-certificate-unknown",
-  untrusted: "pdfjs-digital-signature-properties-certificate-untrusted",
-  expired: "pdfjs-digital-signature-properties-certificate-expired",
-  revoked: "pdfjs-digital-signature-properties-certificate-revoked"
-};
-const CERT_EXPIRED_WITH_DATE_L10N_ID = "pdfjs-digital-signature-properties-certificate-expired-with-date";
-function untrustedCertLabel(errorCode, issuerCN) {
-  const code = (errorCode || "").toUpperCase();
-  const args = issuerCN ? {
-    issuer: issuerCN
-  } : null;
-  if (code.includes("UNKNOWN_ISSUER") && args) {
-    return {
-      id: "pdfjs-digital-signature-properties-certificate-untrusted-unknown-issuer",
-      args
-    };
-  }
-  if (code.includes("SELF_SIGNED") && args) {
-    return {
-      id: "pdfjs-digital-signature-properties-certificate-untrusted-self-signed",
-      args
-    };
-  }
-  if (code.includes("UNTRUSTED_ISSUER") && args) {
-    return {
-      id: "pdfjs-digital-signature-properties-certificate-untrusted-untrusted-issuer",
-      args
-    };
-  }
-  return {
-    id: "pdfjs-digital-signature-properties-certificate-untrusted",
-    args: null
-  };
-}
-function expirationDateForCert(cert) {
-  if (!cert) {
-    return null;
-  }
-  const now = Date.now();
-  const entries = Array.isArray(cert.chain) && cert.chain.length ? cert.chain : [cert];
-  for (const entry of entries) {
-    if (typeof entry?.notAfter !== "string" || !entry.notAfter) {
-      continue;
-    }
-    const date = new Date(entry.notAfter);
-    const ts = date.getTime();
-    if (Number.isFinite(ts) && ts < now) {
-      return date;
-    }
-  }
-  return null;
-}
-class SignaturePropertiesManager {
-  #appConfig;
-  #verifier;
-  #eventBus;
-  #signatures = [];
-  #results = new Map();
-  #pendingVerify = new Set();
-  #isOpen = false;
-  #isLoading = false;
-  #needsRender = false;
-  #pdfDocument = null;
-  constructor({
-    appConfig,
-    verifier,
-    eventBus
-  }) {
-    this.#appConfig = appConfig;
-    this.#verifier = verifier;
-    this.#eventBus = eventBus;
-    const button = appConfig.signaturePropertiesButton;
-    for (let i = 0; i < 3; i++) {
-      const dot = document.createElement("span");
-      dot.className = "loadingDot";
-      button.append(dot);
-    }
-    button.addEventListener("click", () => {
-      this.#toggle();
-    });
-  }
-  get isOpen() {
-    return this.#isOpen;
-  }
-  close() {
-    if (this.#isOpen) {
-      this.#close();
-    }
-  }
-  shouldCloseOnClick(target) {
-    if (!this.#isOpen) {
-      return false;
-    }
-    return !(this.#appConfig.signaturePropertiesButton.contains(target) || this.#appConfig.signaturePropertiesPanel.contains(target));
-  }
-  async setDocument(pdfDocument) {
-    if (this.#pdfDocument) {
-      this.#signatures = [];
-      this.#results.clear();
-      this.#pendingVerify.clear();
-      this.#needsRender = false;
-      this.#hideButton();
-      this.#close();
-      this.#updateButtonState();
-    }
-    this.#pdfDocument = pdfDocument;
-    if (!pdfDocument) {
-      return;
-    }
-    this.#isLoading = true;
-    this.#render();
-    let signatures;
-    try {
-      signatures = await pdfDocument.getSignatures();
-    } catch (ex) {
-      console.warn("getSignatures failed:", ex);
-    }
-    if (pdfDocument !== this.#pdfDocument) {
-      return;
-    }
-    this.#signatures = signatures || [];
-    this.#isLoading = false;
-    if (this.#signatures.length === 0) {
-      this.#hideButton();
-      return;
-    }
-    this.#showButton();
-    for (const sig of this.#signatures) {
-      this.#results.set(sig.id, {
-        status: "unknown",
-        errorCode: null,
-        message: null,
-        certificate: null,
-        documentModifiedAfterSigning: !sig.coversWholeDocument,
-        modificationsAfterSignature: sig.modificationsAfterSignature
-      });
-    }
-    this.#render();
-    this.#updateButtonState();
-    for (const sig of this.#signatures) {
-      this.#verify(sig, pdfDocument);
-    }
-  }
-  #showButton() {
-    const root = this.#appConfig.signaturePropertiesButton.parentElement;
-    if (root) {
-      root.hidden = false;
-    }
-    const sep = this.#appConfig.signaturePropertiesSeparator;
-    if (sep) {
-      sep.hidden = false;
-    }
-  }
-  #hideButton() {
-    const root = this.#appConfig.signaturePropertiesButton.parentElement;
-    if (root) {
-      root.hidden = true;
-    }
-    const sep = this.#appConfig.signaturePropertiesSeparator;
-    if (sep) {
-      sep.hidden = true;
-    }
-  }
-  #toggle() {
-    if (this.#isOpen) {
-      this.#close();
-    } else {
-      this.#open();
-    }
-  }
-  #open() {
-    this.#isOpen = true;
-    this.#eventBus?.dispatch("switchannotationeditormode", {
-      source: this,
-      mode: AnnotationEditorType.NONE
-    });
-    this.#eventBus?.dispatch("findbarclose", {
-      source: this
-    });
-    this.#appConfig.signaturePropertiesPanel.classList.remove("hidden");
-    this.#appConfig.signaturePropertiesButton.setAttribute("aria-expanded", "true");
-    if (this.#needsRender) {
-      this.#render();
-    }
-  }
-  #close() {
-    this.#isOpen = false;
-    this.#appConfig.signaturePropertiesPanel.classList.add("hidden");
-    this.#appConfig.signaturePropertiesButton.setAttribute("aria-expanded", "false");
-  }
-  get #worst() {
-    let worst = "verified";
-    for (const r of this.#results.values()) {
-      if (r?.status && STATUS_INFO[r.status].priority > STATUS_INFO[worst].priority) {
-        worst = r.status;
-      }
-    }
-    return worst;
-  }
-  get #bannerState() {
-    if (this.#results.size === 0) {
-      return {
-        worst: "unknown",
-        severity: "error",
-        count: 0
-      };
-    }
-    const worst = this.#worst;
-    let count = 0;
-    for (const r of this.#results.values()) {
-      if (r?.status === worst) {
-        count++;
-      }
-    }
-    return {
-      worst,
-      severity: STATUS_INFO[worst].severity,
-      count
-    };
-  }
-  #render() {
-    if (!this.#isOpen) {
-      this.#needsRender = true;
-      return;
-    }
-    this.#needsRender = false;
-    const list = this.#appConfig.signaturePropertiesList;
-    const banner = this.#appConfig.signaturePropertiesBanner;
-    const fragment = document.createDocumentFragment();
-    if (this.#isLoading) {
-      banner.hidden = true;
-      list.replaceChildren();
-      return;
-    }
-    const {
-      worst,
-      severity,
-      count
-    } = this.#bannerState;
-    banner.replaceChildren();
-    banner.hidden = false;
-    banner.className = `sigBanner ${severity}`;
-    banner.setAttribute("data-l10n-id", STATUS_INFO[worst].bannerId);
-    banner.setAttribute("data-l10n-args", JSON.stringify({
-      count
-    }));
-    const byParent = new Map();
-    const topLevel = [];
-    for (const sig of this.#signatures) {
-      if (sig.parentId) {
-        byParent.getOrInsertComputed(sig.parentId, makeArr).push(sig);
-      } else {
-        topLevel.push(sig);
-      }
-    }
-    const everythingFine = severity === "verified";
-    for (const sig of topLevel) {
-      fragment.append(this.#renderCard(sig, byParent, 0, everythingFine));
-    }
-    list.replaceChildren(fragment);
-  }
-  #renderCard(sig, byParent, depth, everythingFine) {
-    const subs = byParent.get(sig.id) || [];
-    const li = document.createElement("li");
-    li.classList.add("sigCard");
-    if (depth === 0 && everythingFine) {
-      li.classList.add("sigCard--top-allfine");
-    }
-    const result = this.#results.get(sig.id);
-    const subjectCN = result?.certificate?.subjectCN;
-    if (subjectCN) {
-      const signer = document.createElement("div");
-      signer.className = "signer";
-      signer.textContent = subjectCN;
-      li.append(signer);
-    }
-    const statusRow = document.createElement("div");
-    statusRow.classList.add("row", `status--${result.status}`);
-    const statusLabel = document.createElement("span");
-    statusLabel.setAttribute("data-l10n-id", STATUS_INFO[result.status].statusId);
-    statusRow.append(statusLabel);
-    li.append(statusRow);
-    if (result.status === "invalid" && result.message) {
-      const reason = document.createElement("div");
-      reason.className = "detail";
-      reason.setAttribute("data-l10n-id", "pdfjs-digital-signature-properties-reason");
-      reason.setAttribute("data-l10n-args", JSON.stringify({
-        reason: result.message
-      }));
-      li.append(reason);
-    }
-    const cert = result.certificate;
-    let certKind = "unknown";
-    if (cert) {
-      switch (result.status) {
-        case "verified":
-          certKind = "trusted";
-          break;
-        case "expired":
-          certKind = "expired";
-          break;
-        case "revoked":
-          certKind = "revoked";
-          break;
-        case "untrusted":
-          certKind = "untrusted";
-          break;
-        default:
-          certKind = "unknown";
-      }
-    }
-    if (result.status !== "invalid") {
-      const certRow = document.createElement("div");
-      certRow.classList.add("row", `cert--${certKind}`);
-      const certLabel = document.createElement("span");
-      let l10nId = CERT_L10N_IDS[certKind];
-      let l10nArgs = null;
-      if (cert?.issuerCN && certKind === "trusted") {
-        l10nArgs = {
-          issuer: cert.issuerCN
-        };
-      } else if (certKind === "expired") {
-        const date = expirationDateForCert(cert);
-        if (date) {
-          l10nId = CERT_EXPIRED_WITH_DATE_L10N_ID;
-          l10nArgs = {
-            dateObj: date.valueOf()
-          };
-        }
-      } else if (certKind === "untrusted") {
-        const label = untrustedCertLabel(result.errorCode, cert?.issuerCN);
-        l10nId = label.id;
-        l10nArgs = label.args;
-      }
-      certLabel.setAttribute("data-l10n-id", l10nId);
-      if (l10nArgs) {
-        certLabel.setAttribute("data-l10n-args", JSON.stringify(l10nArgs));
-      }
-      certRow.append(certLabel);
-      li.append(certRow);
-    }
-    if (result.status === "untrusted" && result.message) {
-      const detail = document.createElement("div");
-      detail.className = "detail";
-      detail.textContent = result.message;
-      li.append(detail);
-    }
-    if (result.status === "expired" && result.message) {
-      const detail = document.createElement("div");
-      detail.className = "detail";
-      detail.textContent = result.message;
-      li.append(detail);
-    }
-    const signingDate = PDFDateString.toDateObject(sig.signingTime);
-    if (signingDate) {
-      const ts = document.createElement("div");
-      ts.className = "detail";
-      ts.setAttribute("data-l10n-id", "pdfjs-digital-signature-properties-timestamp");
-      ts.setAttribute("data-l10n-args", JSON.stringify({
-        dateObj: signingDate.valueOf()
-      }));
-      li.append(ts);
-    }
-    if (cert && typeof this.#verifier?.viewCertificate === "function") {
-      const viewCert = document.createElement("button");
-      viewCert.className = "viewCert";
-      viewCert.type = "button";
-      viewCert.setAttribute("data-l10n-id", "pdfjs-digital-signature-properties-view-certificate");
-      viewCert.addEventListener("click", e => {
-        e.stopPropagation();
-        this.#verifier.viewCertificate(cert);
-      });
-      li.append(viewCert);
-    }
-    if (subs.length > 0) {
-      const subList = document.createElement("ul");
-      subList.classList.add("signaturePropertiesList", "nested");
-      for (const sub of subs) {
-        subList.append(this.#renderCard(sub, byParent, depth + 1, everythingFine));
-      }
-      if (depth === 0) {
-        const details = document.createElement("details");
-        details.className = "subSignatures";
-        details.open = true;
-        const summary = document.createElement("summary");
-        summary.setAttribute("data-l10n-id", "pdfjs-digital-signature-properties-sub-signatures");
-        summary.setAttribute("data-l10n-args", JSON.stringify({
-          count: this.#countDescendants(sig.id, byParent)
-        }));
-        details.append(summary);
-        details.append(subList);
-        li.append(details);
-      } else {
-        li.append(subList);
-      }
-    }
-    return li;
-  }
-  #countDescendants(id, byParent) {
-    const direct = byParent.get(id);
-    if (!direct) {
-      return 0;
-    }
-    let total = direct.length;
-    for (const sub of direct) {
-      total += this.#countDescendants(sub.id, byParent);
-    }
-    return total;
-  }
-  async #verify(signature, pdfDocument) {
-    if (!this.#verifier || this.#pendingVerify.has(signature.id)) {
-      return;
-    }
-    this.#pendingVerify.add(signature.id);
-    this.#render();
-    let result;
-    try {
-      const bytes = await pdfDocument.getSignatureData(signature.id);
-      if (pdfDocument !== this.#pdfDocument) {
-        return;
-      }
-      if (!bytes) {
-        throw new Error("missing signature data");
-      }
-      result = await this.#verifier.verify({
-        ...signature,
-        ...bytes
-      });
-    } catch (ex) {
-      console.warn("signature verify failed:", ex);
-      result = {
-        status: "unknown",
-        errorCode: "BRIDGE_ERROR",
-        message: ex?.message ?? null,
-        certificate: null,
-        documentModifiedAfterSigning: !signature.coversWholeDocument,
-        modificationsAfterSignature: signature.modificationsAfterSignature
-      };
-    }
-    this.#pendingVerify.delete(signature.id);
-    if (pdfDocument !== this.#pdfDocument) {
-      return;
-    }
-    this.#results.set(signature.id, result);
-    this.#render();
-    this.#updateButtonState();
-  }
-  #updateButtonState() {
-    const button = this.#appConfig.signaturePropertiesButton;
-    button.classList.remove("state-loading", "state-verified", "state-warn", "state-error");
-    if (this.#signatures.length === 0) {
-      return;
-    }
-    if (this.#pendingVerify.size > 0) {
-      button.classList.add("state-loading");
-      return;
-    }
-    switch (this.#worst) {
-      case "invalid":
-      case "revoked":
-      case "unknown":
-        button.classList.add("state-error");
-        break;
-      case "expired":
-      case "untrusted":
-        button.classList.add("state-warn");
-        break;
-      default:
-        button.classList.add("state-verified");
-    }
-  }
-}
-
 ;// ./web/toolbar.js
-
 
 
 class Toolbar {
@@ -18319,8 +17407,8 @@ class Toolbar {
     this.pageLabel = null;
     this.hasPageLabels = false;
     this.pagesCount = 0;
-    this.pageScaleValue = (/* inlined export .DEFAULT_SCALE_VALUE */"auto");
-    this.pageScale = (/* inlined export .DEFAULT_SCALE */1);
+    this.pageScaleValue = DEFAULT_SCALE_VALUE;
+    this.pageScale = DEFAULT_SCALE;
     this.#updateUIState(true);
     this.updateLoadingIndicatorState();
     this.#editorModeChanged({
@@ -18369,14 +17457,14 @@ class Toolbar {
         value: this.value
       });
     });
-    eventBus.on("pagesedited", ({
+    eventBus._on("pagesedited", ({
       pagesMapper
     }) => {
       const pagesCount = pagesMapper.pagesNumber;
       if (pagesCount !== this.pagesCount) {
         this.setPagesCount(pagesCount, this.hasPageLabels);
       }
-    }, internalOpt);
+    });
     scaleSelect.addEventListener("change", function () {
       if (this.value === "custom") {
         return;
@@ -18394,8 +17482,8 @@ class Toolbar {
       }
     });
     scaleSelect.oncontextmenu = noContextMenu;
-    eventBus.on("annotationeditormodechanged", this.#editorModeChanged.bind(this), internalOpt);
-    eventBus.on("showannotationeditorui", ({
+    eventBus._on("annotationeditormodechanged", this.#editorModeChanged.bind(this));
+    eventBus._on("showannotationeditorui", ({
       mode
     }) => {
       switch (mode) {
@@ -18403,10 +17491,10 @@ class Toolbar {
           editorHighlightButton.click();
           break;
       }
-    }, internalOpt);
-    eventBus.on("toolbardensity", this.#updateToolbarDensity.bind(this), internalOpt);
+    });
+    eventBus._on("toolbardensity", this.#updateToolbarDensity.bind(this));
     if (editorHighlightColorPicker) {
-      eventBus.on("annotationeditoruimanager", ({
+      eventBus._on("annotationeditoruimanager", ({
         uiManager
       }) => {
         const cp = this.#colorPicker = new ColorPicker({
@@ -18414,12 +17502,12 @@ class Toolbar {
         });
         uiManager.setMainHighlightColorPicker(cp);
         editorHighlightColorPicker.append(cp.renderMainDropdown());
-      }, internalOpt);
-      eventBus.on("mainhighlightcolorpickerupdatecolor", ({
+      });
+      eventBus._on("mainhighlightcolorpickerupdatecolor", ({
         value
       }) => {
-        this.#colorPicker?.update(value);
-      }, internalOpt);
+        this.#colorPicker?.updateColor(value);
+      });
     }
   }
   #editorModeChanged({
@@ -18479,8 +17567,8 @@ class Toolbar {
     }
     opts.previous.disabled = pageNumber <= 1;
     opts.next.disabled = pageNumber >= pagesCount;
-    opts.zoomOut.disabled = pageScale <= (/* inlined export .MIN_SCALE */0.1);
-    opts.zoomIn.disabled = pageScale >= (/* inlined export .MAX_SCALE */25);
+    opts.zoomOut.disabled = pageScale <= MIN_SCALE;
+    opts.zoomIn.disabled = pageScale >= MAX_SCALE;
     let predefinedValueFound = false;
     for (const option of opts.scaleSelect.options) {
       if (option.value !== pageScaleValue) {
@@ -18505,57 +17593,7 @@ class Toolbar {
   }
 }
 
-;// ./web/view_history.js
-const DEFAULT_VIEW_HISTORY_CACHE_SIZE = 20;
-class ViewHistory {
-  constructor(fingerprint, cacheSize = DEFAULT_VIEW_HISTORY_CACHE_SIZE) {
-    this._initializedPromise = this._readFromStorage().then(databaseStr => {
-      const database = JSON.parse(databaseStr || "{}");
-      let index = -1;
-      if (!Array.isArray(database.files)) {
-        database.files = [];
-      } else {
-        while (database.files.length >= cacheSize) {
-          database.files.shift();
-        }
-        index = database.files.findIndex(branch => branch.fingerprint === fingerprint);
-      }
-      if (index === -1) {
-        index = database.files.push({
-          fingerprint
-        }) - 1;
-      }
-      this.file = database.files[index];
-      this.database = database;
-    });
-  }
-  async _writeToStorage() {
-    const databaseStr = JSON.stringify(this.database);
-    localStorage.setItem("pdfjs.history", databaseStr);
-  }
-  async _readFromStorage() {
-    return localStorage.getItem("pdfjs.history");
-  }
-  async setMultiple(properties) {
-    await this._initializedPromise;
-    for (const name in properties) {
-      this.file[name] = properties[name];
-    }
-    return this._writeToStorage();
-  }
-  async getMultiple(properties) {
-    await this._initializedPromise;
-    const values = Object.create(null);
-    for (const name in properties) {
-      const val = this.file[name];
-      values[name] = val !== undefined ? val : properties[name];
-    }
-    return values;
-  }
-}
-
 ;// ./web/views_manager.js
-
 
 
 
@@ -18850,7 +17888,7 @@ class ViewsManager extends Sidebar {
         this.switchView(SidebarView.THUMBS);
       }
     };
-    eventBus.on("outlineloaded", evt => {
+    eventBus._on("outlineloaded", evt => {
       onTreeLoaded(evt.outlineCount, this.outlineButton, SidebarView.OUTLINE);
       evt.currentOutlineItemPromise.then(enabled => {
         if (!this.isInitialViewSet) {
@@ -18858,18 +17896,18 @@ class ViewsManager extends Sidebar {
         }
         this.viewsManagerCurrentOutlineButton.disabled = !enabled;
       });
-    }, internalOpt);
-    eventBus.on("attachmentsloaded", evt => {
+    });
+    eventBus._on("attachmentsloaded", evt => {
       onTreeLoaded(evt.attachmentsCount, this.attachmentsButton, SidebarView.ATTACHMENTS);
-    }, internalOpt);
-    eventBus.on("layersloaded", evt => {
+    });
+    eventBus._on("layersloaded", evt => {
       onTreeLoaded(evt.layersCount, this.layersButton, SidebarView.LAYERS);
-    }, internalOpt);
-    eventBus.on("presentationmodechanged", evt => {
+    });
+    eventBus._on("presentationmodechanged", evt => {
       if (evt.state === PresentationModeState.NORMAL && this.visibleView === SidebarView.THUMBS) {
         this.onUpdateThumbnails();
       }
-    }, internalOpt);
+    });
   }
   onStartResizing() {
     this.outerContainer.classList.add(SIDEBAR_RESIZING_CLASS);
@@ -18886,8 +17924,6 @@ class ViewsManager extends Sidebar {
 }
 
 ;// ./web/app.js
-
-
 
 
 
@@ -18964,7 +18000,6 @@ const PDFViewerApplication = {
   eventBus: null,
   l10n: null,
   annotationEditorParams: null,
-  signaturePropertiesManager: null,
   imageAltTextSettings: null,
   isInitialViewSet: false,
   isViewerEmbedded: window.parent !== window,
@@ -18972,9 +18007,8 @@ const PDFViewerApplication = {
   baseUrl: "",
   mlManager: null,
   _downloadUrl: "",
-  _isMergedDocument: false,
-  _eventBusAC: null,
-  _windowAC: null,
+  _eventBusAbortController: null,
+  _windowAbortController: null,
   _globalAbortController: new AbortController(),
   documentInfo: null,
   metadata: null,
@@ -19139,14 +18173,7 @@ const PDFViewerApplication = {
       externalLinkRel: AppOptions.get("externalLinkRel"),
       ignoreDestinationZoom: AppOptions.get("ignoreDestinationZoom")
     });
-    const supportsDownloading = AppOptions.get("supportsDownloading");
-    const downloadManager = this.downloadManager = supportsDownloading ? new DownloadManager() : null;
-    if (appConfig.secondaryToolbar?.downloadButton) {
-      appConfig.secondaryToolbar.downloadButton.hidden = !supportsDownloading;
-    }
-    if (appConfig.toolbar?.download) {
-      appConfig.toolbar.download.hidden = !supportsDownloading;
-    }
+    const downloadManager = this.downloadManager = new DownloadManager();
     const findController = this.findController = new PDFFindController({
       linkService,
       eventBus,
@@ -19176,12 +18203,7 @@ const PDFViewerApplication = {
     if (appConfig.editorUndoBar) {
       this.editorUndoBar = new EditorUndoBar(appConfig.editorUndoBar, eventBus);
     }
-    let signatureManager = null;
-    if (AppOptions.get("enableSignatureEditor")) {
-      if (appConfig.addSignatureDialog) {
-        signatureManager = new SignatureManager(appConfig.addSignatureDialog, appConfig.editSignatureDialog, appConfig.annotationEditorParams?.editorSignatureAddSignature || null, overlayManager, l10n, externalServices.createSignatureStorage(eventBus, abortSignal), eventBus);
-      }
-    }
+    const signatureManager = AppOptions.get("enableSignatureEditor") && appConfig.addSignatureDialog ? new SignatureManager(appConfig.addSignatureDialog, appConfig.editSignatureDialog, appConfig.annotationEditorParams?.editorSignatureAddSignature || null, overlayManager, l10n, externalServices.createSignatureStorage(eventBus, abortSignal), eventBus) : null;
     const commentManager = AppOptions.get("enableComment") && appConfig.editCommentDialog ? new CommentManager(appConfig.editCommentDialog, {
       learnMoreUrl: AppOptions.get("commentLearnMoreUrl"),
       sidebar: appConfig.annotationEditorParams?.editorCommentsSidebar || null,
@@ -19225,7 +18247,6 @@ const PDFViewerApplication = {
       enableDetailCanvas: AppOptions.get("enableDetailCanvas"),
       enablePermissions: AppOptions.get("enablePermissions"),
       enableOptimizedPartialRendering: AppOptions.get("enableOptimizedPartialRendering"),
-      enableSelectionRendering: AppOptions.get("enableSelectionRendering"),
       imagesRightClickMinSize: AppOptions.get("imagesRightClickMinSize"),
       pageColors,
       mlManager,
@@ -19246,7 +18267,6 @@ const PDFViewerApplication = {
         eventBus,
         renderingQueue,
         linkService,
-        l10n,
         maxCanvasPixels,
         maxCanvasDim,
         pageColors,
@@ -19306,7 +18326,7 @@ const PDFViewerApplication = {
       this.toolbar = new Toolbar(appConfig.toolbar, eventBus, AppOptions.get("toolbarDensity"));
     }
     if (appConfig.secondaryToolbar) {
-      if (AppOptions.get("enableAltText") && this.imageAltTextSettings) {
+      if (AppOptions.get("enableAltText")) {
         appConfig.secondaryToolbar.imageAltTextSettingsButton?.classList.remove("hidden");
         appConfig.secondaryToolbar.imageAltTextSettingsSeparator?.classList.remove("hidden");
       }
@@ -19336,8 +18356,7 @@ const PDFViewerApplication = {
         container: appConfig.viewsManager.attachmentsView,
         eventBus,
         l10n,
-        downloadManager,
-        linkService
+        downloadManager
       });
     }
     if (appConfig.viewsManager?.layersView) {
@@ -19377,45 +18396,12 @@ const PDFViewerApplication = {
     const queryString = document.location.search.substring(1);
     const params = parseQueryString(queryString);
     file = params.get("file") ?? AppOptions.get("defaultUrl");
-    file = URL.parse(file)?.href ?? file.replaceAll("#", "%23");
+    try {
+      file = new URL(file).href;
+    } catch {
+      file = encodeURIComponent(file).replaceAll("%2F", "/");
+    }
     validateFileURL(file);
-    const fileInput = this._openFileInput = document.createElement("input");
-    fileInput.id = "fileInput";
-    fileInput.hidden = true;
-    fileInput.type = "file";
-    fileInput.value = null;
-    document.body.append(fileInput);
-    fileInput.addEventListener("change", function (evt) {
-      const {
-        files
-      } = evt.target;
-      if (!files?.length) {
-        return;
-      }
-      eventBus.dispatch("fileinputchange", {
-        source: this,
-        fileInput: evt.target
-      });
-    });
-    appConfig.mainContainer.addEventListener("dragover", function (evt) {
-      for (const item of evt.dataTransfer.items) {
-        if (item.type === "application/pdf") {
-          evt.dataTransfer.dropEffect = evt.dataTransfer.effectAllowed === "copy" ? "copy" : "move";
-          stopEvent(evt);
-          return;
-        }
-      }
-    });
-    appConfig.mainContainer.addEventListener("drop", function (evt) {
-      if (evt.dataTransfer.files?.[0].type !== "application/pdf") {
-        return;
-      }
-      stopEvent(evt);
-      eventBus.dispatch("fileinputchange", {
-        source: this,
-        fileInput: evt.dataTransfer
-      });
-    });
     if (!AppOptions.get("supportsDocumentFonts")) {
       AppOptions.set("disableFontFace", true);
       this.l10n.get("pdfjs-web-fonts-disabled").then(msg => {
@@ -19431,7 +18417,7 @@ const PDFViewerApplication = {
     } else {
       eventBus.on("printingallowed", ({
         isAllowed
-      }) => togglePrintingButtons(isAllowed), internalOpt);
+      }) => togglePrintingButtons(isAllowed));
     }
     if (!this.supportsFullscreen) {
       appConfig.secondaryToolbar?.presentationModeButton.classList.add("hidden");
@@ -19456,7 +18442,7 @@ const PDFViewerApplication = {
   get initializedPromise() {
     return this._initializedCapability.promise;
   },
-  updateZoom(steps, scaleFactor, origin, pan = null) {
+  updateZoom(steps, scaleFactor, origin) {
     if (this.pdfViewer.isInPresentationMode) {
       return;
     }
@@ -19464,8 +18450,7 @@ const PDFViewerApplication = {
       drawingDelay: AppOptions.get("defaultZoomDelay"),
       steps,
       scaleFactor,
-      origin,
-      pan
+      origin
     });
   },
   zoomIn() {
@@ -19478,27 +18463,17 @@ const PDFViewerApplication = {
     if (this.pdfViewer.isInPresentationMode) {
       return;
     }
-    this.pdfViewer.currentScaleValue = (/* inlined export .DEFAULT_SCALE_VALUE */"auto");
+    this.pdfViewer.currentScaleValue = DEFAULT_SCALE_VALUE;
   },
-  touchPinchCallback(origin, prevDistance, distance, panX, panY) {
-    const pan = [panX, panY];
+  touchPinchCallback(origin, prevDistance, distance) {
     if (this.supportsPinchToZoom) {
       const newScaleFactor = this._accumulateFactor(this.pdfViewer.currentScale, distance / prevDistance, "_touchUnusedFactor");
-      this.updateZoom(null, newScaleFactor, origin, pan);
+      this.updateZoom(null, newScaleFactor, origin);
     } else {
       const PIXELS_PER_LINE_SCALE = 30;
       const ticks = this._accumulateTicks((distance - prevDistance) / PIXELS_PER_LINE_SCALE, "_touchUnusedTicks");
-      this.updateZoom(ticks, null, origin, pan);
+      this.updateZoom(ticks, null, origin);
     }
-  },
-  touchPanCallback(dx, dy) {
-    const {
-      pdfViewer
-    } = this;
-    if (!this.pdfDocument || pdfViewer.isInPresentationMode) {
-      return;
-    }
-    pdfViewer.panBy(dx, dy);
   },
   touchPinchEndCallback() {
     this._touchUnusedTicks = 0;
@@ -19578,7 +18553,7 @@ const PDFViewerApplication = {
     } = this;
     const title = metadata?.get("dc:title");
     if (title) {
-      if (title !== "Untitled" && !/[\uFFF0-\uFFFF]/.test(title)) {
+      if (title !== "Untitled" && !/[\uFFF0-\uFFFF]/g.test(title)) {
         return title;
       }
     }
@@ -19613,7 +18588,6 @@ const PDFViewerApplication = {
       this.pdfViewer.setDocument(null);
       this.pdfLinkService.setDocument(null);
       this.pdfDocumentProperties?.setDocument(null);
-      this.signaturePropertiesManager?.setDocument(null);
     }
     this.pdfLinkService.externalLinkEnabled = true;
     this.store = null;
@@ -19621,7 +18595,6 @@ const PDFViewerApplication = {
     this.url = "";
     this.baseUrl = "";
     this._downloadUrl = "";
-    this._isMergedDocument = false;
     this.documentInfo = null;
     this.metadata = null;
     this._contentDispositionFilename = null;
@@ -19647,9 +18620,7 @@ const PDFViewerApplication = {
     }
     const workerParams = AppOptions.getAll(OptionKind.WORKER);
     Object.assign(GlobalWorkerOptions, workerParams);
-    if (args.data && isPdfFile(args.filename)) {
-      this._contentDispositionFilename = args.filename;
-    } else if (args.url) {
+    if (args.url) {
       this.setTitleUsingUrl(args.originalUrl || args.url, args.url);
     }
     const apiParams = AppOptions.getAll(OptionKind.API);
@@ -19658,15 +18629,16 @@ const PDFViewerApplication = {
       ...args
     });
     this.pdfLoadingTask = loadingTask;
-    loadingTask.onPassword = (updateCallback, reason) => {
+    loadingTask.onPassword = this.onPassword || ((updateCallback, reason) => {
       if (this.isViewerEmbedded) {
         this._unblockDocumentLoadEvent();
       }
       this.pdfLinkService.externalLinkEnabled = false;
       this.passwordPrompt.setUpdateCallback(updateCallback, reason);
       this.passwordPrompt.open();
-    };
+    });
     loadingTask.onProgress = evt => this.progress(evt.percent);
+    await this.initializedPromise;
     return loadingTask.promise.then(pdfDocument => {
       this.load(pdfDocument);
     }, reason => {
@@ -19690,43 +18662,27 @@ const PDFViewerApplication = {
     });
   },
   async download() {
-    if (!this.downloadManager) {
-      return;
-    }
     let data;
     try {
       data = await (this.pdfDocument ? this.pdfDocument.getData() : this.pdfLoadingTask.getData());
     } catch {}
-    this.downloadManager.download(data, this._downloadUrl, this._docFilename, this._isMergedDocument);
+    this.downloadManager.download(data, this._downloadUrl, this._docFilename);
   },
   async save() {
-    if (!this.downloadManager) {
-      return;
-    }
     if (this._saveInProgress) {
       return;
     }
     this._saveInProgress = true;
-    const {
-      pdfDocument
-    } = this;
+    await this.pdfScriptingManager.dispatchWillSave();
     try {
-      await this.pdfScriptingManager.dispatchWillSave();
-      const data = await pdfDocument.saveDocument(this.externalServices.printToPDF);
-      this.downloadManager.download(data, this._downloadUrl, this._docFilename, true);
+      const data = await this.pdfDocument.saveDocument();
+      this.downloadManager.download(data, this._downloadUrl, this._docFilename);
     } catch (reason) {
       console.error(`Error when saving the document:`, reason);
-      if (pdfDocument === this.pdfDocument) {
-        await this.download();
-      }
+      await this.download();
     } finally {
-      try {
-        if (pdfDocument === this.pdfDocument) {
-          await this.pdfScriptingManager.dispatchDidSave();
-        }
-      } finally {
-        this._saveInProgress = false;
-      }
+      await this.pdfScriptingManager.dispatchDidSave();
+      this._saveInProgress = false;
     }
     const editorStats = this.pdfDocument?.annotationStorage.editorStats;
     if (editorStats) {
@@ -19740,33 +18696,26 @@ const PDFViewerApplication = {
     }
   },
   async downloadOrSave() {
-    if (!this.downloadManager) {
-      return;
-    }
-    this.pdfViewer._layerProperties.annotationEditorUIManager?.endCurrentEditing();
     const {
       classList
     } = this.appConfig.appContainer;
     classList.add("wait");
-    try {
-      if (this.pdfThumbnailViewer?.hasStructuralChanges()) {
-        this.externalServices.reportTelemetry({
-          type: "pageOrganization",
-          data: {
-            action: "save"
-          }
-        });
-        await this.onSavePages({
-          data: this.pdfThumbnailViewer.getStructuralChanges()
-        });
-      } else {
-        await (this.pdfDocument?.annotationStorage.size > 0 ? this.save() : this.download());
-      }
-      delete this._mergedDocumentNeedsSaving;
-    } finally {
-      this.setTitle();
-      classList.remove("wait");
+    if (this.pdfThumbnailViewer?.hasStructuralChanges()) {
+      this.externalServices.reportTelemetry({
+        type: "pageOrganization",
+        data: {
+          action: "save"
+        }
+      });
+      await this.onSavePages({
+        data: this.pdfThumbnailViewer.getStructuralChanges()
+      });
+    } else {
+      await (this.pdfDocument?.annotationStorage.size > 0 ? this.save() : this.download());
     }
+    delete this._mergedDocumentNeedsSaving;
+    this.setTitle();
+    classList.remove("wait");
   },
   async _documentError(key, moreInfo = null) {
     this._unblockDocumentLoadEvent();
@@ -19813,8 +18762,7 @@ const PDFViewerApplication = {
       }) => {
         resolve(isAllowed);
       }, {
-        once: true,
-        ...internalOpt
+        once: true
       });
     });
     pdfDocument.getDownloadInfo().then(({
@@ -19822,11 +18770,6 @@ const PDFViewerApplication = {
     }) => {
       this._contentLength = length;
       this.loadingBar?.hide();
-      firstPagePromise.then(() => {
-        this.eventBus.dispatch("documentloaded", {
-          source: this
-        });
-      });
     });
     const pageLayoutPromise = pdfDocument.getPageLayout().catch(() => {});
     const pageModePromise = pdfDocument.getPageMode().catch(() => {});
@@ -19842,17 +18785,13 @@ const PDFViewerApplication = {
       onePageRendered,
       pagesPromise
     } = pdfViewer;
+    firstPagePromise.then(() => {
+      this.eventBus.dispatch("documentloaded", {
+        source: this
+      });
+    });
     this.pdfThumbnailViewer?.setDocument(pdfDocument);
-    const storedPromise = (this.store = new ViewHistory(pdfDocument.fingerprints[0])).getMultiple({
-      page: null,
-      zoom: (/* inlined export .DEFAULT_SCALE_VALUE */"auto"),
-      scrollLeft: "0",
-      scrollTop: "0",
-      rotation: null,
-      sidebarView: SidebarView.UNKNOWN,
-      scrollMode: ScrollMode.UNKNOWN,
-      spreadMode: SpreadMode.UNKNOWN
-    }).catch(() => {});
+    const storedPromise = {};
     firstPagePromise.then(pdfPage => {
       this.loadingBar?.setWidth(this.appConfig.viewerContainer);
       this._initializeAnnotationStorageCallbacks(pdfDocument);
@@ -19861,7 +18800,7 @@ const PDFViewerApplication = {
         this._initializePdfHistory({
           fingerprint: pdfDocument.fingerprints[0],
           viewOnLoad,
-          initialDest: openAction?.get("dest")
+          initialDest: openAction?.dest
         });
         const initialBookmark = this.initialBookmark;
         const zoom = AppOptions.get("defaultZoomValue");
@@ -19919,7 +18858,6 @@ const PDFViewerApplication = {
     });
     pagesPromise.then(() => {
       this._unblockDocumentLoadEvent();
-      this._initializeAutoPrint(pdfDocument, openActionPromise);
     }, reason => {
       this._documentError("pdfjs-loading-error", {
         message: reason.message
@@ -19939,15 +18877,6 @@ const PDFViewerApplication = {
             outline,
             pdfDocument
           });
-        }, reason => {
-          if (pdfDocument !== this.pdfDocument) {
-            return;
-          }
-          console.error("getOutline", reason);
-          this.pdfOutlineViewer.render({
-            outline: null,
-            pdfDocument
-          });
         });
       }
       if (this.pdfAttachmentViewer) {
@@ -19957,14 +18886,6 @@ const PDFViewerApplication = {
           }
           this.pdfAttachmentViewer.render({
             attachments
-          });
-        }, reason => {
-          if (pdfDocument !== this.pdfDocument) {
-            return;
-          }
-          console.error("getAttachments", reason);
-          this.pdfAttachmentViewer.render({
-            attachments: null
           });
         });
       }
@@ -19986,9 +18907,8 @@ const PDFViewerApplication = {
   async _scriptingDocProperties(pdfDocument) {
     if (!this.documentInfo) {
       await new Promise(resolve => {
-        this.eventBus.on("metadataloaded", resolve, {
-          once: true,
-          ...internalOpt
+        this.eventBus._on("metadataloaded", resolve, {
+          once: true
         });
       });
       if (pdfDocument !== this.pdfDocument) {
@@ -19997,9 +18917,8 @@ const PDFViewerApplication = {
     }
     if (!this._contentLength) {
       await new Promise(resolve => {
-        this.eventBus.on("documentloaded", resolve, {
-          once: true,
-          ...internalOpt
+        this.eventBus._on("documentloaded", resolve, {
+          once: true
         });
       });
       if (pdfDocument !== this.pdfDocument) {
@@ -20022,10 +18941,10 @@ const PDFViewerApplication = {
     if (pdfDocument !== this.pdfDocument) {
       return;
     }
-    let triggerAutoPrint = openAction?.get("action") === "Print";
+    let triggerAutoPrint = openAction?.action === "Print";
     if (jsActions) {
       console.warn("Warning: JavaScript support is not enabled");
-      for (const [name, actions] of jsActions) {
+      for (const name in jsActions) {
         if (triggerAutoPrint) {
           break;
         }
@@ -20037,7 +18956,7 @@ const PDFViewerApplication = {
           case "DidPrint":
             continue;
         }
-        triggerAutoPrint = actions.some(js => AutoPrintRegExp.test(js));
+        triggerAutoPrint = jsActions[name].some(js => AutoPrintRegExp.test(js));
       }
     }
     if (triggerAutoPrint) {
@@ -20080,33 +18999,11 @@ const PDFViewerApplication = {
       console.warn("Warning: Interactive form support is not enabled");
     }
     if (info.IsSignaturesPresent) {
-      const success = this._maybeInitSignatureProperties(pdfDocument);
-      if (!success) {
-        console.warn("Warning: Digital signatures validation is not supported");
-      }
+      console.warn("Warning: Digital signatures validation is not supported");
     }
     this.eventBus.dispatch("metadataloaded", {
       source: this
     });
-  },
-  _maybeInitSignatureProperties(pdfDocument) {
-    if (!AppOptions.get("enableSignatureVerification")) {
-      return false;
-    }
-    const verifier = this.externalServices.createSignatureVerifier();
-    if (!verifier) {
-      return false;
-    }
-    if (pdfDocument !== this.pdfDocument) {
-      return true;
-    }
-    this.signaturePropertiesManager ??= new SignaturePropertiesManager({
-      appConfig: this.appConfig.toolbar,
-      verifier,
-      eventBus: this.eventBus
-    });
-    this.signaturePropertiesManager.setDocument(pdfDocument);
-    return true;
   },
   async _initializePageLabels(pdfDocument) {
     const labels = await pdfDocument.getPageLabels();
@@ -20152,7 +19049,7 @@ const PDFViewerApplication = {
     }
     this.pdfHistory.initialize({
       fingerprint,
-      resetHistory: viewOnLoad === ViewOnLoad.INITIAL || !!this._mergedDocumentNeedsSaving,
+      resetHistory: viewOnLoad === ViewOnLoad.INITIAL,
       updateUrl: AppOptions.get("historyUpdateUrl")
     });
     if (this.pdfHistory.initialBookmark) {
@@ -20221,7 +19118,9 @@ const PDFViewerApplication = {
     }
     this.toolbar?.setPageNumber(this.pdfViewer.currentPageNumber, this.pdfViewer.currentPageLabel);
     this.secondaryToolbar?.setPageNumber(this.pdfViewer.currentPageNumber);
-    this.pdfViewer.currentScaleValue ||= (/* inlined export .DEFAULT_SCALE_VALUE */"auto");
+    if (!this.pdfViewer.currentScaleValue) {
+      this.pdfViewer.currentScaleValue = DEFAULT_SCALE_VALUE;
+    }
   },
   _cleanup() {
     if (!this.pdfDocument) {
@@ -20298,13 +19197,12 @@ const PDFViewerApplication = {
     }
   },
   bindEvents() {
-    if (this._eventBusAC) {
+    if (this._eventBusAbortController) {
       return;
     }
-    const ac = this._eventBusAC = new AbortController();
+    const ac = this._eventBusAbortController = new AbortController();
     const opts = {
-      signal: ac.signal,
-      ...internalOpt
+      signal: ac.signal
     };
     const {
       eventBus,
@@ -20313,63 +19211,63 @@ const PDFViewerApplication = {
       pdfViewer,
       preferences
     } = this;
-    eventBus.on("resize", onResize.bind(this), opts);
-    eventBus.on("hashchange", onHashchange.bind(this), opts);
-    eventBus.on("beforeprint", this.beforePrint.bind(this), opts);
-    eventBus.on("afterprint", this.afterPrint.bind(this), opts);
-    eventBus.on("pagerender", onPageRender.bind(this), opts);
-    eventBus.on("pagerendered", onPageRendered.bind(this), opts);
-    eventBus.on("updateviewarea", onUpdateViewarea.bind(this), opts);
-    eventBus.on("pagechanging", onPageChanging.bind(this), opts);
-    eventBus.on("scalechanging", onScaleChanging.bind(this), opts);
-    eventBus.on("rotationchanging", onRotationChanging.bind(this), opts);
-    eventBus.on("sidebarviewchanged", onSidebarViewChanged.bind(this), opts);
-    eventBus.on("pagemode", onPageMode.bind(this), opts);
-    eventBus.on("namedaction", onNamedAction.bind(this), opts);
-    eventBus.on("presentationmodechanged", evt => pdfViewer.presentationModeState = evt.state, opts);
-    eventBus.on("presentationmode", this.requestPresentationMode.bind(this), opts);
-    eventBus.on("switchannotationeditormode", evt => pdfViewer.annotationEditorMode = evt, opts);
-    eventBus.on("print", this.triggerPrinting.bind(this), opts);
-    eventBus.on("download", this.downloadOrSave.bind(this), opts);
-    eventBus.on("firstpage", () => this.page = 1, opts);
-    eventBus.on("lastpage", () => this.page = this.pagesCount, opts);
-    eventBus.on("nextpage", () => pdfViewer.nextPage(), opts);
-    eventBus.on("previouspage", () => pdfViewer.previousPage(), opts);
-    eventBus.on("zoomin", this.zoomIn.bind(this), opts);
-    eventBus.on("zoomout", this.zoomOut.bind(this), opts);
-    eventBus.on("zoomreset", this.zoomReset.bind(this), opts);
-    eventBus.on("pagenumberchanged", onPageNumberChanged.bind(this), opts);
-    eventBus.on("scalechanged", evt => pdfViewer.currentScaleValue = evt.value, opts);
-    eventBus.on("rotatecw", this.rotatePages.bind(this, 90), opts);
-    eventBus.on("rotateccw", this.rotatePages.bind(this, -90), opts);
-    eventBus.on("optionalcontentconfig", evt => pdfViewer.optionalContentConfigPromise = evt.promise, opts);
-    eventBus.on("switchscrollmode", evt => pdfViewer.scrollMode = evt.mode, opts);
-    eventBus.on("scrollmodechanged", onViewerModesChanged.bind(this, "scrollMode"), opts);
-    eventBus.on("switchspreadmode", evt => pdfViewer.spreadMode = evt.mode, opts);
-    eventBus.on("spreadmodechanged", onViewerModesChanged.bind(this, "spreadMode"), opts);
-    eventBus.on("imagealttextsettings", onImageAltTextSettings.bind(this), opts);
-    eventBus.on("documentproperties", () => pdfDocumentProperties?.open(), opts);
-    eventBus.on("findfromurlhash", onFindFromUrlHash.bind(this), opts);
-    eventBus.on("updatefindmatchescount", onUpdateFindMatchesCount.bind(this), opts);
-    eventBus.on("updatefindcontrolstate", onUpdateFindControlState.bind(this), opts);
-    eventBus.on("fileinputchange", onFileInputChange.bind(this), opts);
-    eventBus.on("openfile", onOpenFile.bind(this), opts);
-    eventBus.on("pagesedited", this.onPagesEdited.bind(this), opts);
-    eventBus.on("saveextractedpages", this.onSavePages.bind(this), opts);
-    eventBus.on("saveandload", this.onSaveAndLoad.bind(this), opts);
+    eventBus._on("resize", onResize.bind(this), opts);
+    eventBus._on("hashchange", onHashchange.bind(this), opts);
+    eventBus._on("beforeprint", this.beforePrint.bind(this), opts);
+    eventBus._on("afterprint", this.afterPrint.bind(this), opts);
+    eventBus._on("pagerender", onPageRender.bind(this), opts);
+    eventBus._on("pagerendered", onPageRendered.bind(this), opts);
+    eventBus._on("updateviewarea", onUpdateViewarea.bind(this), opts);
+    eventBus._on("pagechanging", onPageChanging.bind(this), opts);
+    eventBus._on("scalechanging", onScaleChanging.bind(this), opts);
+    eventBus._on("rotationchanging", onRotationChanging.bind(this), opts);
+    eventBus._on("sidebarviewchanged", onSidebarViewChanged.bind(this), opts);
+    eventBus._on("pagemode", onPageMode.bind(this), opts);
+    eventBus._on("namedaction", onNamedAction.bind(this), opts);
+    eventBus._on("presentationmodechanged", evt => pdfViewer.presentationModeState = evt.state, opts);
+    eventBus._on("presentationmode", this.requestPresentationMode.bind(this), opts);
+    eventBus._on("switchannotationeditormode", evt => pdfViewer.annotationEditorMode = evt, opts);
+    eventBus._on("print", this.triggerPrinting.bind(this), opts);
+    eventBus._on("download", this.downloadOrSave.bind(this), opts);
+    eventBus._on("firstpage", () => this.page = 1, opts);
+    eventBus._on("lastpage", () => this.page = this.pagesCount, opts);
+    eventBus._on("nextpage", () => pdfViewer.nextPage(), opts);
+    eventBus._on("previouspage", () => pdfViewer.previousPage(), opts);
+    eventBus._on("zoomin", this.zoomIn.bind(this), opts);
+    eventBus._on("zoomout", this.zoomOut.bind(this), opts);
+    eventBus._on("zoomreset", this.zoomReset.bind(this), opts);
+    eventBus._on("pagenumberchanged", onPageNumberChanged.bind(this), opts);
+    eventBus._on("scalechanged", evt => pdfViewer.currentScaleValue = evt.value, opts);
+    eventBus._on("rotatecw", this.rotatePages.bind(this, 90), opts);
+    eventBus._on("rotateccw", this.rotatePages.bind(this, -90), opts);
+    eventBus._on("optionalcontentconfig", evt => pdfViewer.optionalContentConfigPromise = evt.promise, opts);
+    eventBus._on("switchscrollmode", evt => pdfViewer.scrollMode = evt.mode, opts);
+    eventBus._on("scrollmodechanged", onViewerModesChanged.bind(this, "scrollMode"), opts);
+    eventBus._on("switchspreadmode", evt => pdfViewer.spreadMode = evt.mode, opts);
+    eventBus._on("spreadmodechanged", onViewerModesChanged.bind(this, "spreadMode"), opts);
+    eventBus._on("imagealttextsettings", onImageAltTextSettings.bind(this), opts);
+    eventBus._on("documentproperties", () => pdfDocumentProperties?.open(), opts);
+    eventBus._on("findfromurlhash", onFindFromUrlHash.bind(this), opts);
+    eventBus._on("updatefindmatchescount", onUpdateFindMatchesCount.bind(this), opts);
+    eventBus._on("updatefindcontrolstate", onUpdateFindControlState.bind(this), opts);
+    eventBus._on("fileinputchange", onFileInputChange.bind(this), opts);
+    eventBus._on("openfile", onOpenFile.bind(this), opts);
+    eventBus._on("pagesedited", this.onPagesEdited.bind(this), opts);
+    eventBus._on("saveextractedpages", this.onSavePages.bind(this), opts);
+    eventBus._on("saveandload", this.onSaveAndLoad.bind(this), opts);
   },
   bindWindowEvents() {
-    if (this._windowAC) {
+    if (this._windowAbortController) {
       return;
     }
-    this._windowAC = new AbortController();
+    this._windowAbortController = new AbortController();
     const {
       eventBus,
       appConfig: {
         mainContainer
       },
       pdfViewer,
-      _windowAC: {
+      _windowAbortController: {
         signal
       }
     } = this;
@@ -20379,7 +19277,6 @@ const PDFViewerApplication = {
       isPinchingStopped: () => this.overlayManager?.active,
       onPinching: this.touchPinchCallback.bind(this),
       onPinchEnd: this.touchPinchEndCallback.bind(this),
-      onPanning: this.touchPanCallback.bind(this),
       signal
     });
     function addWindowResolutionChange(evt = null) {
@@ -20487,12 +19384,12 @@ const PDFViewerApplication = {
     });
   },
   unbindEvents() {
-    this._eventBusAC?.abort();
-    this._eventBusAC = null;
+    this._eventBusAbortController?.abort();
+    this._eventBusAbortController = null;
   },
   unbindWindowEvents() {
-    this._windowAC?.abort();
-    this._windowAC = null;
+    this._windowAbortController?.abort();
+    this._windowAbortController = null;
     this._touchManager = null;
   },
   async testingClose() {
@@ -20507,43 +19404,34 @@ const PDFViewerApplication = {
     this.pdfViewer.onPagesEdited(data);
   },
   async onSavePages({
-    data: {
-      pageInfos,
-      copyLevels
-    }
-  }) {
-    if (!this.downloadManager || !this.pdfDocument) {
-      return;
-    }
-    const modifiedPdfBytes = await this.pdfDocument.extractPages(pageInfos, copyLevels);
-    if (!modifiedPdfBytes) {
-      console.error("Something wrong happened when saving the edited PDF.\nPlease file a bug.");
-      return;
-    }
-    this.downloadManager.download(modifiedPdfBytes, this._downloadUrl, this._docFilename, true);
-  },
-  async onSaveAndLoad({
-    data: {
-      pageInfos,
-      copyLevels
-    }
+    data: extractParams
   }) {
     if (!this.pdfDocument) {
       return;
     }
-    const modifiedPdfBytes = await this.pdfDocument.extractPages(pageInfos, copyLevels);
+    const modifiedPdfBytes = await this.pdfDocument.extractPages(extractParams);
+    if (!modifiedPdfBytes) {
+      console.error("Something wrong happened when saving the edited PDF.\nPlease file a bug.");
+      return;
+    }
+    this.downloadManager.download(modifiedPdfBytes, this._downloadUrl, this._docFilename);
+  },
+  async onSaveAndLoad({
+    data: extractParams
+  }) {
+    if (!this.pdfDocument) {
+      return;
+    }
+    const modifiedPdfBytes = await this.pdfDocument.extractPages(extractParams);
     if (!modifiedPdfBytes) {
       console.error("Something wrong happened when saving the edited PDF.\nPlease file a bug.");
       return;
     }
     this._mergedDocumentNeedsSaving = true;
-    const downloadUrl = this._downloadUrl;
-    await this.open({
+    this.open({
       data: modifiedPdfBytes,
       filename: this._docFilename
     });
-    this._downloadUrl = downloadUrl;
-    this._isMergedDocument = true;
   },
   _accumulateTicks(ticks, prop) {
     if (this[prop] > 0 && ticks < 0 || this[prop] < 0 && ticks > 0) {
@@ -20558,10 +19446,12 @@ const PDFViewerApplication = {
     if (factor === 1) {
       return 1;
     }
-    const target = MathClamp(previousScale * factor * this[prop], (/* inlined export .MIN_SCALE */0.1), (/* inlined export .MAX_SCALE */25));
-    const newScale = Math.round(target * 100) / 100;
-    this[prop] = target / newScale;
-    return newScale / previousScale;
+    if (this[prop] > 1 && factor < 1 || this[prop] < 1 && factor > 1) {
+      this[prop] = 1;
+    }
+    const newFactor = Math.floor(previousScale * factor * this[prop] * 100) / (100 * previousScale);
+    this[prop] = factor / newFactor;
+    return newFactor;
   },
   _unblockDocumentLoadEvent() {
     document.blockUnblockOnload?.(false);
@@ -20683,9 +19573,7 @@ function onSidebarViewChanged({
 }) {
   this.pdfRenderingQueue.isThumbnailViewEnabled = view === SidebarView.THUMBS;
   if (this.isInitialViewSet) {
-    this.store?.setMultiple({
-      sidebarView: view
-    }).catch(() => {});
+    this.store?.set("sidebarView", view).catch(() => {});
   }
 }
 function onUpdateViewarea({
@@ -20706,9 +19594,7 @@ function onUpdateViewarea({
 }
 function onViewerModesChanged(name, evt) {
   if (this.isInitialViewSet && !this.pdfViewer.isInPresentationMode) {
-    this.store?.setMultiple({
-      [name]: evt.mode
-    }).catch(() => {});
+    this.store?.set(name, evt.mode).catch(() => {});
   }
 }
 function onResize() {
@@ -20878,13 +19764,6 @@ function closeEditorUndoBar(evt) {
     this.editorUndoBar.hide();
   }
 }
-function closeSignatureProperties({
-  target
-}) {
-  if (this.signaturePropertiesManager?.shouldCloseOnClick(target)) {
-    this.signaturePropertiesManager.close();
-  }
-}
 function onBeforeUnload(evt) {
   if (this._hasChanges()) {
     evt.preventDefault();
@@ -20896,7 +19775,6 @@ function onBeforeUnload(evt) {
 function onClick(evt) {
   closeSecondaryToolbar.call(this, evt);
   closeEditorUndoBar.call(this, evt);
-  closeSignatureProperties.call(this, evt);
 }
 function onKeyUp(evt) {
   if (evt.key === "Control") {
@@ -21074,10 +19952,6 @@ function onKeyDown(evt) {
           this.secondaryToolbar.close();
           handled = true;
         }
-        if (this.signaturePropertiesManager?.isOpen) {
-          this.signaturePropertiesManager.close();
-          handled = true;
-        }
         if (!this.supportsIntegratedFind && this.findBar?.opened) {
           this.findBar.close();
           handled = true;
@@ -21229,12 +20103,6 @@ function getViewerConfiguration() {
       editorStampParamsToolbar: document.getElementById("editorStampParamsToolbar"),
       editorSignatureButton: document.getElementById("editorSignatureButton"),
       editorSignatureParamsToolbar: document.getElementById("editorSignatureParamsToolbar"),
-      signaturePropertiesButton: document.getElementById("signaturePropertiesButton"),
-      signaturePropertiesPanel: document.getElementById("signaturePropertiesPanel"),
-      signaturePropertiesContainer: document.getElementById("signaturePropertiesContainer"),
-      signaturePropertiesBanner: document.getElementById("signaturePropertiesBanner"),
-      signaturePropertiesList: document.getElementById("signaturePropertiesList"),
-      signaturePropertiesSeparator: document.getElementById("signaturePropertiesSeparator"),
       download: document.getElementById("downloadButton")
     },
     secondaryToolbar: {
@@ -21439,7 +20307,6 @@ function getViewerConfiguration() {
       undoButton: document.getElementById("editorUndoBarUndoButton"),
       closeButton: document.getElementById("editorUndoBarCloseButton")
     },
-    ...{},
     editCommentDialog: {
       dialog: document.getElementById("commentManagerDialog"),
       toolbar: document.getElementById("commentManagerToolbar"),

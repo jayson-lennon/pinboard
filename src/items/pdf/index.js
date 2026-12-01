@@ -1,13 +1,20 @@
-// PDF item: the official pdf.js viewer (vendor/pdfjs → build/pdfjs) embedded as-is in a
-// same-origin iframe. Everything is pdf.js's own: rendering, text selection, the n / N
-// controls, wheel paging, find (Ctrl+F), zoom, and — crucially — highlighting, which the
-// viewer does natively. pinboard adds only two things: it tells the viewer which file to
-// open, and it persists the viewer's highlights into board.json (see viewer.js).
+// PDF item: the pdf.js viewer embedded as-is in a same-origin iframe — the Zotero fork of
+// pdf.js (vendor/pdfjs, pinned; see its VERSION file), not the official build. Everything is
+// pdf.js's own: rendering, text selection, the n / N controls, wheel paging, find (Ctrl+F),
+// zoom, and — crucially — highlighting, which the viewer does natively. pinboard adds only
+// three things: it tells the viewer which file to open, it persists the viewer's highlights
+// into board.json, and it hands the viewer the board's theme mode so the fork's renderer can
+// paint the page dark on a dark board (see viewer.js).
 //
-// Why wholesale rather than hand-built on the pdf.js core: the viewer's selection,
-// paging and highlight tools are battle-tested; re-implementing them on the core library
-// cost several rounds and never matched (DIVERGENCES D-19). The HTML item already frames
-// a document this way; a PDF is the same shape with a different `src`.
+// Why the fork rather than the official viewer: the fork's Blender recolours page content
+// AS IT IS PAINTED — text and vectors onto a paper/ink gradient, images classified so photos
+// are dimmed rather than inverted — which upstream has never had (mozilla/pdf.js#2071). A CSS
+// filter would invert every photo; the official viewer's pageColors collapses to greyscale.
+//
+// Why wholesale rather than hand-built on the pdf.js core: the viewer's selection, paging
+// and highlight tools are battle-tested; re-implementing them on the core library cost
+// several rounds and never matched. The HTML item already frames a document this way; a PDF
+// is the same shape with a different `src`.
 //
 // The contract half is pure and safe to import in Node — the viewer URL is resolved lazily
 // (see viewerUrl()), never at module scope. `mount` is the only export that touches the DOM.
@@ -95,8 +102,9 @@ export function mount(item, ctx = {}) {
   const file = '/' + mediaUrl(item.src).replace(/^\.+\//, '');
   frame.src = `/pdfjs/web/viewer.html?file=${encodeURIComponent(file)}#page=${item.page ?? 1}`;
   // Same origin is required: the host reads the viewer's PDFViewerApplication to persist
-  // highlights. Scripts are required for the viewer itself. pinboard only opens files the
-  // user placed in media/ (see DIVERGENCES.md, the HTML item's accepted trade-off).
+  // highlights, and writes window.theme into it for dark mode. Scripts are required for the
+  // viewer itself. pinboard only opens files the user placed in media/ — the same accepted
+  // trade-off the HTML item makes.
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.setAttribute('tabindex', '-1');
   frame.setAttribute('title', 'PDF');
@@ -107,6 +115,8 @@ export function mount(item, ctx = {}) {
     el: frame,
     kind: 'pdf',
     setInteract(on) { frame.tabIndex = on ? 0 : -1; },
+    // The board calls this on every theme change; the bridge pushes it into the viewer.
+    setMode(mode) { bridge.setMode(mode); },
     get numPages() { return bridge.numPages; },
     // Jump to a page (1-based, clamped by the viewer). Called by this type's key actions.
     setPage(page) { bridge.setPage(page); },

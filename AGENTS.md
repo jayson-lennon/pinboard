@@ -164,6 +164,6 @@ Skills refer to commands by **role**; the table below resolves each role to this
 - `server.py` imports only the Python standard library. No `requirements.txt`.
 - No runtime network fetches: everything is served from `build/` or `media/`.
 - Text and markdown items render in a sandboxed `srcdoc` iframe with `allow-same-origin` only — never add `allow-scripts`.
-- Vanilla JS ES modules. No framework, no state library, no CSS framework. Runtime npm dependencies are `konva`, `shiki` (plus its langs and themes), and `markdown-it`; pdf.js is vendored. The only test dependency is `@playwright/test`. No jsdom, no vitest.
+- Vanilla JS ES modules. No framework, no state library, no CSS framework. Runtime npm dependencies are `konva`, `shiki` (plus its langs and themes), and `markdown-it`; the Zotero fork of pdf.js is vendored (under `vendor/pdfjs/`, pinned — see its `VERSION` file) because its renderer is what gives PDF items dark mode. The only test dependency is `@playwright/test`. No jsdom, no vitest.
 - `src/app/main.js` is the only file that reads DOM ids from `index.html`. It contains no tool names, type names, mode names, or key handlers.
 - DO NOT USE CODE COMMENTS TO WRITE ABOUT "SPEC DIVERGENCES" OR "DIVERGENCES". Code comments in the codebase are not the place to discuss planning information. PLANS ARE NOT PERSISTED.

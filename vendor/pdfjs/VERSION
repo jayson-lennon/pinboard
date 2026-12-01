@@ -1,0 +1,13 @@
+Zotero fork of pdf.js — https://github.com/zotero/pdf.js
+commit 5f95f712bc629ac11159cb4859ed8091fdffa87b (2026-10-14)
+built with: npm ci && npx gulp generic
+vendored: 2026-11-30
+dark-mode renderer: src/display/blender/blender.js (reads window.theme)
+
+This tree is the fork's build/generic output verbatim (minus .map files, the sample PDF and
+the debugger), copied over the previous official mozilla/pdf.js GENERIC release. The fork
+paints pages on the main thread (no pdf.renderer.mjs) so its Blender can recolour page
+content for dark mode; see src/items/pdf/viewer.js for how pinboard sets the theme.
+
+To update: clone the fork at the new commit, npm ci && npx gulp generic, wipe this
+directory, copy build/generic in as above, and bump the lines above.
