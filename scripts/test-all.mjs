@@ -15,9 +15,11 @@ if (!existsSync(new URL('../build/index.html', import.meta.url))) {
   process.exit(1);
 }
 
+// The e2e tier runs inside scripts/e2e-hermetic.sh (a loopback-only network namespace) for
+// the same reason `just e2e` does: the capture browser phones home otherwise.
 const TIERS = [
   ['unit', 'node --test --test-randomize "src/**/*.test.mjs"'],
-  ['e2e', 'npx playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
+  ['e2e', 'scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
   ['keybinds', 'node scripts/check_keybinds.mjs'],
   ['server', 'python3 -m unittest discover -s test -p "test_*.py"'],
 ];

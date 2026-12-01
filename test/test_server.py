@@ -1039,6 +1039,28 @@ class ImportJobTest(unittest.TestCase):
         self.assertEqual(self.server_mod._kebab("insertMetaCSP"), "insert-meta-csp")
         self.assertEqual(self.server_mod._kebab("loadDeferredContentMaxIdleTime"), "load-deferred-content-max-idle-time")
 
+    def test_a_list_option_reaches_the_cli_as_a_json_array(self):
+        # Given an options file whose browserArgs is a list (the one repeatable CLI option)
+        with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
+            f.write(json.dumps({"browserArgs": ["--no-first-run", "--disable-sync"]}))
+        # When a capture job runs
+        job = self.start(self.url("/page"))
+        self.wait(job)
+        # Then the flag is the JSON array the CLI parses, not Python's str() of a list
+        cmd = self.command_line(self.calls[0])
+        self.assertIn("--browser-args=" + json.dumps(["--no-first-run", "--disable-sync"]), cmd)
+        # And a scalar option is still spelled as before
+        self.assertIn("--block-scripts=true", cmd)
+        self.assertNotIn("--block-scripts=True", cmd)
+
+    def command_line(self, call):
+        """The argv CAPTURE() would build for a recorded (url, opts, executable) call."""
+        url, opts, executable = call
+        cmd = [self.server_mod.SINGLE_FILE_BIN or "single-file", url, "--dump-content", "--filename-template={page-title}.html"]
+        for key, value in opts.items():
+            cmd.append("--%s=%s" % (self.server_mod._kebab(key), self.server_mod._flag_value(value)))
+        return cmd
+
 
 if __name__ == "__main__":
     unittest.main()

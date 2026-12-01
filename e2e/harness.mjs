@@ -18,6 +18,26 @@ if (!existsSync(join(root, 'build', 'index.html'))) {
   process.exit(1);
 }
 
+// The Chromium the SingleFile CLI launches for a capture is a stock browser, and a stock
+// browser talks to its vendor on startup — component updates, field-trial fetches, DNS-over-
+// HTTPS — whatever page it was opened on. A capture of a loopback fixture therefore leaves
+// loopback unless the browser is told not to. The host-resolver rule and the dead proxy form
+// the wall (every non-loopback name fails to resolve and every non-loopback route dies at a
+// closed port); the rest switch off the known startup beacons so they fail cheaply rather
+// than retrying against the wall. Passed through the project's singlefile.json, the same
+// knob a user has; the e2e tier simply sets it.
+const CAPTURE_BROWSER_ARGS = [
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-sync',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-features=OptimizationHints,MediaRouter,Translate,NetworkTimeServiceQuerying,DnsOverHttps',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+  '--proxy-server=http://127.0.0.1:9',
+  '--proxy-bypass-list=127.0.0.1;localhost',
+];
+
 // A project directory holding a copy of build/ (whole: pdfjs, themes, chunks — a project
 // without chunks/ 404s on the first code item) and an empty media/. The caller owns its
 // lifetime.
@@ -27,6 +47,8 @@ export function makeProject() {
   // The fixtures, served at /fixtures/<name> so a test can fetch one to build a File.
   cpSync(join(root, 'test/fixtures'), join(dir, 'fixtures'), { recursive: true });
   mkdirSync(join(dir, 'media'), { recursive: true });
+  // Read by the server at each capture job start, so every capture browser is network-isolated.
+  writeFileSync(join(dir, 'singlefile.json'), JSON.stringify({ browserArgs: CAPTURE_BROWSER_ARGS }));
   return dir;
 }
 

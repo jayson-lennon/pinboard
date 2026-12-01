@@ -684,6 +684,10 @@ def _kebab(key):
 def _flag_value(value):
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        # A repeatable option (--browser-args) takes a JSON array; str() would give Python's
+        # single-quoted rendering, which the CLI rejects.
+        return json.dumps(list(value))
     return str(value)
 
 

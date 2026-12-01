@@ -124,8 +124,9 @@ test('a short address makes a narrow card, no wider than it needs to be', async 
 test('a long address makes a card at the maximum width that wraps and grows taller', async ({ page, pinboard }) => {
   // Given an empty board
   await openPage(pinboard);
-  // When a URL far longer than one line is pasted
-  const long = 'https://example.com/' + 'a-very-long-path-segment/'.repeat(12);
+  // When a URL far longer than one line is pasted (a closed local port, so the capture the
+  // paste starts is refused at once and nothing leaves loopback)
+  const long = DEAD + '/' + 'a-very-long-path-segment/'.repeat(12);
   await pasteClipboard(page, { text: long });
   await waitCount(page, 1);
   // Then the card is exactly the maximum width, and taller than one line because the text wraps
@@ -260,8 +261,10 @@ test('pasting plain words adds nothing', async ({ page, pinboard }) => {
 test('a clipboard with an image file AND a URL makes exactly one item: the image', async ({ page, pinboard }) => {
   // Given an empty board
   await openPage(pinboard);
-  // When a web image copy — the picture and its address — is pasted
-  await pasteClipboard(page, { text: 'https://example.com/pic.png', html: '<img src="https://example.com/pic.png">', files: [CHECKER] });
+  // When a web image copy — the picture and its address — is pasted (the address is on a
+  // closed local port: the image FILE wins, but the paste still asks the server to fetch
+  // the address, and that must not leave loopback either)
+  await pasteClipboard(page, { text: DEAD + '/pic.png', html: `<img src="${DEAD}/pic.png">`, files: [CHECKER] });
   await waitCount(page, 1);
   await page.waitForTimeout(300);
   // Then there is exactly one item and it is the picture, not a link
