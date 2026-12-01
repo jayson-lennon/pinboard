@@ -458,8 +458,31 @@ test('buildDoc produces a sandbox-ready srcdoc carrying both palettes and the mo
   assert.match(doc, /<body class="doc-code" style="/);
   assert.match(doc, /--doc-bg-light:#FAFAFA;--doc-bg-dark:#2c2e34;/, 'both backgrounds, from the palettes');
   assert.match(doc, /--doc-fg-light:#383A42;--doc-fg-dark:#e2e2e3;/, 'both foregrounds, from the palettes');
-  assert.match(doc, /\[data-mode="dark"\]\s+\{--doc-bg:var\(--doc-bg-dark\);--doc-fg:var\(--doc-fg-dark\);/);
+  assert.match(doc, /\[data-mode="dark"\], \[data-mode="dark"\] body \{--doc-bg:var\(--doc-bg-dark\);--doc-fg:var\(--doc-fg-dark\);/, 'the dark remap targets root AND body: the variables live on body');
   assert.doesNotMatch(doc, /<script/, 'the document carries no script');
+});
+
+test('the mode remap applies to both the frame root and its body, for every colour, in each mode', () => {
+  // Given the stylesheet every frame embeds, and the seven colour names a frame carries.
+  const css = docStyles({ prose: true });
+  const names = ['bg', 'fg', 'link', 'muted', 'quote', 'code-bg', 'heading'];
+
+  // When reading each mode's remap rule: its selector list and its declarations.
+  const ruleFor = (mode) => {
+    const m = new RegExp(`(^|\\n)(\\[data-mode="${mode}"\\][^\\{]*)\\{([^}]*)\\}`).exec(css);
+    return m ? { selectors: m[2].split(',').map((s) => s.trim()), decls: m[3] } : null;
+  };
+  const light = ruleFor('light');
+  const dark = ruleFor('dark');
+
+  // Then each mode's rule names exactly the root and body, and remaps every colour to that mode's half.
+  for (const [mode, rule] of [['light', light], ['dark', dark]]) {
+    assert.deepEqual(rule?.selectors, [`[data-mode="${mode}"]`, `[data-mode="${mode}"] body`], `${mode}: the remap sits on root AND body, where the palette variables live`);
+    for (const n of names) assert.ok(rule.decls.includes(`--doc-${n}:var(--doc-${n}-${mode});`), `${mode}: --doc-${n} is remapped`);
+  }
+  // And no rule remaps to the OTHER mode's half from inside a rule (light never reads -dark, dark never reads -light).
+  assert.doesNotMatch(light.decls, /-dark\)/);
+  assert.doesNotMatch(dark.decls, /-light\)/);
 });
 
 test('buildDoc defaults to light mode when no mode is given', async () => {
