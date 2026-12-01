@@ -10,8 +10,16 @@ import * as board from '../board/index.js';
 import * as draw from '../draw/index.js';
 import * as laser from '../laser/index.js';
 import * as importer from '../import/index.js';
+import { CONFIG } from '../core/keys.js';
 
 export async function activateAll(host) {
+  // A boot-time DOM flag, not a slice's business: with it on, the stylesheet tints every
+  // selection handle's grab area so the geometry can be eyeballed while it is tuned. It is
+  // on when CONFIG says so OR the URL carries ?debugHandles — the query form needs no
+  // rebuild, so the geometry can be looked at on the build that is already being served.
+  if (CONFIG.debugHandles || new URL(location.href).searchParams.has('debugHandles')) {
+    document.documentElement.dataset.debugHandles = '1';
+  }
   // 1. Persistence first. It listens to the store for 'change'/'camera' and schedules the
   //    save; board.persistCamera() emits 'camera' during ITS activate and relies on a
   //    listener already being registered (Trap 4 in the contract).
@@ -22,7 +30,7 @@ export async function activateAll(host) {
   //    colour. Discovery is async; the app waits on it.
   await themes.activate(host);
 
-  // 3. The shell renders the rail/status/toolbar and installs the toaster. It must exist
+  // 3. The shell renders the rail/toolbar and installs the toaster. It must exist
   //    before any slice calls host.toast() (board's key actions do).
   const shellHandles = shell.activate(host);
 

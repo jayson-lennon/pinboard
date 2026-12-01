@@ -153,8 +153,8 @@ test('double-clicking a video enters INTERACT and shows native controls', async 
   const b = await page.locator('.item[data-id="' + id + '"]').boundingBox();
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  // Then the badge reads INTERACT, the item is outlined, and the video has native controls
-  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  // Then the page mode is interact, the item is outlined, and the video has native controls
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
   await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/interact/);
   expect((await videoEl(page)).controls).toBe(true);
 });
@@ -168,8 +168,8 @@ test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
   // When empty board is clicked
   await page.mouse.click(60, 700);
   await page.waitForTimeout(200);
-  // Then the badge is BOARD and the video has no native controls
-  await expect(page.locator('.status-mode')).toHaveText('BOARD');
+  // Then the page mode is board and the video has no native controls
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
   expect((await videoEl(page)).controls).toBe(false);
 });
 
@@ -223,7 +223,7 @@ test('holding Alt over an item outlines it amber only while held', async ({ page
   expect(await outline()).toBe(before);
 });
 
-test('dragging the rotation grip rotates the item', async ({ page, pinboard }) => {
+test('dragging just outside a corner rotates the item', async ({ page, pinboard }) => {
   // Given a selected, unrotated image
   const { dropFiles, selectItem } = await import('./fixture.mjs');
   pinboard.seedBoard([{ name: 'T' }]);
@@ -232,12 +232,14 @@ test('dragging the rotation grip rotates the item', async ({ page, pinboard }) =
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
   const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
   await selectItem(page, id);
-  const c = await page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return { x: it.x, y: it.y, w: it.w, h: it.h }; }, id);
-  // When the rotation grip (26px above top-centre) is dragged to the right
-  const cx = c.x + c.w / 2, cy = c.y - 26;
+  // When the rotation zone just outside the SE corner is dragged DOWN: the zone's box centre
+  // is the corner on screen, the live ring is past the grip on the diagonal, and pulling the
+  // SE corner straight down swings it a long way around the centre.
+  const zone = await page.locator(`.item[data-id="${id}"] .handle[data-handle="rotate-se"]`).boundingBox();
+  const cx = zone.x + zone.width / 2 + 12, cy = zone.y + zone.height / 2 + 12;
   await page.mouse.move(cx, cy);
   await page.mouse.down();
-  await page.mouse.move(cx + 80, cy - 10, { steps: 8 });
+  await page.mouse.move(cx - 10, cy + 80, { steps: 8 });
   await page.mouse.up();
   await page.waitForTimeout(150);
   // Then the item's rotation is a positive angle

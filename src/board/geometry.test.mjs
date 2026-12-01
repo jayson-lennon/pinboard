@@ -1,10 +1,10 @@
 // Unit tests for the board's pure transform geometry: snapshot, proportional resize,
-// rotation, the interact-modifier check, the cascade offset for centre-placed items, and the
-// content bounds a recenter aims at.
+// rotation, the interact-modifier check, the cascade offset for centre-placed items, the
+// content bounds a recenter aims at, and the import-size reset.
 // No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds } from './geometry.js';
+import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds, resetSize } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -528,4 +528,48 @@ test('contentBounds skips an item whose position is not a number', () => {
   const b = contentBounds([good, bad]);
   // Then the box covers only the well-formed item and nothing throws
   assert.deepEqual(b, { minX: 0, minY: 0, maxX: 100, maxY: 100 });
+});
+
+// ---------- resetSize ----------
+
+test('resetSize restores the import box and keeps the top-left corner where it is', () => {
+  // Given a resized, unrotated item whose top-left corner is at (100, 200)
+  const it = { ...ITEM, rotation: 0, w: 640, h: 320, importSize: { w: 400, h: 200 } };
+  // When the size is reset
+  const r = resetSize(it);
+  // Then the box is the import box, anchored at the same corner
+  assert.deepEqual(r, { x: 100, y: 200, w: 400, h: 200 });
+});
+
+test('resetSize keeps the top-left corner fixed on a rotated item', () => {
+  // Given a resized item rotated 30 degrees
+  const it = { ...ITEM, w: 640, h: 320, importSize: { w: 400, h: 200 } };
+  const corner = topLeftCorner(it);
+  // When the size is reset
+  const r = resetSize(it);
+  // Then the import box's top-left corner lands on the old one (to floating-point noise)
+  assert.equal(r.w, 400);
+  assert.equal(r.h, 200);
+  const after = topLeftCorner({ ...it, ...r });
+  assert.ok(Math.abs(after.x - corner.x) < 1e-9 && Math.abs(after.y - corner.y) < 1e-9);
+});
+
+test('resetSize brings a note font back with the box', () => {
+  // Given a note-like item with a font in its import size
+  const it = { ...ITEM, rotation: 0, w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
+  // When the size is reset
+  const r = resetSize(it);
+  // Then the result carries the import font size as well as the box
+  assert.equal(r.fontSize, 16);
+  assert.equal(r.w, 320);
+  assert.equal(r.h, 48);
+});
+
+test('resetSize returns null when the item has no import size', () => {
+  // Given an item from a board saved before import sizes existed
+  const it = { ...ITEM };
+  // When the size is reset
+  const r = resetSize(it);
+  // Then there is nothing to apply
+  assert.equal(r, null);
 });

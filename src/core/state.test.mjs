@@ -741,6 +741,109 @@ test('serialize places the pinned key after rotation and before the type’s own
   assert.ok(keys.indexOf('pinned') < keys.indexOf('page'), 'pinned precedes the type’s own fields');
 });
 
+// ---------- serialize: the import size (what a corner-grip double-click restores) ----------
+
+test('normalizeItem loads an item with no importSize as having none', () => {
+  // Given a raw item from a board saved before the field existed.
+  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100 };
+
+  // When normalising it.
+  const item = normalizeItem(raw);
+
+  // Then the key is absent, not an empty object: there is no reset target.
+  assert.equal('importSize' in item, false);
+});
+
+test('normalizeItem keeps a well-formed importSize', () => {
+  // Given a raw item carrying an import size.
+  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 200, h: 150, importSize: { w: 640, h: 480 } };
+
+  // When normalising it.
+  const item = normalizeItem(raw);
+
+  // Then the import size comes through as { w, h } with no font key.
+  assert.deepEqual(item.importSize, { w: 640, h: 480 });
+});
+
+test('normalizeItem keeps a note font inside its importSize', () => {
+  // Given a note whose import size records the font it was created at.
+  const raw = { id: 'n', type: 'note', src: '', w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
+
+  // When normalising it.
+  const item = normalizeItem(raw);
+
+  // Then the font survives with the box.
+  assert.deepEqual(item.importSize, { w: 320, h: 48, fontSize: 16 });
+});
+
+// Junk a hand-edited board could carry in the field. Nothing but a finite positive w and h
+// is a reset target.
+const IMPORT_JUNK = [
+  ['null', null],
+  ['a string', '640x480'],
+  ['an empty object', {}],
+  ['a zero width', { w: 0, h: 480 }],
+  ['a negative height', { w: 640, h: -1 }],
+  ['a non-numeric width', { w: 'wide', h: 480 }],
+];
+
+for (const [what, value] of IMPORT_JUNK) {
+  test(`normalizeItem drops ${what} in the importSize field`, () => {
+    // Given a raw item whose importSize field holds ${what}.
+    const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, importSize: value };
+
+    // When normalising it.
+    const item = normalizeItem(raw);
+
+    // Then the key is absent: junk in loads as no reset target.
+    assert.equal('importSize' in item, false);
+  });
+}
+
+test('normalizeItem drops a junk font from an otherwise valid importSize', () => {
+  // Given an import size with a good box and a non-numeric font.
+  const raw = { id: 'n', type: 'note', src: '', w: 100, h: 100, importSize: { w: 320, h: 48, fontSize: 'big' } };
+
+  // When normalising it.
+  const item = normalizeItem(raw);
+
+  // Then the box is kept and the font key is not.
+  assert.deepEqual(item.importSize, { w: 320, h: 48 });
+});
+
+test('serialize writes no importSize key for an item without one, so an existing board stays byte-identical', () => {
+  // Given an item built the way the app builds one for an older board.
+  const item = textWith({});
+
+  // When writing it to disk.
+  const saved = savedItem(item);
+
+  // Then the key is absent.
+  assert.equal('importSize' in saved, false);
+});
+
+test('serialize writes the importSize after the type’s own fields', () => {
+  // Given a PDF item with an import size, so the type has fields of its own.
+  const item = normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, importSize: { w: 640, h: 480 } });
+
+  // When writing it to disk and reading the key order back.
+  const keys = Object.keys(savedItem(item));
+
+  // Then importSize is last: no type owns it and none may clobber it.
+  assert.equal(keys[keys.length - 1], 'importSize');
+});
+
+test('serialize → normalize round-trips an importSize, font included', () => {
+  // Given a board holding one note with an import size that carries a font.
+  const b = boardWith(textWith({ importSize: { w: 320, h: 48, fontSize: 16 } }));
+
+  // When writing it to disk and loading it again.
+  const back = normalize(JSON.parse(serialize(b)));
+
+  // Then the import size comes back exactly.
+  assert.deepEqual(back.tabs[0].items[0].importSize, { w: 320, h: 48, fontSize: 16 });
+});
+
 // ---------- History ----------
 
 test('History: undo on an empty history returns false', () => {

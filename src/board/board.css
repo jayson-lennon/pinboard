@@ -23,12 +23,13 @@
 
 .rail {
   position: absolute;
-  top: var(--edge);
+  /* Below the toolbar, which shares the top of the window and is wide enough to reach the
+     rail's top row: the first tab must never sit under a toolbar button. */
+  top: calc(var(--toolbar-b) + var(--edge));
   bottom: var(--edge);
   left: var(--rail-left);
   right: var(--rail-right);
   width: var(--rail-w);
-  margin-top: calc(var(--rail-h) + var(--edge));
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -41,35 +42,6 @@
   overflow-x: hidden;
   transition: transform 220ms ease, opacity 220ms ease;
   z-index: 20;
-}
-
-
-/* status strip: sits directly above the rail, in the rail's area.
-   Two compact rows: [mode badge] [n / total]  /  [modifier] [tab name] */
-.status {
-  position: absolute;
-  top: var(--edge);
-  left: var(--rail-left);
-  right: var(--rail-right);
-  width: var(--rail-w);
-  height: var(--rail-h);
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  grid-template-areas: "mode mod pos" "tab tab pos";
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 0;
-  padding: 4px 10px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 11px;
-  line-height: 1.3;
-  letter-spacing: 0.02em;
-  z-index: 21;
-  transition: transform 220ms ease, opacity 220ms ease;
-  white-space: nowrap;
-  overflow: hidden;
 }
 
 
@@ -155,7 +127,7 @@
    lives under <body>, so it is scoped by its own class): neither can be the wrapper. The
    wrapper carries `item-link` too — the type class every wrapper has — and an unscoped rule
    here gave it overflow:hidden, which clipped the chip and the capture bar that hang above
-   the item. The link was the one type whose content rule collided with its own wrapper. */
+   the item AND the selection handles that reach outside it. The link was the one type whose content rule collided with its own wrapper. */
 .item-content > .item-link,
 .item-link.item-link-measure {
   padding: 12px; font: 13px/1.4 var(--font);
@@ -244,7 +216,10 @@
    The visible box is drawn on the inner .item-filename-box. */
 .item-filename {
   position: absolute; left: 0; bottom: 100%;
-  z-index: 3;
+  /* Above the selection overlay (z 3), whose NW grip's hit area reaches up under this
+     chip: the pushpin must win the click, not the grip. The grip's PAINT still shows
+     over the chip box — that is .handle-grip's own z-index, in the item's context. */
+  z-index: 4;
   display: none; align-items: center; gap: 4px;
   max-width: 100%;
   margin: 0; padding: 0 0 6px 0;
@@ -300,7 +275,11 @@
    spinner is visible on a link the moment it is pasted. */
 .item-capture-bar {
   position: absolute; right: 0; bottom: 100%;
-  z-index: 3;
+  /* The chip's z, for the chip's reason: above the selection overlay (z 3), whose NE
+     rotation zone's reach extends up under this bar — the spinner and the bar's buttons
+     must win the click, not the zone. (At z 3 the two were equals and DOM order let the
+     zone sit on the spinner of a freshly pasted, selected link.) */
+  z-index: 4;
   display: none; align-items: center; gap: 4px;
   max-width: 100%;
   /* The reach hugs the item's top edge and extends down to it, exactly as the chip's does,
@@ -379,6 +358,15 @@
 @media (prefers-reduced-motion: reduce) { .item-capture-spin { animation-duration: 2s; } }
 
 /* selection frame + handles (uniform across item types) */
+/* A selected item paints above every other item. Wrappers are positioned siblings with no
+   z-index, so they paint in DOM order — and the handles, which now reach well past the
+   item's edge, would be covered by any later item's body (the pointer still reached them,
+   since that item's shield stops at its own edge, but the paint was hidden under it). */
+/* A selected item paints above every other item. Wrappers are positioned siblings with no
+   z-index, so they paint in DOM order, and a later item's body would cover an earlier
+   item's handles — which now reach well past its edge — wherever the two overlap. */
+.item.selected { z-index: 1; }
+
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }
 
 .item.selected.interact > .item-content { outline-color: var(--amber); }
@@ -389,30 +377,178 @@
    handles live inside its own wrapper and are not affected. */
 #item-layer.spotlight .item:not(.selected) { opacity: 0.25; transition: opacity 160ms ease; }
 
-.item-handles { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.item-handles {
+  position: absolute; inset: 0; pointer-events: none;
+  /* UNDER the filename chip (z 4), so the chip's pushpin wins the click where the NW
+     grip's hit area reaches up under it. The grips' PAINT is lifted separately —
+     .handle-grip, z 6 — so it still shows over the chip box. */
+  z-index: 3;
+}
 
+/* Selection handles. The board sets each node's width/height inline (in board units, from
+   CONFIG and the camera scale) and data-kind (rotate | resize) plus data-handle (its name:
+   nw/ne/sw/se, e, or rotate-<corner>). Everything below keys off those two attributes, so
+   the SHAPE lives in exactly one rule: change `border-radius` on .handle-grip to make the
+   grips square.
+
+   Every rule below keys on TWO attributes and nothing else: data-kind picks resize or
+   rotate, data-corner picks the corner. No rule names a handle. The board writes both from
+   handles.js, which is where the inventory lives; this block is where the SHAPE lives.
+
+   Each handle is TWO layers:
+     .handle      the BOX: a square sized by the board, centred ON its corner by a margin, in
+                  the ITEM's frame (the overlay turns with the item). Listeners live here.
+     ::before     the HIT SURFACE: inset 0, border-radius 50% — a full circle, the same
+                  circle the grip is painted as. It carries the clip-path for the one kind of
+                  handle that is clipped (the rotation zone, below). It is a pseudo-element
+                  on purpose: a clip-path on .handle itself clips the painted child too, and
+                  the grip's ring lost a corner to that once.
+     .handle-grip the PAINTED part, a child: counter-rotated by -rotation so the visible
+                  circle and the I-beam stay upright and the same size on screen. It paints
+                  only for a resize grip (the edge grip paints its I-beam instead) and never
+                  takes the pointer.
+   A RESIZE grip is a full circle, hit area and paint alike, overlapping the item. A
+   ROTATION zone is a bigger circle on the same corner, clipped to the half OUTSIDE the item
+   so nothing rotates from inside it, painted first by the board so the grip sits over its
+   centre: a press on the corner resizes, a press just outside it rotates, a press inside
+   the item drags it. To make every handle a square, change `border-radius: 50%` to `0` on
+   .handle::before and .handle-grip — that is the whole of the shape. */
 .handle {
-  position: absolute; width: 12px; height: 12px; pointer-events: auto;
-  background: var(--on-accent); border: 1.5px solid var(--accent); border-radius: 50%;
+  position: absolute; pointer-events: none;
+  /* Centred on its anchor by a margin the board sets from the size (-size/2), NOT a
+     transform: a transform would make this a stacking context, and the painted grip
+     (.handle-grip, z 6) must rise above the chip box (z 4) in the item's own context. */
+}
+/* A resize grip is a stacking context of its own, ABOVE the rotation zones (which sit at
+   z 0). The two overlap at every corner, and without this the grip's box is z-index: auto —
+   not a context — while a zone's box is one; the painting order then puts the zone's tint
+   over the grip's outer quadrant and its clip edge (the item's edge) cut the disc diagonally,
+   whatever z-index the grip's painted child carried, since that child never shared a context
+   with the zone. Ordered by number, not by DOM order, so it survives the append order. */
+.handle[data-kind="resize"] { z-index: 1; }
+.handle[data-kind="rotate"] { z-index: 0; }
+
+/* The HIT SURFACE is a pseudo-element, not the element. The clip-path below shapes what a
+   press lands on — and a clip-path on an element clips its CHILDREN's paint too. The painted
+   grip (.handle-grip) is a child, so clipping the element cut the grip's ring at the notch:
+   a corner of the circle was missing on every item. A ::before carries the clip and takes
+   the pointer; the real children paint unclipped. */
+.handle::before { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: auto; }
+
+/* THE ANCHOR. A corner handle's box is centred ON the corner (by the margin the board sets
+   from its size), in the item's own frame. Keyed on data-corner alone, so a corner's zone and
+   its grip share one rule. The anchor is on the ELEMENT, never on its ::before: a pseudo-
+   element is positioned inside its own .handle box, so `left: 100%` there slid the pseudo-
+   element within the zone and piled every zone on the overlay's origin (the NW corner). */
+.handle[data-corner="nw"] { left: 0;    top: 0; }
+.handle[data-corner="ne"] { left: 100%; top: 0; }
+.handle[data-corner="sw"] { left: 0;    top: 100%; }
+.handle[data-corner="se"] { left: 100%; top: 100%; }
+
+/* A ROTATION zone grabs only OUTSIDE the item: the L whose notch reaches the corner, in the
+   item's own frame — the hit area turns with the item — so the cut always faces inward, at
+   any angle. ONE rule, not four polygons: the notch is the quadrant from the box centre to
+   one outer corner, and which corner is the only thing that differs per corner. --ox/--oy
+   name that corner: the one the item lies behind, as seen from this zone. (Vertex list
+   verified against the four hand-written polygons it replaces: zero mismatching sample
+   points at 400x400 on every corner.) */
+.handle[data-kind="rotate"]::before {
+  clip-path: polygon(
+    calc(100% - var(--ox)) var(--oy), calc(100% - var(--ox)) calc(100% - var(--oy)),
+    var(--ox) calc(100% - var(--oy)), var(--ox) 50%, 50% 50%, 50% var(--oy));
+}
+.handle[data-corner="se"]::before { --ox: 0%;   --oy: 0%; }    /* item is up-left of an SE zone */
+.handle[data-corner="nw"]::before { --ox: 100%; --oy: 100%; }  /* item is down-right of an NW zone */
+.handle[data-corner="ne"]::before { --ox: 0%;   --oy: 100%; }
+.handle[data-corner="sw"]::before { --ox: 100%; --oy: 0%; }
+
+/* A RESIZE grip has NO clip. Its hit area is the whole circle the grip is painted as,
+   overlapping the item — every point on the disc takes the pointer, the quadrant deepest
+   inside the corner included. A press deep inside the item falls through to the item because
+   the circle ends 16px from the corner, not because anything was cut out of it. */
+
+/* Resize cursors, two not four: a diagonal pair shares one. Resize only — the rotation zone
+   on the same corner has its own cursor, below. */
+.handle[data-kind="resize"][data-corner="nw"]::before,
+.handle[data-kind="resize"][data-corner="se"]::before { cursor: nwse-resize; }
+.handle[data-kind="resize"][data-corner="ne"]::before,
+.handle[data-kind="resize"][data-corner="sw"]::before { cursor: nesw-resize; }
+
+.handle-grip {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  /* Above the chip box (z 4): the painted grip is the topmost paint in the item, so no
+     inner element's corner ever shows over a resize handle. It takes no pointer and its
+     parent overlay is under the chip, so the pushpin still wins its click. */
+  z-index: 6;
+  /* Undo the wrapper's rotation: a rotated 32px box has a 45px screen footprint, which
+     reads as the grip "growing" while the item turns. Translate is on the parent; here only
+     the turn is undone, about the grip's centre. */
+  transform: rotate(var(--counter, 0deg));
+}
+
+/* The PAINTED grip is half the hit area's diameter, centred in it (inset 25%): the eye is
+   shown a small circle while the grab area around it stays the comfortable 32px. */
+.handle[data-kind="resize"] > .handle-grip {
+  inset: 25%;
+  background: var(--on-accent); border: 1.5px solid var(--accent);
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-.grip-nw { left: -7px; top: -7px; cursor: nwse-resize; }
+/* Right-edge midpoint grip: width only (items whose view asks for it). An orange BLOCK —
+   not the thin I-beam, which was too small to see — because what it changes is where the
+   text wraps. The hit area is the usual circle on the midpoint, clipped to the half outside
+   the right edge. The edge grip paints no circle of its own: the block stands alone. */
+.handle[data-handle="e"] {
+  left: 100%; top: 50%;
+}
+.handle[data-handle="e"]::before {
+  cursor: ew-resize;
+  /* Reachable ON the edge, not only outside it: a grip that sits on an edge must be
+     grabbable exactly there, so the clip keeps a little of the inside (x >= 35%) too. */
+  clip-path: polygon(35% 0, 100% 0, 100% 100%, 35% 100%);
+}
 
-.grip-ne { right: -7px; top: -7px; cursor: nesw-resize; }
+/* The edge grip's block turns WITH the box — it is parallel to the edge it drags, so on a
+   rotated note it is rotated too. It is the one painted part that does not counter-rotate,
+   and it fills its hit area (it is a glyph, not a circle). */
+.handle[data-handle="e"] > .handle-grip {
+  inset: 0; background: none; border: 0; box-shadow: none; border-radius: 0;
+  display: grid; place-items: center;
+  transform: none;
+}
 
-.grip-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.handle[data-handle="e"] > .handle-grip::before {
+  content: ''; width: 38%; height: 62%;
+  background-color: var(--amber);
+  border-radius: 2px;
+}
 
-.grip-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+/* The rotation zone: invisible, only its reach exists. Its cursor is a curved arrow — no
+   CSS keyword says "rotate", and `grab` reads as a hand. The SVG is inline (no fetch), kept
+   under 32px (Chromium ignores larger cursors), hot-spot at its centre; `grab` follows as
+   the fallback for an engine that rejects the data URL. It reads on a light board and a dark
+   one — a cursor cannot take a theme variable, and the board is either — by a thin WHITE
+   outline behind each dark part, never a fat halo under a thin line: a 4.2px white stroke
+   under a 2.2px dark one bled 1px out of every edge and read as a blur. The outline is the
+   same geometry drawn once wider in white, then the dark part on top: the arc is an OPEN,
+   UNFILLED stroked line (fill='none' — a filled open arc closes into a black pie, which
+   read as a black disc in light mode) and the head a filled triangle. */
+.handle[data-kind="rotate"]::before {
+  cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g stroke-linejoin='round' stroke-linecap='round'><path d='M18.5 12a6.5 6.5 0 1 1-2.77-5.33' fill='none' stroke='%23fff' stroke-width='3.6'/><path d='M19.6 3.4l.5 6.3-5.75-2.35z' fill='%23fff' stroke='%23fff' stroke-width='2'/><path d='M18.5 12a6.5 6.5 0 1 1-2.77-5.33' fill='none' stroke='%23111' stroke-width='2'/><path d='M19.6 3.4l.5 6.3-5.75-2.35z' fill='%23111'/></g></svg>") 12 12, grab;
+}
 
-/* Right-edge midpoint grip: width only (items whose view asks for it). Rotates with the item. */
-.grip-e { right: -7px; top: 50%; margin-top: -7px; cursor: ew-resize; }
+/* Debug: with CONFIG.debugHandles on, the boot sets data-debug-handles on <html> and every
+   handle's grab area AND its visible grip are tinted, so the geometry can be eyeballed. */
+html[data-debug-handles="1"] .handle[data-kind="resize"]::before {
+  background: rgba(0, 120, 255, 0.35); outline: 1px dashed #00a0ff;
+}
 
-.grip-rotate { left: 50%; top: -26px; margin-left: -7px; background: var(--amber); border-color: var(--on-accent); cursor: grab; }
+html[data-debug-handles="1"] .handle[data-kind="resize"] > .handle-grip {
+  background: rgba(0, 120, 255, 0.55); outline: 1px dashed #00a0ff;
+}
 
-.item-handles::before {
-  content: ''; position: absolute; left: 50%; top: -14px; width: 1.5px; height: 14px;
-  background: var(--amber); transform: translateX(-50%);
+html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
+  background: rgba(255, 0, 120, 0.28); outline: 1px dashed #ff0080;
 }
 
 
@@ -460,13 +596,23 @@
 
 .item-note .item-note-input::placeholder { color: var(--fg-dim); opacity: 1; }
 
-/* The note's mini toolbar: floats above the note (clearing the rotation grip), shown only
-   while the note is the selected item. Rotates with the item, like the grips. */
-.item-note .note-toolbar {
-  position: absolute;
-  /* Anchored by its BOTTOM edge above the rotation grip (the grip spans -32px..-20px), with
-     6px of air, so the grip stays reachable whatever the toolbar's height. */
-  bottom: calc(100% + 38px); left: 24px;
+/* The note's mini toolbar: shown only while the note is the selected item. It is mounted in
+   #floating — a top-level layer in the chrome band, above strokes (z 5) and the rail (z 20) —
+   so a stroke drawn over the note never paints over the toolbar: the toolbar is chrome, not
+   content. The board positions it in SCREEN coordinates from the note's rotated box, so it
+   stays upright and does not tilt with the note. */
+.floating {
+  /* A zero-size anchor, not a full-window sheet: anything that spans the window at this
+     z-index would sit above the rail (z 20) and intercept hit-testing on it, even with
+     pointer-events: none. Children are position: fixed and place themselves. */
+  position: absolute; left: 0; top: 0; width: 0; height: 0;
+  z-index: 22;
+  pointer-events: none;
+}
+
+#floating .note-toolbar {
+  position: fixed;
+  /* The board sets left/top in screen px (see placeToolbar); nothing else positions it. */
   display: flex; align-items: center; gap: 6px;
   padding: 4px 6px;
   background: var(--bg-panel);
@@ -477,20 +623,16 @@
   font: 12px var(--font);
   white-space: nowrap;
   cursor: default;
-  /* The handle overlay is pointer-events: none (only the grips take the pointer); the toolbar
-     must take it back or every click falls through to the board. */
+  /* #floating is pointer-events: none; the toolbar must take it back or every click falls
+     through to the board. */
   pointer-events: auto;
-  z-index: 4;
 }
 
-/* Flipped below the note when there is no room above it (the board decides per placement). */
-.item-note .note-toolbar.below { bottom: auto; top: calc(100% + 8px); }
+#floating .note-tb-group { display: inline-flex; align-items: center; gap: 2px; }
 
-.item-note .note-tb-group { display: inline-flex; align-items: center; gap: 2px; }
-
-.item-note .note-tb-btn,
-.item-note .note-tb-size,
-.item-note .note-tb-face {
+#floating .note-tb-btn,
+#floating .note-tb-size,
+#floating .note-tb-face {
   height: 22px;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -501,28 +643,28 @@
   cursor: pointer;
 }
 
-.item-note .note-tb-btn:hover,
-.item-note .note-tb-size:hover,
-.item-note .note-tb-face:hover { background: var(--border); }
+#floating .note-tb-btn:hover,
+#floating .note-tb-size:hover,
+#floating .note-tb-face:hover { background: var(--border); }
 
-.item-note .note-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+#floating .note-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 
-.item-note .note-tb-size { width: 44px; text-align: center; padding: 0 2px; cursor: text; }
+#floating .note-tb-size { width: 44px; text-align: center; padding: 0 2px; cursor: text; }
 /* No native number spinner: the toolbar has its own − / + buttons, and Firefox draws one
    whenever appearance is left at auto. `appearance: textfield` is the standard; Chromium
    needs the two pseudo-elements hidden as well. */
-.item-note .note-tb-size { appearance: textfield; -moz-appearance: textfield; }
-.item-note .note-tb-size::-webkit-inner-spin-button,
-.item-note .note-tb-size::-webkit-outer-spin-button { appearance: none; margin: 0; }
+#floating .note-tb-size { appearance: textfield; -moz-appearance: textfield; }
+#floating .note-tb-size::-webkit-inner-spin-button,
+#floating .note-tb-size::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
-.item-note .note-tb-step { width: 22px; padding: 0; }
+#floating .note-tb-step { width: 22px; padding: 0; }
 
-.item-note .note-tb-bold { font-weight: 700; }
-.item-note .note-tb-italic { font-style: italic; }
+#floating .note-tb-bold { font-weight: 700; }
+#floating .note-tb-italic { font-style: italic; }
 
-.item-note .note-tb-swatches { display: inline-flex; align-items: center; gap: 3px; }
+#floating .note-tb-swatches { display: inline-flex; align-items: center; gap: 3px; }
 
-.item-note .note-tb-swatch {
+#floating .note-tb-swatch {
   width: 16px; height: 16px;
   padding: 0;
   border: 1.5px solid var(--border);
@@ -533,7 +675,7 @@
   overflow: hidden;
 }
 
-.item-note .note-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+#floating .note-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
 
-.item-note .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
-.item-note .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
+#floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

@@ -1,10 +1,10 @@
-/* // The shell slice: #app, the tab rail, the status strip, the toolbar container, toasts, hide-for-recording. */
+/* // The shell slice: #app, the tab rail, the toolbar container, toasts, hide-for-recording. */
 
 
 #app { position: fixed; inset: 0; overflow: hidden; }
 
 
-/* ---------- chrome: rail, status strip, toolbar ----------
+/* ---------- chrome: rail, toolbar ----------
    Chrome floats over the board. data-rail-side decides the edge; data-hidden="1"
    slides chrome off-screen; data-reveal="1" slides it back while the pointer is near. */
 
@@ -142,21 +142,11 @@
 }
 .tab-dock:hover { color: var(--fg); border-color: var(--fg-dim); background: var(--bg-panel-2); }
 
-.status-mode {
-  grid-area: mode;
-  font-weight: 700; padding: 1px 7px; border-radius: 4px;
-  background: var(--item-bg); color: var(--fg);
-}
 
-.status-mode[data-mode="INTERACT"] { background: var(--amber); color: var(--on-amber); }
 
-.status-mode[data-mode="DRAW"] { background: var(--stroke, #ff3b30); color: var(--on-accent); }
 
-.status-mod { grid-area: mod; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
 
-.status-tab { grid-area: tab; color: var(--fg); overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 
-.status-pos { grid-area: pos; color: var(--fg-dim); font-variant-numeric: tabular-nums; align-self: center; }
 
 .tool-btn {
   border: 0; background: transparent; color: var(--fg-dim); font: inherit;
@@ -181,23 +171,21 @@
 
 
 /* ---------- hide-for-recording ---------- */
-#app[data-hidden="1"] .rail,
-#app[data-hidden="1"] .status {
+#app[data-hidden="1"] .rail {
   transform: translateX(calc(var(--rail-sign) * (var(--rail-w) + var(--edge) + 4px)));
   opacity: 0;
 }
 
 #app[data-hidden="1"] .toolbar { transform: translate(-50%, calc(-100% - var(--edge) - 4px)); opacity: 0; }
 
-#app[data-hidden="1"][data-reveal="1"] .rail,
-#app[data-hidden="1"][data-reveal="1"] .status {
+#app[data-hidden="1"][data-reveal="1"] .rail {
   transform: translateX(0); opacity: 1;
 }
 
 #app[data-hidden="1"][data-reveal="1"] .toolbar { transform: translate(-50%, 0); opacity: 1; }
 
-/* Chrome (rail, status, toolbar, toasts, help) is never selectable, interact or not. */
-.rail, .status, .toolbar, .toasts, .tab, .toast, .help-backdrop { user-select: none; -webkit-user-select: none; }
+/* Chrome (rail, toolbar, toasts, help) is never selectable, interact or not. */
+.rail, .toolbar, .toasts, .tab, .toast, .help-backdrop { user-select: none; -webkit-user-select: none; }
 
 
 /* ---------- shortcuts popup ----------
@@ -255,7 +243,7 @@
    the board. Do not add --edge here: that was the bug that parked the strip 10px off. */
 .rail-resize {
   position: absolute;
-  top: calc(var(--edge) + var(--rail-h) + var(--edge));
+  top: calc(var(--toolbar-b) + var(--edge));
   bottom: var(--edge);
   width: 12px;
   z-index: 22;

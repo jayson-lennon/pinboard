@@ -37,10 +37,6 @@ link card with a toast saying it could not be captured.
 - **Tab rail** — a vertical list of tabs on the right edge. The `⇄` button under `+` flips
   it to the other edge, and dragging its inner edge resizes it (60px to half the window).
   Both are saved with the board. The tab order is the show order.
-- **Status strip** — directly above the rail. Shows the current **mode**
-  (`BOARD`, `INTERACT`, or `DRAW · tool`), the interact key, the current tab's name,
-  and your position (`2 / 5`). The mode badge is grey for BOARD, amber for INTERACT,
-  and your pen colour while drawing.
 - **Toolbar** — top centre: tools, pen colours, stroke widths.
 - **The board** — everything else.
 
@@ -108,14 +104,20 @@ double-clicking (see below).
 
 ## Working with items
 
-Click an item to select it — you'll see four corner grips and a round grip above it.
+Click an item to select it — you'll see four round corner grips. Each grip's grab area
+is a circle that overlaps the item, and just **outside** each corner there is an invisible
+rotation zone (a larger circle under the grip), so you never rotate by accident when aiming
+at a corner, and never rotate from inside the item.
 
 - **Move:** drag it.
 - **Resize:** drag a corner grip. Resizing keeps the item's proportions. Hold `Ctrl` while
   dragging to stretch it freely instead — width and height move independently. You can tap
   `Ctrl` mid-drag to switch, and for images and PDFs letting go of `Ctrl` snaps the item back
   to its real proportions (the file's, the page's).
-- **Rotate:** drag the round grip. Hold `Shift` to snap to 15° steps.
+- **Rotate:** drag just outside any corner (the cursor becomes a curved arrow). Hold `Shift`
+  to snap to 15° steps. **Double-click** outside a corner to set the rotation back to 0.
+- **Reset size:** double-click a corner grip to put the item back to the size it had when
+  it was imported (a note: its created size and font). Both resets are one undo step.
 - **Delete:** `Delete` or `Backspace`. **Duplicate:** `Ctrl+D`.
 - **Nudge:** arrow keys (1px; hold `Shift` for 10px).
 - **Stack order:** `]` brings an item forward, `[` sends it back.
@@ -262,7 +264,7 @@ deletes, duplicates — in one history.
 
 ## Hide for recording
 
-Press `H`. The rail, status strip, and toolbar slide off-screen. Move the pointer to
+Press `H`. The rail and the toolbar slide off-screen. Move the pointer to
 the rail's edge (or the top edge) and they slide back out; move away and they
 retract. `H` again to bring them back for good.
 
@@ -295,7 +297,7 @@ At the right end of the toolbar are two controls:
   Latte** — so you can try switching between themes of the same mode. Each theme is named for
   its palette, and its code and markdown colours follow that palette.
 
-The whole app follows — the rail, status strip, toolbar, board grid, selection handles
+The whole app follows — the rail, toolbar, board grid, selection handles
 and the document items. Your choice is saved in `board.json` with the rest of the board,
 so it's the same when you come back. (The PDF and live-HTML viewers keep their own
 colours; a web page is rendered as its author wrote it.)
@@ -348,7 +350,7 @@ the browser console rather than breaking the app.
 | `Page Up` | Previous tab |
 | `Page Down` | Next tab |
 | `Shift+Delete` | Delete the current tab (asks for confirmation) |
-| `H` | Hide chrome for recording (rail, status, toolbar slide to the edges) |
+| `H` | Hide chrome for recording (rail and toolbar slide to the edges) |
 | `Shift+/ / Escape` | Show keyboard shortcuts (Escape or ? closes) |
 | `Delete / Backspace` | Delete the selected item(s) |
 | `Ctrl+D` | Duplicate the selected item(s) |
@@ -378,7 +380,8 @@ the browser console rather than breaking the app.
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
 sideways · double-click an item = interact · hold `Alt` over an item = interact while held ·
-hold `Ctrl` during a corner drag = free (non-proportional) resize ·
+hold `Ctrl` during a corner drag = free (non-proportional) resize · double-click a corner
+grip = reset to the imported size · double-click just outside a corner = reset rotation ·
 with the laser on (`K`) the cursor is hidden and the trail follows the mouse, clicks unchanged.
 
 ## License

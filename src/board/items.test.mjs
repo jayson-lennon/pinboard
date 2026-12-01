@@ -170,6 +170,25 @@ test('a duplicate of an unpinned item is unpinned', () => {
   assert.equal(c.pinned, false);
 });
 
+test('a duplicate carries the source import size unchanged, so its reset lands where the source’s would', () => {
+  // Given one item that was resized away from its import size
+  const s = storeWith(item('a', 10, 20, { w: 640, h: 320, importSize: { w: 320, h: 200 } }));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then the copy's import size is the source's, by value, not a shared reference
+  assert.deepEqual(c.importSize, { w: 320, h: 200 });
+  assert.notEqual(c.importSize, s.tab.items[0].importSize);
+});
+
+test('a duplicate of an item with no import size has none', () => {
+  // Given one item from a board saved before import sizes existed
+  const s = storeWith(item('a', 10, 20));
+  // When duplicated
+  const [c] = ops.duplicate(s, new Set(['a']));
+  // Then the copy has no reset target either
+  assert.equal('importSize' in c, false);
+});
+
 test('a duplicate does not mutate the original', () => {
   // Given one item at (10, 20)
   const s = storeWith(item('a', 10, 20));

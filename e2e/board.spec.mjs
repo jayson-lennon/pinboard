@@ -11,7 +11,7 @@ const CHECKER = fx('checker.png', 'image/png');
 const VIDEO = fx('six-seconds.mp4', 'video/mp4');
 const HTML = fx('widget.html', 'text/html');
 
-const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent ?? '');
+const mode = (page) => page.evaluate(() => (document.getElementById('app').dataset.mode ?? '').toUpperCase());
 const items = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => ({ id: i.id, type: i.type, x: i.x, y: i.y, w: i.w, h: i.h, page: i.page })));
 const byType = async (page, type) => (await items(page)).find((i) => i.type === type);
 const camera = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
@@ -226,7 +226,7 @@ test('clicking empty board clears the selection', async ({ page, pinboard }) => 
 
 // ---------- interact ----------
 
-test('double-clicking an item enters INTERACT with an amber badge and an amber outline', async ({ page, pinboard }) => {
+test('double-clicking an item enters INTERACT: the page carries the mode and the item an amber outline', async ({ page, pinboard }) => {
   // Given four dropped items in BOARD mode
   await dropFour(page, pinboard);
   const html = await byType(page, 'html');
@@ -234,13 +234,12 @@ test('double-clicking an item enters INTERACT with an amber badge and an amber o
   const b = await box(page, html.id);
   await page.mouse.dblclick(b.x + 60, b.y + 50);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  // Then the badge reads INTERACT on amber, and the item carries the interact class
-  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
-  await expect(page.locator('.status-mode')).toHaveAttribute('data-mode', 'INTERACT');
-  const badge = await page.locator('.status-mode').evaluate((el) => getComputedStyle(el).backgroundColor);
-  const amber = await page.evaluate(() => { const p = document.createElement('div'); p.style.outlineColor = 'var(--amber)'; document.body.append(p); const c = getComputedStyle(p).outlineColor; p.remove(); return c; });
-  expect(badge).toBe(amber);
+  // Then the page's mode flag reads interact, and the item carries the interact class with an amber outline
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
   await expect(page.locator('.item[data-id="' + html.id + '"]')).toHaveClass(/interact/);
+  const outline = await page.locator('.item[data-id="' + html.id + '"] > .item-content').evaluate((el) => getComputedStyle(el).outlineColor);
+  const amber = await page.evaluate(() => { const p = document.createElement('div'); p.style.outlineColor = 'var(--amber)'; document.body.append(p); const c = getComputedStyle(p).outlineColor; p.remove(); return c; });
+  expect(outline).toBe(amber);
 });
 
 test('in INTERACT the item content takes the pointer instead of the shield', async ({ page, pinboard }) => {
@@ -257,7 +256,7 @@ test('in INTERACT the item content takes the pointer instead of the shield', asy
   expect(hit.inside).toBe(true);
 });
 
-test('an empty-board click leaves INTERACT and the badge returns to BOARD', async ({ page, pinboard }) => {
+test('an empty-board click leaves INTERACT and the page mode returns to board', async ({ page, pinboard }) => {
   // Given the HTML item in INTERACT
   await dropFour(page, pinboard);
   const html = await byType(page, 'html');
@@ -267,8 +266,8 @@ test('an empty-board click leaves INTERACT and the badge returns to BOARD', asyn
   // When empty board is clicked
   await page.mouse.click(10, 400); // left of the PDF (x 40..652): the one empty strip with four items down
   await page.waitForTimeout(200);
-  // Then the badge is BOARD and the flag is cleared
-  await expect(page.locator('.status-mode')).toHaveText('BOARD');
+  // Then the page mode is board and the flag is cleared
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
   expect(await page.evaluate(() => document.documentElement.dataset.interact)).toBe('0');
 });
 
@@ -311,8 +310,8 @@ test('panning keeps an interacted item in INTERACT', async ({ page, pinboard }) 
   const vb = await box(page, video.id);
   // When the board is middle-dragged
   await drag(page, vb.x + 40, vb.y + 40, vb.x - 60, vb.y - 20, { button: 'middle', steps: 6 });
-  // Then the badge still reads INTERACT and the item keeps its outline
-  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  // Then the page mode still reads interact and the item keeps its class
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
   await expect(page.locator('.item[data-id="' + html.id + '"]')).toHaveClass(/interact/);
 });
 
@@ -419,7 +418,7 @@ test('after a reload the items, the PDF page and the camera are exactly what was
   await expect.poll(() => JSON.stringify(pinboard.savedBoard()?.tabs?.[0]?.camera), { timeout: 8000 }).toBe(JSON.stringify(before.camera));
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
-  await page.waitForSelector('.status-mode');
+  await page.waitForSelector('#rail .tab');
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 4, null, { timeout: 10000 });
   await page.waitForTimeout(300);
   // Then the model matches what was on screen, the PDF is still on page 2, and the mode is BOARD
@@ -890,9 +889,402 @@ test('the recentered camera is saved and survives a tab switch', async ({ page, 
   // When the saved board is read, and the tab is left and returned to
   await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.camera, { timeout: 8000 }).toEqual(recentered);
   await press(page, 'PageDown');
-  await expect(page.locator('.status-tab')).toHaveText('Two');
+  await expect(page.locator('#rail .tab.active .tab-label')).toHaveText('Two');
   await press(page, 'PageUp');
-  await expect(page.locator('.status-tab')).toHaveText('One');
+  await expect(page.locator('#rail .tab.active .tab-label')).toHaveText('One');
   // Then the camera is still the recentered one
   expect(await camera(page)).toEqual(recentered);
+});
+
+// ---------- selection handles: geometry, rotation zones, double-click resets ----------
+
+// The handles of one item, by name → on-screen box.
+// The PAINTED part of each handle (.handle-grip), which is what must stay upright and the same
+// size; the outer .handle is the hit area and turns with the item by design.
+const handleBoxes = (page, id) => page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.handle, (h.querySelector('.handle-grip') || h).getBoundingClientRect().toJSON()])), id);
+const itemGeom = (page, id) => page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return { x: it.x, y: it.y, w: it.w, h: it.h, rotation: it.rotation, importSize: it.importSize }; }, id);
+
+test('a corner grip is a circle that overlaps the item, and the rotation zone under it is larger', async ({ page, pinboard }) => {
+  // Given a selected dropped image
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const hb = await handleBoxes(page, id);                      // the painted parts
+  const areas = await page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.handle, h.getBoundingClientRect().toJSON()])), id);   // the hit areas
+  const item = await box(page, id);
+  // When the SE grip's hit area, its painted circle and its rotation zone are measured
+  const grip = hb.se, area = areas.se, zone = areas['rotate-se'];
+  // Then the hit area is a round, comfortable grab (not the old 12px), and its top-left
+  // quadrant lies inside the item
+  expect(Math.abs(area.width - area.height)).toBeLessThan(1);
+  expect(area.width).toBeGreaterThanOrEqual(24);
+  expect(area.x).toBeLessThan(item.x + item.width);
+  expect(area.y).toBeLessThan(item.y + item.height);
+  // And the painted circle is round and exactly half the hit area's diameter
+  expect(Math.abs(grip.width - grip.height)).toBeLessThan(1);
+  expect(grip.width / area.width).toBeCloseTo(0.5, 1);
+  // And the zone is a larger circle on the same corner, with a live ring wide enough to
+  // grab: the band outside the hit area is at least 24px on a full-size item
+  expect(zone.width).toBeGreaterThan(area.width);
+  expect((zone.width - area.width) / 2).toBeGreaterThanOrEqual(24);
+  expect(zone.x + zone.width / 2).toBeCloseTo(grip.x + grip.width / 2, 0);
+  expect(zone.y + zone.height / 2).toBeCloseTo(grip.y + grip.height / 2, 0);
+});
+
+test('a press inside the item, past the grip, moves it rather than rotating', async ({ page, pinboard }) => {
+  // Given a selected image, with a point inside the item but outside the SE grip
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const item = await box(page, id);
+  const before = await itemGeom(page, id);
+  // When a point 40px in from the SE corner is dragged right by 80px
+  await drag(page, item.x + item.width - 40, item.y + item.height - 40, item.x + item.width + 40, item.y + item.height - 40, { steps: 6 });
+  // Then the item moved and did not rotate or resize
+  const after = await itemGeom(page, id);
+  expect(after.x - before.x).toBeCloseTo(80, 0);
+  expect(after.rotation).toBe(before.rotation);
+  expect(after.w).toBe(before.w);
+  expect(after.h).toBe(before.h);
+});
+
+test('the cursor over a rotation zone is an image cursor, not a hand', async ({ page, pinboard }) => {
+  // Given a selected image
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  // When the zone's computed cursor is read
+  const cursor = await page.locator(`.item[data-id="${id}"] .handle[data-handle="rotate-se"]`).evaluate((el) => getComputedStyle(el, '::before').cursor);
+  // Then it is a URL image (the curved arrow), with grab only as the fallback
+  expect(cursor.startsWith('url(')).toBe(true);
+  expect(cursor).not.toBe('grab');
+});
+
+test('double-clicking a corner grip puts a resized image back to its import size, and undo restores the resize', async ({ page, pinboard }) => {
+  // Given a dropped image, resized larger by a grip drag, still selected
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const imported = await itemGeom(page, id);
+  expect(imported.importSize).toBeTruthy();
+  let grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 150, grip.y + grip.height / 2 + 150, { steps: 6 });
+  const resized = await itemGeom(page, id);
+  expect(resized.w).toBeGreaterThan(imported.w);
+  // When the SE grip is double-clicked
+  grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  await page.mouse.dblclick(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  // Then the box is the import box again
+  const reset = await itemGeom(page, id);
+  expect(reset.w).toBeCloseTo(imported.importSize.w, 0);
+  expect(reset.h).toBeCloseTo(imported.importSize.h, 0);
+  // And one undo brings the resize back
+  await page.keyboard.press('Control+z');
+  const undone = await itemGeom(page, id);
+  expect(undone.w).toBeCloseTo(resized.w, 0);
+  expect(undone.h).toBeCloseTo(resized.h, 0);
+});
+
+test('double-clicking outside a corner sets the rotation to 0, and undo restores the angle', async ({ page, pinboard }) => {
+  // Given a selected image rotated 40 degrees
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 40; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  expect((await itemGeom(page, id)).rotation).toBe(40);
+  // When the rotation zone outside the SE corner is double-clicked. The zone's box CENTRE is
+  // the corner on screen whatever the rotation; the live ring is past the grip on the diagonal.
+  const zone = await page.locator(`.item[data-id="${id}"] .handle[data-handle="rotate-se"]`).boundingBox();
+  await page.mouse.dblclick(zone.x + zone.width / 2 + 12, zone.y + zone.height / 2 + 12);
+  // Then the rotation is 0 and the item did not enter INTERACT
+  expect((await itemGeom(page, id)).rotation).toBe(0);
+  await expect(page.locator(`.item[data-id="${id}"]`)).not.toHaveClass(/interact/);
+  // And one undo brings the angle back
+  await page.keyboard.press('Control+z');
+  expect((await itemGeom(page, id)).rotation).toBe(40);
+});
+
+test('rotating an item leaves its handles upright and the same size on screen', async ({ page, pinboard }) => {
+  // Given a selected image
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const upright = await handleBoxes(page, id);
+  // When the item is rotated 45 degrees, the angle at which a turned square box looks largest
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 45; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  const turned = await handleBoxes(page, id);
+  // Then every handle's screen box is identical to the upright one: nothing grew or turned
+  for (const name of ['se', 'nw', 'rotate-se', 'rotate-nw']) {
+    expect(turned[name].width).toBeCloseTo(upright[name].width, 0);
+    expect(turned[name].height).toBeCloseTo(upright[name].height, 0);
+  }
+  // And each grip still sits on the item's rotated corner: the SE grip's centre is where the
+  // model says the SE corner is on screen
+  const expectSE = await page.evaluate((id) => {
+    const b = document.getElementById('app').__pinboard.board; const it = b.store.tab.items.find((i) => i.id === id);
+    const a = it.rotation * Math.PI / 180; const lx = it.w / 2, ly = it.h / 2;
+    return b.camera.toScreen(it.x + it.w / 2 + lx * Math.cos(a) - ly * Math.sin(a), it.y + it.h / 2 + lx * Math.sin(a) + ly * Math.cos(a));
+  }, id);
+  expect(turned.se.x + turned.se.width / 2).toBeCloseTo(expectSE.x, 0);
+  expect(turned.se.y + turned.se.height / 2).toBeCloseTo(expectSE.y, 0);
+});
+
+test('with the debug flag on, every handle is tinted', async ({ page, pinboard }) => {
+  // Given a selected image on a page opened with ?debugHandles (the flag needs no rebuild)
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage({ query: '?debugHandles' });
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  // When each handle's computed background is read
+  const bgs = await page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.kind, getComputedStyle(h, '::before').backgroundColor])), id);
+  // Then both kinds carry a tint, not transparent and not the plain white grip
+  expect(bgs.resize).toMatch(/rgba?\(/);
+  expect(bgs.resize).not.toBe('rgb(255, 255, 255)');
+  expect(bgs.rotate).not.toBe('rgba(0, 0, 0, 0)');
+});
+
+test('nothing grabs from deep inside the item: a press well in from a corner drags, at any angle', async ({ page, pinboard }) => {
+  // Given a selected image, rotated 30 degrees so the corner's inward diagonal is tilted
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 30; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  // When a point 40px INSIDE the item from the SE corner, along the rotated diagonal, is pressed
+  // (the grip's circle reaches 16px in — this is well past it, the deep interior)
+  const pt = await page.evaluate((id) => {
+    const b = document.getElementById('app').__pinboard.board; const it = b.store.tab.items.find((i) => i.id === id); const a = it.rotation * Math.PI / 180;
+    const c = { x: it.x + it.w / 2, y: it.y + it.h / 2 }; const lx = it.w / 2, ly = it.h / 2;
+    const se = { x: c.x + lx * Math.cos(a) - ly * Math.sin(a), y: c.y + lx * Math.sin(a) + ly * Math.cos(a) };
+    const dx = -Math.SQRT1_2 * Math.cos(a) + Math.SQRT1_2 * Math.sin(a), dy = -Math.SQRT1_2 * Math.sin(a) - Math.SQRT1_2 * Math.cos(a);
+    return b.camera.toScreen(se.x + dx * 40, se.y + dy * 40);
+  }, id);
+  const el = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.handle ?? null, pt);
+  const before = await itemGeom(page, id);
+  // Then it is not a handle, and dragging from there moves the item without resizing or rotating
+  expect(el).toBeNull();
+  await drag(page, pt.x, pt.y, pt.x + 40, pt.y + 30, { steps: 5 });
+  const after = await itemGeom(page, id);
+  expect(after.x).not.toBe(before.x);
+  expect(after.w).toBe(before.w);
+  expect(after.h).toBe(before.h);
+  expect(after.rotation).toBe(before.rotation);
+});
+
+test('every point on a resize grip\'s circle takes the pointer — the quadrant inside the item included', async ({ page, pinboard }) => {
+  // Given a selected image and its SE grip's centre in screen space
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  // When 32 points ON the grip are hit-tested — 16 on a 6px ring and 16 on a 13px ring round
+  // the centre, both inside the 16px hit area, sweeping the quadrant that lies INSIDE the item
+  const misses = await page.evaluate((id) => {
+    const el = document.querySelector(`.item[data-id="${id}"] [data-handle="se"]`);
+    const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const out = [];
+    for (const radius of [6, 13]) for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, x = cx + Math.cos(a) * radius, y = cy + Math.sin(a) * radius;
+      const hit = document.elementsFromPoint(x, y).find((e) => e.classList?.contains('handle') || e.classList?.contains('item-shield'));
+      if (hit?.dataset?.handle !== 'se') out.push({ radius, deg: Math.round(a * 180 / Math.PI), got: hit?.dataset?.handle ?? hit?.className });
+    }
+    return out;
+  }, id);
+  // Then every one is the grip: nothing on the disc is cut out, so nothing falls through to the item
+  expect(misses).toEqual([]);
+});
+
+test('a link card\'s handles reach past the card: a press well outside its corner is the rotation zone', async ({ page, pinboard }) => {
+  // Given a selected link card, 480 wide and 40 tall — short enough that its handles reach
+  // far outside it, and the only type whose own stylesheet rule once clipped the wrapper
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'l', type: 'link', src: 'https://example.com/some/path?x=1', x: 300, y: 300, w: 480, h: 40, rotation: 0 }] }]);
+  await pinboard.openPage();
+  await selectItem(page, 'l');
+  // When the item wrapper's overflow is read, and a point 40px outside the NW corner is hit-tested
+  const r = await page.evaluate(() => {
+    const w = document.querySelector('.item[data-id="l"]'); const b = document.getElementById('app').__pinboard.board;
+    const nw = b.camera.toScreen(300, 300), d = Math.SQRT1_2;
+    const hit = document.elementsFromPoint(nw.x - d * 40, nw.y - d * 40).find((e) => e.classList?.contains('handle') || e.classList?.contains('item-shield'));
+    return { wrapperOverflow: getComputedStyle(w).overflow, hit: hit?.dataset?.handle ?? null };
+  });
+  // Then the wrapper does not clip, and the press is the rotation zone — not the board
+  expect(r.wrapperOverflow).toBe('visible');
+  expect(r.hit).toBe('rotate-nw');
+});
+
+test('a rotation zone takes a press just outside its corner and never just inside the item, at all four corners', async ({ page, pinboard }) => {
+  // Given a selected image and its four corners in screen space
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const d = Math.SQRT1_2;
+  // When, at each corner, a point 24px OUTSIDE along the diagonal (34px from the centre: past
+  // the grip's 16px circle, inside the 72px zone) and a point 10px INSIDE the item along the
+  // same diagonal are hit-tested
+  const r = await page.evaluate(({ id, d }) => {
+    const b = document.getElementById('app').__pinboard.board, it = b.store.tab.items.find((i) => i.id === id);
+    const corners = { nw: [it.x, it.y, -1, -1], ne: [it.x + it.w, it.y, 1, -1], sw: [it.x, it.y + it.h, -1, 1], se: [it.x + it.w, it.y + it.h, 1, 1] };
+    const out = {};
+    for (const [name, [x, y, sx, sy]] of Object.entries(corners)) {
+      const hit = (dist) => { const p = b.camera.toScreen(x + sx * d * dist, y + sy * d * dist); return document.elementsFromPoint(p.x, p.y).find((e) => e.classList?.contains('handle') || e.classList?.contains('item-shield'))?.dataset?.handle ?? 'item'; };
+      out[name] = { outside: hit(24), inside: hit(-10) };
+    }
+    return out;
+  }, { id, d });
+  // Then outside is that corner's rotation zone at every corner, and inside is never a rotation zone
+  for (const [name, v] of Object.entries(r)) {
+    expect(v.outside, `${name} outside`).toBe(`rotate-${name}`);
+    expect(v.inside, `${name} inside`).not.toMatch(/^rotate/);
+  }
+});
+test('the rotation ring outside a corner is 25% narrower than before, and still a comfortable grab', async ({ page, pinboard }) => {
+  // Given a selected image large enough that no clamp applies
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  // When the SE grip's hit area and its rotation zone are measured
+  const hb = await handleBoxes(page, id);
+  // Then the zone is 144px (a quarter off the old 192), leaving a ring (144 - 32) / 2 = 56px
+  // outside the grip — a comfortable grab, and never the full old 80
+  expect(Math.round(hb['rotate-se'].width)).toBe(144);
+  const ring = (hb['rotate-se'].width - 32) / 2;
+  expect(ring).toBeGreaterThanOrEqual(50);
+  expect(ring).toBeLessThan(64);
+});
+
+test('the painted grip shows over the filename chip, and the chip\'s pushpin still takes its click', async ({ page, pinboard }) => {
+  // Given a selected, pinned image: its filename chip sits above the top edge, and the NW
+  // grip's painted circle is centred on the corner, so the two overlap by a couple of pixels
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 500, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).pinned = true; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  // When the stacking is read: the grip's paint above the chip box, and what a press on the pushpin hits
+  const r = await page.evaluate((id) => {
+    const w = document.querySelector(`.item[data-id="${id}"]`);
+    const grip = w.querySelector('[data-handle="nw"] > .handle-grip'), chip = w.querySelector('.item-filename-box'), pin = w.querySelector('.item-pin');
+    const pr = pin.getBoundingClientRect();
+    return { gripZ: +getComputedStyle(grip).zIndex, chipZ: +getComputedStyle(chip.closest('.item-filename')).zIndex, handleTransform: getComputedStyle(w.querySelector('.handle')).transform, pinHit: document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2)?.className ?? null };
+  }, id);
+  // Then the painted grip stacks above the chip, the hit area is no stacking context (so that
+  // z-index competes in the item's own context), and the pushpin wins the click
+  expect(r.gripZ).toBeGreaterThan(r.chipZ);
+  expect(r.handleTransform).toBe('none');
+  expect(r.pinHit).toBe('item-pin');
+});
+
+test('every handle sits on its own corner: the four rotation zones are not piled on the NW grip', async ({ page, pinboard }) => {
+  // Given a selected image item with known corners
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 300, y: 250 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].id);
+  await selectItem(page, id);
+  const centres = await page.evaluate((id) => {
+    const b = document.getElementById('app').__pinboard.board, it = b.store.tab.items.find((i) => i.id === id);
+    const corner = (dx, dy) => b.camera.toScreen(it.x + dx * it.w, it.y + dy * it.h);
+    const want = { nw: corner(0, 0), ne: corner(1, 0), sw: corner(0, 1), se: corner(1, 1) };
+    const got = {};
+    for (const h of document.querySelectorAll(`.item[data-id="${id}"] .handle`)) {
+      const r = h.getBoundingClientRect(); got[h.dataset.handle] = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    return { want, got };
+  }, id);
+  // When each handle's centre is compared with its corner's
+  const off = Object.entries(centres.got).filter(([name, c]) => {
+    const k = name.replace('rotate-', ''); return Math.abs(c.x - centres.want[k].x) > 0.5 || Math.abs(c.y - centres.want[k].y) > 0.5;
+  }).map(([name]) => name);
+  // Then every one — grips and rotation zones alike — is on the corner it is named for
+  expect(off).toEqual([]);
+});
+
+test('the resize grip paints over the rotation zone where they overlap, not under it', async ({ page, pinboard }) => {
+  // Given a selected image item (debug tint OFF: the tints are translucent by design and
+  // would composite, which is not paint order), and the SE grip's opaque disc captured twice:
+  // once as is, once with every rotation zone removed from the paint
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 300, y: 250 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].id);
+  // Rotated 30°: the rotation zone is counter-rotated to stay upright, and that transform makes
+  // it a stacking context — the condition under which DOM order alone lets it paint over the grip.
+  await page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); it.rotation = 30; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  const clip = await page.evaluate((id) => {
+    const g = document.querySelector(`.item[data-id="${id}"] [data-handle="se"] .handle-grip`).getBoundingClientRect();
+    return { x: Math.floor(g.left), y: Math.floor(g.top), width: Math.ceil(g.width), height: Math.ceil(g.height) };
+  }, id);
+  // The disc's interior only, and read as a colour: its anti-aliased border blends with the
+  // board behind it, which changes when the zone goes — that is compositing, not paint order.
+  const pixel = async () => {
+    const buf = await page.screenshot({ clip: { x: clip.x + 4, y: clip.y + 4, width: clip.width - 8, height: clip.height - 8 } });
+    return page.evaluate(async (b64) => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data, n = img.width * img.height;
+      // the opaque grip fill is one flat colour: every interior pixel shares it
+      const first = [d[0], d[1], d[2]];
+      return { first, uniform: Array.from({ length: n }, (_, i) => i * 4).every((o) => d[o] === first[0] && d[o + 1] === first[1] && d[o + 2] === first[2]) };
+    }, buf.toString('base64'));
+  };
+  // When the disc's interior is read with the zone painted, and again with the zone removed
+  const withZone = await pixel();
+  await page.evaluate((id) => { document.querySelectorAll(`.item[data-id="${id}"] .handle[data-kind="rotate"]`).forEach((z) => { z.style.display = 'none'; }); }, id);
+  const without = await pixel();
+  // Then the interior is one flat, opaque colour in both — the grip's fill, with nothing of the zone over it
+  expect(withZone.uniform).toBe(true);
+  expect(without).toEqual(withZone);
 });

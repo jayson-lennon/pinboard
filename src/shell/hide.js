@@ -1,4 +1,4 @@
-// Hide-for-recording: collapses rail, status strip, and toolbar to the screen edge, and
+// Hide-for-recording: collapses the rail and the toolbar to the screen edge, and
 // slides them out again on pointer approach. State lives on #app as data-hidden / data-reveal.
 const EDGE_ZONE = 24; // px from the rail's edge that reveals chrome while hidden
 

@@ -58,8 +58,9 @@ export const test = base.extend({
       // Write a theme into the live project's build/themes/ (listed on the next load).
       dropInTheme: (file, css) => dropInTheme(project.dir, file, css),
       // Navigate and wait until the app has booted (the test hook exists and the rail is up).
-      openPage: async () => {
-        await page.goto(project.baseUrl, { waitUntil: 'load' });
+      // `query` is an optional URL query string (e.g. '?debugHandles') for a boot-time flag.
+      openPage: async ({ query = '' } = {}) => {
+        await page.goto(project.baseUrl + query, { waitUntil: 'load' });
         await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
       },
       // Read state from the app through its one sanctioned back-door.

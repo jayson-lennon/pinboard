@@ -17,3 +17,9 @@
 - Add `0` hotkey to recenter
 - Add per-tab timers
 - Add `single-file` support
+- Larger resize + rotation handles
+- Double clicking on a rotation handle resets rotation
+- Double clicking on a resize handle resets size
+- Changed text box width handle to a block instead of circle
+- Add `?debugHandles` query param to visualize handles
+- Add a new rotation cursor.

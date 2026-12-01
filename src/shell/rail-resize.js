@@ -3,7 +3,7 @@
 // #app[data-rail-side]; this class only turns pointer X into a width.
 //
 // During the drag nothing touches the store and nothing emits: the --rail-w variable alone
-// moves the rail, the status strip and the hide-for-recording slide (all three read it). The
+// moves the rail and the hide-for-recording slide (both read it). The
 // store gets the final width on release, with ONE 'change' so persistence schedules a save.
 // Not undoable — the rail's width is a layout setting, like its side and the theme.
 import { clampRailWidth } from '../core/state.js';

@@ -139,8 +139,8 @@ test('double-clicking a document item enters INTERACT and lets the frame scroll'
   // When it is double-clicked
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  // Then the badge reads INTERACT, the item is outlined, and the frame scrolls on wheel
-  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  // Then the page mode is interact, the item is outlined, and the frame scrolls on wheel
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
   await expect(page.locator('.item.interact .item-content').first()).toHaveCSS('outline-style', 'solid');
   const before = await inFrame(page, 0, (d) => d.documentElement.scrollTop);
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
@@ -240,7 +240,7 @@ test('the light mode and the items survive a reload', async ({ page, pinboard })
   await expect.poll(() => { const b = pinboard.savedBoard(); return b?.mode === 'light' && b.tabs[0].items.length === 2; }, { timeout: 8000 }).toBe(true);
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
-  await page.waitForSelector('.status-mode');
+  await page.waitForSelector('#rail .tab');
   await page.waitForFunction(() => document.querySelectorAll('.item').length === 2, null, { timeout: 10000 });
   // Then board.json records the light mode and the app came back light with both items
   expect(saved.mode).toBe('light');
@@ -333,18 +333,18 @@ const chipVisible = (page) => page.locator(CHIP).first().isVisible();
 async function dropCode(page, name = 'two-lines.rs', mime = 'text/x-rust') {
   await dropAndWait(page, [fx(name, mime)], 1);
 }
-// Double-click the item's shield to enter persistent INTERACT; asserts the badge.
+// Double-click the item's shield to enter persistent INTERACT; asserts the page mode.
 async function enterInteract(page) {
   const b = await page.locator('.item-shield').first().boundingBox();
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
-  await expect(page.locator('.status-mode')).toHaveText('INTERACT');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
 }
 // Leave INTERACT by clicking the empty board, which is how a user leaves it. A second
 // double-click on the item would not do: in INTERACT the shield is click-through, so the
 // frame inside the item swallows the click and the item never sees it.
 async function leaveInteract(page) {
   await page.mouse.click(700, 120);
-  await expect(page.locator('.status-mode')).toHaveText('BOARD');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
 }
 
 test('a dropped code file shows no filename chip by default', async ({ page, pinboard }) => {

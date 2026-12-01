@@ -103,7 +103,7 @@ test('while the laser is on the cursor is none on every surface, and restored wh
   await pinboard.openPage();
   await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 500, y: 400 });
   await page.waitForSelector('.item .item-shield');
-  const SURFACES = ['#board', '.item-shield', '#rail', '#toolbar', '#status', '.tool-btn'];
+  const SURFACES = ['#board', '.item-shield', '#rail', '#toolbar', '.tool-btn'];
   const before = await Promise.all(SURFACES.map((s) => cursorOf(page, s)));
   expect(before.every((c) => c !== 'none')).toBe(true);
   // When the laser is turned on

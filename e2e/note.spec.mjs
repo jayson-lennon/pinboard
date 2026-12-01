@@ -21,7 +21,7 @@ const wrapper = (page) => page.locator('.item[data-id="n1"]');
 const input = (page) => page.locator('.item[data-id="n1"] .item-note-input');
 // The text layer (not the wrapper: it also holds the invisible measuring probe's copy).
 const textEl = (page) => page.locator('.item[data-id="n1"] .item-note-layer');
-const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent ?? '');
+const mode = (page) => page.evaluate(() => (document.getElementById('app').dataset.mode ?? '').toUpperCase());
 const activeTool = (page) => page.evaluate(() => document.querySelector('.tool-btn.active')?.dataset.tool ?? null);
 
 async function openWithNote(page, pinboard, extra, board) {
@@ -40,10 +40,26 @@ async function clickAway(page) {
   await page.mouse.click(900, 650);
 }
 
-// The screen point of a grip: the centre of its box.
+// The screen point of a grip: the centre of its box. For a corner grip the centre IS the
+// corner, so a drag from here resizes. (A rotation zone is also centred on the corner, under the
+// grip — see ringPoint below for where a rotate drag has to press.)
 async function gripPoint(page, name) {
-  const box = await page.locator(`.item[data-id="n1"] .grip-${name}`).boundingBox();
+  const box = await page.locator(`.item[data-id="n1"] .handle[data-handle="${name}"]`).boundingBox();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+// A point in a rotation zone's live ring, on the diagonal just OUTSIDE the SE corner. Both the
+// zone and the grip are circles centred ON the corner, the grip is painted over the zone's
+// centre, so the ring that rotates is (grip radius .. zone radius) from the corner. On a short
+// note the clamp shrinks both, so the midpoint of the two radii is computed from the live
+// boxes rather than assumed: half-way along the diagonal is always inside the ring.
+async function ringPoint(page, corner = 'se') {
+  const zone = await page.locator(`.item[data-id="n1"] .handle[data-handle="rotate-${corner}"]`).boundingBox();
+  const grip = await page.locator(`.item[data-id="n1"] .handle[data-handle="${corner}"]`).boundingBox();
+  const reach = (zone.width + grip.width) / 4;          // midway between the two radii
+  const d = reach * Math.SQRT1_2;                        // that distance, on the diagonal
+  const cx = zone.x + zone.width / 2, cy = zone.y + zone.height / 2;
+  return { x: cx + d, y: cy + d };
 }
 
 async function dragMouse(page, from, to) {
@@ -287,14 +303,15 @@ test('undo after a corner drag restores the box and the font together', async ({
   expect(r.fontSize).toBeCloseTo(16, 1);
 });
 
-test('the rotation grip still rotates a note', async ({ page, pinboard }) => {
+test('dragging just outside a corner rotates a note', async ({ page, pinboard }) => {
   // Given a selected note.
   await openWithNote(page, pinboard);
   await selectItem(page, 'n1');
-  const from = await gripPoint(page, 'rotate');
+  const from = await ringPoint(page, 'se');
 
-  // When dragging the rotation grip well to the right.
-  await dragMouse(page, from, { x: from.x + 120, y: from.y + 20 });
+  // When the zone is dragged DOWN by 80px: the SE corner is below-right of the note's centre,
+  // so pulling it straight down swings it a long way around the centre.
+  await dragMouse(page, from, { x: from.x + 10, y: from.y + 80 });
 
   // Then the note's rotation changed.
   expect(Math.abs((await note(page)).rotation)).toBeGreaterThan(10);
@@ -346,7 +363,7 @@ test('undo after an edge drag restores the width', async ({ page, pinboard }) =>
 
 test('the right-edge grip on a rotated note widens it without moving its left edge', async ({ page, pinboard }) => {
   // Given a selected note rotated 45 degrees.
-  await openWithNote(page, pinboard, { rotation: 45, text: 'one two three' });
+  await openWithNote(page, pinboard, { rotation: 45, text: 'one two three four five six seven eight nine ten eleven twelve', w: 120 });
   await selectItem(page, 'n1');
   const before = await note(page);
   // The top-left corner in board space, from the model (translate + rotate about the centre).
@@ -358,11 +375,12 @@ test('the right-edge grip on a rotated note widens it without moving its left ed
   await dragMouse(page, from, { x: from.x + 100, y: from.y + 100 });
 
   // Then the width grew, the rotation is still 45, and the top-left corner has not moved —
-  // even though the text re-wrapped and the height changed with it.
+  // even though the text re-wrapped onto fewer lines and the height SHRANK with it (a true
+  // layout height, never the rotated screen box, which would only ever grow).
   const after = await note(page);
   expect(after.w).toBeGreaterThan(before.w + 100);
   expect(after.rotation).toBe(45);
-  expect(after.h).not.toBe(before.h);
+  expect(after.h).toBeLessThan(before.h);
   const L1 = corner(after);
   expect(Math.hypot(L1.x - L0.x, L1.y - L0.y)).toBeLessThan(0.01);
 });
@@ -385,14 +403,15 @@ test('a note has the right-edge grip and an image does not', async ({ page, pinb
   await selectItem(page, 'n1');
   const noteGrips = await page.locator('.item[data-id="n1"] .handle').evaluateAll((els) => els.map((e) => e.dataset.handle).sort());
 
-  // Then only the note carries the edge grip.
-  expect(imgGrips).toEqual(['ne', 'nw', 'rotate', 'se', 'sw']);
-  expect(noteGrips).toEqual(['e', 'ne', 'nw', 'rotate', 'se', 'sw']);
+  // Then only the note carries the edge grip; both carry four rotation zones under four grips.
+  expect(imgGrips).toEqual(['ne', 'nw', 'rotate-ne', 'rotate-nw', 'rotate-se', 'rotate-sw', 'se', 'sw']);
+  expect(noteGrips).toEqual(['e', 'ne', 'nw', 'rotate-ne', 'rotate-nw', 'rotate-se', 'rotate-sw', 'se', 'sw']);
 });
 
 // ---------- the mini toolbar ----------
 
-const tb = (page) => page.locator('.item[data-id="n1"] .note-toolbar');
+// The toolbar lives in #floating (the chrome band, above strokes), tagged with its note's id.
+const tb = (page) => page.locator('#floating .note-toolbar[data-for="n1"]');
 // The rendered box and font, read off the screen: the wrapper's inline size is what the board
 // paints, and the layer's inline font is what the text is set in.
 const box = (page) => page.evaluate(() => {
@@ -771,4 +790,139 @@ test('the stepper shows the font size a corner drag produced', async ({ page, pi
   const size = (await note(page)).fontSize;
   await expect(tb(page).locator('.note-tb-size')).toHaveValue(String(Math.round(size * 10) / 10));
   expect(size).toBeGreaterThan(20);
+});
+
+// ---------- the toolbar lives above strokes ----------
+
+test('the mini toolbar is a child of the floating layer, not of the note', async ({ page, pinboard }) => {
+  // Given a selected note
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  // When the toolbar's parent is asked for
+  const parent = await tb(page).evaluate((el) => el.parentElement.id);
+  // Then it is the floating layer in the chrome band, tagged with the note's id
+  expect(parent).toBe('floating');
+  await expect(tb(page)).toHaveAttribute('data-for', 'n1');
+});
+
+test('the mini toolbar does not rotate with the note', async ({ page, pinboard }) => {
+  // Given a selected note rotated 30 degrees
+  await openWithNote(page, pinboard, { rotation: 30 });
+  await selectItem(page, 'n1');
+  // When the toolbar's on-screen box is read
+  const box = await tb(page).boundingBox();
+  // Then it is upright: a 30° tilt would make its box far taller than a single row of controls
+  expect(box.height).toBeLessThan(48);
+});
+
+test('a stroke drawn across the note does not cover the mini toolbar', async ({ page, pinboard }) => {
+  // Given a stroke painted straight through the band just above the note where its toolbar
+  // will appear. (Picking a pen clears the selection, so the stroke has to come first.)
+  await openWithNote(page, pinboard);
+  const n = await wrapper(page).boundingBox();
+  const band = n.y - 16;
+  await page.keyboard.press('p');
+  await dragMouse(page, { x: n.x - 80, y: band }, { x: n.x + n.width + 80, y: band });
+  await page.keyboard.press('v');
+  // When the note is selected, so its toolbar shows over the stroke
+  await selectItem(page, 'n1');
+  const centre = await tb(page).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  // Then the element at the toolbar's centre is inside the toolbar: the stroke is under it
+  const hit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.note-toolbar'), centre);
+  expect(hit).toBe(true);
+  // And the toolbar is indeed sitting over the stroke's band, not somewhere else
+  expect(Math.abs(centre.y - band)).toBeLessThan(32);
+});
+
+test('double-clicking a corner grip puts the note back to its created box and font, and undo restores both', async ({ page, pinboard }) => {
+  // Given a note created with T (so it carries an import size: 320×48 at 16px), typed into and
+  // selected, then corner-scaled up. A seeded note never went through addBlank, so it has none.
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await page.keyboard.press('t');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 5000 });
+  await page.keyboard.type('Hello');
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].id);
+  await page.keyboard.press('Escape');
+  await selectItem(page, id);
+  const noteById = () => page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return { w: it.w, h: it.h, fontSize: it.fontSize, importSize: it.importSize }; }, id);
+  const created = await noteById();
+  expect(created.fontSize).toBe(16);
+  expect(created.importSize).toEqual({ w: 320, h: 48, fontSize: 16 });
+  const from = await page.locator(`.item[data-id="${id}"] .handle[data-handle="se"]`).boundingBox();
+  const fromPt = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+  await dragMouse(page, fromPt, { x: fromPt.x + 160, y: fromPt.y + 24 });
+  const big = await noteById();
+  expect(big.fontSize).toBeGreaterThan(16);
+  expect(big.w).toBeGreaterThan(320);
+  // When the SE grip is double-clicked
+  const again = await page.locator(`.item[data-id="${id}"] .handle[data-handle="se"]`).boundingBox();
+  await page.mouse.dblclick(again.x + again.width / 2, again.y + again.height / 2);
+  // Then the box is the created box at 16px again
+  const back = await noteById();
+  expect(back.fontSize).toBeCloseTo(16, 1);
+  expect(back.w).toBeCloseTo(320, 0);
+  // And one undo brings the big size back
+  await page.keyboard.press('Control+z');
+  const undone = await noteById();
+  expect(undone.fontSize).toBeCloseTo(big.fontSize, 1);
+  expect(undone.w).toBeCloseTo(big.w, 0);
+});
+
+// ---------- the edge grip is the glyph alone ----------
+
+test('the right-edge grip is the bare orange block, not a circle with a glyph on it', async ({ page, pinboard }) => {
+  // Given a selected note
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  // When the edge grip's own box styling and its glyph are read
+  const e = await page.locator('.item[data-id="n1"] .handle[data-handle="e"]').evaluate((el) => { const cs = getComputedStyle(el); const b = getComputedStyle(el.querySelector('.handle-grip'), '::before'); return { bg: cs.backgroundColor, border: cs.borderTopWidth, glyphW: parseFloat(b.width), color: b.backgroundColor, w: el.getBoundingClientRect().width }; });
+  // Then the grip paints no circle, and the orange glyph is there inside its grab area
+  expect(e.bg).toBe('rgba(0, 0, 0, 0)');
+  expect(e.border).toBe('0px');
+  expect(e.glyphW).toBeGreaterThan(4);
+  expect(e.glyphW).toBeLessThan(e.w);
+  expect(e.color).not.toBe('rgba(0, 0, 0, 0)');
+});
+
+test('the right-edge block turns with the note, staying parallel to the edge it drags', async ({ page, pinboard }) => {
+  // Given a note at 0 degrees, and the same note rotated 30 degrees, each selected in turn
+  const block = (page) => page.locator('.item[data-id="n1"] .handle[data-handle="e"] > .handle-grip').evaluate((el) => ({ transform: getComputedStyle(el).transform, w: el.getBoundingClientRect().width }));
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  const upright = await block(page);
+  await page.evaluate(() => { document.getElementById('app').__pinboard.store.tab.items[0].rotation = 30; document.getElementById('app').__pinboard.board.render(); });
+  await selectItem(page, 'n1');
+  const turned = await block(page);
+  // When the two are compared
+  // Then the block does not undo the note's rotation (a corner grip's paint does): its own
+  // transform is none, and its square box has turned with the note — a square tilted 30° has
+  // a screen box (cos30 + sin30) = 1.366 times its side, which is exactly what is measured
+  expect(turned.transform).toBe('none');
+  expect(turned.w / upright.w).toBeCloseTo(Math.cos(Math.PI / 6) + Math.sin(Math.PI / 6), 2);
+});
+
+test('rotating a note changes neither its height nor the size of any handle', async ({ page, pinboard }) => {
+  // Given a selected note, with its height and every handle's size read at 0 degrees
+  await openWithNote(page, pinboard, { text: 'Hello world, this note wraps onto a second line' });
+  await selectItem(page, 'n1');
+  const read = () => page.evaluate(() => {
+    const it = document.getElementById('app').__pinboard.store.tab.items[0];
+    const sizes = Object.fromEntries([...document.querySelectorAll('.item[data-id="n1"] .handle')].map((h) => [h.dataset.handle, h.offsetWidth]));
+    return { h: it.h, sizes };
+  });
+  const before = await read();
+  // When the note is rotated by dragging from the live ring of a rotation zone (outside the
+  // corner, past the grip) to well past 30 degrees
+  const corner = await page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items[0]; return document.getElementById('app').__pinboard.board.camera.toScreen(it.x + it.w, it.y + it.h); });
+  const ring = { x: corner.x + Math.SQRT1_2 * 16, y: corner.y + Math.SQRT1_2 * 16 };
+  await page.mouse.move(ring.x, ring.y);
+  await page.mouse.down();
+  await page.mouse.move(ring.x - 60, ring.y + 120, { steps: 12 });
+  await page.mouse.up();
+  const after = await read();
+  // Then the note's height is exactly what it was (its text height does not depend on its angle)
+  expect(after.h).toBe(before.h);
+  // And every handle is the same size as before the drag
+  expect(after.sizes).toEqual(before.sizes);
 });
