@@ -13,7 +13,7 @@
 import Konva from 'konva';
 import { uid } from '../core/ids.js';
 import { CONFIG } from '../core/keys.js';
-import { TOOLS, constrain, tooSmall, strokeHit, isDrawingTool } from './tools.js';
+import { TOOLS, constrain, tooSmall, strokeHitSegment, isDrawingTool } from './tools.js';
 import { bindRows } from './keys.js';
 import { nodeFor, updateNode } from './strokes.js';
 import { mountToolbar } from './toolbar.js';
@@ -27,6 +27,7 @@ export class DrawLayer {
     this.width = CONFIG.defaultWidth;
     this.live = null;       // in-progress stroke data
     this.liveNode = null;   // in-progress Konva node
+    this.sweep = null;      // in-progress eraser sweep: { last, removed: [{ stroke, idx }] }
 
     this.stage = new Konva.Stage({ container: document.getElementById('draw-layer'), listening: false });
     this.layer = new Konva.Layer();
@@ -38,16 +39,15 @@ export class DrawLayer {
     // and convert with the camera.
     this.stage.on('pointerdown', (e) => this.onDown(e));
     this.stage.on('pointermove', (e) => this.onMove(e));
-    this.stage.on('click', (e) => this.onClick(e));
     // Finish strokes on window, not the stage: if the pointer is released over chrome
     // (rail/toolbar) Konva sees a mouseleave and never emits pointerup.
-    window.addEventListener('pointerup', (e) => { if (this.live) this.onUp(e); });
-    window.addEventListener('pointercancel', (e) => { if (this.live) this.onUp(e); });
-    window.addEventListener('blur', () => { if (this.live) this.cancel(); });
+    window.addEventListener('pointerup', (e) => { if (this.live) this.onUp(e); else this.endSweep(); });
+    window.addEventListener('pointercancel', (e) => { if (this.live) this.onUp(e); else this.endSweep(); });
+    window.addEventListener('blur', () => { if (this.live) this.cancel(); this.endSweep(); });
 
     // The board publishes its camera through the 'camera' cell.
     host.store().on((kind) => {
-      if (kind === 'tab') { this.live = null; this.rebuild(); return; }
+      if (kind === 'tab') { this.live = null; this.endSweep(); this.rebuild(); return; }
       if (kind === 'camera') { this.applyCamera(); return; }
       if (kind === 'change') this.rebuild();
     });
@@ -91,6 +91,9 @@ export class DrawLayer {
     this.stage.container().style.pointerEvents = active ? 'auto' : 'none';
     this.stage.container().style.cursor = active ? 'crosshair' : 'default';
     if (!active && this.live) this.cancel();
+    // Leaving the eraser mid-sweep (a key like V or P) closes the gesture: the strokes it
+    // already removed get their one undo entry rather than vanishing with no record.
+    if (tool !== 'eraser') this.endSweep();
     const interacted = !!this.host.cell('interacted')?.get();
     this.host.setMode(active ? 'DRAW' : (interacted ? 'INTERACT' : 'BOARD'), active ? tool : null);
     document.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
@@ -114,7 +117,14 @@ export class DrawLayer {
 
   onDown(e) {
     if (this.tool === 'select') return;
-    if (this.tool === 'eraser') { this.eraseAt(this.toBoard(e.target.getStage().getPointerPosition())); return; }
+    if (this.tool === 'eraser') {
+      // A press erases what is under it at once (a click needs no movement), and the sweep
+      // continues from here on every move until pointer-up.
+      const p = this.toBoard(this.stage.getPointerPosition());
+      this.sweep = { last: p, removed: [] };
+      this.eraseSweepSegment(p, p);
+      return;
+    }
     e.evt.preventDefault();
     const p = this.toBoard(this.stage.getPointerPosition());
     // Shapes (line/arrow/rect/ellipse) hold two points (start, end); seed both with the start.
@@ -125,6 +135,15 @@ export class DrawLayer {
   }
 
   onMove(e) {
+    if (this.sweep) {
+      // Eraser: test the whole segment since the last sample, not just this point. A fast
+      // sweep jumps between pointer events, and a thin stroke in that gap would be skipped.
+      e.evt.preventDefault();
+      const p = this.toBoard(this.stage.getPointerPosition());
+      this.eraseSweepSegment(this.sweep.last, p);
+      this.sweep.last = p;
+      return;
+    }
     if (!this.live) return;
     e.evt.preventDefault();
     const p = this.toBoard(this.stage.getPointerPosition());
@@ -168,24 +187,44 @@ export class DrawLayer {
     this.host.emit('change');
   }
 
-  eraseAt(p) {
-    // Whole-stroke eraser: hit-test in screen space with a tolerance.
+  // Remove every stroke the sweep segment a→b (board units) touches. Strokes only: items
+  // are DOM below the Konva layer and are never consulted. Removed strokes are collected
+  // on the sweep so pointer-up can push ONE undo entry for the whole gesture.
+  eraseSweepSegment(a, b) {
     const strokes = this.store.tab.strokes;
-    const hit = [...strokes].reverse().find((s) => strokeHit(s, p, 6 / this.camera().scale));
-    if (!hit) return;
-    const idx = strokes.indexOf(hit);
-    strokes.splice(idx, 1);
-    this.store.history.push({
-      label: 'erase',
-      undo: () => { strokes.splice(idx, 0, hit); },
-      redo: () => { const i = strokes.indexOf(hit); if (i >= 0) strokes.splice(i, 1); },
-    });
-    this.host.emit('change');
+    const tol = 6 / this.camera().scale;
+    let removedAny = false;
+    for (let i = 0; i < strokes.length; i++) {
+      if (!strokeHitSegment(strokes[i], a, b, tol)) continue;
+      // The index is recorded against the array as it is NOW, so undo re-inserts ascending.
+      this.sweep.removed.push({ stroke: strokes[i], idx: i });
+      strokes.splice(i, 1);
+      i--;
+      removedAny = true;
+    }
+    if (removedAny) this.host.emit('change');
   }
 
-  onClick(e) {
-    if (this.tool !== 'eraser') return;
-    this.eraseAt(this.toBoard(this.stage.getPointerPosition()));
+  // Pointer-up (or cancel, blur, a tool switch, a tab switch) ends the sweep. One gesture,
+  // one history entry: undo puts every removed stroke back where it was, redo removes
+  // them again. A sweep that removed nothing pushes nothing.
+  endSweep() {
+    const sweep = this.sweep;
+    if (!sweep) return;
+    this.sweep = null;
+    if (sweep.removed.length === 0) return;
+    const strokes = this.store.tab.strokes;
+    // Each index was recorded against the array as it stood at that removal, with every
+    // earlier removal already gone. So the strokes go back in reverse removal order —
+    // last out, first back in — and each lands at its recorded index. Re-inserting in
+    // removal order would stack an in-order sweep back reversed.
+    const removed = [...sweep.removed].reverse();
+    this.store.history.push({
+      label: 'erase',
+      undo: () => { for (const r of removed) strokes.splice(Math.min(r.idx, strokes.length), 0, r.stroke); },
+      redo: () => { for (const r of sweep.removed) { const i = strokes.indexOf(r.stroke); if (i >= 0) strokes.splice(i, 1); } },
+    });
+    this.host.emit('change');
   }
 }
 
