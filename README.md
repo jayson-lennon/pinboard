@@ -26,6 +26,12 @@ python3 server.py --help
 
 If the port is taken, the server says so and suggests the next one.
 
+To capture web pages from pasted addresses (below), two more things must be on the machine:
+the [SingleFile CLI](https://github.com/gildas-lormeau/single-file-cli) (`npm install -g single-file-cli`,
+or `npx single-file` once so it is on the `PATH` as `single-file`) and a Chromium-based browser
+in its default install location. Without them, pinboard still runs and a pasted address stays a
+link card with a toast saying it could not be captured.
+
 ## The screen
 
 - **Tab rail** — a vertical list of tabs on the right edge. The `⇄` button under `+` flips
@@ -59,7 +65,10 @@ The clipboard can hold any of these, and one paste makes one item:
 - **an image file** — a screenshot, or "Copy image" in an editor;
 - **an image copied from a web page** — it arrives as HTML, so the server fetches the picture
   into `media/` once, and the board works offline afterwards;
-- **a web address** (`http://` or `https://`) — it becomes a link item;
+- **a web address** (`http://` or `https://`) — the link item appears at once, then the server
+  fetches it: a web page is captured into `media/` and the same item becomes a live HTML item,
+  a file (image, PDF, video, audio) is downloaded and the item becomes that type. See
+  [Capturing web pages](#capturing-web-pages);
 - **the path of a file** (absolute, or starting with `~`) — copied in exactly as if dropped.
 
 Anything else on the clipboard is left alone.
@@ -70,7 +79,7 @@ Anything else on the clipboard is left alone.
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
-| Web address (pasted) | A small card — 🌐 and the URL, sized to the address (up to 480 px wide; longer ones wrap). Double-click it (or hold `Alt`) and click to open it in a new browser tab. |
+| Web address (pasted) | The link card at once (🌐 and the URL, with a spinner while it is fetched), then the captured page **live** — or the downloaded file. If the fetch fails the card stays: double-click it (or hold `Alt`) and click to open the address in a new browser tab. |
 | Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
 | Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
 | **Note** (`T`, or the **Note** button) | Editable text that lives in `board.json` — no file. See [Notes](#notes). |
@@ -139,6 +148,37 @@ are fields on the item in `board.json`.
 - **Undo:** one editing session is one undo step; so is each formatting change and each drag.
 
 A new note takes the current stroke colour as its colour. Notes are plain text — no Markdown.
+
+## Capturing web pages
+
+Paste a web address and the page ends up on the board as a single self-contained HTML file,
+with no browser extension in the loop. This is the same thing the SingleFile extension does,
+run by pinboard's server instead.
+
+- **What happens.** The link card appears at once with a spinner in its name chip. The server
+  asks the site what the address is (a `HEAD` request — the site's answer decides, never the
+  URL's ending): an HTML page is captured with the SingleFile CLI driving a headless Chromium,
+  and the file lands in `media/` named after the page title; an image, PDF, video or audio file
+  is downloaded as-is. The card then becomes the item — a live HTML item, or the file's item
+  type — in the same place, at its top-left corner, and the board does not move. A capture
+  takes a few seconds.
+- **What the capture keeps.** Scripts (the page stays live), lazy-loaded images, fonts. Frames
+  are removed, as are videos and audio. The saved page carries a Content-Security-Policy meta
+  tag, so it makes no further requests to the internet when it is shown.
+- **A failed capture** (the site refuses a headless browser, the page is too large, nothing
+  answers) leaves the link card and shows one toast: *Could not capture <host>*. The server's
+  console carries the reason.
+- **Download again.** Every item that came from an address remembers it. Double-click the item
+  (or hold `Alt`) to show its name chip, and a ↻ button beside the pushpin fetches the page
+  again over the same file — every item using that file updates. A plain HTML file you dropped
+  has no address and so no button.
+- **Undo.** Pasting an address is one undo step: undo removes the item whether or the capture
+  finished; the file stays in `media/`, like any removed item's file.
+- **Options.** A `singlefile.json` in the project folder overrides any SingleFile option by key
+  (`{"blockScripts": true}`), and may name `"browserExecutablePath"` to point at a Chromium.
+  Without it, Chromium is found from `$CHROME_PATH`, then the CLI's own search. The option
+  names are the CLI's flags in camelCase (`loadDeferredContent`, `compressHTML`… — see
+  `single-file --help`).
 
 ## Interacting with an item (scrolling a PDF, playing a video, using a web page)
 

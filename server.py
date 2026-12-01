@@ -13,8 +13,24 @@ Endpoints:
                                from a file manager; 404 if missing, 400 if not a regular file
   POST /import?url=<url>     -> download a remote http(s) IMAGE into media/ — the address in
                                pasted HTML; 415 if not an image, 502 if it cannot be fetched
+  POST /import?url=<url>&job=1
+                             -> start a capture job for a web address pasted as text (or
+                               re-downloaded from the board) and answer {"job": "<id>"} at
+                               once. The server HEADs the URL: a web page is captured with the
+                               SingleFile CLI (headless Chromium) into one .html in media/;
+                               a file (image, PDF, video, audio) is downloaded as bytes.
+                               Optional &name=<file> writes that exact media/ name, so a
+                               re-download overwrites the file every item already references.
+  GET  /import?job=<id>      -> {"status": "running"} | {"status": "done", "path", "kind",
+                               "type"} | {"status": "error", "error"} — a finished job is
+                               answered once, then 404.
   GET  /import?hash=<sha256> -> {"path": "media/..."} if a file with that hash is in
                                media/, else {"path": null} (200 either way; 400 for a bad hash).
+
+Capture options: a `singlefile.json` in the project folder overrides any SingleFile option
+by key (e.g. {"blockScripts": true}) and may name "browserExecutablePath". No file means the
+built-in defaults. Chromium is found from that key, then $CHROME_PATH, then the CLI's own
+search. The `single-file` CLI must be on the PATH.
 
 Run from the project folder:  python3 server.py [--port N] [--dir DIR]
                                   python3 server.py 9000        (bare port also accepted)
@@ -26,9 +42,13 @@ import json
 import mimetypes
 import os
 import re
+import secrets
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +68,63 @@ IMAGE_EXT = {
     "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
     "image/avif": ".avif", "image/svg+xml": ".svg", "image/bmp": ".bmp",
 }
+# The same for the other file kinds a pasted URL can be: the extension the registry matches.
+FILE_EXT = dict(IMAGE_EXT, **{
+    "application/pdf": ".pdf",
+    "video/mp4": ".mp4", "video/webm": ".webm", "video/ogg": ".ogv", "video/quicktime": ".mov",
+    "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav", "audio/x-wav": ".wav",
+    "audio/webm": ".weba", "audio/mp4": ".m4a", "audio/aac": ".aac", "audio/flac": ".flac",
+})
+# A capture job waits this long for the CLI (headless Chromium loading and serialising a page).
+CAPTURE_TIMEOUT = 120
+# The probe's HEAD/GET request.
+PROBE_TIMEOUT = 10
+# What the server tells the client, and the sites it fetches from.
+USER_AGENT = "pinboard"
+
+# SingleFile's defaults, as Zotero ships them (zotero/xpcom/singlefile.js) with two changes
+# for a live board: scripts stay (the HTML item's sandbox exists to run them, and a capture
+# with them removed is a dead page) and the CSP meta tag is inserted so the saved page's own
+# inlined scripts are what run, not anything they might otherwise pull in. Any key here is
+# overridden, one for one, by a `singlefile.json` in the project folder.
+#
+# Keys are spelled as the CLI's flags, not as Zotero's config: the extension tolerates the
+# old `loadDeferredImages*` names through a rename table (DEPRECATED_OPTION_NAMES in its
+# config.js) and the CLI does not, and the CLI has no `removeImports` or `saveFavicon` at all.
+# Every key below is verified against `single-file --help` in the server tests.
+DEFAULT_CAPTURE = {
+    "removeHiddenElements": True,
+    "removeUnusedStyles": True,
+    "removeUnusedFonts": True,
+    "removeFrames": True,
+    "blockScripts": False,
+    "blockVideos": True,
+    "blockAudios": True,
+    "compressHTML": True,
+    "compressCSS": False,
+    "loadDeferredContent": True,
+    "loadDeferredContentMaxIdleTime": 1500,
+    "removeAlternativeFonts": True,
+    "removeAlternativeMedias": True,
+    "removeAlternativeImages": True,
+    "groupDuplicateImages": True,
+    "saveRawPage": False,
+    "includeBOM": False,
+    "insertMetaCSP": True,
+    "insertSingleFileComment": False,
+    "includeInfobar": False,
+    "filenameConflictAction": "overwrite",
+}
+
+# Capture jobs by id. A job is {"status": "running"} until its thread finishes, then
+# {"status": "done", ...} or {"status": "error", ...}; a finished job is handed out once and
+# then dropped, so the map never grows past the jobs in flight.
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+
+# The SingleFile CLI binary. Resolved once at import; None when it is not installed, which
+# every capture then reports by name instead of failing with a confusing spawn error.
+SINGLE_FILE_BIN = shutil.which("single-file")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -100,6 +177,8 @@ class Handler(SimpleHTTPRequestHandler):
             # duplicate. A miss is a 404 and the client uploads normally. GET has no
             # body, so this never touches _body() (a POST with an empty body does not
             # send Content-Length and can deadlock the keep-alive connection).
+            if "job" in parse_qs(parsed.query):
+                return self._job_status(parsed)
             return self._hash_lookup(parsed)
         if path == "/themes":
             # Theme discovery: the installed themes are whatever .css files are in
@@ -246,6 +325,8 @@ class Handler(SimpleHTTPRequestHandler):
         qs = parse_qs(parsed.query, keep_blank_values=True)
         if "path" in qs:
             return self._import_path(unquote((qs["path"] or [""])[0]))
+        if "url" in qs and "job" in qs:
+            return self._start_job(qs)
         if "url" in qs:
             return self._import_url(unquote((qs["url"] or [""])[0]))
         # An upload: the body IS the bytes.
@@ -323,18 +404,47 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(400, {"error": "missing filename"})
         self._json(200, {"path": written[0], "bytes": written[1]})
 
+    # ---- POST /import?url=<url>&job=1: start a capture job, answer at once ----
+    # The capture runs in a thread and takes seconds to a minute; the client polls
+    # GET /import?job=<id>. `name`, when given, is the exact media/ file to write — a
+    # re-download passes the item's current file so it is overwritten where it stands.
+    def _start_job(self, qs):
+        url = unquote((qs["url"] or [""])[0])
+        if not url.lower().startswith(("http://", "https://")):
+            return self._json(400, {"error": "unsupported scheme"})
+        name = unquote((qs.get("name") or [""])[0]) or None
+        job_id = secrets.token_hex(8)
+        with JOBS_LOCK:
+            JOBS[job_id] = {"status": "running"}
+        threading.Thread(target=run_job, args=(job_id, url, name), daemon=True).start()
+        self._json(200, {"job": job_id})
+
+    # ---- GET /import?job=<id>: what became of it. A finished job is answered once. ----
+    def _job_status(self, parsed):
+        job_id = (parse_qs(parsed.query).get("job") or [""])[0].strip()
+        with JOBS_LOCK:
+            job = JOBS.get(job_id)
+            finished = job is not None and job.get("status") != "running"
+            if finished:
+                del JOBS[job_id]
+        if job is None:
+            return self._json(404, {"error": "unknown job"})
+        self._json(200, job)
+
 
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def _url_filename(url, ctype):
-    """The media/ file name for a downloaded image: the URL's last path segment (query and
+def _url_filename(url, ctype, exts=None, fallback="image"):
+    """The media/ file name for a downloaded file: the URL's last path segment (query and
     fragment dropped, sanitised), with the MIME type's extension appended when the segment has
-    none — so the registry matches it by extension exactly as it would a dropped file."""
-    seg = os.path.basename(urlparse(url).path) or "image"
-    seg = SAFE_NAME.sub("_", seg).strip(" .") or "image"
+    none — so the registry matches it by extension exactly as it would a dropped file. The
+    image import passes no table and gets IMAGE_EXT (an unknown image is .img); a capture job
+    passes FILE_EXT, which also knows the video, audio and PDF types."""
+    seg = os.path.basename(urlparse(url).path) or fallback
+    seg = SAFE_NAME.sub("_", seg).strip(" .") or fallback
     if not os.path.splitext(seg)[1]:
-        seg += IMAGE_EXT.get(ctype, ".img")
+        seg += (exts or IMAGE_EXT).get(ctype, ".img")
     return seg
 
 
@@ -364,6 +474,206 @@ def _find_by_hash(digest):
         except OSError:
             continue
     return None
+
+
+# ---------- capture jobs ----------
+
+def _write_media_exact(name, data):
+    """Write `data` to media/<name> under that exact name, overwriting. The name is sanitised
+    the way _write_media sanitises, but a collision is REPLACED, never suffixed: a re-download
+    must land on the file every item already references. Written through a temp file and
+    os.replace, so a reader never sees a half-written page. Returns the project-relative path,
+    or None when the name sanitises to nothing."""
+    name = os.path.basename(name.replace("\\", "/"))
+    name = SAFE_NAME.sub("_", name).strip(" .")
+    if not name:
+        return None
+    os.makedirs(MEDIA, exist_ok=True)
+    final = os.path.join(MEDIA, name)
+    fd, tmp = tempfile.mkstemp(prefix=".media.", suffix=".tmp", dir=MEDIA)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, final)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return os.path.relpath(final, PROJECT).replace(os.sep, "/")
+
+
+def probe(url):
+    """What the server at `url` says it serves: ("page", content-type) for an HTML document,
+    ("file", content-type) for anything else. Zotero's rule (xpcom/mime.js): a HEAD request
+    names the type, never the URL's extension — an extension-less image or a .php page would
+    otherwise be misclassified — with one exception, that a path ending in .pdf is a PDF
+    however the server labels it (some answer PDFs with the wrong type). A server that refuses
+    HEAD (405/501) or times out is asked with a GET whose body is closed unread."""
+    ctype = ""
+    try:
+        ctype = _content_type(url, method="HEAD")
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+        try:
+            ctype = _content_type(url, method="GET")
+        except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+            ctype = ""
+    ctype = (ctype or "").split(";")[0].strip().lower()
+    path_seg = os.path.basename(urlparse(url).path).lower()
+    if path_seg.endswith(".pdf"):
+        return "file", "application/pdf"
+    if ctype in ("text/html", "application/xhtml+xml"):
+        return "page", ctype
+    return "file", ctype
+
+
+def _content_type(url, method):
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as r:
+        ctype = r.headers.get("Content-Type") or ""
+        if method == "GET":
+            # Close without reading the body: the stream is abandoned, not downloaded.
+            r.read(0)
+        return ctype
+
+
+def run_job(job_id, url, name=None):
+    """The thread body of a capture job: decide what the URL is, fetch it accordingly, and
+    record the outcome under JOBS[job_id]. Every failure is one line on the console and an
+    error status for the client; nothing here raises to the thread."""
+    try:
+        kind, ctype = probe(url)
+        opts, configured = load_capture_options(PROJECT)
+        executable = resolve_chromium(configured)
+        if kind == "page":
+            html = CAPTURE(url, opts, executable)
+            if not isinstance(html, str) or not html.strip():
+                raise RuntimeError("empty capture")
+            # A re-download that would overwrite a PDF item's file with a page (the site
+            # now serves HTML where the PDF was) is refused, not written: the item would
+            # show a PDF viewer over an HTML file.
+            if name and name.lower().endswith(".pdf"):
+                raise RuntimeError("not a PDF")
+            fname = name or _page_filename(url, html)
+            written = _write_media_exact(fname, html)
+            result = {"status": "done", "kind": "page", "type": "text/html"}
+        else:
+            data = _download(url)
+            # The .pdf rule trusts the suffix; the bytes are inspected afterwards, as Zotero does.
+            if name and name.lower().endswith(".pdf") and not data.startswith(b"%PDF-"):
+                raise RuntimeError("not a PDF")
+            fname = name or _url_filename(url, ctype, FILE_EXT, "file")
+            written = _write_media_exact(fname, data)
+            result = {"status": "done", "kind": "file", "type": ctype}
+        if written is None:
+            raise RuntimeError("missing filename")
+        result["path"] = written
+    except Exception as e:  # noqa: BLE001 — the thread reports, never raises
+        sys.stderr.write("pinboard: capture failed for %s: %s\n" % (url, e))
+        result = {"status": "error", "error": str(e) or e.__class__.__name__}
+    with JOBS_LOCK:
+        JOBS[job_id] = result
+
+
+def _download(url):
+    """The bytes at `url`, bounded by MAX_DOWNLOAD, with the same errors as the image import."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as r:
+            data = r.read(MAX_DOWNLOAD + 1)
+    except urllib.error.HTTPError as e:
+        e.close()
+        raise RuntimeError("fetch failed (HTTP %d)" % e.code)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise RuntimeError("fetch failed (%s)" % e)
+    if len(data) > MAX_DOWNLOAD:
+        raise RuntimeError("too large")
+    return data
+
+
+def _page_filename(url, html):
+    """The media/ name of a captured page: its <title>, or else the host, sanitised, .html."""
+    m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+    title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    if not title:
+        title = urlparse(url).netloc or "page"
+    return SAFE_NAME.sub("_", title).strip(" .")[:80] + ".html"
+
+
+# ---- the SingleFile CLI ----
+# The runner is one function so the tests can replace it (server.CAPTURE = fake) and prove
+# every branch without a browser. It is the one place pinboard starts a process: the CLI's
+# command-line flags are stable across its versions, which its programmatic API is not.
+def CAPTURE(url, opts, executable):  # noqa: N802 — a replaceable hook, read by name
+    """Run `single-file <url> --dump-content` with every option as a --kebab-case flag and
+    return the page it prints. A missing CLI, a non-zero exit, or a timeout is a RuntimeError
+    carrying the CLI's own last words, so the console line says why."""
+    if not SINGLE_FILE_BIN:
+        raise RuntimeError("single-file is not installed")
+    cmd = [SINGLE_FILE_BIN, url, "--dump-content", "--filename-template={page-title}.html"]
+    for key, value in opts.items():
+        cmd.append("--%s=%s" % (_kebab(key), _flag_value(value)))
+    if executable:
+        cmd.append("--browser-executable-path=" + executable)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT, cwd=PROJECT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("capture timed out after %ds" % CAPTURE_TIMEOUT)
+    except OSError as e:
+        raise RuntimeError("could not start single-file: %s" % e)
+    if p.returncode != 0:
+        tail = (p.stderr or "").strip()[-300:]
+        raise RuntimeError(tail or "single-file exited with %d" % p.returncode)
+    return p.stdout
+
+
+def _kebab(key):
+    """camelCase → the CLI's kebab-case. A run of capitals is one word (compressHTML →
+    compress-html, insertMetaCSP → insert-meta-csp), which a per-letter split would shred."""
+    return re.sub(r"(?<!^)(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])", "-", key).lower()
+
+
+def _flag_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def resolve_chromium(executable):
+    """The Chromium the CLI should drive: the configured path, else $CHROME_PATH, else None
+    (the CLI searches its own default install paths). A configured path that is not a file
+    is an error naming it — silently falling through would hide a typo behind a browser the
+    user did not mean to use."""
+    if executable:
+        if not os.path.isfile(executable):
+            raise RuntimeError("browserExecutablePath is not a file: %s" % executable)
+        return executable
+    return os.environ.get("CHROME_PATH") or None
+
+
+def load_capture_options(project):
+    """(options, browserExecutablePath): DEFAULT_CAPTURE with every key of a singlefile.json
+    in the project folder applied over it. A malformed file keeps the defaults and says so
+    once on the console; read at job start, so a dropped-in file needs no restart."""
+    opts = dict(DEFAULT_CAPTURE)
+    executable = None
+    path = os.path.join(project, "singlefile.json")
+    if not os.path.isfile(path):
+        return opts, executable
+    try:
+        with open(path, encoding="utf-8") as f:
+            user = json.load(f)
+        if not isinstance(user, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as e:
+        sys.stderr.write("pinboard: singlefile.json ignored (%s)\n" % e)
+        return opts, executable
+    executable = user.pop("browserExecutablePath", None) or None
+    opts.update(user)
+    return opts, executable
 
 
 DEFAULT_PORT = 8765

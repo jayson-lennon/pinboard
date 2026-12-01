@@ -12,7 +12,7 @@
 //
 // The contract half is pure and safe to import in Node. `create` and `mount` touch the DOM
 // only when CALLED (they measure text); importing this module touches nothing.
-import { placeholder } from '../common.js';
+import { placeholder, withCaptureFields, CAPTURE_CHIP } from '../common.js';
 
 export const type = 'link';
 export const extensions = [];
@@ -20,9 +20,13 @@ export const keys = [];
 
 export const mime = () => false;
 
-// A link carries no fields beyond the shared geometry: the URL is `src`.
-export const normalize = () => ({});
-export const serialize = () => ({});
+// A link's own fields are only the capture field: the address is `src`, and `url` is the
+// same address kept for the re-download once the item has become a captured page.
+const fields = withCaptureFields();
+export const normalize = fields.normalize;
+export const serialize = fields.serialize;
+export const copy = fields.copy;
+export const chipControls = CAPTURE_CHIP;
 
 // The box a new link is given before its address is measured — a link whose text cannot be
 // measured (no DOM) keeps it.

@@ -5,10 +5,13 @@ Run:  python3 -m unittest test_server
 import json
 import hashlib
 import os
+import re
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
+import time
 import threading
 import unittest
 import urllib.error
@@ -520,6 +523,444 @@ class ImportUrlTest(unittest.TestCase):
     def test_import_url_empty_is_400(self):
         status, body = self.post("/import?url=")
         self.assertEqual(status, 400)
+
+
+class ImportJobTest(unittest.TestCase):
+    """POST /import?url=…&job=1 + GET /import?job=<id>: a web address pasted as text.
+
+    The server HEADs the URL (Zotero's rule) and either captures a page with the SingleFile
+    CLI or downloads a file. The CLI is replaced by a fake runner, so no browser runs here;
+    the real capture is proved once in the e2e tier. A tiny web server on a free port stands
+    in for the site.
+    """
+
+    PAGE = b"<html><head><title>Job Page</title></head><body>hi</body></html>"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="pinboard-job-test-")
+        cls.old_cwd = os.getcwd()
+        os.chdir(cls.tmp)
+        os.makedirs("build")
+        os.makedirs("media")
+
+        import server
+        cls.server_mod = server
+        server.PROJECT = os.path.realpath(cls.tmp)
+        server.BUILD = os.path.join(server.PROJECT, "build")
+        server.MEDIA = os.path.join(server.PROJECT, "media")
+        server.BOARD = os.path.join(server.PROJECT, "board.json")
+
+        # The "web": /page is HTML; /noext is an image with no extension in its path;
+        # /x.pdf claims to be HTML (a mislabelling site); /nohead refuses HEAD with 405;
+        # /miss is not found. Every request is recorded so a test can assert HEAD-then-GET.
+        cls.requests = []  # (method, path) per request; cleared per test in setUp
+
+        class Web(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                cls.requests.append(("GET", self.path))
+                self._reply(self.path)
+
+            def do_HEAD(self):
+                cls.requests.append(("HEAD", self.path))
+                if self.path.startswith("/nohead"):
+                    self.send_response(405)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self._reply(self.path, head=True)
+
+            def _reply(self, path, head=False):
+                ctype, data = None, b""
+                if path.startswith("/page"):
+                    ctype, data = "text/html; charset=utf-8", cls.PAGE
+                elif path.startswith("/noext"):
+                    ctype, data = "image/jpeg", b"\xff\xd8 jpeg"
+                elif path.startswith("/x.pdf"):
+                    ctype, data = "text/html", cls.PAGE
+                elif path.startswith("/nohead"):
+                    ctype, data = "text/html", cls.PAGE
+                elif path.startswith("/doc.pdf"):
+                    ctype, data = "application/pdf", b"%PDF-1.4 fake"
+                elif path.startswith("/clip.mp4"):
+                    ctype, data = "video/mp4", b"\x00\x00 fake mp4"
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if not head:
+                    self.wfile.write(data)
+
+        cls.web = ThreadingHTTPServer(("127.0.0.1", 0), Web)
+        cls.web_port = cls.web.server_address[1]
+        cls.web_thread = threading.Thread(target=cls.web.serve_forever, daemon=True)
+        cls.web_thread.start()
+
+        cls.port = free_port()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", cls.port), server.Handler)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.web.shutdown()
+        cls.web.server_close()
+        os.chdir(cls.old_cwd)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.server_mod.JOBS.clear()
+        shutil.rmtree(os.path.join(self.tmp, "media"), ignore_errors=True)
+        os.makedirs(os.path.join(self.tmp, "media"))
+        self.requests.clear()
+        # The fake runner: records its call and returns a page (or raises when told to).
+        self.calls = []
+        self.runner_result = "<html><head><title>Fake Capture</title></head><body>fake</body></html>"
+
+        def fake_capture(url, opts, executable):
+            self.calls.append((url, dict(opts), executable))
+            if isinstance(self.runner_result, Exception):
+                raise self.runner_result
+            return self.runner_result
+
+        self._real_capture = self.server_mod.CAPTURE
+        self._real_bin = self.server_mod.SINGLE_FILE_BIN
+        self.server_mod.CAPTURE = fake_capture
+        self._old_chrome = os.environ.pop("CHROME_PATH", None)
+
+    def tearDown(self):
+        # No job of this test may still be running when the next one wipes media/.
+        self.wait_for_idle()
+        self.server_mod.CAPTURE = self._real_capture
+        self.server_mod.SINGLE_FILE_BIN = self._real_bin
+        if self._old_chrome is not None:
+            os.environ["CHROME_PATH"] = self._old_chrome
+        for f in ("singlefile.json",):
+            try:
+                os.remove(os.path.join(self.tmp, f))
+            except OSError:
+                pass
+
+    # ---- helpers ----
+
+    def post(self, path):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            e.close()
+            return e.code, body
+
+    def get(self, path):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path))
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            e.close()
+            return e.code, body
+
+    def url(self, path="/"):
+        return "http://127.0.0.1:%d%s" % (self.web_port, path)
+
+    def read(self, rel):
+        with open(os.path.join(self.tmp, rel), "rb") as f:
+            return f.read()
+
+    def start(self, url, name=None):
+        """Start a job and return its id."""
+        path = "/import?url=" + urllib.parse.quote(url) + "&job=1"
+        if name:
+            path += "&name=" + urllib.parse.quote(name)
+        status, body = self.post(path)
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["job"]
+
+    def wait(self, job_id):
+        """Poll a job until it is finished; return the final reply as a dict."""
+        for _ in range(200):
+            status, body = self.get("/import?job=" + job_id)
+            if status == 200 and json.loads(body).get("status") != "running":
+                return json.loads(body)
+            time.sleep(0.02)
+        self.fail("job %s never finished" % job_id)
+
+    def wait_for_idle(self):
+        """Wait until no job is running (for a test that never reads the reply)."""
+        for _ in range(200):
+            with self.server_mod.JOBS_LOCK:
+                if all(j.get("status") != "running" for j in self.server_mod.JOBS.values()):
+                    return
+            time.sleep(0.02)
+
+    # ---- routing ----
+
+    def test_a_page_url_is_captured_and_the_runner_gets_the_url_and_options(self):
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "done")
+        self.assertEqual(reply["kind"], "page")
+        self.assertEqual(reply["type"], "text/html")
+        self.assertEqual(reply["path"], "media/Fake Capture.html")
+        self.assertEqual(self.read("media/Fake Capture.html").decode("utf-8"), self.runner_result)
+        self.assertEqual(len(self.calls), 1)
+        url, opts, executable = self.calls[0]
+        self.assertEqual(url, self.url("/page"))
+        self.assertEqual(opts["blockScripts"], False)
+        self.assertEqual(opts["insertMetaCSP"], True)
+        self.assertEqual(opts["loadDeferredContent"], True)
+        self.assertEqual(executable, None)
+
+    def test_the_answer_comes_at_once_and_the_job_is_running_first(self):
+        # The POST answers with a job id before the capture has had any time to run, so the
+        # first poll is legal whatever it says; and a finished job is answered once, so the
+        # poll that reads the final reply is the one that consumes it.
+        job = self.start(self.url("/noext?id=7"))   # a file job: quick, no runner
+        status, body = self.get("/import?job=" + job)
+        self.assertEqual(status, 200)
+        reply = json.loads(body)
+        self.assertIn(reply["status"], ("running", "done", "error"))
+        final = reply if reply["status"] != "running" else self.wait(job)
+        self.assertEqual(final["status"], "done", final)
+
+    def test_an_image_url_is_downloaded_and_the_runner_is_never_called(self):
+        job = self.start(self.url("/noext?id=7"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "done")
+        self.assertEqual(reply["kind"], "file")
+        self.assertEqual(reply["type"], "image/jpeg")
+        self.assertEqual(reply["path"], "media/noext.jpg")
+        self.assertEqual(self.read("media/noext.jpg"), b"\xff\xd8 jpeg")
+        self.assertEqual(self.calls, [])
+
+    def test_a_video_url_is_downloaded_as_a_file(self):
+        job = self.start(self.url("/clip.mp4"))
+        reply = self.wait(job)
+        self.assertEqual(reply["kind"], "file")
+        self.assertEqual(reply["type"], "video/mp4")
+        self.assertEqual(reply["path"], "media/clip.mp4")
+
+    def test_a_pdf_suffix_forces_a_pdf_download_even_when_the_server_says_html(self):
+        # Zotero's rule: some sites label a PDF as text/html.
+        job = self.start(self.url("/x.pdf"))
+        reply = self.wait(job)
+        self.assertEqual(reply["kind"], "file")
+        self.assertEqual(reply["type"], "application/pdf")
+        self.assertEqual(self.calls, [], "the page capture must not run for a .pdf path")
+        # The bytes are what the server sent (here its HTML, labelled a PDF by the rule).
+        self.assertEqual(self.read("media/x.pdf"), self.PAGE)
+
+    def test_a_real_pdf_is_downloaded(self):
+        job = self.start(self.url("/doc.pdf"))
+        reply = self.wait(job)
+        self.assertEqual(reply["kind"], "file")
+        self.assertEqual(self.read("media/doc.pdf"), b"%PDF-1.4 fake")
+
+    def test_head_refused_falls_back_to_get(self):
+        job = self.start(self.url("/nohead"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "done")
+        self.assertEqual(reply["kind"], "page")
+        methods = [m for m, p in self.requests if p.startswith("/nohead")]
+        self.assertEqual(methods[0], "HEAD")
+        self.assertIn("GET", methods)
+
+    def test_the_page_probe_uses_head(self):
+        self.start(self.url("/page"))
+        self.wait_for_idle()
+        self.assertEqual(self.requests[0], ("HEAD", "/page"))
+
+    def test_a_runner_failure_is_an_error_reply(self):
+        self.runner_result = RuntimeError("boom")
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertIn("boom", reply["error"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "media", "Fake Capture.html")))
+
+    def test_an_empty_capture_is_an_error(self):
+        self.runner_result = "   "
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertEqual(reply["error"], "empty capture")
+
+    def test_cli_missing_is_an_error_by_name(self):
+        self.server_mod.SINGLE_FILE_BIN = None
+        self.server_mod.CAPTURE = self._real_capture  # the real runner, to hit its guard
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertEqual(reply["error"], "single-file is not installed")
+
+    def test_an_unreachable_url_is_an_error_not_a_crash(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+        s.close()
+        job = self.start("http://127.0.0.1:%d/page" % dead)
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertEqual(self.calls, [], "nothing is captured for an unreachable URL")
+
+    def test_a_404_is_an_error(self):
+        job = self.start(self.url("/miss"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertIn("404", reply["error"])
+
+    def test_a_non_http_scheme_is_rejected_before_any_job(self):
+        for bad in ("file:///etc/passwd", "ftp://example.com/x.png"):
+            status, body = self.post("/import?url=" + urllib.parse.quote(bad) + "&job=1")
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(json.loads(body)["error"], "unsupported scheme", bad)
+
+    def test_the_one_shot_image_import_is_untouched(self):
+        # The pasted-HTML <img> path: same endpoint without &job=1, image-only, instant.
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/noext?id=7")))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["path"], "media/noext.jpg")
+        status, body = self.post("/import?url=" + urllib.parse.quote(self.url("/page")))
+        self.assertEqual(status, 415)
+        self.assertEqual(self.calls, [])
+
+    # ---- names, overwrite, read-once ----
+
+    def test_a_redownload_with_a_name_overwrites_that_file_and_never_suffixes(self):
+        with open(os.path.join(self.tmp, "media", "Example.html"), "wb") as f:
+            f.write(b"old")
+        job = self.start(self.url("/page"), name="Example.html")
+        reply = self.wait(job)
+        self.assertEqual(reply["path"], "media/Example.html")
+        self.assertEqual(self.read("media/Example.html").decode("utf-8"), self.runner_result)
+        self.assertEqual([n for n in os.listdir(os.path.join(self.tmp, "media")) if n.startswith("Example")],
+                         ["Example.html"])
+
+    def test_a_file_redownload_overwrites_in_place(self):
+        with open(os.path.join(self.tmp, "media", "noext.jpg"), "wb") as f:
+            f.write(b"old")
+        job = self.start(self.url("/noext?id=7"), name="noext.jpg")
+        reply = self.wait(job)
+        self.assertEqual(reply["path"], "media/noext.jpg")
+        self.assertEqual(self.read("media/noext.jpg"), b"\xff\xd8 jpeg")
+
+    def test_a_finished_job_is_answered_once_then_404(self):
+        job = self.start(self.url("/noext?id=7"))
+        self.wait(job)
+        status, _ = self.get("/import?job=" + job)
+        self.assertEqual(status, 404)
+
+    def test_an_unknown_job_is_404(self):
+        status, _ = self.get("/import?job=nope")
+        self.assertEqual(status, 404)
+
+    def test_a_page_without_a_title_is_named_by_its_host(self):
+        self.runner_result = "<html><body>no title</body></html>"
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        # netloc keeps the port, and the colon is sanitised to an underscore.
+        self.assertEqual(reply["path"], "media/127.0.0.1_%d.html" % self.web_port)
+
+    def test_a_page_capture_is_never_written_over_a_pdf_items_file(self):
+        # A re-download of a PDF item whose site now serves HTML: refused, the file untouched.
+        with open(os.path.join(self.tmp, "media", "doc.pdf"), "wb") as f:
+            f.write(b"%PDF-1.4 the real thing")
+        job = self.start(self.url("/page"), name="doc.pdf")
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertEqual(reply["error"], "not a PDF")
+        self.assertEqual(self.read("media/doc.pdf"), b"%PDF-1.4 the real thing")
+
+    def test_a_file_labelled_pdf_whose_bytes_are_not_a_pdf_is_an_error(self):
+        # The .pdf rule trusts the suffix; the bytes are inspected afterwards, as Zotero does.
+        # /x.pdf is served as HTML by the fake site, so the download branch gets HTML bytes.
+        job = self.start(self.url("/x.pdf"), name="doc.pdf")
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertEqual(reply["error"], "not a PDF")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "media", "doc.pdf")))
+
+    # ---- options file and chromium ----
+
+    def test_no_options_file_means_the_defaults(self):
+        opts, exe = self.server_mod.load_capture_options(self.tmp)
+        self.assertEqual(opts, self.server_mod.DEFAULT_CAPTURE)
+        self.assertIsNone(exe)
+
+    def test_an_options_file_overrides_one_key_and_keeps_the_rest(self):
+        with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
+            f.write('{"blockScripts": true}')
+        opts, exe = self.server_mod.load_capture_options(self.tmp)
+        self.assertTrue(opts["blockScripts"])
+        self.assertEqual({k: v for k, v in opts.items() if k != "blockScripts"},
+                         {k: v for k, v in self.server_mod.DEFAULT_CAPTURE.items() if k != "blockScripts"})
+        self.assertIsNone(exe)
+        # And the job uses it.
+        job = self.start(self.url("/page"))
+        self.wait(job)
+        self.assertTrue(self.calls[0][1]["blockScripts"])
+
+    def test_a_malformed_options_file_keeps_the_defaults(self):
+        with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
+            f.write("{bad")
+        opts, exe = self.server_mod.load_capture_options(self.tmp)
+        self.assertEqual(opts, self.server_mod.DEFAULT_CAPTURE)
+        self.assertIsNone(exe)
+
+    def test_an_options_file_naming_the_browser_is_honoured_by_the_job(self):
+        real = "/usr/bin/chromium" if os.path.exists("/usr/bin/chromium") else None
+        if not real:
+            self.skipTest("no chromium at /usr/bin/chromium to point at")
+        with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
+            f.write(json.dumps({"browserExecutablePath": real}))
+        job = self.start(self.url("/page"))
+        self.wait(job)
+        self.assertEqual(self.calls[0][2], real)
+
+    def test_chromium_resolution_prefers_the_override_then_the_env_then_the_cli(self):
+        self.assertEqual(self.server_mod.resolve_chromium(None), None)
+        os.environ["CHROME_PATH"] = "/some/chrome"
+        self.assertEqual(self.server_mod.resolve_chromium(None), "/some/chrome")
+        self.assertEqual(self.server_mod.resolve_chromium(sys.executable), sys.executable)
+
+    def test_a_configured_browser_that_is_not_a_file_is_an_error(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self.server_mod.resolve_chromium("/nope/chrome")
+        self.assertIn("/nope/chrome", str(cm.exception))
+
+    def test_a_configured_browser_that_is_missing_fails_the_job_with_its_path(self):
+        with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
+            f.write('{"browserExecutablePath": "/nope/chrome"}')
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "error")
+        self.assertIn("/nope/chrome", reply["error"])
+
+    # ---- the real runner's command line, against the CLI's own help ----
+
+    def test_every_default_option_is_a_flag_the_cli_knows(self):
+        if not self._real_bin:
+            self.skipTest("single-file is not installed")
+        help_text = subprocess.run([self._real_bin, "--help"], capture_output=True, text=True, timeout=60).stdout
+        known = set(re.findall(r"^\s+--([a-z0-9-]+):", help_text, re.M))
+        missing = [self.server_mod._kebab(k) for k in self.server_mod.DEFAULT_CAPTURE if self.server_mod._kebab(k) not in known]
+        self.assertEqual(missing, [], "DEFAULT_CAPTURE names options the CLI does not have")
+        self.assertEqual(self.server_mod._kebab("compressHTML"), "compress-html")
+        self.assertEqual(self.server_mod._kebab("insertMetaCSP"), "insert-meta-csp")
+        self.assertEqual(self.server_mod._kebab("loadDeferredContentMaxIdleTime"), "load-deferred-content-max-idle-time")
 
 
 if __name__ == "__main__":

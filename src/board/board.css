@@ -252,6 +252,26 @@
 .item-filename.no-file,
 .item.interact .item-filename.no-file,
 .item.pinned .item-filename.no-file { display: none; }
+/* …except while the item's capture runs. A link has no file to name yet, but the spinner
+   lives in the chip, so the chip must show: the user asked for something to be happening
+   on screen. Sits after the hide rule and matches its specificity (two classes) so it wins
+   by order. */
+.item.capturing .item-filename,
+.item.capturing .item-filename.no-file { display: flex; }
+/* The spinner replaces the pushpin's place while capturing: the pin is meaningless for an
+   item with no file, and the one slot keeps the chip from changing width when the file
+   lands and the pin returns. */
+.item.capturing .item-pin { display: none; }
+.item-capture-spin {
+  flex: none; display: none;
+  width: 12px; height: 12px; margin: 2px;
+  border: 2px solid var(--fg-dim); border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: item-capture-spin 0.8s linear infinite;
+}
+.item.capturing .item-capture-spin { display: inline-block; }
+@keyframes item-capture-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .item-capture-spin { animation-duration: 2s; } }
 
 /* The visible chip: what the user sees as "the chip". It fills the hover reach above. */
 .item-filename-box {
@@ -284,6 +304,20 @@
 }
 .item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
 .item-pin[aria-pressed="true"] { color: var(--amber); }
+
+/* The re-download button, after the pin (or the spinner) and before the name: for an item
+   fetched from a web address, a second click fetches it again over the same file. Same
+   glyph discipline as the pin; dim until hovered, so it reads as an affordance, not state. */
+.item-redo {
+  flex: none;
+  width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 3px;
+  background: none; color: var(--fg-dim);
+  font: 11px/16px "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", var(--font); text-align: center;
+  cursor: pointer;
+}
+.item-redo:hover { background: var(--bg-panel-2); color: var(--fg); }
+.item-redo[hidden] { display: none; }
 
 /* selection frame + handles (uniform across item types) */
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }

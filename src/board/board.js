@@ -18,9 +18,10 @@ import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
 import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-glide.js';
 import { normalizeItem } from '../core/state.js';
-import { mountView as mountItem, isFileSrc } from '../items/index.js';
+import { mountView as mountItem, isFileSrc, types as registeredTypes } from '../items/index.js';
 import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds } from './geometry.js';
+import { captureControls } from './chip.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -128,9 +129,26 @@ export class Board {
     items.forEach((item, idx) => {
       let w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
       if (!w) { w = this.makeWrapper(item); this.layer.appendChild(w); this.mountView(item, w); }
+      else if (!w.classList.contains(`item-${item.type}`)) this.remountView(item, w);
       this.styleWrapper(w, item, idx);
     });
     this.renderSelection();
+  }
+
+  // An item that changed type under its wrapper (a link that became a captured page, or a
+  // file): the wrapper's class list records what its view was mounted for, so a missing
+  // `item-<type>` means the view is of the old type. Tear it down and mount the new one in
+  // the same wrapper — the same id, the same corner, so nothing moves. mountView handles
+  // the async race and re-applies INTERACT once the view exists.
+  remountView(item, w) {
+    this.views.get(item.id)?.destroy?.();
+    this.views.delete(item.id);
+    w.querySelector('.item-content').innerHTML = '';
+    // Only the type class goes: a state class that happens to share the prefix (a capturing
+    // item's) must survive the swap.
+    for (const t of registeredTypes()) w.classList.remove(`item-${t.type}`);
+    w.classList.add(`item-${item.type}`);
+    this.mountView(item, w);
   }
 
   makeWrapper(item) {
@@ -175,12 +193,31 @@ export class Board {
     // form 16px from the symbol font, and every candidate font draws it.
     pin.textContent = '\u{1F4CC}\u{FE0E}';
     pin.setAttribute('aria-label', 'Pin the file name');
+    // The re-download button, beside the pin: shown only for an item whose type offers the
+    // capture control and that remembers a web address (styleFilenameChip decides). It hands
+    // the item to the import slice through the host's `capture` cell — the board never names
+    // what a re-download does. Built once, like the pin; hidden until it applies.
+    // The spinner, in the pin's slot while the item's capture runs (CSS swaps them).
+    const spin = document.createElement('span');
+    spin.className = 'item-capture-spin';
+    spin.setAttribute('aria-hidden', 'true');
+    const redo = document.createElement('button');
+    redo.type = 'button';
+    redo.className = 'item-redo';
+    redo.textContent = '\u{21BB}\u{FE0E}';   // clockwise arrow, monochrome (see the pin)
+    redo.setAttribute('aria-label', 'Download again from the web address');
+    redo.hidden = true;
+    redo.title = 'Download again';
     const name = document.createElement('span');
     name.className = 'item-filename-name';
-    box.append(pin, name);
+    box.append(pin, spin, redo, name);
     chip.append(box);
-    for (const type of ['pointerdown', 'dblclick']) pin.addEventListener(type, (e) => e.stopPropagation());
+    for (const type of ['pointerdown', 'dblclick']) {
+      pin.addEventListener(type, (e) => e.stopPropagation());
+      redo.addEventListener(type, (e) => e.stopPropagation());
+    }
     pin.addEventListener('click', (e) => { e.stopPropagation(); this.togglePin(item); });
+    redo.addEventListener('click', (e) => { e.stopPropagation(); this.host.cell('capture')?.(item); });
     return chip;
   }
 
@@ -334,6 +371,19 @@ export class Board {
     w.classList.toggle('pinned', pinned);
     pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
     pin.title = pinned ? 'Unpin the file name' : 'Keep the file name shown after leaving interact';
+    this.styleCaptureControls(w, item);
+  }
+
+  // The capture controls a type declares for its chip row (chipControls.capture): a spinner
+  // while the item's capture runs — the chip shows for it even with no file yet, so the
+  // spinner is visible on a link — and the re-download button on an item that remembers its
+  // address. Both are the type's predicates over the item; the board only applies them.
+  styleCaptureControls(w, item) {
+    const chip = w.querySelector('.item-filename');
+    const { spinner, redo } = captureControls(item);
+    w.classList.toggle('capturing', spinner);
+    const btn = chip?.querySelector('.item-redo');
+    if (btn) btn.hidden = !redo;
   }
 
   // Pin or unpin one item's filename chip. The pin is a model field, so this is a normal
