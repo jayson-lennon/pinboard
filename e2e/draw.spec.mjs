@@ -46,6 +46,25 @@ async function boardWithTwoItems(page, pinboard) {
   return itemIds(page);
 }
 
+// ---------- the first paint ----------
+// Every other test here draws live, which emits 'change' and rebuilds the layer; the one
+// other seeded-stroke test (board.spec.mjs) presses a key before it looks. So a stroke that
+// never reaches the canvas at boot passes all of them — this is the only test of the first paint.
+test('a saved stroke is on screen when the board opens, before any edit or tab switch', async ({ page, pinboard }) => {
+  // Given a tab seeded with one rect stroke across (400,300)-(700,500) in red, width 8
+  const stroke = { id: 's1', tool: 'rect', color: '#ff3b30', width: 8, points: [400, 300, 700, 500] };
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, strokes: [stroke] }]);
+  await pinboard.openPage();
+  // When nothing is clicked or pressed — the load is the whole "when"
+  // Then the pixel at the rect's top-edge midpoint (550, 300) is the stroke colour
+  await page.waitForFunction(() => {
+    const p = document.querySelector('#draw-layer canvas').getContext('2d').getImageData(550, 300, 1, 1).data;
+    return p[0] === 255 && p[1] === 59 && p[2] === 48 && p[3] === 255;
+  }, null, { timeout: 3000 });
+  // And the Konva layer holds exactly one node for it
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.draw.layer.children.length)).toBe(1);
+});
+
 // ---------- tools ----------
 
 test('pressing a tool key switches to DRAW and marks that tool active', async ({ page, pinboard }) => {
