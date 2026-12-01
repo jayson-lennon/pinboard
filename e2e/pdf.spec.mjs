@@ -416,3 +416,45 @@ test('switching the board to light turns the viewer\'s chrome light without relo
   expect(scheme).toBe('light');
   expect(navigations).toBe(0);
 });
+
+test('the very first paint of a PDF on a dark board is already dark, with no repaint', async ({ page, pinboard }) => {
+  // Given a dark board, with a probe armed INSIDE the app that samples page 1's canvas at the
+  // first frame it exists — before any later repaint could mask a light first render
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await page.evaluate(() => {
+    window.__firstPaint = null;
+    const tick = () => {
+      const f = document.querySelector('iframe.item-pdf-frame');
+      const w = f?.contentWindow;
+      const c = w?.PDFViewerApplication?.pdfViewer?.getPageView(0)?.canvas;
+      if (c && c.width > 0) {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i];
+        window.__firstPaint = { meanR: Math.round(s / (d.length / 4)), theme: w.theme?.background ?? null };
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  // When the PDF is dropped and its first paint lands
+  await dropPdf(page, pinboard);
+  await page.waitForFunction(() => window.__firstPaint !== null, null, { timeout: 10000 });
+  const first = await page.evaluate(() => window.__firstPaint);
+  // Then that first paint is Zotero's dark paper, painted with the theme already in place
+  expect(first.theme).toBe('#2E3440');
+  expect(first.meanR).toBeLessThan(100);
+  // And it is not the "light page later fixed by a reset" case: the page is not re-rendered
+  // after settling (a reset would drop and recreate the canvas element).
+  const before = await viewerFrame(page).evaluate(() => { const c = window.PDFViewerApplication.pdfViewer.getPageView(0).canvas; c.dataset.probe = '1'; return true; });
+  expect(before).toBe(true);
+  // (The poll runs in the PARENT document, so reach the viewer through its frame.)
+  await page.waitForFunction(() => {
+    const a = document.querySelector('iframe.item-pdf-frame')?.contentWindow?.PDFViewerApplication;
+    const p0 = a?.pdfViewer?.getPageView(0);
+    return p0?.renderingState === 3 && !!p0?.annotationEditorLayer?.div;
+  }, null, { timeout: 10000 });
+  const same = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.getPageView(0).canvas.dataset.probe === '1');
+  expect(same).toBe(true);
+});

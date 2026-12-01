@@ -139,6 +139,16 @@ export function connectViewer(frame, item, ctx) {
     // The viewer's chrome in the board's mode from its very first frame. pdf.js reads this
     // once, here at initialise(); applyTheme covers later changes.
     opts.set('viewerCssTheme', current.cssTheme);
+    // And the page's palette BEFORE any paint. This is the one moment guaranteed to precede
+    // every page paint: `webviewerloaded` fires before PDFViewerApplication.run(), which is
+    // what fetches the document and starts painting page 1. The Blender reads window.theme
+    // at the start of each paint, so a theme set only after the document is ready (the ready
+    // poll below) would find page 1 already painted light — the first-rendered page on a
+    // dark board came out light until a later theme switch reset it. Setting it here means
+    // the very first paint is already in the board's mode; the ready poll's applyTheme then
+    // only has the chrome write and (for a page already done) nothing to redo.
+    win.theme = current.theme;
+    win.document.documentElement.style.setProperty('color-scheme', current.cssTheme === 2 ? 'dark' : 'light');
   };
   onDom(document, 'webviewerloaded', onLoaded);
 
@@ -241,10 +251,10 @@ export function connectViewer(frame, item, ctx) {
     if (!a?.pdfViewer?.pagesCount || !a.eventBus) return;
     app = a;
     clearInterval(ready);
-    // The window that exists now is the real, loaded one — the one at construction time was
-    // the pre-navigation about:blank window, so a theme written then went nowhere. Set it
-    // here; if page 1 was already painted light this also resets and re-paints it once.
-    applyTheme();
+    // The theme was already written in onLoaded, before the first paint, on this same window
+    // (webviewerloaded fires on the real, loaded frame — not the pre-navigation one). Nothing
+    // to re-apply here; doing so would reset and re-paint an already-correct page 1 for
+    // nothing. A mode change after this point goes through setMode → applyTheme.
     onBus(a.eventBus, 'editingstateschanged', persist);
     onBus(a.eventBus, 'pagechanging', (ev) => { item.page = ev.pageNumber; });
     // Re-check every page that holds a stored highlight; each retries until its layer exists.
