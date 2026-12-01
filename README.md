@@ -309,6 +309,7 @@ the browser console rather than breaking the app.
 | `]` | Bring the selected item(s) forward one level |
 | `S` | Spotlight the selected item(s): dim everything else (toggle) |
 | `T` | Add a note at the centre of the view (and start editing it) |
+| `0` | Recenter the view on everything on the tab (keep the zoom) |
 | `V` | Select tool (return to item manipulation) |
 | `P` | Freehand pen tool |
 | `L` | Line tool |

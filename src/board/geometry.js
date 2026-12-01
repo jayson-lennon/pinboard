@@ -92,6 +92,38 @@ export function topLeftCorner(box) {
   return { x: cx + (-box.w / 2) * c - (-box.h / 2) * s, y: cy + (-box.w / 2) * s + (-box.h / 2) * c };
 }
 
+// The axis-aligned bounding box, in board space, of everything on a tab: each item's rotated
+// footprint (all four corners, the same maths as topLeftCorner) and every stroke's points.
+// Rotation is honoured because a tilted item's footprint is wider than its box; the centre of
+// a lone item is the same either way, but a group's extents are not. Null when the tab holds
+// nothing, so the caller decides what "nothing to centre on" means. A stroke's width is not
+// added: its points are the stroke, and a few pixels of pen never move a centre meaningfully.
+export function contentBounds(items, strokes = []) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const grow = (x, y) => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+  for (const it of items) {
+    if (!it || !Number.isFinite(it.x) || !Number.isFinite(it.y)) continue;
+    const a = (it.rotation || 0) * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    for (const [ux, uy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      grow(cx + (ux * it.w / 2) * c - (uy * it.h / 2) * s, cy + (ux * it.w / 2) * s + (uy * it.h / 2) * c);
+    }
+  }
+  for (const st of strokes) {
+    const p = st?.points;
+    if (!Array.isArray(p)) continue;
+    for (let i = 0; i + 1 < p.length; i += 2) grow(p[i], p[i + 1]);
+  }
+  if (minX === Infinity) return null;
+  return { minX, minY, maxX, maxY };
+}
+
 // Re-solve a box's x, y so its top-left corner sits at `anchor`, for a box whose HEIGHT just
 // changed under rotation (a note re-wrapping): with transform-origin at the centre, a height
 // change alone would slide the box. The corner is the anchor (not the edge's midpoint) so an

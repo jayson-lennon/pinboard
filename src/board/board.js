@@ -20,7 +20,7 @@ import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-g
 import { normalizeItem } from '../core/state.js';
 import { mountView as mountItem, isFileSrc } from '../items/index.js';
 import * as ops from './items.js';
-import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld } from './geometry.js';
+import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds } from './geometry.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -718,6 +718,21 @@ export class Board {
   dropZoom() {
     if (this.zoomRaf) { cancelAnimationFrame(this.zoomRaf); this.zoomRaf = 0; }
     this.zoom = null;
+  }
+
+  // `0`: put the centre of everything on the tab — items and strokes alike — at the centre
+  // of the viewport, keeping the zoom. An empty tab has nothing to centre on, so nothing
+  // happens: no jump to the origin, and a glide that happens to be running is left alone
+  // too, which is why the check comes before finishZoom. Like every other camera change, a
+  // running glide is landed at its target first so two things never move the camera at
+  // once. Not on the undo stack: no camera move is.
+  recenter() {
+    const b = contentBounds(this.store.tab.items, this.store.tab.strokes);
+    if (!b) return;
+    this.finishZoom();
+    this.camera.centerOn((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, window.innerWidth, window.innerHeight);
+    this.applyCamera();
+    this.persistCamera();
   }
 
   applyCamera() {
