@@ -67,10 +67,10 @@ export function clampRailWidth(w, max = MAX_RAIL_WIDTH) {
 
 // A tab's time limit, in minutes. The shell's tab timer turns the elapsed time into a colour
 // relative to this; the default is what every new tab gets and what an older board loads. The
-// range is deliberately narrow: under a minute a tab is not a beat, and past an hour the colour
-// ramp stops meaning anything to a presenter.
+// floor is a tenth of a minute so a short beat can be half a minute; the ceiling is an hour,
+// past which the colour ramp stops meaning anything to a presenter.
 export const DEFAULT_LIMIT_MIN = 5;
-export const MIN_LIMIT_MIN = 1;
+export const MIN_LIMIT_MIN = 0.1;
 export const MAX_LIMIT_MIN = 60;
 export function clampLimit(v) {
   // Only a real number counts: a numeric string is junk and loads the default, as with every

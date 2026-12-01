@@ -190,8 +190,8 @@ test('missingThemeVars, strict, still demands the timer variables of a shipped t
   // When the gaps are listed strictly, as the build lists them for themes that ship
   const missing = missingThemeVars(css, { strict: true });
 
-  // Then all four timer variables are reported
-  assert.deepEqual(missing, ['--timer-cyan', '--timer-green', '--timer-yellow', '--timer-red']);
+  // Then all three timer variables are reported
+  assert.deepEqual(missing, ['--timer-green', '--timer-yellow', '--timer-red']);
 });
 
 test('missingThemeVars still rejects a theme that omits a core variable, strict or not', () => {
@@ -208,7 +208,7 @@ test('missingThemeVars still rejects a theme that omits a core variable, strict 
 // One test per timer stage per shipped theme, so a failure names both. The completeness
 // check above already enforces the mechanism; this names the four the tab timer reads.
 for (const file of themeFiles) {
-  for (const v of ['--timer-cyan', '--timer-green', '--timer-yellow', '--timer-red']) {
+  for (const v of ['--timer-green', '--timer-yellow', '--timer-red']) {
     test(`${file} defines the tab timer's ${v}`, () => {
       // Given the theme file's text.
       const css = cssOf(file);

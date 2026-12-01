@@ -10,7 +10,11 @@
 // text and colour attribute in place.
 import { uid, clampRailWidth } from '../core/state.js';
 import { freshCopy } from '../items/index.js';
-import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, formatElapsed, parseLimit } from './tab-rules.js';
+import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, timerText, parseLimit } from './tab-rules.js';
+
+// Enter on the main block or on the numpad: the keymap names keys by physical code, where the
+// numpad's Enter is its own code, so either spelling confirms an inline edit.
+const isEnter = (e) => e.code === 'NumpadEnter' || e.key === 'Enter';
 
 const TICK_MS = 1000;
 
@@ -148,7 +152,7 @@ export class Tabs {
     if (!t || !el) return;
     const ms = this.elapsed.get(t.id) || 0;
     const time = el.querySelector('.tab-time');
-    if (time) time.textContent = formatElapsed(ms);
+    if (time) time.textContent = timerText(ms, t.limitMinutes);
     if (i === b.currentTab) el.dataset.timer = timerColor(ms, t.limitMinutes);
     else delete el.dataset.timer;
   }
@@ -179,7 +183,12 @@ export class Tabs {
       if (i === b.currentTab) el.dataset.timer = timerColor(ms, t.limitMinutes);
       el.draggable = true;
 
-      // Row 1: the title, exactly as before.
+      // The body carries the tinted ramp; the close button sits outside it, spanning both
+      // rows, so it is centred on the whole tab bar and not on the title row alone.
+      const body = document.createElement('div');
+      body.className = 'tab-body';
+
+      // Row 1: the title.
       const row = document.createElement('div');
       row.className = 'tab-row';
       const label = document.createElement('span');
@@ -187,19 +196,13 @@ export class Tabs {
       label.textContent = t.name;
       label.title = t.name;
       const num = document.createElement('span');
-      const close = document.createElement('button');
       num.className = 'tab-num';
       num.textContent = String(i + 1);
-      close.className = 'tab-close';
-      close.type = 'button';
-      close.textContent = '×';
-      close.title = 'Delete tab';
-      close.addEventListener('click', (e) => { e.stopPropagation(); this.remove(i); });
       label.addEventListener('dblclick', (e) => { e.stopPropagation(); this.startRename(el, i); });
-      row.append(num, label, close);
+      row.append(num, label);
 
-      // Row 2: the timer — a reset button, then the elapsed time. Double-click the time to set
-      // the tab's limit; shift-click reset to zero every tab's timer.
+      // Row 2: the timer — a reset button, then the elapsed time over the limit. Double-click
+      // the time to set the tab's limit; shift-click reset to zero every tab's timer.
       const timer = document.createElement('div');
       timer.className = 'tab-row tab-row-time';
       const reset = document.createElement('button');
@@ -211,12 +214,21 @@ export class Tabs {
       reset.addEventListener('click', (e) => { e.stopPropagation(); if (e.shiftKey) this.resetAll(); else this.reset(i); });
       const time = document.createElement('span');
       time.className = 'tab-time';
-      time.textContent = formatElapsed(ms);
+      time.textContent = timerText(ms, t.limitMinutes);
       time.title = 'Double-click to set the time limit (minutes)';
       time.addEventListener('dblclick', (e) => { e.stopPropagation(); this.startLimitEdit(el, i); });
       timer.append(reset, time);
+      body.append(row, timer);
 
-      el.append(row, timer);
+      // The close button, beside both rows.
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'tab-close';
+      close.textContent = '×';
+      close.title = 'Delete tab';
+      close.addEventListener('click', (e) => { e.stopPropagation(); this.remove(i); });
+
+      el.append(body, close);
       el.addEventListener('click', () => this.select(i));
       el.addEventListener('dragstart', (e) => this.onDragStart(e, i));
       el.addEventListener('dragover', (e) => this.onDragOver(e, i));
@@ -301,8 +313,8 @@ export class Tabs {
     };
     input.addEventListener('blur', () => finish(true));
     input.addEventListener('keydown', (e) => {
+      if (isEnter(e)) { e.preventDefault(); finish(true); }
       const k = (e.code || e.key || '').toLowerCase().replace(/^key/, '');
-      if (k === 'enter') { e.preventDefault(); finish(true); }
       if (k === 'escape') { e.preventDefault(); finish(false); }
       e.stopPropagation();
     });
@@ -345,8 +357,8 @@ export class Tabs {
     };
     input.addEventListener('blur', () => finish(true));
     input.addEventListener('keydown', (e) => {
+      if (isEnter(e)) { e.preventDefault(); finish(true); }
       const k = (e.code || e.key || '').toLowerCase().replace(/^key/, '');
-      if (k === 'enter') { e.preventDefault(); finish(true); }
       if (k === 'escape') { e.preventDefault(); finish(false); }
       e.stopPropagation();
     });

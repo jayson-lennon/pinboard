@@ -395,6 +395,7 @@ const LOADED_LIMITS = [
   ['a missing limit loads the default', undefined, 5],
   ['a whole number is kept', 8, 8],
   ['a decimal is kept', 7.5, 7.5],
+  ['half a minute is kept', 0.5, 0.5],
   ['zero is clamped up to the minimum', 0, MIN_LIMIT_MIN],
   ['a hundred is clamped down to the maximum', 100, MAX_LIMIT_MIN],
   ['a numeric string is junk and loads the default', '7', 5],

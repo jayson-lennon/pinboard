@@ -14,16 +14,20 @@
 
 
 /* ---------- the tab bar ----------
-   Two rows: the title over the timer. The active bar's BACKGROUND carries the timer colour
-   (a strong tint of the stage hue, set per data-timer below) and the ACCENT BAR — a short
-   thick bar on the canvas-facing edge, inset so it touches nothing — marks selection alone.
-   The canvas-facing edge follows data-rail-side, so its padding is set per side rather than
-   with padding-inline-*, which follows writing direction instead. */
+   Two rows — the title over the timer — inside a BODY that carries the timer colour (a
+   strong tint of the stage hue, set per data-timer below). The ACCENT BAR is a short thick
+   bar on the canvas-facing edge that marks selection alone; it lives in the tab bar's own
+   padding, OUTSIDE the body, with a gap of rail background between it and the colour. The
+   close button is a sibling of the body and spans both grid rows, so it is centred on the
+   whole tab bar. The canvas-facing edge follows data-rail-side, so its padding is set per
+   side rather than with padding-inline-*, which follows writing direction instead. */
 .tab {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 0 6px;
   padding: 6px 8px;
   border-radius: 7px;
   cursor: pointer;
@@ -31,11 +35,32 @@
   white-space: nowrap;
 }
 
-/* Room for the accent bar on the canvas-facing edge: 8px base + 3px gap + 6px bar + 3px gap. */
+/* Room for the accent bar on the canvas-facing edge: 8px content + 3px gap + 6px bar + 3px gap. */
 #app[data-rail-side="left"]  .tab { padding-right: 20px; }
 #app[data-rail-side="right"] .tab { padding-left: 20px; }
 
-.tab:hover { background: var(--bg-panel-2); color: var(--fg); }
+.tab:hover { color: var(--fg); }
+.tab:hover .tab-body { background: var(--bg-panel-2); }
+
+/* The body: both content rows, in the grid's first column across both rows. */
+.tab-body {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  /* Its own padding restores what the grid's content box gave up, so the rows land where they
+     did before the body existed — EXCEPT on the canvas-facing edge, where the margin stays so
+     the accent bar has a lane of plain rail between it and the colour. */
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: 7px;
+}
+/* On the canvas-facing edge the body starts after the bar's lane: the .tab's padding there is
+   8px content + 3px gap + 6px bar + 3px gap, so the body is pulled back by only 8px. */
+#app[data-rail-side="right"] .tab-body { margin-left: -8px; }
+#app[data-rail-side="left"]  .tab-body { margin-right: -8px; }
 
 .tab-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tab-row-time { font-size: 11px; }
@@ -44,15 +69,19 @@
 
 .tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; user-select: none; }
 
+/* The close button: second column, both rows, so its centre is the tab bar's centre. */
 .tab-close {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
   border: 0; background: transparent; color: inherit; opacity: 0.55;
-  font-size: 14px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 4px;
+  font-size: 14px; line-height: 1; padding: 2px; cursor: pointer; border-radius: 4px;
 }
 
 .tab-close:hover { opacity: 1; background: var(--bg-panel-2); }
 
-/* The reset button and the elapsed time. The time is tabular so the digits never shift as
-   they run; it is not muted, it is simply smaller. */
+/* The reset button and the elapsed time over the limit. The time is tabular so the digits
+   never shift as they run; it is not muted, it is simply smaller. */
 .tab-reset {
   border: 0; background: transparent; color: inherit; opacity: 0.55;
   font-size: 11px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 4px;
@@ -63,8 +92,9 @@
 
 .tab-time { flex: 1; overflow: hidden; font-variant-numeric: tabular-nums; user-select: none; cursor: text; }
 
-/* The accent bar: selection only, in the theme accent. Inset 3px from the canvas-facing edge
-   and from top and bottom, so there is a gap on every side and it is flush with nothing. */
+/* The accent bar: selection only, in the theme accent. It sits in the tab bar's padding on
+   the canvas-facing edge, 3px in from that edge and from top and bottom, so it touches
+   nothing — and the body's own inset leaves a gap of rail background between it and the tint. */
 .tab.active::before {
   content: '';
   position: absolute;
@@ -76,13 +106,13 @@
 #app[data-rail-side="left"]  .tab.active::before { right: 3px; }
 #app[data-rail-side="right"] .tab.active::before { left: 3px; }
 
-/* The timer colour: the active bar's background, each stage mixed half-and-half into the
-   panel tone so it reads from across the room while the text stays in its normal tone. */
+/* The timer colour: the active body's background, each stage mixed half-and-half into the
+   panel tone so it reads from across the room while the text stays in its normal tone.
+   The .tab itself keeps no background, so the accent bar has clear space around it. */
 .tab.active { color: var(--fg); }
-.tab.active[data-timer="cyan"]   { background: color-mix(in srgb, var(--timer-cyan)   50%, var(--bg-panel)); }
-.tab.active[data-timer="green"]  { background: color-mix(in srgb, var(--timer-green)  50%, var(--bg-panel)); }
-.tab.active[data-timer="yellow"] { background: color-mix(in srgb, var(--timer-yellow) 50%, var(--bg-panel)); }
-.tab.active[data-timer="red"]    { background: color-mix(in srgb, var(--timer-red)    50%, var(--bg-panel)); }
+.tab.active[data-timer="green"]  .tab-body { background: color-mix(in srgb, var(--timer-green)  50%, var(--bg-panel)); }
+.tab.active[data-timer="yellow"] .tab-body { background: color-mix(in srgb, var(--timer-yellow) 50%, var(--bg-panel)); }
+.tab.active[data-timer="red"]    .tab-body { background: color-mix(in srgb, var(--timer-red)    50%, var(--bg-panel)); }
 
 .tab-rename {
   flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);

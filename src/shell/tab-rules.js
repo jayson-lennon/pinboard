@@ -45,18 +45,16 @@ export function uniqueTabName(board, base) {
 
 // ---------- tab timer ----------
 
-// The timer colour a tab bar shows, as a CSS data-timer value. Four discrete steps — the user
+// The timer colour a tab bar shows, as a CSS data-timer value. Three discrete steps — the user
 // wants the stage decipherable at a glance from across the room, not a blend — keyed on the
-// fraction of the tab's limit that has elapsed: cyan under half, green to 80%, yellow to the
-// limit, red at and past it. Past the limit the stage stays red; the timer itself keeps
-// counting so the overrun still reads as time. A junk limit falls back to the default rather
-// than dividing by zero or NaN.
+// fraction of the tab's limit that has elapsed: green under half, yellow to 80%, red from
+// there on. Past the limit the stage stays red; the timer itself keeps counting so the overrun
+// still reads as time. A junk limit falls back to the default rather than dividing by zero.
 export function timerColor(elapsedMs, limitMinutes) {
   const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : DEFAULT_LIMIT_MIN;
   const f = elapsedMs / (limit * 60_000);
-  if (f < 0.5) return 'cyan';
-  if (f < 0.8) return 'green';
-  if (f < 1) return 'yellow';
+  if (f < 0.5) return 'green';
+  if (f < 0.8) return 'yellow';
   return 'red';
 }
 
@@ -73,10 +71,22 @@ export function formatElapsed(elapsedMs) {
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
+// A limit in minutes as HH:MM:SS, rounding to the nearest second: 0.5 minutes is 00:00:30.
+export function formatLimit(limitMinutes) {
+  const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : DEFAULT_LIMIT_MIN;
+  return formatElapsed(Math.round(limit * 60_000));
+}
+
+// The timer row's text: the elapsed time over the limit, so the presenter reads both at once.
+export function timerText(elapsedMs, limitMinutes) {
+  return `${formatElapsed(elapsedMs)} / ${formatLimit(limitMinutes)}`;
+}
+
 // The limit editor's input as a number of minutes, or null when it is not one. Whole or
-// decimal minutes only — no sign, no colon form, no units — and the result is clamped to the
-// model's range so a typo of 500 cannot produce an hour-plus beat. Null means "leave the limit
-// alone", which is what an empty or junk entry does.
+// decimal minutes only — a decimal is a fraction of a minute, so 0.5 is thirty seconds — no
+// sign, no colon form, no units. The result is clamped to the model's range so a typo of 500
+// cannot produce an hour-plus beat. Null means "leave the limit alone", which is what an empty
+// or junk entry does.
 export function parseLimit(text) {
   const s = String(text ?? '').trim();
   if (!/^\d+(\.\d+)?$/.test(s)) return null;

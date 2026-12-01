@@ -197,6 +197,9 @@ const setElapsed = (page, i, ms) => page.evaluate(([i, ms]) => {
 }, [i, ms]);
 
 const timerText = (page, i) => page.locator(`#rail .tab[data-index="${i}"] .tab-time`);
+// A matcher for the ELAPSED half of a timer whose text is "elapsed / limit", so a spec can
+// pin the elapsed time exactly without restating the limit: toHaveText(elapsed('00:00:40')).
+const elapsed = (t) => new RegExp(`^${t} / `);
 
 test('the active tab\'s timer advances from zero', async ({ page, pinboard }) => {
   // Given a board with one tab
@@ -204,7 +207,8 @@ test('the active tab\'s timer advances from zero', async ({ page, pinboard }) =>
   await pinboard.openPage();
   // When the page has been open for a moment
   // Then the active tab's timer reads one second — a wait on the text, not a sleep
-  await expect(timerText(page, 0)).toHaveText('00:00:01', { timeout: 5000 });
+  await expect(timerText(page, 0)).toHaveText(elapsed('00:00:01'), { timeout: 5000 });
+  await expect(timerText(page, 0))
   // And the timer sits under the title in a smaller font than it
   const sizes = await page.evaluate(() => ({
     title: parseFloat(getComputedStyle(document.querySelector('#rail .tab .tab-label')).fontSize),
@@ -221,11 +225,13 @@ test('switching tabs pauses the tab left and resumes the one entered', async ({ 
   // When the second tab is selected
   await page.keyboard.press('PageDown');
   // Then the second tab's timer runs from zero and the first stays at exactly forty seconds
-  await expect(timerText(page, 1)).toHaveText('00:00:01', { timeout: 5000 });
-  await expect(timerText(page, 0)).toHaveText('00:00:40');
+  await expect(timerText(page, 1)).toHaveText(elapsed('00:00:01'), { timeout: 5000 });
+  await expect(timerText(page, 1))
+  await expect(timerText(page, 0)).toHaveText(elapsed('00:00:40'));
   // And switching back resumes the first from forty rather than from zero
   await page.keyboard.press('PageUp');
-  await expect(timerText(page, 0)).toHaveText('00:00:41', { timeout: 5000 });
+  await expect(timerText(page, 0)).toHaveText(elapsed('00:00:41'), { timeout: 5000 });
+  await expect(timerText(page, 0))
 });
 
 test('the reset button zeroes its own tab without selecting it', async ({ page, pinboard }) => {
@@ -233,11 +239,11 @@ test('the reset button zeroes its own tab without selecting it', async ({ page, 
   pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
   await pinboard.openPage();
   await setElapsed(page, 1, 65_000);
-  await expect(timerText(page, 1)).toHaveText('00:01:05');
+  await expect(timerText(page, 1)).toHaveText(elapsed('00:01:05'));
   // When the second tab's reset button is clicked
   await page.click('#rail .tab[data-index="1"] .tab-reset');
   // Then the second tab reads zero and the first tab is still the active one
-  await expect(timerText(page, 1)).toHaveText('00:00:00');
+  await expect(timerText(page, 1)).toHaveText(elapsed('00:00:00'));
   await expect(page.locator('#rail .tab[data-index="0"]')).toHaveClass(/active/);
 });
 
@@ -247,20 +253,19 @@ test('shift-clicking any reset button zeroes every tab\'s timer', async ({ page,
   await pinboard.openPage();
   await setElapsed(page, 0, 30_000);
   await setElapsed(page, 1, 65_000);
-  await expect(timerText(page, 1)).toHaveText('00:01:05');
+  await expect(timerText(page, 1)).toHaveText(elapsed('00:01:05'));
   // When the active tab's reset button is shift-clicked
   await page.click('#rail .tab[data-index="0"] .tab-reset', { modifiers: ['Shift'] });
   // Then both timers read zero
-  await expect(timerText(page, 1)).toHaveText('00:00:00');
-  await expect(timerText(page, 0)).toHaveText('00:00:00');
+  await expect(timerText(page, 1)).toHaveText(elapsed('00:00:00'));
+  await expect(timerText(page, 0)).toHaveText(elapsed('00:00:00'));
 });
 
 // Each stage against a one-minute limit, at the elapsed time that puts it there.
 const STAGES = [
-  ['under half the limit is cyan', 20_000, 'cyan'],
-  ['at half the limit is green', 40_000, 'green'],
-  ['at 80% of the limit is yellow', 50_000, 'yellow'],
-  ['at the limit is red', 60_000, 'red'],
+  ['under half the limit is green', 20_000, 'green'],
+  ['at half the limit is yellow', 40_000, 'yellow'],
+  ['at 80% of the limit is red', 50_000, 'red'],
 ];
 
 for (const [what, ms, stage] of STAGES) {
@@ -327,7 +332,7 @@ test('a reload starts every tab\'s timer at zero', async ({ page, pinboard }) =>
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('#rail .tab[data-index="1"] .tab-time');
   // Then the inactive tab reads zero — elapsed time is not saved
-  await expect(timerText(page, 1)).toHaveText('00:00:00');
+  await expect(timerText(page, 1)).toHaveText(elapsed('00:00:00'));
 });
 
 test('a timer tick never schedules a save', async ({ page, pinboard }) => {
@@ -338,7 +343,79 @@ test('a timer tick never schedules a save', async ({ page, pinboard }) => {
   await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
   const before = JSON.stringify(pinboard.savedBoard());
   // When two ticks have passed — past the one-second save debounce
-  await expect(timerText(page, 0)).toHaveText('00:00:02', { timeout: 5000 });
+  await expect(timerText(page, 0)).toHaveText(elapsed('00:00:02'), { timeout: 5000 });
+  await expect(timerText(page, 0))
   // Then the saved board is byte-for-byte what it was
   expect(JSON.stringify(pinboard.savedBoard())).toBe(before);
+});
+
+test('the timer shows the elapsed time over the limit', async ({ page, pinboard }) => {
+  // Given a board with one tab at the default five-minute limit
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the timer text is read
+  // Then it is elapsed, a slash, the limit
+  await expect(timerText(page, 0)).toHaveText(/^00:00:0\d \/ 00:05:00$/);
+});
+
+test('a half-minute limit typed as 0.5 reads as thirty seconds on screen', async ({ page, pinboard }) => {
+  // Given a board with one tab at the default limit
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When the timer is double-clicked, 0.5 is typed, and Enter is pressed
+  await page.dblclick('#rail .tab[data-index="0"] .tab-time');
+  await page.locator('#rail .tab-limit').fill('0.5');
+  await page.keyboard.press('Enter');
+  await waitForSavedBoard(pinboard, before);
+  // Then the limit is half a minute on disk and reads as thirty seconds on screen
+  expect((await pinboard.savedBoard()).tabs[0].limitMinutes).toBe(0.5);
+  await expect(timerText(page, 0)).toHaveText(/^00:00:0\d \/ 00:00:30$/);
+});
+
+test('Numpad Enter confirms the time limit like Enter does', async ({ page, pinboard }) => {
+  // Given a board with one tab at the default limit, with the limit editor open
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
+  const before = JSON.stringify(pinboard.savedBoard());
+  await page.dblclick('#rail .tab[data-index="0"] .tab-time');
+  await page.locator('#rail .tab-limit').fill('4');
+  // When Numpad Enter is pressed
+  await page.keyboard.press('NumpadEnter');
+  await waitForSavedBoard(pinboard, before);
+  // Then the limit was committed and the editor closed
+  expect((await pinboard.savedBoard()).tabs[0].limitMinutes).toBe(4);
+  await expect(page.locator('#rail .tab-limit')).toHaveCount(0);
+});
+
+test('Numpad Enter confirms a rename like Enter does', async ({ page, pinboard }) => {
+  // Given a board with one tab, with the rename editor open on it
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
+  const before = JSON.stringify(pinboard.savedBoard());
+  await page.keyboard.press('F2');
+  await page.locator('#rail .tab-rename').fill('Renamed');
+  // When Numpad Enter is pressed
+  await page.keyboard.press('NumpadEnter');
+  await waitForSavedBoard(pinboard, before);
+  // Then the tab is renamed on disk and the editor closed
+  expect((await pinboard.savedBoard()).tabs[0].name).toBe('Renamed');
+  await expect(page.locator('#rail .tab-rename')).toHaveCount(0);
+});
+
+test('the close button is vertically centred on the whole tab bar', async ({ page, pinboard }) => {
+  // Given a board with one two-row tab
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the close button's centre and the tab bar's centre are measured
+  const centres = await page.evaluate(() => {
+    const r = document.querySelector('#rail .tab').getBoundingClientRect();
+    const c = document.querySelector('#rail .tab .tab-close').getBoundingClientRect();
+    return { tab: r.top + r.height / 2, close: c.top + c.height / 2 };
+  });
+  // Then they are within a pixel of each other
+  expect(Math.abs(centres.close - centres.tab)).toBeLessThanOrEqual(1);
 });
