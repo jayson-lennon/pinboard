@@ -29,8 +29,8 @@ import { CONFIG } from '../core/keys.js';
 // A resize grip never exceeds this times the item's shorter edge, in board units.
 export const ZOOM_CLAMP_FRACTION = 0.4;
 // The rotation zone's cap, as a multiple of the grip's. Well above 1: the ring stays live
-// on a short item AND stays wide on a real one (a 200px-tall item gets a 240px zone).
-export const ROTATE_CAP_FACTOR = 3;
+// on a short item AND stays wide on a real one (a 200px-tall item gets a 180px zone).
+export const ROTATE_CAP_FACTOR = 2.25;
 
 export const CORNERS = ['nw', 'ne', 'sw', 'se'];
 

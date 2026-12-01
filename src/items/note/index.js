@@ -109,7 +109,11 @@ export function mount(item, ctx = {}) {
     probe.style.fontWeight = styled.style.fontWeight;
     probe.style.fontStyle = styled.style.fontStyle;
     probe.textContent = item.text || PLACEHOLDER;
-    const h = Math.ceil(probe.getBoundingClientRect().height);
+    // The LAYOUT height, never getBoundingClientRect(): the probe lives inside the item's
+    // rotated wrapper, and a client rect is the tilted SCREEN box — a 34px note reads 236px
+    // at 45°. Feeding that back through fit grew the box on every rotate frame, and with it
+    // (handles are clamped to min(w, h)) every handle. offsetHeight ignores transforms.
+    const h = probe.offsetHeight;
     if (!h || Math.abs(h - item.h) < 1) return null;
     return { w: item.w, h };
   }

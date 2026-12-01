@@ -301,10 +301,29 @@
 /* Outside-the-item half, per corner, in the item's own frame: the half-plane away from the
    interior. SE: x >= 50% or y >= 50%. (A half-disc, not a quadrant: the whole visible grip
    is a full circle, and this is only its hit area — half of which is inside the item.) */
-.handle[data-handle="nw"], .handle[data-handle="rotate-nw"] { left: 0;    top: 0;    clip-path: polygon(0% 0%, 100% 0%, 100% 50%, 50% 50%, 50% 100%, 0% 100%); }
-.handle[data-handle="ne"], .handle[data-handle="rotate-ne"] { left: 100%; top: 0;    clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 50% 100%, 50% 50%, 0% 50%); }
-.handle[data-handle="sw"], .handle[data-handle="rotate-sw"] { left: 0;    top: 100%; clip-path: polygon(0% 0%, 50% 0%, 50% 50%, 100% 50%, 100% 100%, 0% 100%); }
-.handle[data-handle="se"], .handle[data-handle="rotate-se"] { left: 100%; top: 100%; clip-path: polygon(0% 50%, 50% 50%, 50% 0%, 100% 0%, 100% 100%, 0% 100%); }
+/* The anchors. A corner handle's box is centred ON the corner (translated -50%,-50% by the
+   rule above), in the item's own frame. */
+.handle[data-handle="nw"], .handle[data-handle="rotate-nw"] { left: 0;    top: 0; }
+.handle[data-handle="ne"], .handle[data-handle="rotate-ne"] { left: 100%; top: 0; }
+.handle[data-handle="sw"], .handle[data-handle="rotate-sw"] { left: 0;    top: 100%; }
+.handle[data-handle="se"], .handle[data-handle="rotate-se"] { left: 100%; top: 100%; }
+
+/* A ROTATION zone grabs only OUTSIDE the item: the half-disc away from the item's interior
+   (the L whose notch reaches the corner). Clipped in the item's frame — the hit area turns
+   with the item — so the cut always faces inward, at any angle. */
+.handle[data-handle="rotate-nw"] { clip-path: polygon(0% 0%, 100% 0%, 100% 50%, 50% 50%, 50% 100%, 0% 100%); }
+.handle[data-handle="rotate-ne"] { clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 50% 100%, 50% 50%, 0% 50%); }
+.handle[data-handle="rotate-sw"] { clip-path: polygon(0% 0%, 50% 0%, 50% 50%, 100% 50%, 100% 100%, 0% 100%); }
+.handle[data-handle="rotate-se"] { clip-path: polygon(0% 50%, 50% 50%, 50% 0%, 100% 0%, 100% 100%, 0% 100%); }
+
+/* A RESIZE grip grabs the same outside half AND a bite near-ish INSIDE the corner: the same
+   L with its notch shortened to 22%, so the grip can be taken a little way in — where the
+   eye expects a corner handle to be — while the deep interior still falls through to the
+   item. (Polygons derived from the notch rule and verified for all four corners.) */
+.handle[data-handle="nw"] { clip-path: polygon(0% 0%, 100% 0%, 100% 72%, 72% 72%, 72% 100%, 0% 100%); }
+.handle[data-handle="ne"] { clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 28% 100%, 28% 72%, 0% 72%); }
+.handle[data-handle="sw"] { clip-path: polygon(0% 0%, 72% 0%, 72% 28%, 100% 28%, 100% 100%, 0% 100%); }
+.handle[data-handle="se"] { clip-path: polygon(0% 28%, 28% 28%, 28% 0%, 100% 0%, 100% 100%, 0% 100%); }
 
 .handle[data-handle="nw"] { cursor: nwse-resize; }
 .handle[data-handle="ne"] { cursor: nesw-resize; }

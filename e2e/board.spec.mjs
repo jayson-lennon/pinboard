@@ -1078,7 +1078,7 @@ test('with the debug flag on, every handle is tinted', async ({ page, pinboard }
   expect(bgs.rotate).not.toBe('rgba(0, 0, 0, 0)');
 });
 
-test('nothing grabs from inside the item: a press a few px in from a corner drags, at any angle', async ({ page, pinboard }) => {
+test('nothing grabs from deep inside the item: a press well in from a corner drags, at any angle', async ({ page, pinboard }) => {
   // Given a selected image, rotated 30 degrees so the corner's inward diagonal is tilted
   const { dropFiles, selectItem } = await import('./fixture.mjs');
   const { readFileSync } = await import('node:fs');
@@ -1089,13 +1089,14 @@ test('nothing grabs from inside the item: a press a few px in from a corner drag
   const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
   await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 30; document.getElementById('app').__pinboard.board.render(); }, id);
   await selectItem(page, id);
-  // When a point 5px INSIDE the item from the SE corner, along the rotated diagonal, is pressed
+  // When a point 40px INSIDE the item from the SE corner, along the rotated diagonal, is pressed
+  // (a few px in is the grip's bite now — this is the deep interior)
   const pt = await page.evaluate((id) => {
     const b = document.getElementById('app').__pinboard.board; const it = b.store.tab.items.find((i) => i.id === id); const a = it.rotation * Math.PI / 180;
     const c = { x: it.x + it.w / 2, y: it.y + it.h / 2 }; const lx = it.w / 2, ly = it.h / 2;
     const se = { x: c.x + lx * Math.cos(a) - ly * Math.sin(a), y: c.y + lx * Math.sin(a) + ly * Math.cos(a) };
     const dx = -Math.SQRT1_2 * Math.cos(a) + Math.SQRT1_2 * Math.sin(a), dy = -Math.SQRT1_2 * Math.sin(a) - Math.SQRT1_2 * Math.cos(a);
-    return b.camera.toScreen(se.x + dx * 5, se.y + dy * 5);
+    return b.camera.toScreen(se.x + dx * 40, se.y + dy * 40);
   }, id);
   const el = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.handle ?? null, pt);
   const before = await itemGeom(page, id);
@@ -1107,4 +1108,41 @@ test('nothing grabs from inside the item: a press a few px in from a corner drag
   expect(after.w).toBe(before.w);
   expect(after.h).toBe(before.h);
   expect(after.rotation).toBe(before.rotation);
+});
+
+test('a resize grip takes a press a little way inside the corner, which resizes the item', async ({ page, pinboard }) => {
+  // Given a selected image, and its SE corner in screen space
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const corner = await page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return document.getElementById('app').__pinboard.board.camera.toScreen(it.x + it.w, it.y + it.h); }, id);
+  const d = Math.SQRT1_2;
+  const before = await itemGeom(page, id);
+  // When the grip is dragged from 4px INSIDE the corner (diagonally in) outward
+  await drag(page, corner.x - d * 4, corner.y - d * 4, corner.x + d * 40, corner.y + d * 40, { steps: 6 });
+  // Then the press was taken by the grip, not by the item: the item grew and did not move
+  const after = await itemGeom(page, id);
+  expect(after.w).toBeGreaterThan(before.w);
+  expect(after.x).toBe(before.x);
+});
+
+test('the rotation ring outside a corner is 25% narrower than before, and still a comfortable grab', async ({ page, pinboard }) => {
+  // Given a selected image large enough that no clamp applies
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  // When the SE grip's hit area and its rotation zone are measured
+  const hb = await handleBoxes(page, id);
+  // Then the zone is 144px (a quarter off the old 192), leaving a ring (144 - 32) / 2 = 56px
+  // outside the grip — a comfortable grab, and never the full old 80
+  expect(Math.round(hb['rotate-se'].width)).toBe(144);
+  const ring = (hb['rotate-se'].width - 32) / 2;
+  expect(ring).toBeGreaterThanOrEqual(50);
+  expect(ring).toBeLessThan(64);
 });

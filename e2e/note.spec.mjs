@@ -363,7 +363,7 @@ test('undo after an edge drag restores the width', async ({ page, pinboard }) =>
 
 test('the right-edge grip on a rotated note widens it without moving its left edge', async ({ page, pinboard }) => {
   // Given a selected note rotated 45 degrees.
-  await openWithNote(page, pinboard, { rotation: 45, text: 'one two three' });
+  await openWithNote(page, pinboard, { rotation: 45, text: 'one two three four five six seven eight nine ten eleven twelve', w: 120 });
   await selectItem(page, 'n1');
   const before = await note(page);
   // The top-left corner in board space, from the model (translate + rotate about the centre).
@@ -375,11 +375,12 @@ test('the right-edge grip on a rotated note widens it without moving its left ed
   await dragMouse(page, from, { x: from.x + 100, y: from.y + 100 });
 
   // Then the width grew, the rotation is still 45, and the top-left corner has not moved —
-  // even though the text re-wrapped and the height changed with it.
+  // even though the text re-wrapped onto fewer lines and the height SHRANK with it (a true
+  // layout height, never the rotated screen box, which would only ever grow).
   const after = await note(page);
   expect(after.w).toBeGreaterThan(before.w + 100);
   expect(after.rotation).toBe(45);
-  expect(after.h).not.toBe(before.h);
+  expect(after.h).toBeLessThan(before.h);
   const L1 = corner(after);
   expect(Math.hypot(L1.x - L0.x, L1.y - L0.y)).toBeLessThan(0.01);
 });
@@ -899,4 +900,29 @@ test('the right-edge block turns with the note, staying parallel to the edge it 
   // a screen box (cos30 + sin30) = 1.366 times its side, which is exactly what is measured
   expect(turned.transform).toBe('none');
   expect(turned.w / upright.w).toBeCloseTo(Math.cos(Math.PI / 6) + Math.sin(Math.PI / 6), 2);
+});
+
+test('rotating a note changes neither its height nor the size of any handle', async ({ page, pinboard }) => {
+  // Given a selected note, with its height and every handle's size read at 0 degrees
+  await openWithNote(page, pinboard, { text: 'Hello world, this note wraps onto a second line' });
+  await selectItem(page, 'n1');
+  const read = () => page.evaluate(() => {
+    const it = document.getElementById('app').__pinboard.store.tab.items[0];
+    const sizes = Object.fromEntries([...document.querySelectorAll('.item[data-id="n1"] .handle')].map((h) => [h.dataset.handle, h.offsetWidth]));
+    return { h: it.h, sizes };
+  });
+  const before = await read();
+  // When the note is rotated by dragging from the live ring of a rotation zone (outside the
+  // corner, past the grip) to well past 30 degrees
+  const corner = await page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items[0]; return document.getElementById('app').__pinboard.board.camera.toScreen(it.x + it.w, it.y + it.h); });
+  const ring = { x: corner.x + Math.SQRT1_2 * 16, y: corner.y + Math.SQRT1_2 * 16 };
+  await page.mouse.move(ring.x, ring.y);
+  await page.mouse.down();
+  await page.mouse.move(ring.x - 60, ring.y + 120, { steps: 12 });
+  await page.mouse.up();
+  const after = await read();
+  // Then the note's height is exactly what it was (its text height does not depend on its angle)
+  expect(after.h).toBe(before.h);
+  // And every handle is the same size as before the drag
+  expect(after.sizes).toEqual(before.sizes);
 });
