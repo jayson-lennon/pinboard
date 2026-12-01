@@ -1135,6 +1135,24 @@ test('every point on a resize grip\'s circle takes the pointer — the quadrant 
   expect(misses).toEqual([]);
 });
 
+test('a link card\'s handles reach past the card: a press well outside its corner is the rotation zone', async ({ page, pinboard }) => {
+  // Given a selected link card, 480 wide and 40 tall — short enough that its handles reach
+  // far outside it, and the only type whose own stylesheet rule once clipped the wrapper
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'l', type: 'link', src: 'https://example.com/some/path?x=1', x: 300, y: 300, w: 480, h: 40, rotation: 0 }] }]);
+  await pinboard.openPage();
+  await selectItem(page, 'l');
+  // When the item wrapper's overflow is read, and a point 40px outside the NW corner is hit-tested
+  const r = await page.evaluate(() => {
+    const w = document.querySelector('.item[data-id="l"]'); const b = document.getElementById('app').__pinboard.board;
+    const nw = b.camera.toScreen(300, 300), d = Math.SQRT1_2;
+    const hit = document.elementsFromPoint(nw.x - d * 40, nw.y - d * 40).find((e) => e.classList?.contains('handle') || e.classList?.contains('item-shield'));
+    return { wrapperOverflow: getComputedStyle(w).overflow, hit: hit?.dataset?.handle ?? null };
+  });
+  // Then the wrapper does not clip, and the press is the rotation zone — not the board
+  expect(r.wrapperOverflow).toBe('visible');
+  expect(r.hit).toBe('rotate-nw');
+});
+
 test('a rotation zone takes a press just outside its corner and never just inside the item, at all four corners', async ({ page, pinboard }) => {
   // Given a selected image and its four corners in screen space
   pinboard.seedBoard([{ name: 'T' }]);

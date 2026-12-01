@@ -123,8 +123,16 @@
    content, so it is clickable only in INTERACT. The text breaks anywhere so a long URL never
    overflows the box, and wraps under itself (a hanging indent the width of the icon) rather
    than under the globe. The box itself is sized to the address when the link is created. */
-.item-link {
-  position: absolute; inset: 0; padding: 12px; font: 13px/1.4 var(--font);
+/* The CARD, scoped: `.item-link` alone also matched the item WRAPPER, which carries the
+   type's class (`item item-link`), and its `overflow: hidden` then clipped the wrapper's
+   every child — the selection handles included — to the card's bounds. The card is the
+   .item-link that lives INSIDE a .item-content; the wrapper is the one that HAS one. */
+.item-content > .item-link,
+.item-link-measure {
+  padding: 12px; font: 13px/1.4 var(--font);
+}
+.item-content > .item-link {
+  position: absolute; inset: 0;
   background: var(--item-bg); overflow: hidden;
 }
 
