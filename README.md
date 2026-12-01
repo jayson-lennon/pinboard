@@ -251,8 +251,9 @@ A small `⟳` button sits in the video's top-left corner whenever it is paused (
 
 Pick a tool: `P` freehand, `L` line, `A` arrow, `R` rectangle, `O` ellipse. Draw on
 top of everything. Hold `Shift` while drawing a line or arrow for straight angles, or
-while drawing a rectangle/ellipse for a square/circle. `E` is the eraser — click a
-stroke to remove the whole stroke. Pick a colour or width in the toolbar.
+while drawing a rectangle/ellipse for a square/circle. `E` is the eraser — press on a
+stroke or drag across strokes to remove the whole strokes; one drag is one undo step.
+Pick a colour or width in the toolbar.
 
 `V` returns to the select tool. Ink sits above items; select an item underneath by
 clicking it in select mode.
@@ -382,7 +383,7 @@ palette for its mode.
 | `A` | Arrow tool |
 | `R` | Rectangle tool |
 | `O` | Ellipse tool |
-| `E` | Eraser tool (click a stroke to delete it) |
+| `E` | Eraser tool (click or drag across strokes to delete them) |
 | `K` | Toggle the laser pointer (a trailing cursor; clicks pass through) |
 | `I` | Add file… (opens a file picker; files are copied into media/) |
 | `Ctrl+Page Up` | Previous page of the selected PDF |

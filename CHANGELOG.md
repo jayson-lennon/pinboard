@@ -26,3 +26,4 @@
 - Drawings now appear on initial load with the other items.
 - Imported markdown files now adhere to theme colors.
 - Remove black & white colors for strokes.
+- Erasing strokes now works while dragging.

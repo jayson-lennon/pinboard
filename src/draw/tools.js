@@ -68,3 +68,46 @@ export function segDist(px, py, x0, y0, x1, y1) {
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
 }
+
+// True when segment p1→p2 crosses or touches segment p3→p4: the orientation signs must
+// straddle on both pairs, or an endpoint lies on the other segment (collinear included).
+export function segmentsIntersect(p1, p2, p3, p4) {
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  const onSegment = (a, b, p) => Math.min(a.x, b.x) <= p.x && p.x <= Math.max(a.x, b.x) && Math.min(a.y, b.y) <= p.y && p.y <= Math.max(a.y, b.y);
+  if (d1 === 0 && onSegment(p3, p4, p1)) return true;
+  if (d2 === 0 && onSegment(p3, p4, p2)) return true;
+  if (d3 === 0 && onSegment(p1, p2, p3)) return true;
+  if (d4 === 0 && onSegment(p1, p2, p4)) return true;
+  return false;
+}
+
+// True when a stroke's path comes within `tol` (board units) of the sweep segment a→b
+// (both {x, y} in board units). The eraser tests the whole segment between two pointer
+// samples, so a fast sweep cannot skip a thin stroke that lies between them.
+// Polyline strokes (freehand/line/arrow) are exact: two segments hit when they cross or
+// sit within tol of each other. Rect/ellipse walk the sweep segment in tol/2 steps through
+// the point test, which keeps the shape maths in strokeHit alone and bounds the miss by tol/2.
+export function strokeHitSegment(s, a, b, tol) {
+  const pts = s.points;
+  if (s.tool === 'rect' || s.tool === 'ellipse') {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.max(1, Math.ceil(len / (tol / 2)));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      if (strokeHit(s, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, tol)) return true;
+    }
+    return false;
+  }
+  // A dot (one point, no segments) is hit when the sweep passes within tol of the point.
+  if (pts.length < 4) return segDist(pts[0], pts[1], a.x, a.y, b.x, b.y) <= tol;
+  for (let i = 0; i + 3 < pts.length; i += 2) {
+    const p = { x: pts[i], y: pts[i + 1] }, q = { x: pts[i + 2], y: pts[i + 3] };
+    if (segmentsIntersect(a, b, p, q)) return true;
+    const d = Math.min(segDist(a.x, a.y, p.x, p.y, q.x, q.y), segDist(b.x, b.y, p.x, p.y, q.x, q.y),
+      segDist(p.x, p.y, a.x, a.y, b.x, b.y), segDist(q.x, q.y, a.x, a.y, b.x, b.y));
+    if (d <= tol) return true;
+  }
+  return false;
+}
