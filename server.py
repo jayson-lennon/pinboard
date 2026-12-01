@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -417,6 +418,7 @@ class Handler(SimpleHTTPRequestHandler):
         with JOBS_LOCK:
             JOBS[job_id] = {"status": "running"}
         threading.Thread(target=run_job, args=(job_id, url, name), daemon=True).start()
+        _joblog(job_id, "start %s%s" % (url, ("  (overwriting %s)" % name) if name else ""))
         self._json(200, {"job": job_id})
 
     # ---- GET /import?job=<id>: what became of it. A finished job is answered once. ----
@@ -513,14 +515,19 @@ def probe(url):
     otherwise be misclassified — with one exception, that a path ending in .pdf is a PDF
     however the server labels it (some answer PDFs with the wrong type). A server that refuses
     HEAD (405/501) or times out is asked with a GET whose body is closed unread."""
-    ctype = ""
+    # A HEAD that is refused outright (405, 501) or never answered is retried as a GET. Any
+    # other HTTP status — a 404, a 403, a 500 — is the server's answer on both attempts, and
+    # is raised: there is nothing to classify, and the job should say so at the probe rather
+    # than limp on to a download that fails with the same status.
     try:
         ctype = _content_type(url, method="HEAD")
-    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
-        try:
-            ctype = _content_type(url, method="GET")
-        except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
-            ctype = ""
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code not in (405, 501):
+            raise
+        ctype = _content_type(url, method="GET")
+    except (urllib.error.URLError, OSError, ValueError):
+        ctype = _content_type(url, method="GET")
     ctype = (ctype or "").split(";")[0].strip().lower()
     path_seg = os.path.basename(urlparse(url).path).lower()
     if path_seg.endswith(".pdf"):
@@ -540,15 +547,33 @@ def _content_type(url, method):
         return ctype
 
 
+def _joblog(job_id, msg):
+    """One line on the console per phase of a capture job. A job otherwise runs in silence
+    between the request that started it and the file it writes, and a 200 is never logged, so
+    a user watching the terminal could not tell a running capture from a hung one."""
+    sys.stderr.write("pinboard: capture %s  %s\n" % (job_id[:8], msg))
+    sys.stderr.flush()
+
+
+def _human_size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return "%d %s" % (n, unit) if unit == "B" else "%.0f %s" % (n, unit)
+        n /= 1024.0
+
+
 def run_job(job_id, url, name=None):
     """The thread body of a capture job: decide what the URL is, fetch it accordingly, and
     record the outcome under JOBS[job_id]. Every failure is one line on the console and an
     error status for the client; nothing here raises to the thread."""
+    started = time.monotonic()
     try:
         kind, ctype = probe(url)
+        _joblog(job_id, "probing %s: %s" % (url, "page (%s)" % ctype if kind == "page" else "file (%s)" % ctype))
         opts, configured = load_capture_options(PROJECT)
         executable = resolve_chromium(configured)
         if kind == "page":
+            _joblog(job_id, "running single-file (Chromium: %s)" % (executable or "the CLI's own search"))
             html = CAPTURE(url, opts, executable)
             if not isinstance(html, str) or not html.strip():
                 raise RuntimeError("empty capture")
@@ -571,8 +596,9 @@ def run_job(job_id, url, name=None):
         if written is None:
             raise RuntimeError("missing filename")
         result["path"] = written
+        _joblog(job_id, "done: %s  (%s, %.1fs)" % (written, _human_size(os.path.getsize(os.path.join(PROJECT, written))), time.monotonic() - started))
     except Exception as e:  # noqa: BLE001 — the thread reports, never raises
-        sys.stderr.write("pinboard: capture failed for %s: %s\n" % (url, e))
+        _joblog(job_id, "failed after %.1fs: %s" % (time.monotonic() - started, e))
         result = {"status": "error", "error": str(e) or e.__class__.__name__}
     with JOBS_LOCK:
         JOBS[job_id] = result
@@ -618,15 +644,17 @@ def CAPTURE(url, opts, executable):  # noqa: N802 — a replaceable hook, read b
         cmd.append("--%s=%s" % (_kebab(key), _flag_value(value)))
     if executable:
         cmd.append("--browser-executable-path=" + executable)
+    # stderr goes to our console as it comes: the CLI's own words are the diagnosis of a slow
+    # or failed capture ("The browser executable was not found at …", a net:: error), and
+    # a 300-char tail of them lost more than it kept. Only stdout, the page, is captured.
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT, cwd=PROJECT)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=None, text=True, timeout=CAPTURE_TIMEOUT, cwd=PROJECT)
     except subprocess.TimeoutExpired:
         raise RuntimeError("capture timed out after %ds" % CAPTURE_TIMEOUT)
     except OSError as e:
         raise RuntimeError("could not start single-file: %s" % e)
     if p.returncode != 0:
-        tail = (p.stderr or "").strip()[-300:]
-        raise RuntimeError(tail or "single-file exited with %d" % p.returncode)
+        raise RuntimeError("single-file exited with %d (its message is above)" % p.returncode)
     return p.stdout
 
 

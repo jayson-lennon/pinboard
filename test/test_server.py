@@ -11,8 +11,8 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -525,6 +525,26 @@ class ImportUrlTest(unittest.TestCase):
         self.assertEqual(status, 400)
 
 
+class _Console:
+    """A sys.stderr stand-in that keeps what was written to it. Thread-safe: a job's
+    phase lines come from a worker thread while the test thread runs the client."""
+
+    def __init__(self):
+        self._buf = []
+        self._lock = threading.Lock()
+
+    def write(self, s):
+        with self._lock:
+            self._buf.append(s)
+
+    def flush(self):
+        pass
+
+    def text(self):
+        with self._lock:
+            return "".join(self._buf)
+
+
 class ImportJobTest(unittest.TestCase):
     """POST /import?url=…&job=1 + GET /import?job=<id>: a web address pasted as text.
 
@@ -620,6 +640,11 @@ class ImportJobTest(unittest.TestCase):
 
     def setUp(self):
         self.server_mod.JOBS.clear()
+        # The console, captured: a job logs its phases from its own thread, so the sink
+        # serialises writes and the test reads it only after the job has answered.
+        self._sink = _Console()
+        self._old_stderr = sys.stderr
+        sys.stderr = self._sink
         shutil.rmtree(os.path.join(self.tmp, "media"), ignore_errors=True)
         os.makedirs(os.path.join(self.tmp, "media"))
         self.requests.clear()
@@ -641,6 +666,7 @@ class ImportJobTest(unittest.TestCase):
     def tearDown(self):
         # No job of this test may still be running when the next one wipes media/.
         self.wait_for_idle()
+        sys.stderr = self._old_stderr
         self.server_mod.CAPTURE = self._real_capture
         self.server_mod.SINGLE_FILE_BIN = self._real_bin
         if self._old_chrome is not None:
@@ -650,6 +676,9 @@ class ImportJobTest(unittest.TestCase):
                 os.remove(os.path.join(self.tmp, f))
             except OSError:
                 pass
+
+    def console(self):
+        return self._sink.text()
 
     # ---- helpers ----
 
@@ -821,6 +850,26 @@ class ImportJobTest(unittest.TestCase):
         reply = self.wait(job)
         self.assertEqual(reply["status"], "error")
         self.assertIn("404", reply["error"])
+
+    def test_a_job_logs_its_phases_to_the_console(self):
+        # Given a job that captures a page, run with the console captured
+        job = self.start(self.url("/page"))
+        reply = self.wait(job)
+        self.assertEqual(reply["status"], "done")
+        # Then the console holds one line per phase, each naming the job, in order: the
+        # start, the probe's verdict, the run, and the file it wrote with its size
+        lines = [l for l in self.console().splitlines() if "capture " + job[:8] in l]
+        phases = [l.split("  ", 1)[1].split(" ", 1)[0].rstrip(":") for l in lines]
+        self.assertEqual(phases, ["start", "probing", "running", "done"], lines)
+        self.assertIn("page (text/html)", lines[1])
+        self.assertIn("  done: media/", lines[3], lines[3])
+        # And a job the probe cannot classify (a 404) ends at the probe: no verdict line,
+        # one line carrying the status, and no second request for the same dead URL
+        job = self.start(self.url("/miss"))
+        self.wait(job)
+        lines = [l for l in self.console().splitlines() if "capture " + job[:8] in l]
+        self.assertEqual([l.split("  ", 1)[1].split(" ", 1)[0].rstrip(":") for l in lines], ["start", "failed"], lines)
+        self.assertIn("404", lines[-1])
 
     def test_a_non_http_scheme_is_rejected_before_any_job(self):
         for bad in ("file:///etc/passwd", "ftp://example.com/x.png"):
