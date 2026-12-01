@@ -87,6 +87,36 @@ test('zoomAt clamps a tiny zoom to MIN_SCALE', () => {
   assert.equal(c.scale, MIN_SCALE);
 });
 
+// ---------- centerOn ----------
+
+test('centerOn puts a board point at the centre of the viewport', () => {
+  // Given a camera panned and zoomed away from the origin
+  const c = new Camera({ x: -300, y: 120, scale: 2 });
+  // When a board point is centred in a 1000 × 800 viewport
+  c.centerOn(250, -75, 1000, 800);
+  // Then that point maps to the viewport centre
+  const s = c.toScreen(250, -75);
+  assert.ok(near(s.x, 500) && near(s.y, 400), `point landed at (${s.x}, ${s.y})`);
+});
+
+test('centerOn leaves the scale unchanged', () => {
+  // Given a camera at some scale
+  const c = new Camera({ x: 0, y: 0, scale: 1.5 });
+  // When a board point is centred
+  c.centerOn(10, 20, 1000, 800);
+  // Then the scale is still what it was
+  assert.equal(c.scale, 1.5);
+});
+
+test('centerOn on an identity camera solves x and y directly', () => {
+  // Given a camera at the origin, scale 1
+  const c = new Camera();
+  // When the board origin is centred in a 1000 × 800 viewport
+  c.centerOn(0, 0, 1000, 800);
+  // Then the camera sits at half the viewport
+  assert.deepEqual(c.serialize(), { x: 500, y: 400, scale: 1 });
+});
+
 // ---------- pan ----------
 
 test('pan shifts the origin', () => {

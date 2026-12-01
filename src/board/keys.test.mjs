@@ -27,3 +27,25 @@ test('binding the rows wires the s action to the s row', () => {
   assert.equal(s.run, run);
   assert.ok(bound.filter((r) => r.keys[0] !== 's').every((r) => r.run === undefined));
 });
+
+test('the board binds 0 in the always scope to recenter the view', () => {
+  // Given the board's key rows
+  // When the row keyed "0" is looked up
+  const row = KEY_ROWS.find((r) => r.keys.length === 1 && r.keys[0] === '0');
+  // Then it exists, runs with or without a selection, and names recentering
+  assert.ok(row, 'the board has no "0" row');
+  assert.equal(row.slice, 'board');
+  assert.equal(row.when, 'always');
+  assert.match(row.desc, /recenter/i);
+});
+
+test('binding the rows wires the 0 action to the 0 row', () => {
+  // Given a run callback registered under the key "0"
+  const run = () => {};
+  // When the rows are bound
+  const bound = bindRows({ '0': run });
+  // Then the 0 row carries that callback and every other row carries none
+  const zero = bound.find((r) => r.keys[0] === '0');
+  assert.equal(zero.run, run);
+  assert.ok(bound.filter((r) => r.keys[0] !== '0').every((r) => r.run === undefined));
+});

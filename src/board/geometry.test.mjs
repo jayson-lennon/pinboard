@@ -1,9 +1,10 @@
 // Unit tests for the board's pure transform geometry: snapshot, proportional resize,
-// rotation, the interact-modifier check, and the cascade offset for centre-placed items.
+// rotation, the interact-modifier check, the cascade offset for centre-placed items, and the
+// content bounds a recenter aims at.
 // No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP } from './geometry.js';
+import { snapshot, resize, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -388,4 +389,71 @@ test('cascade: a negative count wraps instead of going up-left', () => {
 
   // Then it is the last step before the wrap.
   assert.deepEqual(c, { x: (CASCADE_WRAP - 1) * CASCADE_STEP, y: (CASCADE_WRAP - 1) * CASCADE_STEP });
+});
+
+// ---------- contentBounds ----------
+
+test('contentBounds of one unrotated item is its box', () => {
+  // Given a single item with no rotation
+  const item = { x: 100, y: 200, w: 400, h: 150, rotation: 0 };
+  // When the content bounds are computed
+  const b = contentBounds([item]);
+  // Then the box is exactly the item's x, y, w, h
+  assert.deepEqual(b, { minX: 100, minY: 200, maxX: 500, maxY: 350 });
+});
+
+test('contentBounds of a rotated item keeps the item centre', () => {
+  // Given a square item rotated 45 degrees
+  const item = { x: 0, y: 0, w: 200, h: 200, rotation: 45 };
+  // When the content bounds are computed
+  const b = contentBounds([item]);
+  // Then the box's centre is the item's centre
+  const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+  assert.ok(Math.abs(cx - 100) < 1e-9 && Math.abs(cy - 100) < 1e-9, `centre was (${cx}, ${cy})`);
+});
+
+test('contentBounds of an item rotated 90 degrees swaps width and height', () => {
+  // Given a wide item rotated a quarter turn
+  const item = { x: 0, y: 0, w: 400, h: 100, rotation: 90 };
+  // When the content bounds are computed
+  const b = contentBounds([item]);
+  // Then the footprint is as tall as the box was wide and as wide as it was tall
+  assert.ok(Math.abs((b.maxX - b.minX) - 100) < 1e-9 && Math.abs((b.maxY - b.minY) - 400) < 1e-9);
+});
+
+test('contentBounds spans two items far apart', () => {
+  // Given one item near the origin and one far down-right
+  const a = { x: 0, y: 0, w: 100, h: 100, rotation: 0 };
+  const b = { x: 1000, y: 2000, w: 50, h: 50, rotation: 0 };
+  // When the content bounds are computed
+  const r = contentBounds([a, b]);
+  // Then the box runs from the first item's top-left to the second item's bottom-right
+  assert.deepEqual(r, { minX: 0, minY: 0, maxX: 1050, maxY: 2050 });
+});
+
+test('contentBounds of a stroke with no items is the stroke extents', () => {
+  // Given a tab holding one stroke and no items
+  const strokes = [{ id: 's1', tool: 'freehand', color: '#fff', width: 4, points: [10, 20, 30, 40, 25, 5] }];
+  // When the content bounds are computed
+  const b = contentBounds([], strokes);
+  // Then the box is the min and max of the points
+  assert.deepEqual(b, { minX: 10, minY: 5, maxX: 30, maxY: 40 });
+});
+
+test('contentBounds of an empty tab is null', () => {
+  // Given no items and no strokes
+  // When the content bounds are computed
+  const b = contentBounds([], []);
+  // Then there is no box
+  assert.equal(b, null);
+});
+
+test('contentBounds skips an item whose position is not a number', () => {
+  // Given a tab with one well-formed item and one with a NaN position
+  const good = { x: 0, y: 0, w: 100, h: 100, rotation: 0 };
+  const bad = { x: NaN, y: 0, w: 50, h: 50, rotation: 0 };
+  // When the content bounds are computed
+  const b = contentBounds([good, bad]);
+  // Then the box covers only the well-formed item and nothing throws
+  assert.deepEqual(b, { minX: 0, minY: 0, maxX: 100, maxY: 100 });
 });

@@ -24,6 +24,7 @@ export function activate(host) {
     ']': () => board.reorder(1),
     s: () => board.toggleSpotlight(),
     't': () => board.addBlank(byName('note')),
+    '0': () => board.recenter(),
   });
   // Every type's own rows, bound to the board's context.
   for (const t of types()) for (const k of t.keys) rows.push({ slice: t.type, keys: k.keys, desc: k.desc, when: k.when, run: (e) => k.run(ctx, e) });
