@@ -1,21 +1,73 @@
-//! The command line, as a pure function over the argument words.
+//! The command line: clap owns the surface, the Python's resolver owns the port.
 //!
-//! A port of the Python's `parse_args`: `--port`/`-p`, `--dir`/`-d`, a bare number as the
-//! port, and `--help`. The two error messages a test asserts on are kept verbatim —
-//! "give the port once" and "port must be 1-65535" — and `--help` prints the same flags
-//! the Python's argparse output named, so a user's notes still apply.
+//! Clap (`Parser`) gives the flag surface — `-p/--port`, `-d/--dir`, a bare positional
+//! port, `-h/--help`, `-v/-q` — and the `-v` the tracing filter reads. The port *rule*
+//! stays a hand-written port of argparse's, because three of its behaviours are asserted
+//! verbatim by the CLI tests and clap cannot express them: both `--port` and a bare number
+//! is "not both"; a port out of range is "port must be 1-65535"; a bare `0` falls through
+//! to the default while `--port 0` is kept and refused. So [`parse`] runs clap, then
+//! resolves the two port sources the way the Python did.
 
 use std::path::PathBuf;
 
-/// The parsed command line.
+use clap::Parser;
+use clap_verbosity_flag::{InfoLevel, Verbosity};
+
+/// The command line, as clap reads it. Every error clap raises is a usage error (exit 2),
+/// as argparse's were; the two messages a test asserts on are produced by [`parse`].
+#[derive(Debug, Parser)]
+#[command(
+    name = "pinboard",
+    version,
+    about = "Serve a pinboard project folder: it holds board.json and media/.",
+    // --help prints the Python's argparse text below, not clap's rendering: a user's notes
+    // (and the CLI test) read `default: 8765` and `-p PORT`. --version is ours for symmetry.
+    disable_help_flag = true,
+    disable_version_flag = true,
+)]
+pub struct Cli {
+    /// Show the help and exit.
+    #[arg(short = 'h', long = "help", exclusive = true)]
+    pub help: bool,
+
+    /// Show the version and exit.
+    #[arg(short = 'V', long = "version", exclusive = true)]
+    pub version: bool,
+
+    /// Port to listen on (default: 8765). Either this or a bare number, not both.
+    #[arg(
+        short = 'p',
+        long = "port",
+        value_name = "PORT",
+        allow_hyphen_values = true
+    )]
+    pub port: Option<String>,
+
+    /// Project folder to serve (default: the current folder).
+    #[arg(short = 'd', long = "dir", value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+
+    /// A bare number is also accepted as the port: pinboard 9000
+    #[arg(value_name = "port", allow_hyphen_values = true)]
+    pub bare_port: Option<String>,
+
+    /// More output: -v is debug, -vv trace. Only the pinboard crates rise; dependencies
+    /// stay at warn. -q quiets them too; -qq is silent. RUST_LOG overrides all of it.
+    #[command(flatten)]
+    pub verbosity: Verbosity<InfoLevel>,
+}
+
+/// The resolved command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     /// The port to listen on.
     pub port: u16,
     /// `--dir`: the project folder. `None` means the current directory.
     pub dir: Option<PathBuf>,
-    /// `--help`: the text to print instead of starting.
+    /// `--help` or `--version`: the text to print instead of starting.
     pub help: Option<String>,
+    /// `-v`/`-q`, for the tracing filter.
+    pub verbosity: Verbosity<InfoLevel>,
 }
 
 /// Why the command line was refused. `Display` is what the user sees on stderr.
@@ -27,10 +79,11 @@ pub enum ArgError {
     /// A port outside 1..=65535.
     #[error("port must be 1-65535")]
     PortOutOfRange,
-    /// A flag that is not one of ours, or a positional that is not a number.
-    #[error("unrecognized argument: {0}")]
-    Unrecognized(String),
-    /// `--port` or `--dir` with no value after it. The Python's argparse named both spellings.
+    /// Clap refused the surface: an unknown flag, a malformed value. Its own sentence,
+    /// and exit 2 — argparse's exit code for the same.
+    #[error("{0}")]
+    Clap(String),
+    /// `--port` with no value after it. The Python's argparse named both spellings.
     #[error("argument -p/--port: expected one argument")]
     MissingPortValue,
     /// `--dir` with no value after it.
@@ -65,51 +118,54 @@ pub const DEFAULT_PORT: u16 = 8765;
 ///
 /// # Errors
 ///
-/// Every shape the Python's argparse refused: a port given twice, a port out of range, an
-/// unknown flag, a flag without its value. The error's `Display` is the Python's sentence.
+/// Clap's usage errors (exit 2), then the Python's two: a port given twice, a port out of
+/// range. The error's `Display` is the sentence the Python printed.
 pub fn parse(words: &[String]) -> Result<Args, ArgError> {
+    let cli =
+        Cli::try_parse_from(std::iter::once("pinboard".to_owned()).chain(words.iter().cloned()))
+            .map_err(|error| {
+                // A flag left without its value is reworded to argparse's sentence, which the
+                // CLI test pins: clap's own says "--port <PORT>" where a user's notes say
+                // "-p/--port". Everything else is clap's, verbatim.
+                if error.kind() == clap::error::ErrorKind::InvalidValue
+                    || error.kind() == clap::error::ErrorKind::MissingRequiredArgument
+                {
+                    let text = error.to_string();
+                    if text.contains("--port") || text.contains("-p ") {
+                        return ArgError::MissingPortValue;
+                    }
+                    if text.contains("--dir") || text.contains("-d ") {
+                        return ArgError::MissingDirValue;
+                    }
+                }
+                ArgError::Clap(error.to_string())
+            })?;
+    // The help is the Python's argparse text, not clap's rendering: a user's notes (and the
+    // CLI test) read `default: 8765` and `-p PORT`, which clap would print differently.
+    if cli.help {
+        return Ok(Args {
+            port: DEFAULT_PORT,
+            dir: None,
+            help: Some(help_text()),
+            verbosity: cli.verbosity,
+        });
+    }
+    if cli.version {
+        return Ok(Args {
+            port: DEFAULT_PORT,
+            dir: None,
+            help: Some(format!("pinboard {}\n", env!("CARGO_PKG_VERSION"))),
+            verbosity: cli.verbosity,
+        });
+    }
+
     // The two port sources argparse kept apart: `--port` and the bare positional. Both read
     // as `type=int` — any integer — and range-checked only at the end, because the Python
     // resolved the default between the two steps.
-    let mut flag_port: Option<i64> = None;
-    let mut bare_port: Option<i64> = None;
-    let mut dir: Option<PathBuf> = None;
-    let mut words = words.iter().cloned();
-    while let Some(word) = words.next() {
-        match word.as_str() {
-            "-h" | "--help" => {
-                return Ok(Args {
-                    port: DEFAULT_PORT,
-                    dir: None,
-                    help: Some(help_text()),
-                });
-            }
-            "-p" | "--port" => {
-                let value = words.next().ok_or(ArgError::MissingPortValue)?;
-                if flag_port.is_some() || bare_port.is_some() {
-                    return Err(ArgError::PortGivenTwice);
-                }
-                flag_port = Some(parse_int(&value)?);
-            }
-            "-d" | "--dir" => {
-                let value = words.next().ok_or(ArgError::MissingDirValue)?;
-                dir = Some(PathBuf::from(value));
-            }
-            _ => {
-                // argparse reads a negative number as the positional port, not a flag, and
-                // the range check then refuses it with the port message — not "unrecognized".
-                let is_number = word.strip_prefix('-').is_some_and(|rest| {
-                    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
-                });
-                if word.starts_with('-') && !is_number {
-                    return Err(ArgError::Unrecognized(word));
-                }
-                if flag_port.is_some() || bare_port.is_some() {
-                    return Err(ArgError::PortGivenTwice);
-                }
-                bare_port = Some(parse_int(&word)?);
-            }
-        }
+    let flag_port: Option<i64> = cli.port.as_deref().map(parse_int).transpose()?;
+    let bare_port: Option<i64> = cli.bare_port.as_deref().map(parse_int).transpose()?;
+    if flag_port.is_some() && bare_port.is_some() {
+        return Err(ArgError::PortGivenTwice);
     }
     // The Python, verbatim: `args.port if args.port is not None else (positional_port or
     // DEFAULT_PORT)`. A `--port 0` is kept (0 is not None) and refused below; a bare 0 is
@@ -126,8 +182,9 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
         .ok_or(ArgError::PortOutOfRange)?;
     Ok(Args {
         port,
-        dir,
+        dir: cli.dir,
         help: None,
+        verbosity: cli.verbosity,
     })
 }
 
@@ -146,6 +203,8 @@ mod tests {
         clippy::expect_used,
         reason = "arranging a test fixture is the test's own claim"
     )]
+
+    use clap_verbosity_flag::Verbosity;
 
     use super::{ArgError, Args, DEFAULT_PORT, parse};
 
@@ -169,7 +228,8 @@ mod tests {
             Args {
                 port: DEFAULT_PORT,
                 dir: None,
-                help: None
+                help: None,
+                verbosity: Verbosity::default(),
             }
         );
     }

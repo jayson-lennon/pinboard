@@ -218,7 +218,16 @@ async fn run_job(
     match run_job_inner(log, project, runner, url, name, scripts).await {
         Ok(job) => {
             if let Job::Done { path, .. } = &job {
-                tracing::info!(job = log.id(), elapsed = ?started.elapsed(), path, "capture done");
+                // The size on disk, as the Python's line carried it ("497 B, 2.1s"): the
+                // caller learns what landed without opening the file.
+                let bytes = project.root().join(path).metadata().map_or(0, |m| m.len());
+                tracing::info!(
+                    job = log.id(),
+                    elapsed = ?started.elapsed(),
+                    path,
+                    bytes,
+                    "capture done",
+                );
             }
             job
         }

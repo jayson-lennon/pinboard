@@ -27,5 +27,36 @@ pub fn compose(project: Project) -> Router {
     // The themes slice: GET /themes over the embedded set unioned with <project>/themes/.
     // Last, because it changes nothing another slice reads at activation.
     pinboard_themes::activate(&mut host);
-    host.finish()
+    // One span per request: method, path, status and latency at info, the way a server's
+    // access log reads. The bodies are never logged — a board is the user's, and a capture's
+    // page is megabytes.
+    // One line per request as the response leaves — method, path, status, latency — the
+    // access log. The span the layer makes is kept (at -vv it carries the request's own
+    // fields), but the INFO line states its own fields rather than relying on the
+    // formatter's span prefix, so the default output is one self-contained, greppable line.
+    // The span is made here rather than by tower-http's DefaultMakeSpan so its target is
+    // this crate: the filter's `warn` floor disables a span targeted at `tower_http`, and a
+    // disabled span prints no `request{…}` prefix on the response line.
+    host.finish().layer(
+        tower_http::trace::TraceLayer::new_for_http()
+            .make_span_with(|request: &axum::http::Request<_>| {
+                tracing::info_span!(
+                    "request",
+                    method = %request.method(),
+                    path = %request.uri().path(),
+                )
+            })
+            .on_response(
+                |response: &axum::response::Response,
+                 latency: std::time::Duration,
+                 span: &tracing::Span| {
+                    let _entered = span.enter();
+                    tracing::info!(
+                        status = response.status().as_u16(),
+                        latency_ms = latency.as_millis() as u64,
+                        "response",
+                    );
+                },
+            ),
+    )
 }

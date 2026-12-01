@@ -7,6 +7,7 @@
 
 pub mod args;
 pub mod compose;
+pub mod log;
 
 use std::process::ExitCode;
 
@@ -47,6 +48,8 @@ pub fn run(words: &[String]) -> ExitCode {
         }
     };
 
+    init_logging(parsed.verbosity);
+
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -63,6 +66,15 @@ pub fn run(words: &[String]) -> ExitCode {
             eprintln!("pinboard: {message}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// Install the subscriber under the parsed `-v`. A thin seam so `run` reads in order and
+/// the tests can bypass it: a test process runs many servers, and the global subscriber
+/// may be set only once.
+fn init_logging(verbosity: clap_verbosity_flag::Verbosity<clap_verbosity_flag::InfoLevel>) {
+    if std::env::var_os("PINBOARD_NO_TRACING").is_none() {
+        log::init(verbosity);
     }
 }
 
@@ -102,10 +114,13 @@ async fn serve(project: Project, port: u16) -> Result<(), String> {
                 format!("could not bind 127.0.0.1:{port}: {e}")
             }
         })?;
+    // The banner the CLI test reads from stdout, and the same line at info for the log:
+    // a server's first line should say where it is, in both channels.
     println!(
         "pinboard: serving {} at http://localhost:{port}/",
         project.root().display()
     );
+    tracing::info!(root = %project.root().display(), port, "serving");
     axum::serve(listener, router)
         .await
         .map_err(|e| format!("server stopped: {e}"))
