@@ -1,1 +1,9 @@
-//! The themes slice: the embedded theme set unioned with a themes/ folder in the project, listed per request, disk winning on an id collision.
+//! The themes slice. Placeholder: routes land with the slice's port.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use pinboard_host::SliceHost;
+
+/// Mount the slice's routes. Placeholder until the slice's port.
+pub fn activate(_host: &mut SliceHost) {}

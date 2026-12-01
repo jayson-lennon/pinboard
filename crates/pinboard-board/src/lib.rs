@@ -1,1 +1,9 @@
-//! The board slice: POST /save, the one writer of board.json, through a temp file and a rename.
+//! The board slice. Placeholder: routes land with the slice's port.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use pinboard_host::SliceHost;
+
+/// Mount the slice's routes. Placeholder until the slice's port.
+pub fn activate(_host: &mut SliceHost) {}

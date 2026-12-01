@@ -1,1 +1,9 @@
-//! The capture slice: a pasted web address probed by Content-Type, then a SingleFile capture or a download, as a job the page polls.
+//! The capture slice. Placeholder: routes land with the slice's port.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use pinboard_host::SliceHost;
+
+/// Mount the slice's routes. Placeholder until the slice's port.
+pub fn activate(_host: &mut SliceHost) {}

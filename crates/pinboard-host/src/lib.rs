@@ -1,1 +1,29 @@
-//! The composition surface: the project folder, the router a slice mounts onto, and the request/response vocabulary every slice shares.
+//! The composition surface: what every slice shares and the one place slices meet.
+//!
+//! A slice is one crate that owns a domain of HTTP routes. It contributes them through
+//! `activate(host)`, called once from the binary's composition root and nowhere else. The
+//! slice never imports another slice; anything two slices both need about the *project
+//! folder* or the *request/response envelope* lives here.
+//!
+//! Units, by module:
+//!
+//! - [`project`] — [`Project`]: the realpath'd folder being served and the paths under it.
+//!   Every write in the server goes through it, so nothing lands outside the project.
+//! - [`range`] — the HTTP `Range` header as parsed by the Python server, including the
+//!   two different 416 shapes it answers.
+//! - [`reply`] — the JSON error envelope (`{"error": "…"}`) and the exact status codes.
+//! - [`host`] — [`SliceHost`]: the axum `Router` a slice mounts its routes onto, plus the
+//!   `Project` and anything else the slice's handlers need.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+pub mod host;
+pub mod project;
+pub mod range;
+pub mod reply;
+
+pub use host::SliceHost;
+pub use project::Project;
+pub use range::ByteRange;
+pub use reply::{json_error, not_found};
