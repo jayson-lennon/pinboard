@@ -11,11 +11,16 @@
 // fixed order — image file, HTML image, URL, file path — before anything is converted. An
 // unrecognised paste is never touched; the browser keeps it.
 //
+// A web address pasted as text is placed as a link at once and then captured: the server
+// fetches the page (or the file) and the same item is rewritten into what it became — see
+// capture.js for the flow.
+//
 // Key row it owns: i (open the file picker).
-import { forFile, forHtml, forText } from '../items/index.js';
+import { byName, forFile, forHtml, forText } from '../items/index.js';
 import { isTextInput } from '../core/keymap.js';
 import { normalizeItem } from '../core/state.js';
-import { upload, importByPath, importByUrl } from './upload.js';
+import { upload, importByPath, importByUrl, importByJob } from './upload.js';
+import { startCapture } from './capture.js';
 import { classify } from './clipboard.js';
 import { bindRows } from './keys.js';
 
@@ -58,15 +63,32 @@ export function activate(host) {
   // Place a file that is ALREADY in media/ (its `media/` path) as a new item at the viewport
   // centre. `type` is the registry's choice when it already made one (the image in pasted
   // HTML); null asks `forFile` from the stored file's name, exactly as for a drop.
+  // Returns the item the board placed — the object its `add` history entry closes over, which
+  // a capture then rewrites in place.
   async function place(type, src) {
     const name = src.slice(src.lastIndexOf('/') + 1);
     const chosen = type || forFile({ name, type: '' });
-    if (!chosen) return;
+    if (!chosen) return null;
     let size;
     try { size = await chosen.create(src); } catch { size = { w: 480, h: 320 }; }
     const item = normalizeItem({ type: chosen.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0 });
-    if (item) host.cell('add')({ ...item }, null);
+    const placed = item ? host.cell('add')({ ...item }, null) : null;
     host.emit('change');
+    return placed;
+  }
+
+  // One capture for an item: the server's job does the work; the flow rewrites the item.
+  // The type's own `create` sizes the result, looked up by name so this slice never names a
+  // type. A failure is a toast and a console.warn — never a console.error, which the e2e
+  // fixture counts as a test failure.
+  function capture(item, url) {
+    return startCapture(item, url, {
+      job: importByJob,
+      create: async (type, src) => byName(type)?.create?.(src),
+      emit: () => host.emit('change'),
+      toast: (msg) => host.toast(msg),
+      warn: (e) => console.warn('pinboard: capture failed:', e?.message || e),
+    });
   }
 
   function onDrop(e) {
@@ -106,7 +128,8 @@ export function activate(host) {
     const hit = forText(form.text);
     if (hit) {
       e.preventDefault();
-      await place(hit.type, hit.value);
+      const placed = await place(hit.type, hit.value);
+      if (placed) capture(placed, hit.value);   // not awaited: the link is on the board now
       return;
     }
     const path = form.text.trim();
@@ -126,6 +149,10 @@ export function activate(host) {
   app.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('paste', onPaste);
   picker.addEventListener('change', onPick);
+
+  // The chip row's re-download button calls this with the item: a capture from its remembered
+  // address that overwrites its file. A cell, so the board never imports this slice.
+  host.registerCell('capture', (item) => (item?.url ? capture(item, item.url) : Promise.resolve(false)));
 
   host.attachRows(bindRows(() => picker.click()));
   return { importFiles };

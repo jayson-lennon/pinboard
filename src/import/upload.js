@@ -39,3 +39,35 @@ export async function importByUrl(url) {
   if (!r.ok) throw new Error(`import by url failed (${r.status})`);
   return (await r.json()).path;
 }
+
+// How often the page asks the server whether a capture job has finished. A capture takes
+// seconds to a minute and the stdlib server holds no long connection, so the client polls;
+// a second is fine-grained enough that a 3-second capture still feels immediate.
+export const POLL_MS = 1000;
+
+// Fetch a web address through the server's capture job: the server decides what the URL is
+// (a page to capture, a file to download) and this resolves once the file is in media/.
+// `name` is the exact media/ file to write — a re-download passes the item's current file so
+// the server overwrites it where it stands. Resolves { path, kind, type }; rejects with the
+// server's reason when the job fails, and with the HTTP status when the start is refused.
+//
+// `deps` is { fetch, setTimeout } so the unit tests drive the poll without a clock.
+export async function importByJob(url, { name, scripts, deps = {} } = {}) {
+  const f = deps.fetch || fetch;
+  const wait = deps.setTimeout || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  let q = `import?url=${encodeURIComponent(url)}&job=1`;
+  if (name) q += `&name=${encodeURIComponent(name)}`;
+  if (scripts) q += '&scripts=1';
+  const r = await f(q, { method: 'POST' });
+  if (!r.ok) throw new Error(`import failed (${r.status})`);
+  const { job } = await r.json();
+  for (;;) {
+    const p = await f(`import?job=${encodeURIComponent(job)}`);
+    if (p.status === 404) throw new Error('capture job was lost');
+    if (!p.ok) throw new Error(`import failed (${p.status})`);
+    const reply = await p.json();
+    if (reply.status === 'done') return { path: reply.path, kind: reply.kind, type: reply.type };
+    if (reply.status === 'error') throw new Error(reply.error || 'capture failed');
+    await wait(POLL_MS);
+  }
+}

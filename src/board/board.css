@@ -151,10 +151,17 @@
    content, so it is clickable only in INTERACT. The text breaks anywhere so a long URL never
    overflows the box, and wraps under itself (a hanging indent the width of the icon) rather
    than under the globe. The box itself is sized to the address when the link is created. */
-.item-link {
-  position: absolute; inset: 0; padding: 12px; font: 13px/1.4 var(--font);
+/* The card INSIDE the wrapper, and the off-screen card a new link is measured by (which
+   lives under <body>, so it is scoped by its own class): neither can be the wrapper. The
+   wrapper carries `item-link` too — the type class every wrapper has — and an unscoped rule
+   here gave it overflow:hidden, which clipped the chip and the capture bar that hang above
+   the item. The link was the one type whose content rule collided with its own wrapper. */
+.item-content > .item-link,
+.item-link.item-link-measure {
+  padding: 12px; font: 13px/1.4 var(--font);
   background: var(--item-bg); overflow: hidden;
 }
+.item-content > .item-link { position: absolute; inset: 0; }
 
 /* The globe is pinned in the card's top-left padding and takes no part in the text flow; the
    address is a block indented past it, so the first line sits beside the globe AND every
@@ -284,6 +291,92 @@
 }
 .item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
 .item-pin[aria-pressed="true"] { color: var(--amber); }
+
+/* The capture bar: the filename chip's mirror at the item's top-RIGHT. Exactly the chip's
+   two-part shape — an outer hover reach that is shown only in INTERACT or while pinned, and
+   the panel box inside it — with `right` where the chip has `left`, so the two share a row
+   and a height. The bar exists only on an item that came from a web address, so it has no
+   no-file case; and it is shown while the item's capture runs whatever the mode, so the
+   spinner is visible on a link the moment it is pasted. */
+.item-capture-bar {
+  position: absolute; right: 0; bottom: 100%;
+  z-index: 3;
+  display: none; align-items: center; gap: 4px;
+  max-width: 100%;
+  /* The reach hugs the item's top edge and extends down to it, exactly as the chip's does,
+     so the two boxes sit on one line and the pointer never leaves the wrapper on the way. */
+  margin: 0; padding: 0 0 6px 0;
+  pointer-events: auto;
+}
+.item.interact .item-capture-bar,
+.item.pinned .item-capture-bar,
+.item.capturing .item-capture-bar { display: flex; }
+/* An item with no address has nothing to offer, and this must win over the three rules
+   above in every state: each is a three-class selector, so each gets its own here. */
+.item-capture-bar.unused,
+.item.interact .item-capture-bar.unused,
+.item.pinned .item-capture-bar.unused,
+.item.capturing .item-capture-bar.unused { display: none; }
+
+.item-capture-bar-box {
+  display: flex; align-items: center; gap: 4px;
+  min-width: 0;
+  padding: 2px 3px 2px 8px;
+  border: 1px solid var(--border); border-radius: 3px;
+  background: var(--bg-panel); color: var(--fg);
+  font: 11px/16px var(--font);
+  box-shadow: 0 1px 3px var(--shadow);
+}
+
+/* The re-download button: the pin's twin, in the bar. Same box, same glyph font and line,
+   same dim-until-hovered. */
+.item-redo {
+  flex: none;
+  width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 3px;
+  background: none; color: var(--fg-dim);
+  font: 11px/16px "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", var(--font); text-align: center;
+  cursor: pointer;
+}
+.item-redo:hover { background: var(--bg-panel-2); color: var(--fg); }
+
+/* The scripts checkbox: a 16px slot like the pin's, so the bar's height is the chip's. The
+   box itself is 12px, centred in the slot; the label is the click target for it. */
+.item-scripts {
+  display: flex; align-items: center; gap: 3px;
+  height: 16px;
+  cursor: pointer; user-select: none;
+  color: var(--fg-dim);
+}
+.item-scripts:hover { color: var(--fg); }
+.item-scripts-box {
+  flex: none;
+  margin: 0; width: 12px; height: 12px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.item-scripts-box:disabled { cursor: default; opacity: 0.5; }
+.item-scripts:has(.item-scripts-box:disabled) { color: var(--fg-dim); cursor: default; }
+.item-scripts-text { line-height: 16px; }
+
+/* The spinner, rightmost in the bar, only while capturing. */
+/* A sweep, not a ring: a full accent disc masked by a conic gradient that fades to nothing
+   over the turn, so what the eye sees is a bright head with a tapering tail going round —
+   no dim track to compete with it. (A two-colour border ring at this size reads as a static
+   circle that twitches.) The mask keeps the element's box a plain 14px square, so the bar's
+   height is unchanged. */
+.item-capture-spin {
+  flex: none; display: none;
+  width: 14px; height: 14px; margin: 0 1px;
+  border-radius: 50%;
+  background: var(--accent);
+  -webkit-mask: conic-gradient(#000 0deg, transparent 300deg);
+  mask: conic-gradient(#000 0deg, transparent 300deg);
+  animation: item-capture-spin 0.7s linear infinite;
+}
+.item.capturing .item-capture-spin { display: inline-block; }
+@keyframes item-capture-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .item-capture-spin { animation-duration: 2s; } }
 
 /* selection frame + handles (uniform across item types) */
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }

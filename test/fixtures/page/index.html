@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Capture Fixture</title>
+<style>
+  body { font: 16px/1.4 sans-serif; margin: 24px; color: #222; }
+  h1 { color: tomato; }
+</style>
+</head>
+<body>
+<h1 id="heading">Capture fixture page</h1>
+<p>A small page the capture spec saves. Its script runs while the page is captured (so the
+saved DOM is the post-script one) and again, only if kept, when the saved page is shown.</p>
+<button id="ping">ping</button>
+<script>
+  document.getElementById('heading').textContent = 'Capture fixture page (script ran)';
+  document.getElementById('ping').addEventListener('click', () => { document.getElementById('ping').textContent = 'pong'; });
+</script>
+</body>
+</html>

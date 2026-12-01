@@ -18,9 +18,10 @@ import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
 import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-glide.js';
 import { normalizeItem } from '../core/state.js';
-import { mountView as mountItem, isFileSrc } from '../items/index.js';
+import { mountView as mountItem, isFileSrc, types as registeredTypes } from '../items/index.js';
 import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds } from './geometry.js';
+import { captureControls } from './chip.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -76,6 +77,22 @@ export class Board {
       return;
     }
     if (kind === 'change') this.render();
+    // A pan or zoom moves the item's right edge on screen, so the capture bar — anchored
+    // there, and kept inside the viewport — follows the camera without a full render.
+    if (kind === 'camera') this.positionCaptureBars();
+  }
+
+  // Keep every capture bar on screen. The bar hangs from the item's top-right corner, which
+  // is off screen whenever the item runs past the viewport's right edge (a wide page, a
+  // zoomed-in board, a pan): the bar was drawn there, invisible, while the chip at the
+  // top-left — the corner items are placed by — stayed in view. So the bar's right edge is
+  // clamped to the viewport's, expressed as the wrapper-local `right` it needs. Board
+  // units throughout: the wrapper is scaled by the camera.
+  positionCaptureBars() {
+    for (const item of this.store.tab.items) {
+      const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
+      if (w) this.positionCaptureBar(w, item);
+    }
   }
 
   teardown() {
@@ -128,9 +145,43 @@ export class Board {
     items.forEach((item, idx) => {
       let w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
       if (!w) { w = this.makeWrapper(item); this.layer.appendChild(w); this.mountView(item, w); }
+      else if (!w.classList.contains(`item-${item.type}`)) this.remountView(item, w);
+      else this.reloadViewIfMoved(item);
       this.styleWrapper(w, item, idx);
     });
     this.renderSelection();
+  }
+
+  // An item whose FILE changed under its view while its type did not: a re-download wrote
+  // the same media/ path with new contents. The view remembers the src it was mounted for;
+  // a different one now means the file is new and the view is asked to show it (the type's
+  // optional `reload`, for a view that can re-read in place; otherwise a remount). The board
+  // never reaches into a view — it says "your file changed", the view does the rest.
+  reloadViewIfMoved(item) {
+    const v = this.views.get(item.id);
+    if (!v) return;
+    // Either the file's path changed, or the file at the same path was rewritten (the item's
+    // reload count moved on): in both cases what the view shows is stale.
+    const stale = (v.src ?? item.src) !== item.src || (v.reloads || 0) !== (item.reloads || 0);
+    if (!stale) return;
+    if (v.reload) { v.reload(); v.src = item.src; v.reloads = item.reloads || 0; }
+    else { const w = this.wrapperFor(item); if (w) this.remountView(item, w); }
+  }
+
+  // An item that changed type under its wrapper (a link that became a captured page, or a
+  // file): the wrapper's class list records what its view was mounted for, so a missing
+  // `item-<type>` means the view is of the old type. Tear it down and mount the new one in
+  // the same wrapper — the same id, the same corner, so nothing moves. mountView handles
+  // the async race and re-applies INTERACT once the view exists.
+  remountView(item, w) {
+    this.views.get(item.id)?.destroy?.();
+    this.views.delete(item.id);
+    w.querySelector('.item-content').innerHTML = '';
+    // Only the type class goes: a state class that happens to share the prefix (a capturing
+    // item's) must survive the swap.
+    for (const t of registeredTypes()) w.classList.remove(`item-${t.type}`);
+    w.classList.add(`item-${item.type}`);
+    this.mountView(item, w);
   }
 
   makeWrapper(item) {
@@ -142,7 +193,8 @@ export class Board {
     const shield = document.createElement('div');
     shield.className = 'item-shield';
     const chip = this.makeFilenameChip(item);
-    w.append(content, shield, chip);
+    const bar = this.makeCaptureBar(item);
+    w.append(content, shield, chip, bar);
     w.addEventListener('pointerdown', (e) => this.onItemPointerDown(e, item));
     w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
     w.addEventListener('pointerenter', (e) => this.onItemEnter(e, item));
@@ -179,9 +231,53 @@ export class Board {
     name.className = 'item-filename-name';
     box.append(pin, name);
     chip.append(box);
-    for (const type of ['pointerdown', 'dblclick']) pin.addEventListener(type, (e) => e.stopPropagation());
+    for (const type of ['pointerdown', 'dblclick']) {
+      pin.addEventListener(type, (e) => e.stopPropagation());
+    }
     pin.addEventListener('click', (e) => { e.stopPropagation(); this.togglePin(item); });
     return chip;
+  }
+
+  // The capture bar: the row above the item at its TOP-RIGHT, a sibling of the filename
+  // chip (which sits top-left), shown for an item that came from a web address. It holds the
+  // re-download button, the `scripts` checkbox for the next capture, and — rightmost — the
+  // spinner while a capture runs. Built once per wrapper; styleCaptureControls decides what
+  // it shows. Its controls swallow the press for the same reason the pushpin does: a drag
+  // or a toggle of INTERACT must not start from them.
+  makeCaptureBar(item) {
+    const bar = document.createElement('div');
+    bar.className = 'item-capture-bar unused';
+    const box = document.createElement('div');
+    box.className = 'item-capture-bar-box';
+    const redo = document.createElement('button');
+    redo.type = 'button';
+    redo.className = 'item-redo';
+    redo.textContent = '\u{21BB}\u{FE0E}';   // clockwise arrow, monochrome (see the pin)
+    redo.setAttribute('aria-label', 'Download again from the web address');
+    redo.title = 'Download again';
+    const scripts = document.createElement('label');
+    scripts.className = 'item-scripts';
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.className = 'item-scripts-box';
+    tick.title = 'Keep the page\'s scripts in the capture (otherwise they are blocked and stripped)';
+    const text = document.createElement('span');
+    text.className = 'item-scripts-text';
+    text.textContent = 'scripts';
+    scripts.append(tick, text);
+    const spin = document.createElement('span');
+    spin.className = 'item-capture-spin';
+    spin.setAttribute('aria-hidden', 'true');
+    box.append(redo, scripts, spin);
+    bar.append(box);
+    for (const el of [redo, scripts, spin]) {
+      for (const type of ['pointerdown', 'dblclick']) el.addEventListener(type, (e) => e.stopPropagation());
+    }
+    scripts.addEventListener('pointerdown', (e) => e.stopPropagation());
+    scripts.addEventListener('dblclick', (e) => e.stopPropagation());
+    redo.addEventListener('click', (e) => { e.stopPropagation(); this.host.cell('capture')?.(item); });
+    tick.addEventListener('change', () => this.setScripts(item, tick.checked));
+    return bar;
   }
 
   async mountView(item, w) {
@@ -198,6 +294,10 @@ export class Board {
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
     content.appendChild(view.el);
+    // What this view shows: the path, and the item's reload count at mount. Either moving
+    // on means the view is stale (reloadViewIfMoved).
+    view.src = item.src;
+    view.reloads = item.reloads || 0;
     this.views.set(item.id, view);
     // A view whose content has its own height (a note's text) may report that the stored
     // box disagrees with it. Apply it straight to the model and re-style this one wrapper
@@ -311,6 +411,23 @@ export class Board {
     // The chip is refreshed here, on every render, so undo/redo and a duplicate come out
     // right with no separate wiring: the model is the only source of its text and state.
     this.styleFilenameChip(w, item);
+    this.positionCaptureBar(w, item);
+  }
+
+  // The board x at the right edge of the board's USABLE area: the viewport minus the tab
+  // rail, which floats over one edge. Both the rail's side and width are board state, so
+  // this reads no DOM: the shell keeps --rail-w on #app in step with the same field.
+  captureBarRight(item) {
+    const s = this.camera.scale;
+    const board = this.store.board;
+    const railW = board.railSide === 'right' ? (board.railWidth || 0) : 0;
+    const usableRight = (window.innerWidth - railW - this.camera.x) / s;
+    return Math.max(0, item.x + item.w - usableRight);
+  }
+
+  positionCaptureBar(w, item) {
+    const bar = w.querySelector('.item-capture-bar');
+    if (bar) bar.style.right = `${this.captureBarRight(item)}px`;
   }
 
   // The file's name, without its folder: the chip shows `lib.rs`, never `media/lib.rs`.
@@ -334,6 +451,33 @@ export class Board {
     w.classList.toggle('pinned', pinned);
     pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
     pin.title = pinned ? 'Unpin the file name' : 'Keep the file name shown after leaving interact';
+    this.styleCaptureControls(w, item);
+  }
+
+  // The capture controls a type declares for its chip row (chipControls.capture): a spinner
+  // while the item's capture runs — the chip shows for it even with no file yet, so the
+  // spinner is visible on a link — and the re-download button on an item that remembers its
+  // address. Both are the type's predicates over the item; the board only applies them.
+  styleCaptureControls(w, item) {
+    const { spinner, redo } = captureControls(item);
+    w.classList.toggle('capturing', spinner);
+    // The bar's visibility is CSS's, on the wrapper's own state (interact, pinned,
+    // capturing) — the same rules as the chip. The model only says whether the bar has
+    // anything to offer: an item with no address never shows it (`.unused`).
+    const bar = w.querySelector('.item-capture-bar');
+    if (bar) bar.classList.toggle('unused', !redo && !spinner);
+    const box = bar?.querySelector('.item-scripts-box');
+    if (box) {
+      box.checked = item.scripts === true;
+      box.disabled = spinner;
+    }
+  }
+
+  // Tick or untick the item's `scripts` box: a setting for its next capture, kept on the
+  // item and saved with the board. Not an undo step — it changes nothing on the board.
+  setScripts(item, on) {
+    if (on) item.scripts = true; else delete item.scripts;
+    this.host.emit('change');
   }
 
   // Pin or unpin one item's filename chip. The pin is a model field, so this is a normal

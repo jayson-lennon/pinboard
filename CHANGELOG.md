@@ -16,3 +16,4 @@
 - Holding CTRL while resizing switches from proportional to free resize mode.
 - Add `0` hotkey to recenter
 - Add per-tab timers
+- Add `single-file` support

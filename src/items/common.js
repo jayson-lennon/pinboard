@@ -91,3 +91,44 @@ export function loadImage(src) {
     img.src = mediaUrl(src);
   });
 }
+
+// ---------- captured-from-a-URL items ----------
+// A type whose items can be fetched from a web address — the link (while the capture runs,
+// and when it fails), and every file type a capture can turn into — composes these into its
+// contract. The field is persisted; `capturing` is not (the model's serialize emits only
+// the fields a type names, so a transient flag is dropped on its own).
+export const CAPTURE_FIELDS = {
+  // The web address the item came from, kept so the chip row can offer a re-download.
+  // Read strictly: junk loads as "no address", which hides the button rather than firing a
+  // capture at a garbage URL.
+  normalize: (it) => (typeof it?.url === 'string' && it.url ? { url: it.url } : {}),
+  // Written only when set, so a board saved before the field existed stays byte-identical.
+  serialize: (it) => (it.url ? { url: it.url } : {}),
+  // The item's own choice to keep the page's scripts in its capture. Absent means blocked,
+  // the default, so only a ticked box is written. A setting, not content: ticking it is not
+  // an undo step.
+  normalizeScripts: (it) => (it?.scripts === true ? { scripts: true } : {}),
+  serializeScripts: (it) => (it.scripts === true ? { scripts: true } : {}),
+  // A duplicate has no running capture of its own: the job belongs to the original. Nor a
+  // reload history: its view mounts fresh, so the count would only read as "stale".
+  copy: (item) => { const c = { ...item }; delete c.capturing; delete c.reloads; return c; },
+};
+
+// Compose a type's own field functions with the capture field: the type's keys first (the
+// on-disk order a board already has), then `url`. `own` may omit any of the three.
+export function withCaptureFields(own = {}) {
+  const ownNormalize = own.normalize || (() => ({}));
+  const ownSerialize = own.serialize || (() => ({}));
+  const ownCopy = own.copy || ((item) => item);
+  return {
+    normalize: (it, hl) => ({ ...ownNormalize(it, hl), ...CAPTURE_FIELDS.normalize(it), ...CAPTURE_FIELDS.normalizeScripts(it) }),
+    serialize: (it) => ({ ...ownSerialize(it), ...CAPTURE_FIELDS.serialize(it), ...CAPTURE_FIELDS.serializeScripts(it) }),
+    copy: (item) => CAPTURE_FIELDS.copy(ownCopy(item)),
+  };
+}
+
+// What a type offers in the capture bar (the row above the item, at its top-right), declared
+// on the contract so the board never names a type: a spinner while the item's capture runs,
+// and — on an item that remembers its address — a re-download button and the `scripts`
+// checkbox for it. Each is a predicate over the item; the board applies them.
+export const CAPTURE_CHIP = { capture: { spinner: (it) => it.capturing === true, redo: (it) => !!it.url } };
