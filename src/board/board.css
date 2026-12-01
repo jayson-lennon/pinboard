@@ -360,12 +360,19 @@
 .item-scripts-text { line-height: 16px; }
 
 /* The spinner, rightmost in the bar, only while capturing. */
+/* A sweep, not a ring: a full accent disc masked by a conic gradient that fades to nothing
+   over the turn, so what the eye sees is a bright head with a tapering tail going round —
+   no dim track to compete with it. (A two-colour border ring at this size reads as a static
+   circle that twitches.) The mask keeps the element's box a plain 14px square, so the bar's
+   height is unchanged. */
 .item-capture-spin {
   flex: none; display: none;
-  width: 12px; height: 12px; margin: 0 2px;
-  border: 2px solid var(--fg-dim); border-top-color: var(--accent);
+  width: 14px; height: 14px; margin: 0 1px;
   border-radius: 50%;
-  animation: item-capture-spin 0.8s linear infinite;
+  background: var(--accent);
+  -webkit-mask: conic-gradient(#000 0deg, transparent 300deg);
+  mask: conic-gradient(#000 0deg, transparent 300deg);
+  animation: item-capture-spin 0.7s linear infinite;
 }
 .item.capturing .item-capture-spin { display: inline-block; }
 @keyframes item-capture-spin { to { transform: rotate(360deg); } }
