@@ -1,0 +1,29 @@
+[package]
+name = "pinboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The pinboard server binary: argument parsing and the composition root where every slice's routes are mounted."
+
+[[bin]]
+name = "pinboard"
+path = "src/main.rs"
+
+[dependencies]
+pinboard-host = { workspace = true }
+pinboard-assets = { workspace = true }
+pinboard-static = { workspace = true }
+pinboard-board = { workspace = true }
+pinboard-import = { workspace = true }
+pinboard-capture = { workspace = true }
+pinboard-themes = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+
+[lints]
+workspace = true

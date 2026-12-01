@@ -4,9 +4,10 @@
 
 # ---- build ----
 
-[doc("Build the front end into build/ (esbuild bundle + styles + vendored pdf.js).")]
+[doc("Build both halves — the JS bundle and the server binary — so the e2e tier serves what the source says.")]
 build:
     node scripts/build.mjs
+    cargo build --release -p pinboard
 
 # ---- lint ----
 
@@ -16,10 +17,11 @@ check:
     node scripts/check_bdd.mjs
     node scripts/check_keybinds.mjs
 
-[doc("ESLint over src/, scripts/ and e2e/, then the static guards. The commit gate.")]
+[doc("ESLint over src/, scripts/ and e2e/, then the static guards, then the Rust half (fmt, clippy, test-attr guard). The commit gate.")]
 lint:
     node_modules/.bin/eslint src/ scripts/ e2e/
     just check
+    just rust-lint
 
 # ---- test: unit (Node, no browser; ~800 tests in about a second) ----
 
@@ -77,6 +79,102 @@ test: build
 [doc("Show the failing tests from the last `just test`, read from .test-output.log. Re-runs nothing.")]
 test-failures:
     node scripts/test-failures.mjs
+
+# ---- rust: the server binary ----
+#
+# The front-end build runs INSIDE `cargo build`: the assets crate's build.rs runs
+# `node scripts/build.mjs` and embeds the output, so the binary can never serve a stale
+# bundle. Node and npm are therefore build prerequisites of the Rust tree as well.
+
+[doc("Build the server binary in release mode (runs the JS build first, inside cargo).")]
+binary:
+    cargo build --release -p pinboard
+
+[doc("The Rust tier: every crate's tests, each under the global RSTEST_TIMEOUT (see .cargo/config.toml).")]
+rust-test:
+    cargo test --workspace --no-fail-fast
+
+[doc("Only the Rust tests matching FILTER (a cargo test filter). The cheap fix loop.")]
+rust-test-one FILTER:
+    cargo test --workspace --no-fail-fast {{FILTER}}
+
+[doc("The Rust half of the lint gate: fmt check, then clippy with warnings denied, then the test-attr guard.")]
+rust-lint:
+    cargo fmt -- --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    just lint-testattr
+
+[doc("Apply rustfmt to the Rust tree.")]
+rust-fmt:
+    cargo fmt
+
+# Fail on bare test attributes missing their rstest companion. A #[test] or #[tokio::test]
+# without #[rstest::rstest] runs with NO timeout, which is exactly the hang the rstest
+# timeout exists to bound; the guard reads the attribute region of every test so a
+# bare one cannot slip in beside a stack of rstest cases.
+[doc("Fail on test attributes missing their rstest companion (the timeout would not apply).")]
+lint-testattr:
+    #!/usr/bin/env python3
+    import os
+    import re
+    import sys
+
+    SKIP_DIRS = {"target", "vendor", "node_modules"}
+
+    def is_test_attr(s):
+        if re.fullmatch(r"#\[test\]", s):
+            return True
+        return bool(re.fullmatch(r"#\[tokio::test(?:\([^()]*(?:\([^()]*\)[^()]*)?\))?\]", s))
+
+    offenders = []
+    for dirpath, dirnames, filenames in os.walk("crates"):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            if not fn.endswith(".rs"):
+                continue
+            fpath = os.path.join(dirpath, fn)
+            with open(fpath, encoding="utf-8") as f:
+                lines = f.readlines()
+            i, n = 0, len(lines)
+            while i < n:
+                s = lines[i].strip()
+                if s.startswith("#["):
+                    depth = 0
+                    has_rstest = False
+                    has_bare = False
+                    bare_line = None
+                    j = i
+                    while j < n:
+                        sj = lines[j].strip()
+                        depth += sj.count("[") + sj.count("(")
+                        depth -= sj.count("]") + sj.count(")")
+                        if "rstest" in sj:
+                            has_rstest = True
+                        if depth == 0 and is_test_attr(sj):
+                            has_bare = True
+                            bare_line = j + 1
+                        if depth <= 0:
+                            nxt = j + 1
+                            if nxt < n and lines[nxt].strip().startswith("#["):
+                                j = nxt
+                                continue
+                            break
+                        j += 1
+                    if has_bare and not has_rstest:
+                        offenders.append((fpath, bare_line))
+                    i = j + 1
+                else:
+                    i += 1
+
+    for rel, ln in offenders:
+        print(f"ERROR: {rel}:{ln}: bare test attribute lacks an #[rstest::rstest] companion", file=sys.stderr)
+    if offenders:
+        print(
+            f"\n{len(offenders)} test(s) would run WITHOUT the rstest timeout.\n"
+            "Stack #[rstest::rstest] above the attribute.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 # ---- commit ----
 

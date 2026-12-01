@@ -1,0 +1,18 @@
+[package]
+name = "pinboard-themes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The themes slice: the embedded theme set unioned with a themes/ folder in the project, listed per request, disk winning on an id collision."
+
+[dependencies]
+pinboard-host = { workspace = true }
+pinboard-assets = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

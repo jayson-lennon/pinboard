@@ -1,0 +1,14 @@
+[package]
+name = "pinboard-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The front-end build output, embedded at compile time: build.rs runs the JS build into OUT_DIR and generates the table every file is served from."
+
+[dependencies]
+
+[dev-dependencies]
+rstest = { workspace = true }
+
+[lints]
+workspace = true

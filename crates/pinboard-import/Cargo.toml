@@ -1,0 +1,20 @@
+[package]
+name = "pinboard-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The import slice: files into media/ by upload, by local path, by image URL, and the sha256 lookup that dedupes them."
+
+[dependencies]
+pinboard-host = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

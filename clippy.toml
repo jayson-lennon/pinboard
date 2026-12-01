@@ -1,0 +1,4 @@
+# The default. Every asset the assets crate embeds is build output, not source; the two
+# rows over this limit carry an `#[expect]` with a reason in the generated table rather than
+# a raised threshold, so the lint stays a tripwire for anything else.
+large-include-file-limit = "1mb"
