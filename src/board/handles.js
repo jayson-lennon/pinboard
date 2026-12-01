@@ -18,15 +18,19 @@
 // is about the hand and not the board. At low zoom that would make four rotation circles
 // wider than the item itself, so both are clamped to a fraction of the item's shorter edge:
 // the handles shrink, but keep their shape and their layering. The rotation zone's cap is
-// STRICTLY larger than the grip's (ROTATE_CAP_FACTOR x), so a live ring always survives the
-// clamp: a 34px-tall note would otherwise give both the same 13.6px and the grip would cover
-// the zone entirely — rotation would be unreachable.
+// MUCH larger than the grip's (ROTATE_CAP_FACTOR x) for two reasons: a live ring must
+// always survive the clamp (a 34px-tall note would otherwise give both the same 13.6px and
+// the grip would cover the zone entirely), and rotation is grabbed in the open board
+// around the item, where reach is free — only the GRIP has to stay modest because it is
+// painted on the item. The zone is clipped to outside the item anyway, so a wide reach
+// costs nothing inside it.
 import { CONFIG } from '../core/keys.js';
 
 // A resize grip never exceeds this times the item's shorter edge, in board units.
 export const ZOOM_CLAMP_FRACTION = 0.4;
-// The rotation zone's cap, as a multiple of the grip's. Above 1 keeps the ring live.
-export const ROTATE_CAP_FACTOR = 1.75;
+// The rotation zone's cap, as a multiple of the grip's. Well above 1: the ring stays live
+// on a short item AND stays wide on a real one (a 200px-tall item gets a 240px zone).
+export const ROTATE_CAP_FACTOR = 3;
 
 export const CORNERS = ['nw', 'ne', 'sw', 'se'];
 

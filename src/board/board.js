@@ -380,11 +380,11 @@ export class Board {
     const view = this.views.get(item.id);
     const h = document.createElement('div');
     h.className = 'item-handles';
-    // The overlay is inside the rotated wrapper, so its ANCHORS follow the item's rotated
-    // corners for free — but each handle must not itself turn: a grip's box, the edge grip's
-    // I-beam and each zone's screen-aligned clip quadrant all have to stay upright. Each
-    // handle counter-rotates by -rotation (the stylesheet reads this variable), so what the
-    // user sees never changes size or shape when the item is rotated.
+    // The overlay is inside the rotated wrapper, so it turns with the item. That is right for
+    // the HIT AREA (.handle): its clip faces into the item in the item's own frame, so the
+    // half of the circle that is inside the item never grabs, at any angle. What must NOT
+    // turn is the PAINTED part (.handle-grip, a child): it counter-rotates by -rotation so
+    // the visible circle and the I-beam stay upright and the same size on screen.
     h.style.setProperty('--counter', `${-item.rotation}deg`);
     for (const hd of handlesFor(item, { edge: !!view?.wantsEdgeGrip, scale: this.camera.scale })) {
       const g = document.createElement('div');
@@ -396,6 +396,9 @@ export class Board {
       // reach the wrapper's own dblclick, which toggles INTERACT.
       g.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, hd.name));
       g.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); this.onHandleDblClick(item, hd); });
+      const grip = document.createElement('div');
+      grip.className = 'handle-grip';
+      g.appendChild(grip);
       h.appendChild(g);
     }
     // A view may offer a mini toolbar for the selected item (a note's formatting). Built once
@@ -579,7 +582,11 @@ export class Board {
   }
 
   onHandleDown(e, item, handle) {
-    if (this.tool !== 'select') return;
+    // Only the PRIMARY button drives a handle. A middle press is a pan anywhere — over
+    // items too — and it must reach the board: a handle is now a large hit area, so a
+    // middle press near an item's corner lands on one, and swallowing it here would
+    // silently kill the pan.
+    if (this.tool !== 'select' || e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
     this.beginDrag(e, item, handle);

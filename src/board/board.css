@@ -275,70 +275,75 @@
 /* Selection handles. The board sets each node's width/height inline (in board units, from
    CONFIG and the camera scale) and data-kind (rotate | resize) plus data-handle (its name:
    nw/ne/sw/se, e, or rotate-<corner>). Everything below keys off those two attributes, so
-   the SHAPE lives in exactly one rule: change `border-radius` on .handle to make the grips
-   square.
+   the SHAPE lives in exactly one rule: change `border-radius` on .handle-grip to make the
+   grips square.
 
-   Each node is centred ON its corner with translate(-50%, -50%), which is relative to the
-   node's own box — so the rule works whatever size the layout hands it. Half of a grip
-   therefore overlaps the item. The rotation zone is a bigger circle on the same corner,
-   painted FIRST by the board (earlier in the DOM), so the grip sits over its centre and
-   only the zone's outer ring is live: a press inside the item drags it, a press on the
-   corner resizes, and only a press just OUTSIDE the corner rotates. */
+   Each handle is TWO layers:
+     .handle      the HIT AREA. A circle centred ON the corner, in the ITEM's frame (the
+                  overlay turns with the item), clipped to the half of the circle that lies
+                  OUTSIDE the item. So nothing grabs from inside the item — not the grip,
+                  not the zone — at any angle, and the cut always faces into the item because
+                  the clip turns with it. Listeners live here.
+     .handle-grip the PAINTED part, a child: counter-rotated by -rotation so the visible
+                  circle and the I-beam stay upright and the same size on screen. It paints
+                  only for a resize grip (the edge grip paints its I-beam instead) and never
+                  takes the pointer.
+   The rotation zone is a bigger circle on the same corner, painted FIRST by the board
+   (earlier in the DOM), so the grip sits over its centre and only the zone's outer ring is
+   live: a press on the corner resizes, a press just OUTSIDE the corner rotates, a press
+   inside the item drags it. */
 .handle {
   position: absolute; pointer-events: auto;
   border-radius: 50%;
-  /* Centre on the corner, then undo the wrapper's rotation so the handle's own box stays
-     upright: a rotated 28px box has a 40px screen footprint, which reads as the handle
-     "growing" when the item turns. The order matters — translate first, in the handle's
-     own frame, then rotate about the (now corner-centred) transform-origin. */
-  transform: translate(-50%, -50%) rotate(var(--counter, 0deg));
+  transform: translate(-50%, -50%);
 }
 
-.handle[data-kind="resize"] {
+/* Outside-the-item half, per corner, in the item's own frame: the half-plane away from the
+   interior. SE: x >= 50% or y >= 50%. (A half-disc, not a quadrant: the whole visible grip
+   is a full circle, and this is only its hit area — half of which is inside the item.) */
+.handle[data-handle="nw"], .handle[data-handle="rotate-nw"] { left: 0;    top: 0;    clip-path: polygon(0% 0%, 100% 0%, 100% 50%, 50% 50%, 50% 100%, 0% 100%); }
+.handle[data-handle="ne"], .handle[data-handle="rotate-ne"] { left: 100%; top: 0;    clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 50% 100%, 50% 50%, 0% 50%); }
+.handle[data-handle="sw"], .handle[data-handle="rotate-sw"] { left: 0;    top: 100%; clip-path: polygon(0% 0%, 50% 0%, 50% 50%, 100% 50%, 100% 100%, 0% 100%); }
+.handle[data-handle="se"], .handle[data-handle="rotate-se"] { left: 100%; top: 100%; clip-path: polygon(0% 50%, 50% 50%, 50% 0%, 100% 0%, 100% 100%, 0% 100%); }
+
+.handle[data-handle="nw"] { cursor: nwse-resize; }
+.handle[data-handle="ne"] { cursor: nesw-resize; }
+.handle[data-handle="sw"] { cursor: nesw-resize; }
+.handle[data-handle="se"] { cursor: nwse-resize; }
+
+.handle-grip {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  /* Undo the wrapper's rotation: a rotated 32px box has a 45px screen footprint, which
+     reads as the grip "growing" while the item turns. Translate is on the parent; here only
+     the turn is undone, about the grip's centre. */
+  transform: rotate(var(--counter, 0deg));
+}
+
+.handle[data-kind="resize"] > .handle-grip {
   background: var(--on-accent); border: 1.5px solid var(--accent);
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-.handle[data-handle="nw"] { left: 0; top: 0; cursor: nwse-resize; }
-
-.handle[data-handle="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
-
-.handle[data-handle="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
-
-.handle[data-handle="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
-
-/* The rotation zones sit on the same four corners as the grips (they are painted first, so
-   they land under). Positioned by attribute like the grips; their look is the rule below. */
-/* Each zone is clipped to the three quadrants AWAY from the item: its quarter-disc toward
-   the item is cut out, so a control that lives in the item near a corner (a video's replay
-   bar, 6px in from the NW corner) stays clickable. The grip covers the centre anyway; this
-   takes the rest of the inner quadrant out of the hit test, not just out of sight. */
-.handle[data-handle="rotate-nw"] { left: 0;    top: 0;    clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%); }
-
-.handle[data-handle="rotate-ne"] { left: 100%; top: 0;    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%); }
-
-.handle[data-handle="rotate-sw"] { left: 0;    top: 100%; clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%); }
-
-.handle[data-handle="rotate-se"] { left: 100%; top: 100%; clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%); }
-
-/* Right-edge midpoint grip: width only (items whose view asks for it). An orange I-beam —
-   the "text cursor" glyph — because what it changes is where the text wraps. The glyph is a
-   data-URL SVG used as a MASK so the fill can be the theme's amber (a data URL cannot read a
-   CSS variable; a mask lets the colour come from the theme, as every other accent does). */
-/* The edge grip is the glyph ALONE: it opts out of the resize circle (background, border,
-   shadow) so the I-beam stands free at the edge midpoint, with the same circular grab area
-   behind it. The debug tint still applies to it like every handle. */
+/* Right-edge midpoint grip: width only (items whose view asks for it). An orange BLOCK —
+   not the thin I-beam, which was too small to see — because what it changes is where the
+   text wraps. The hit area is the usual circle on the midpoint, clipped to the half outside
+   the right edge. The edge grip paints no circle of its own: the block stands alone. */
 .handle[data-handle="e"] {
   left: 100%; top: 50%; cursor: ew-resize;
-  display: grid; place-items: center;
-  background: none; border: 0; box-shadow: none;
+  /* Reachable ON the edge, not only outside it: a grip that sits on an edge must be
+     grabbable exactly there, so the clip keeps a little of the inside (x >= 35%) too. */
+  clip-path: polygon(35% 0, 100% 0, 100% 100%, 35% 100%);
 }
 
-.handle[data-handle="e"]::before {
-  content: ''; width: 55%; height: 55%;
+.handle[data-handle="e"] > .handle-grip {
+  background: none; border: 0; box-shadow: none; border-radius: 0;
+  display: grid; place-items: center;
+}
+
+.handle[data-handle="e"] > .handle-grip::before {
+  content: ''; width: 38%; height: 62%;
   background-color: var(--amber);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' d='M3 1.5h6M6 1.5v13M3 14.5h6'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' d='M3 1.5h6M6 1.5v13M3 14.5h6'/%3E%3C/svg%3E") center / contain no-repeat;
+  border-radius: 2px;
 }
 
 /* The rotation zone: invisible, only its reach exists. Its cursor is a curved arrow — no
@@ -354,6 +359,10 @@
 /* Debug: with CONFIG.debugHandles on, the boot sets data-debug-handles on <html> and every
    handle's grab area AND its visible grip are tinted, so the geometry can be eyeballed. */
 html[data-debug-handles="1"] .handle[data-kind="resize"] {
+  background: rgba(0, 120, 255, 0.35); outline: 1px dashed #00a0ff;
+}
+
+html[data-debug-handles="1"] .handle[data-kind="resize"] > .handle-grip {
   background: rgba(0, 120, 255, 0.55); outline: 1px dashed #00a0ff;
 }
 

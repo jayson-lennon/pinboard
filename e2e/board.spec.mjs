@@ -899,7 +899,9 @@ test('the recentered camera is saved and survives a tab switch', async ({ page, 
 // ---------- selection handles: geometry, rotation zones, double-click resets ----------
 
 // The handles of one item, by name → on-screen box.
-const handleBoxes = (page, id) => page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.handle, h.getBoundingClientRect().toJSON()])), id);
+// The PAINTED part of each handle (.handle-grip), which is what must stay upright and the same
+// size; the outer .handle is the hit area and turns with the item by design.
+const handleBoxes = (page, id) => page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.handle, (h.querySelector('.handle-grip') || h).getBoundingClientRect().toJSON()])), id);
 const itemGeom = (page, id) => page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return { x: it.x, y: it.y, w: it.w, h: it.h, rotation: it.rotation, importSize: it.importSize }; }, id);
 
 test('a corner grip is a circle that overlaps the item, and the rotation zone under it is larger', async ({ page, pinboard }) => {
@@ -1070,4 +1072,35 @@ test('with the debug flag on, every handle is tinted', async ({ page, pinboard }
   expect(bgs.resize).toMatch(/rgba?\(/);
   expect(bgs.resize).not.toBe('rgb(255, 255, 255)');
   expect(bgs.rotate).not.toBe('rgba(0, 0, 0, 0)');
+});
+
+test('nothing grabs from inside the item: a press a few px in from a corner drags, at any angle', async ({ page, pinboard }) => {
+  // Given a selected image, rotated 30 degrees so the corner's inward diagonal is tilted
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 30; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  // When a point 5px INSIDE the item from the SE corner, along the rotated diagonal, is pressed
+  const pt = await page.evaluate((id) => {
+    const b = document.getElementById('app').__pinboard.board; const it = b.store.tab.items.find((i) => i.id === id); const a = it.rotation * Math.PI / 180;
+    const c = { x: it.x + it.w / 2, y: it.y + it.h / 2 }; const lx = it.w / 2, ly = it.h / 2;
+    const se = { x: c.x + lx * Math.cos(a) - ly * Math.sin(a), y: c.y + lx * Math.sin(a) + ly * Math.cos(a) };
+    const dx = -Math.SQRT1_2 * Math.cos(a) + Math.SQRT1_2 * Math.sin(a), dy = -Math.SQRT1_2 * Math.sin(a) - Math.SQRT1_2 * Math.cos(a);
+    return b.camera.toScreen(se.x + dx * 5, se.y + dy * 5);
+  }, id);
+  const el = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.handle ?? null, pt);
+  const before = await itemGeom(page, id);
+  // Then it is not a handle, and dragging from there moves the item without resizing or rotating
+  expect(el).toBeNull();
+  await drag(page, pt.x, pt.y, pt.x + 40, pt.y + 30, { steps: 5 });
+  const after = await itemGeom(page, id);
+  expect(after.x).not.toBe(before.x);
+  expect(after.w).toBe(before.w);
+  expect(after.h).toBe(before.h);
+  expect(after.rotation).toBe(before.rotation);
 });
