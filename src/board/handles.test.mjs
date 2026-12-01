@@ -165,3 +165,42 @@ test('with the debug flag on, the stylesheet tints both the resize grip and the 
   assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="resize"\]::before\s*\{[^}]*background:/);
   assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="rotate"\]::before\s*\{[^}]*background:/);
 });
+
+// ---------- the shape lives in one place ----------
+// The user may want squares later. That is only cheap if the shape is one rule keyed on
+// data-kind/data-corner, not a polygon per handle — so these pin the structure, not pixels.
+
+test('no stylesheet rule names a corner handle, and no resize grip is clipped: the shape is keyed on data-corner alone', async () => {
+  // Given the board's stylesheet
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('./board.css', import.meta.url), 'utf8');
+  // When the selectors are scanned for a corner named by handle, and the resize hit surface for a clip
+  const cornerNamed = css.match(/\[data-handle="(nw|ne|sw|se|rotate-(nw|ne|sw|se))"\]/g) ?? [];
+  const resizeClipped = css.match(/\.handle\[data-kind="resize"\][^{]*::before\s*\{[^}]*clip-path:/g) ?? [];
+  // Then there are none: a corner is data-corner, and a resize grip's hit area is the whole circle
+  assert.deepEqual(cornerNamed, []);
+  assert.deepEqual(resizeClipped, []);
+});
+
+test('the rotation zone is one clip rule with one two-value line per corner', async () => {
+  // Given the board's stylesheet
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('./board.css', import.meta.url), 'utf8');
+  // When the clip rules on a rotation zone and the per-corner variable lines are counted
+  const clipRules = css.match(/\.handle\[data-kind="rotate"\]::before\s*\{\s*clip-path:/g) ?? [];
+  const cornerLines = css.match(/\.handle\[data-corner="(nw|ne|sw|se)"\]::before\s*\{\s*--ox:/g) ?? [];
+  // Then exactly one rule carries the clip, and each of the four corners names its notch corner once
+  assert.equal(clipRules.length, 1);
+  assert.deepEqual(cornerLines.map((l) => l.match(/data-corner="(\w+)"/)[1]).sort(), ['ne', 'nw', 'se', 'sw']);
+});
+
+test('handlesFor names the corner on every corner handle and on no edge grip', () => {
+  // Given an item large enough that no clamp applies
+  const list = handlesFor(ITEM, { edge: true });
+  // When the corner handles and the edge grip are split apart
+  const cornerHandles = list.filter((h) => !h.edge), edge = list.filter((h) => h.edge);
+  // Then every corner handle carries one of the four corners, and the edge grip carries none
+  assert.ok(cornerHandles.length >= 8);
+  for (const h of cornerHandles) assert.match(h.corner, /^(nw|ne|sw|se)$/);
+  for (const h of edge) assert.equal(h.corner, undefined);
+});

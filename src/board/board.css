@@ -294,26 +294,30 @@
    the SHAPE lives in exactly one rule: change `border-radius` on .handle-grip to make the
    grips square.
 
+   Every rule below keys on TWO attributes and nothing else: data-kind picks resize or
+   rotate, data-corner picks the corner. No rule names a handle. The board writes both from
+   handles.js, which is where the inventory lives; this block is where the SHAPE lives.
+
    Each handle is TWO layers:
-     .handle      the HIT AREA. A circle centred ON the corner, in the ITEM's frame (the
-                  overlay turns with the item), clipped to the half of the circle that lies
-                  OUTSIDE the item. So nothing grabs from inside the item — not the grip,
-                  not the zone — at any angle, and the cut always faces into the item because
-                  the clip turns with it. Listeners live here.
+     .handle      the BOX: a square sized by the board, centred ON its corner by a margin, in
+                  the ITEM's frame (the overlay turns with the item). Listeners live here.
+     ::before     the HIT SURFACE: inset 0, border-radius 50% — a full circle, the same
+                  circle the grip is painted as. It carries the clip-path for the one kind of
+                  handle that is clipped (the rotation zone, below). It is a pseudo-element
+                  on purpose: a clip-path on .handle itself clips the painted child too, and
+                  the grip's ring lost a corner to that once.
      .handle-grip the PAINTED part, a child: counter-rotated by -rotation so the visible
                   circle and the I-beam stay upright and the same size on screen. It paints
                   only for a resize grip (the edge grip paints its I-beam instead) and never
                   takes the pointer.
-   ::before      the HIT SURFACE: carries the clip-path that shapes what a press lands on.
-                  It is a pseudo-element on purpose — a clip-path on .handle itself would
-                  clip the painted child too, and the grip's ring lost a corner to it.
-   The rotation zone is a bigger circle on the same corner, painted FIRST by the board
-   (earlier in the DOM), so the grip sits over its centre and only the zone's outer ring is
-   live: a press on the corner resizes, a press just OUTSIDE the corner rotates, a press
-   inside the item drags it. */
+   A RESIZE grip is a full circle, hit area and paint alike, overlapping the item. A
+   ROTATION zone is a bigger circle on the same corner, clipped to the half OUTSIDE the item
+   so nothing rotates from inside it, painted first by the board so the grip sits over its
+   centre: a press on the corner resizes, a press just outside it rotates, a press inside
+   the item drags it. To make every handle a square, change `border-radius: 50%` to `0` on
+   .handle::before and .handle-grip — that is the whole of the shape. */
 .handle {
   position: absolute; pointer-events: none;
-  border-radius: 50%;
   /* Centred on its anchor by a margin the board sets from the size (-size/2), NOT a
      transform: a transform would make this a stacking context, and the painted grip
      (.handle-grip, z 6) must rise above the chip box (z 4) in the item's own context. */
@@ -334,40 +338,44 @@
    the pointer; the real children paint unclipped. */
 .handle::before { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: auto; }
 
-/* Outside-the-item half, per corner, in the item's own frame: the half-plane away from the
-   interior. SE: x >= 50% or y >= 50%. (A half-disc, not a quadrant: the whole visible grip
-   is a full circle, and this is only its hit area — half of which is inside the item.) */
-/* The anchors. A corner handle's box is centred ON the corner (translated -50%,-50% by the
-   rule above), in the item's own frame. */
-/* The anchor is on the ELEMENT: a `::before` is positioned inside its own .handle box, so
-   putting `left: 100%` there slid the pseudo-element within the zone and left every rotation
-   zone piled on the overlay\'s origin (the NW corner), its notch cutting across the NW grip. */
-.handle[data-handle="nw"], .handle[data-handle="rotate-nw"] { left: 0;    top: 0; }
-.handle[data-handle="ne"], .handle[data-handle="rotate-ne"] { left: 100%; top: 0; }
-.handle[data-handle="sw"], .handle[data-handle="rotate-sw"] { left: 0;    top: 100%; }
-.handle[data-handle="se"], .handle[data-handle="rotate-se"] { left: 100%; top: 100%; }
+/* THE ANCHOR. A corner handle's box is centred ON the corner (by the margin the board sets
+   from its size), in the item's own frame. Keyed on data-corner alone, so a corner's zone and
+   its grip share one rule. The anchor is on the ELEMENT, never on its ::before: a pseudo-
+   element is positioned inside its own .handle box, so `left: 100%` there slid the pseudo-
+   element within the zone and piled every zone on the overlay's origin (the NW corner). */
+.handle[data-corner="nw"] { left: 0;    top: 0; }
+.handle[data-corner="ne"] { left: 100%; top: 0; }
+.handle[data-corner="sw"] { left: 0;    top: 100%; }
+.handle[data-corner="se"] { left: 100%; top: 100%; }
 
-/* A ROTATION zone grabs only OUTSIDE the item: the half-disc away from the item's interior
-   (the L whose notch reaches the corner). Clipped in the item's frame — the hit area turns
-   with the item — so the cut always faces inward, at any angle. */
-.handle[data-handle="rotate-nw"]::before { clip-path: polygon(0% 0%, 100% 0%, 100% 50%, 50% 50%, 50% 100%, 0% 100%); }
-.handle[data-handle="rotate-ne"]::before { clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 50% 100%, 50% 50%, 0% 50%); }
-.handle[data-handle="rotate-sw"]::before { clip-path: polygon(0% 0%, 50% 0%, 50% 50%, 100% 50%, 100% 100%, 0% 100%); }
-.handle[data-handle="rotate-se"]::before { clip-path: polygon(0% 50%, 50% 50%, 50% 0%, 100% 0%, 100% 100%, 0% 100%); }
+/* A ROTATION zone grabs only OUTSIDE the item: the L whose notch reaches the corner, in the
+   item's own frame — the hit area turns with the item — so the cut always faces inward, at
+   any angle. ONE rule, not four polygons: the notch is the quadrant from the box centre to
+   one outer corner, and which corner is the only thing that differs per corner. --ox/--oy
+   name that corner: the one the item lies behind, as seen from this zone. (Vertex list
+   verified against the four hand-written polygons it replaces: zero mismatching sample
+   points at 400x400 on every corner.) */
+.handle[data-kind="rotate"]::before {
+  clip-path: polygon(
+    calc(100% - var(--ox)) var(--oy), calc(100% - var(--ox)) calc(100% - var(--oy)),
+    var(--ox) calc(100% - var(--oy)), var(--ox) 50%, 50% 50%, 50% var(--oy));
+}
+.handle[data-corner="se"]::before { --ox: 0%;   --oy: 0%; }    /* item is up-left of an SE zone */
+.handle[data-corner="nw"]::before { --ox: 100%; --oy: 100%; }  /* item is down-right of an NW zone */
+.handle[data-corner="ne"]::before { --ox: 0%;   --oy: 100%; }
+.handle[data-corner="sw"]::before { --ox: 100%; --oy: 0%; }
 
-/* A RESIZE grip grabs the same outside half AND a bite near-ish INSIDE the corner: the same
-   L with its notch shortened to 22%, so the grip can be taken a little way in — where the
-   eye expects a corner handle to be — while the deep interior still falls through to the
-   item. (Polygons derived from the notch rule and verified for all four corners.) */
-.handle[data-handle="nw"]::before { clip-path: polygon(0% 0%, 100% 0%, 100% 72%, 72% 72%, 72% 100%, 0% 100%); }
-.handle[data-handle="ne"]::before { clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 28% 100%, 28% 72%, 0% 72%); }
-.handle[data-handle="sw"]::before { clip-path: polygon(0% 0%, 72% 0%, 72% 28%, 100% 28%, 100% 100%, 0% 100%); }
-.handle[data-handle="se"]::before { clip-path: polygon(0% 28%, 28% 28%, 28% 0%, 100% 0%, 100% 100%, 0% 100%); }
+/* A RESIZE grip has NO clip. Its hit area is the whole circle the grip is painted as,
+   overlapping the item — every point on the disc takes the pointer, the quadrant deepest
+   inside the corner included. A press deep inside the item falls through to the item because
+   the circle ends 16px from the corner, not because anything was cut out of it. */
 
-.handle[data-handle="nw"]::before { cursor: nwse-resize; }
-.handle[data-handle="ne"]::before { cursor: nesw-resize; }
-.handle[data-handle="sw"]::before { cursor: nesw-resize; }
-.handle[data-handle="se"]::before { cursor: nwse-resize; }
+/* Resize cursors, two not four: a diagonal pair shares one. Resize only — the rotation zone
+   on the same corner has its own cursor, below. */
+.handle[data-kind="resize"][data-corner="nw"]::before,
+.handle[data-kind="resize"][data-corner="se"]::before { cursor: nwse-resize; }
+.handle[data-kind="resize"][data-corner="ne"]::before,
+.handle[data-kind="resize"][data-corner="sw"]::before { cursor: nesw-resize; }
 
 .handle-grip {
   position: absolute; inset: 0; border-radius: 50%; pointer-events: none;

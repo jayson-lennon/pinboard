@@ -45,6 +45,8 @@ export function boardDiameter(diameter, item, scale = 1, capFactor = ZOOM_CLAMP_
 // four resize grips, then the edge grip when the view wants one. Each entry:
 //   { name, kind: 'rotate'|'resize', corner?: 'nw'|'ne'|'sw'|'se', edge?: true, size }
 // `name` is what goes in data-handle and what the drag carries ('rotate-se', 'se', 'e').
+// `corner` goes in data-corner: the stylesheet keys every shape rule on data-corner and
+// data-kind, never on the name, so one rule serves a corner's zone and its grip alike.
 export function handlesFor(item, { edge = false, scale = 1 } = {}) {
   const resize = boardDiameter(CONFIG.handleResize, item, scale);
   // The zone's cap is strictly larger than the grip's, so even fully clamped (a short note,

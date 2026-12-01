@@ -391,6 +391,9 @@ export class Board {
       g.className = 'handle';
       g.dataset.handle = hd.name;
       g.dataset.kind = hd.kind;
+      // The corner, for the stylesheet: every shape rule keys on data-corner and data-kind,
+      // never on the handle's name, so rotate-se and se share one anchor and one clip rule.
+      if (hd.corner) g.dataset.corner = hd.corner;
       g.style.width = g.style.height = `${hd.size}px`;
       // Centred on its anchor by the margin, not a transform (see .handle in board.css):
       // a transform would make the hit area a stacking context and trap the grip's paint.

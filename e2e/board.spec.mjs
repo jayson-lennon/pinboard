@@ -1090,7 +1090,7 @@ test('nothing grabs from deep inside the item: a press well in from a corner dra
   await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 30; document.getElementById('app').__pinboard.board.render(); }, id);
   await selectItem(page, id);
   // When a point 40px INSIDE the item from the SE corner, along the rotated diagonal, is pressed
-  // (a few px in is the grip's bite now — this is the deep interior)
+  // (the grip's circle reaches 16px in — this is well past it, the deep interior)
   const pt = await page.evaluate((id) => {
     const b = document.getElementById('app').__pinboard.board; const it = b.store.tab.items.find((i) => i.id === id); const a = it.rotation * Math.PI / 180;
     const c = { x: it.x + it.w / 2, y: it.y + it.h / 2 }; const lx = it.w / 2, ly = it.h / 2;
@@ -1110,25 +1110,59 @@ test('nothing grabs from deep inside the item: a press well in from a corner dra
   expect(after.rotation).toBe(before.rotation);
 });
 
-test('a resize grip takes a press a little way inside the corner, which resizes the item', async ({ page, pinboard }) => {
-  // Given a selected image, and its SE corner in screen space
+test('every point on a resize grip\'s circle takes the pointer — the quadrant inside the item included', async ({ page, pinboard }) => {
+  // Given a selected image and its SE grip's centre in screen space
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
   const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
   await selectItem(page, id);
-  const corner = await page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return document.getElementById('app').__pinboard.board.camera.toScreen(it.x + it.w, it.y + it.h); }, id);
-  const d = Math.SQRT1_2;
-  const before = await itemGeom(page, id);
-  // When the grip is dragged from 4px INSIDE the corner (diagonally in) outward
-  await drag(page, corner.x - d * 4, corner.y - d * 4, corner.x + d * 40, corner.y + d * 40, { steps: 6 });
-  // Then the press was taken by the grip, not by the item: the item grew and did not move
-  const after = await itemGeom(page, id);
-  expect(after.w).toBeGreaterThan(before.w);
-  expect(after.x).toBe(before.x);
+  // When 32 points ON the grip are hit-tested — 16 on a 6px ring and 16 on a 13px ring round
+  // the centre, both inside the 16px hit area, sweeping the quadrant that lies INSIDE the item
+  const misses = await page.evaluate((id) => {
+    const el = document.querySelector(`.item[data-id="${id}"] [data-handle="se"]`);
+    const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const out = [];
+    for (const radius of [6, 13]) for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, x = cx + Math.cos(a) * radius, y = cy + Math.sin(a) * radius;
+      const hit = document.elementsFromPoint(x, y).find((e) => e.classList?.contains('handle') || e.classList?.contains('item-shield'));
+      if (hit?.dataset?.handle !== 'se') out.push({ radius, deg: Math.round(a * 180 / Math.PI), got: hit?.dataset?.handle ?? hit?.className });
+    }
+    return out;
+  }, id);
+  // Then every one is the grip: nothing on the disc is cut out, so nothing falls through to the item
+  expect(misses).toEqual([]);
 });
 
+test('a rotation zone takes a press just outside its corner and never just inside the item, at all four corners', async ({ page, pinboard }) => {
+  // Given a selected image and its four corners in screen space
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const d = Math.SQRT1_2;
+  // When, at each corner, a point 24px OUTSIDE along the diagonal (34px from the centre: past
+  // the grip's 16px circle, inside the 72px zone) and a point 10px INSIDE the item along the
+  // same diagonal are hit-tested
+  const r = await page.evaluate(({ id, d }) => {
+    const b = document.getElementById('app').__pinboard.board, it = b.store.tab.items.find((i) => i.id === id);
+    const corners = { nw: [it.x, it.y, -1, -1], ne: [it.x + it.w, it.y, 1, -1], sw: [it.x, it.y + it.h, -1, 1], se: [it.x + it.w, it.y + it.h, 1, 1] };
+    const out = {};
+    for (const [name, [x, y, sx, sy]] of Object.entries(corners)) {
+      const hit = (dist) => { const p = b.camera.toScreen(x + sx * d * dist, y + sy * d * dist); return document.elementsFromPoint(p.x, p.y).find((e) => e.classList?.contains('handle') || e.classList?.contains('item-shield'))?.dataset?.handle ?? 'item'; };
+      out[name] = { outside: hit(24), inside: hit(-10) };
+    }
+    return out;
+  }, { id, d });
+  // Then outside is that corner's rotation zone at every corner, and inside is never a rotation zone
+  for (const [name, v] of Object.entries(r)) {
+    expect(v.outside, `${name} outside`).toBe(`rotate-${name}`);
+    expect(v.inside, `${name} inside`).not.toMatch(/^rotate/);
+  }
+});
 test('the rotation ring outside a corner is 25% narrower than before, and still a comfortable grab', async ({ page, pinboard }) => {
   // Given a selected image large enough that no clamp applies
   pinboard.seedBoard([{ name: 'T' }]);
