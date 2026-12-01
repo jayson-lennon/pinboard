@@ -421,6 +421,30 @@ test('the close button is vertically centred on the whole tab bar', async ({ pag
   expect(Math.abs(centres.close - centres.tab)).toBeLessThanOrEqual(1);
 });
 
+test('the close button sits on the timer colour, which reaches the accent bar gap', async ({ page, pinboard }) => {
+  // Given a board with one tab, its timer arranged into the red stage
+  pinboard.seedBoard([{ name: 'A', limitMinutes: 1 }]);
+  await pinboard.openPage();
+  await setElapsed(page, 0, 60_000);
+  // When the coloured body, the close button, and the accent bar are measured
+  const boxes = await page.evaluate(() => {
+    const el = document.querySelector('#rail .tab.active');
+    const body = el.querySelector('.tab-body').getBoundingClientRect();
+    const close = el.querySelector('.tab-close').getBoundingClientRect();
+    const cs = getComputedStyle(el, '::before');
+    const bar0 = el.getBoundingClientRect().left + parseFloat(cs.left);
+    const bar1 = bar0 + parseFloat(cs.width);
+    // the bar sits on the canvas-facing edge: the left of the body when docked right, else the right
+    const gap = document.getElementById('app').dataset.railSide === 'right' ? body.left - bar1 : bar0 - body.right;
+    return { closeOnColour: close.left >= body.left && close.right <= body.right, gap };
+  });
+  // Then the close button is within the colour on both edges
+  expect(boxes.closeOnColour).toBe(true);
+  // And the colour reaches the bar with a small gap of rail background between them
+  expect(boxes.gap).toBeGreaterThanOrEqual(2);
+  expect(boxes.gap).toBeLessThanOrEqual(4);
+});
+
 test('a limit typed as .5 with no leading zero is half a minute', async ({ page, pinboard }) => {
   // Given a board with one tab at the default limit, with its saved form snapshotted
   pinboard.seedBoard([{ name: 'A' }]);

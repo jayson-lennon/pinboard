@@ -228,7 +228,9 @@ export class Tabs {
       close.title = 'Delete tab';
       close.addEventListener('click', (e) => { e.stopPropagation(); this.remove(i); });
 
-      el.append(body, close);
+      // The close button goes inside the body so it sits on the timer colour, not beside it.
+      body.append(close);
+      el.append(body);
       el.addEventListener('click', () => this.select(i));
       el.addEventListener('dragstart', (e) => this.onDragStart(e, i));
       el.addEventListener('dragover', (e) => this.onDragOver(e, i));

@@ -23,11 +23,6 @@
    side rather than with padding-inline-*, which follows writing direction instead. */
 .tab {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  align-items: center;
-  gap: 0 6px;
   padding: 6px 8px;
   border-radius: 7px;
   cursor: pointer;
@@ -42,23 +37,25 @@
 .tab:hover { color: var(--fg); }
 .tab:hover .tab-body { background: var(--bg-panel-2); }
 
-/* The body: both content rows, in the grid's first column across both rows. */
+/* The body: both content rows AND the close button, and the only thing that carries the
+   timer colour. It fills the tab bar from its outer edge to within a small gap of the accent
+   bar, so the colour reaches right up to the bar. It is a positioning context so the close
+   button can sit centred on both rows. */
 .tab-body {
-  grid-column: 1;
-  grid-row: 1 / span 2;
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  /* Its own padding restores what the grid's content box gave up, so the rows land where they
-     did before the body existed — EXCEPT on the canvas-facing edge, where the margin stays so
-     the accent bar has a lane of plain rail between it and the colour. */
+  /* Its own padding restores what the .tab's padding gave up, so the rows land where they
+     did before the body existed — EXCEPT on the canvas-facing edge, where the margin stays
+     so the accent bar has a lane of plain rail between it and the colour. */
   padding: 6px 8px;
   margin: -6px -8px;
   border-radius: 7px;
 }
-/* On the canvas-facing edge the body starts after the bar's lane: the .tab's padding there is
-   8px content + 3px gap + 6px bar + 3px gap, so the body is pulled back by only 8px. */
+/* On the canvas-facing edge the body stops short of the .tab's padding box by the bar's
+   lane (3px gap + 6px bar + 3px gap), so it is pulled back by only the content padding. */
 #app[data-rail-side="right"] .tab-body { margin-left: -8px; }
 #app[data-rail-side="left"]  .tab-body { margin-right: -8px; }
 
@@ -67,13 +64,15 @@
 
 .tab-num { font-size: 10px; opacity: 0.7; min-width: 14px; text-align: right; }
 
-.tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+.tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; user-select: none; padding-right: 14px; }
 
-/* The close button: second column, both rows, so its centre is the tab bar's centre. */
+/* The close button: inside the body (so it sits on the colour), pinned to the row-1 right
+   edge but centred on the whole two-row body. */
 .tab-close {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  transform: translateY(-50%);
   border: 0; background: transparent; color: inherit; opacity: 0.55;
   font-size: 14px; line-height: 1; padding: 2px; cursor: pointer; border-radius: 4px;
 }
