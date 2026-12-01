@@ -23,3 +23,4 @@
 - Changed text box width handle to a block instead of circle
 - Add `?debugHandles` query param to visualize handles
 - Add a new rotation cursor.
+- Drawings now appear on initial load with the other items.

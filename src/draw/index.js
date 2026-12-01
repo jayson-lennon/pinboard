@@ -56,6 +56,13 @@ export class DrawLayer {
     // one Konva layer, so the whole layer dims together; no stroke geometry is consulted.
     // Set on the LAYER, never per node: rebuild() recreates every node on each change.
     host.onSpotlight((on) => { this.layer.opacity(on ? 0.25 : 1); this.layer.batchDraw(); });
+
+    // The board is already in the store before any slice activates (main.js loads it first),
+    // and nothing emits 'change' after boot — only 'camera' does, which moves the layer but
+    // never populates it. So the view must render its loaded model itself, exactly as Board's
+    // constructor renders its items; a view that waits for an event stays empty until the
+    // first edit or tab switch.
+    this.rebuild();
   }
 
   resize() {
