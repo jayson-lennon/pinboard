@@ -211,6 +211,8 @@ const LIMITS = [
   ['a whole number is itself', '5', 5],
   ['a decimal is kept', '7.5', 7.5],
   ['half a minute is kept', '0.5', 0.5],
+  ['a bare leading dot is half a minute', '.5', 0.5],
+  ['a bare dot with hundredths is kept', '.25', 0.25],
   ['surrounding space is ignored', ' 3 ', 3],
   ['zero is clamped up to a tenth of a minute', '0', 0.1],
   ['ninety is clamped down to sixty', '90', 60],
@@ -219,6 +221,12 @@ const LIMITS = [
   ['a negative number is null', '-2', null],
   ['a colon form is null', '1:30', null],
   ['a unit suffix is null', '5min', null],
+  ['a lone dot is null', '.', null],
+  ['a second dot is null', '0.5.5', null],
+  ['a trailing dot is the whole number', '5.', 5],
+  ['an exponent form is a number', '1e-1', 0.1],
+  ['a hex form is a number', '0x10', 16],
+  ['Infinity is null', 'Infinity', null],
 ];
 
 for (const [what, text, want] of LIMITS) {

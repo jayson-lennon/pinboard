@@ -83,13 +83,17 @@ export function timerText(elapsedMs, limitMinutes) {
   return `${formatElapsed(elapsedMs)} / ${formatLimit(limitMinutes)}`;
 }
 
-// The limit editor's input as a number of minutes, or null when it is not one. Whole or
-// decimal minutes only — a decimal is a fraction of a minute, so 0.5 is thirty seconds — no
-// sign, no colon form, no units. The result is clamped to the model's range so a typo of 500
-// cannot produce an hour-plus beat. Null means "leave the limit alone", which is what an empty
-// or junk entry does.
+// The limit editor's input as a number of minutes, or null when it is not one. The text is
+// parsed with Number(), so every form JavaScript reads as a number counts — `0.5`, `.5`,
+// `1e-1` — and anything it does not is NaN, which is null here. Two things Number() accepts
+// are turned away by hand: an empty string (Number('') is 0) and a negative (the clamp would
+// silently raise it to the floor instead of treating it as a typo). The result is clamped to
+// the model's range so a typo of 500 cannot produce an hour-plus beat. Null means "leave the
+// limit alone", which is what an empty or junk entry does.
 export function parseLimit(text) {
   const s = String(text ?? '').trim();
-  if (!/^\d+(\.\d+)?$/.test(s)) return null;
-  return clampLimit(Number(s));
+  if (s === '') return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return clampLimit(n);
 }

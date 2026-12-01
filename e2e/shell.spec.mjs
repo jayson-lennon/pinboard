@@ -420,3 +420,19 @@ test('the close button is vertically centred on the whole tab bar', async ({ pag
   // Then they are within a pixel of each other
   expect(Math.abs(centres.close - centres.tab)).toBeLessThanOrEqual(1);
 });
+
+test('a limit typed as .5 with no leading zero is half a minute', async ({ page, pinboard }) => {
+  // Given a board with one tab at the default limit, with its saved form snapshotted
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When the timer is double-clicked, ".5" is typed, and Enter is pressed
+  await page.dblclick('#rail .tab[data-index="0"] .tab-time');
+  await page.locator('#rail .tab-limit').fill('.5');
+  await page.keyboard.press('Enter');
+  await waitForSavedBoard(pinboard, before);
+  // Then the limit is half a minute on disk and reads as thirty seconds on screen
+  expect((await pinboard.savedBoard()).tabs[0].limitMinutes).toBe(0.5);
+  await expect(timerText(page, 0)).toHaveText(/^00:00:0\d \/ 00:00:30$/);
+});
