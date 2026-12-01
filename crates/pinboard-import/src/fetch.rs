@@ -24,7 +24,11 @@ pub enum Fetched {
 
 /// GET `url` with `accept`, under the probe's timeout, reading at most the limit + 1.
 pub async fn fetch(url: &str, accept: &str) -> Fetched {
-    let client = match reqwest::Client::builder().user_agent(USER_AGENT.as_str()).timeout(PROBE_TIMEOUT).build() {
+    let client = match reqwest::Client::builder()
+        .user_agent(USER_AGENT.as_str())
+        .timeout(PROBE_TIMEOUT)
+        .build()
+    {
         Ok(client) => client,
         Err(error) => return Fetched::Transport(error.to_string()),
     };
@@ -65,13 +69,24 @@ pub async fn fetch(url: &str, accept: &str) -> Fetched {
 
 impl Fetched {
     /// The image import's envelope: `(status, body)` for the error cases, `Ok` for a reply.
-    pub fn into_image_result(self) -> Result<(String, Vec<u8>), (axum::http::StatusCode, serde_json::Value)> {
+    pub fn into_image_result(
+        self,
+    ) -> Result<(String, Vec<u8>), (axum::http::StatusCode, serde_json::Value)> {
         use axum::http::StatusCode;
         match self {
             Self::Ok { ctype, data } => Ok((ctype, data)),
-            Self::Transport(detail) => Err((StatusCode::BAD_GATEWAY, json!({ "error": "fetch failed", "detail": detail }))),
-            Self::Status(code) => Err((StatusCode::BAD_GATEWAY, json!({ "error": "fetch failed", "detail": format!("HTTP {code}") }))),
-            Self::TooLarge => Err((StatusCode::PAYLOAD_TOO_LARGE, json!({ "error": "too large" }))),
+            Self::Transport(detail) => Err((
+                StatusCode::BAD_GATEWAY,
+                json!({ "error": "fetch failed", "detail": detail }),
+            )),
+            Self::Status(code) => Err((
+                StatusCode::BAD_GATEWAY,
+                json!({ "error": "fetch failed", "detail": format!("HTTP {code}") }),
+            )),
+            Self::TooLarge => Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({ "error": "too large" }),
+            )),
         }
     }
 

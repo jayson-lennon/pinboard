@@ -85,7 +85,10 @@ pub fn load_capture_options(project: &Project) -> (serde_json::Map<String, Value
 /// # Errors
 ///
 /// `browserExecutablePath is not a file: <path>` when the configured path is not a file.
-pub fn resolve_chromium(executable: Option<String>, chrome_path: Option<String>) -> Result<Option<String>, String> {
+pub fn resolve_chromium(
+    executable: Option<String>,
+    chrome_path: Option<String>,
+) -> Result<Option<String>, String> {
     if let Some(executable) = executable {
         if !std::path::Path::new(&executable).is_file() {
             return Err(format!("browserExecutablePath is not a file: {executable}"));
@@ -111,7 +114,8 @@ pub fn kebab(key: &str) -> String {
         let next = key.chars().nth(i + 1);
         let starts_word = c.is_ascii_uppercase()
             && (prev.is_some_and(|p| p.is_ascii_lowercase())
-                || (prev.is_some_and(|p| p.is_ascii_uppercase()) && next.is_some_and(|n| n.is_ascii_lowercase())));
+                || (prev.is_some_and(|p| p.is_ascii_uppercase())
+                    && next.is_some_and(|n| n.is_ascii_lowercase())));
         if starts_word {
             out.push('-');
         }
@@ -132,7 +136,10 @@ pub fn flag_value(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "arranging a test fixture is the test's own claim")]
+    #![allow(
+        clippy::expect_used,
+        reason = "arranging a test fixture is the test's own claim"
+    )]
 
     use rstest::rstest;
     use serde_json::json;
@@ -155,7 +162,10 @@ mod tests {
     #[case::compresshtml("compressHTML", "compress-html")]
     #[case::compresscss("compressCSS", "compress-css")]
     #[case::loaddeferredcontent("loadDeferredContent", "load-deferred-content")]
-    #[case::loaddeferredcontentmaxidletime("loadDeferredContentMaxIdleTime", "load-deferred-content-max-idle-time")]
+    #[case::loaddeferredcontentmaxidletime(
+        "loadDeferredContentMaxIdleTime",
+        "load-deferred-content-max-idle-time"
+    )]
     #[case::removealternativefonts("removeAlternativeFonts", "remove-alternative-fonts")]
     #[case::removealternativemedias("removeAlternativeMedias", "remove-alternative-medias")]
     #[case::removealternativeimages("removeAlternativeImages", "remove-alternative-images")]
@@ -172,7 +182,10 @@ mod tests {
     #[case::compresshtml("compressHTML", "compress-html")]
     #[case::insertmetacsp("insertMetaCSP", "insert-meta-csp")]
     #[case::browserhttpheaders("browserHTTPHeaders", "browser-http-headers")]
-    #[case::loaddeferredcontentmaxidletime("loadDeferredContentMaxIdleTime", "load-deferred-content-max-idle-time")]
+    #[case::loaddeferredcontentmaxidletime(
+        "loadDeferredContentMaxIdleTime",
+        "load-deferred-content-max-idle-time"
+    )]
     #[case::htmlall("HTMLAll", "html-all")]
     #[case::ab("aB", "a-b")]
     #[case::ab("AB", "ab")]
@@ -201,7 +214,10 @@ mod tests {
     #[case::compress("compressHTML", "compress-html")]
     #[case::csp("insertMetaCSP", "insert-meta-csp")]
     #[case::plain("blockScripts", "block-scripts")]
-    #[case::two_words("loadDeferredContentMaxIdleTime", "load-deferred-content-max-idle-time")]
+    #[case::two_words(
+        "loadDeferredContentMaxIdleTime",
+        "load-deferred-content-max-idle-time"
+    )]
     fn kebab_follows_the_python_regex(#[case] key: &str, #[case] expected: &str) {
         // Given a camelCase key.
         // When kebab-casing it.
@@ -248,7 +264,10 @@ mod tests {
 
         // Then every default is the Python's, and no Chromium is configured.
         assert_eq!(opts.get("blockScripts"), Some(&json!(true)));
-        assert_eq!(opts.get("browserWaitUntil"), Some(&json!("networkAlmostIdle")));
+        assert_eq!(
+            opts.get("browserWaitUntil"),
+            Some(&json!("networkAlmostIdle"))
+        );
         assert_eq!(opts.get("browserLoadMaxTime"), Some(&json!(30000)));
         assert_eq!(executable, None);
     }
@@ -311,7 +330,10 @@ mod tests {
         let got = resolve_chromium(Some("/nonexistent/chromium".into()), None);
 
         // Then the error names the path rather than falling through.
-        assert_eq!(got, Err("browserExecutablePath is not a file: /nonexistent/chromium".into()));
+        assert_eq!(
+            got,
+            Err("browserExecutablePath is not a file: /nonexistent/chromium".into())
+        );
     }
 
     #[rstest]

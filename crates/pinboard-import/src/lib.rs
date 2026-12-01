@@ -103,7 +103,11 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
 }
 
 /// `POST /import`: the Python's dispatch order.
-async fn post_import(State(state): State<ImportState>, Query(q): Query<ImportQuery>, body: Bytes) -> Response {
+async fn post_import(
+    State(state): State<ImportState>,
+    Query(q): Query<ImportQuery>,
+    body: Bytes,
+) -> Response {
     // The hash on a POST is ignored: a POST is an upload.
     if let Some(path) = &q.path {
         return import_path(&state, path).await;
@@ -161,7 +165,9 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
     let Ok(data) = tokio::fs::read(&full).await else {
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
-    let name = full.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let name = full
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     match write_media(&state.project, &name, &data) {
         Some((path, bytes)) => written(&path, bytes),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
@@ -173,7 +179,10 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
 fn expand_user(path: &str) -> std::path::PathBuf {
     let home = std::env::var("HOME").ok();
     match (path.strip_prefix("~/"), path == "~") {
-        (Some(rest), _) => home.map_or_else(|| path.into(), |home| std::path::Path::new(&home).join(rest)),
+        (Some(rest), _) => home.map_or_else(
+            || path.into(),
+            |home| std::path::Path::new(&home).join(rest),
+        ),
         (None, true) => home.map_or_else(|| path.into(), std::path::PathBuf::from),
         _ => std::path::PathBuf::from(path),
     }
@@ -235,8 +244,18 @@ pub fn image_ext(ctype: &str) -> &'static str {
 /// fragment dropped, sanitised), with the type's extension appended when the segment has
 /// none — so the registry matches it by extension exactly as it would a dropped file.
 pub fn url_filename(url: &str, ctype: &str, exts: Option<&dyn Fn(&str) -> &'static str>) -> String {
-    let path = url.split('#').next().unwrap_or(url).split('?').next().unwrap_or(url);
-    let seg = path.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("image");
+    let path = url
+        .split('#')
+        .next()
+        .unwrap_or(url)
+        .split('?')
+        .next()
+        .unwrap_or(url);
+    let seg = path
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("image");
     let seg = pinboard_host::sanitize(seg).unwrap_or_else(|| "image".into());
     if has_extension(&seg) {
         seg

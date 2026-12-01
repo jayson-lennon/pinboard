@@ -1,7 +1,7 @@
 //! `POST /import?path=`, ported test for test from `test/test_server.py`'s path section.
 
-use axum::http::StatusCode;
 use super::common::{Serve, encode, error_of, path_of};
+use axum::http::StatusCode;
 
 #[rstest::rstest]
 #[tokio::test]
@@ -12,7 +12,9 @@ async fn import_path_copies_a_local_file_into_media() {
 
     // When importing it by its absolute path.
     let path = serve.path("pasted-note.txt").to_string_lossy().into_owned();
-    let (status, body) = serve.post(&format!("/import?path={}", encode(&path)), b"").await;
+    let (status, body) = serve
+        .post(&format!("/import?path={}", encode(&path)), b"")
+        .await;
 
     // Then it is copied into media/ with the same name, and the original stays.
     assert_eq!(status, StatusCode::OK);
@@ -28,7 +30,9 @@ async fn import_path_missing_is_404() {
     let (serve, _handles) = Serve::fake();
 
     // When importing a path that exists nowhere.
-    let (status, body) = serve.post("/import?path=%2Fnonexistent%2Fdir%2Ffile.txt", b"").await;
+    let (status, body) = serve
+        .post("/import?path=%2Fnonexistent%2Fdir%2Ffile.txt", b"")
+        .await;
 
     // Then it is 404 "not found".
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -44,7 +48,9 @@ async fn import_path_directory_is_400() {
 
     // When importing the directory's path.
     let path = serve.path("a-directory").to_string_lossy().into_owned();
-    let (status, body) = serve.post(&format!("/import?path={}", encode(&path)), b"").await;
+    let (status, body) = serve
+        .post(&format!("/import?path={}", encode(&path)), b"")
+        .await;
 
     // Then it is 400 "not a regular file".
     assert_eq!(status, StatusCode::BAD_REQUEST);

@@ -54,12 +54,18 @@ pub struct SingleFile {
 impl SingleFile {
     /// Resolve `single-file` on `PATH` now, once, for every capture that follows.
     pub fn detect(project: &pinboard_host::Project) -> Self {
-        Self { bin: which::which("single-file").ok(), project: project.root().to_path_buf() }
+        Self {
+            bin: which::which("single-file").ok(),
+            project: project.root().to_path_buf(),
+        }
     }
 
     /// A runner over a fixed binary, for a test that has one.
     pub fn with_bin(bin: Option<std::path::PathBuf>, project: &pinboard_host::Project) -> Self {
-        Self { bin, project: project.root().to_path_buf() }
+        Self {
+            bin,
+            project: project.root().to_path_buf(),
+        }
     }
 }
 
@@ -97,15 +103,24 @@ impl CaptureRunner for SingleFile {
 
 /// Run `cmd` under `timeout`, returning its stdout. A timeout, a spawn failure, a non-zero
 /// exit and a non-UTF-8 page each get the Python's message.
-async fn run_bounded(mut cmd: tokio::process::Command, timeout: Duration) -> Result<String, String> {
+async fn run_bounded(
+    mut cmd: tokio::process::Command,
+    timeout: Duration,
+) -> Result<String, String> {
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => return Err(format!("could not start single-file: {error}")),
     };
-    let mut stdout = child.stdout.take().ok_or_else(|| "could not start single-file: no stdout".to_owned())?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "could not start single-file: no stdout".to_owned())?;
     let read = async {
         let mut page = Vec::new();
-        stdout.read_to_end(&mut page).await.map_err(|error| format!("could not start single-file: {error}"))?;
+        stdout
+            .read_to_end(&mut page)
+            .await
+            .map_err(|error| format!("could not start single-file: {error}"))?;
         Ok::<Vec<u8>, String>(page)
     };
     tokio::select! {
@@ -136,7 +151,9 @@ fn code_of(status: std::process::ExitStatus) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt as _;
-        status.code().unwrap_or_else(|| status.signal().map_or(1, |s| -s))
+        status
+            .code()
+            .unwrap_or_else(|| status.signal().map_or(1, |s| -s))
     }
     #[cfg(not(unix))]
     {

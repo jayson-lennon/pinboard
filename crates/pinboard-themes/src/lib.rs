@@ -28,8 +28,14 @@ pub struct ThemesState {
 
 /// Mount `GET /themes`.
 pub fn activate(host: &mut SliceHost) {
-    let state = ThemesState { project: std::sync::Arc::clone(host.project()) };
-    host.mount(axum::Router::new().route("/themes", get(list_themes)).with_state(state));
+    let state = ThemesState {
+        project: std::sync::Arc::clone(host.project()),
+    };
+    host.mount(
+        axum::Router::new()
+            .route("/themes", get(list_themes))
+            .with_state(state),
+    );
 }
 
 /// One theme as the client reads it: the id, the stylesheet, and the palette when it has one.
@@ -45,7 +51,11 @@ pub struct Theme {
 
 async fn list_themes(State(state): State<ThemesState>) -> Response {
     let themes = listing(&state.project);
-    (StatusCode::OK, axum::Json(serde_json::json!({ "themes": themes }))).into_response()
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({ "themes": themes })),
+    )
+        .into_response()
 }
 
 /// The Python's listing over the union: every theme folder and loose `.css` in
@@ -59,7 +69,11 @@ pub fn listing(project: &Project) -> Vec<Theme> {
         pinboard_assets::themes()
             .into_iter()
             .filter(|t| !taken.contains(&t.id))
-            .map(|t| Theme { id: t.id, css: t.css, palette: t.palette }),
+            .map(|t| Theme {
+                id: t.id,
+                css: t.css,
+                palette: t.palette,
+            }),
     );
     entries.sort_by(|a, b| a.id.cmp(&b.id));
     entries
@@ -71,7 +85,10 @@ fn list_dir(dir: &std::path::Path) -> Vec<Theme> {
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = read.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = read
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
     names.sort_by_key(|n| n.to_lowercase());
     let mut folders = Vec::new();
     let mut loose = Vec::new();
@@ -84,12 +101,19 @@ fn list_dir(dir: &std::path::Path) -> Vec<Theme> {
             folders.push(Theme {
                 id: name.to_lowercase(),
                 css: format!("{name}/theme.css"),
-                palette: path.join("palette.json").is_file().then(|| format!("{name}/palette.json")),
+                palette: path
+                    .join("palette.json")
+                    .is_file()
+                    .then(|| format!("{name}/palette.json")),
             });
         } else if name.to_lowercase().ends_with(".css") && path.is_file() {
             // `.css` is ASCII, so the strip is on a char boundary; `strip_suffix` says so.
             let stem = name.strip_suffix(".css").unwrap_or(name);
-            loose.push(Theme { id: stem.to_lowercase(), css: name.clone(), palette: None });
+            loose.push(Theme {
+                id: stem.to_lowercase(),
+                css: name.clone(),
+                palette: None,
+            });
         } else {
             // Not a theme folder and not a loose stylesheet: a README, a licence. Skipped.
         }

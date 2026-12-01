@@ -6,7 +6,9 @@
 use axum::http::StatusCode;
 use serde_json::json;
 
-use super::common::{Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of, json_of};
+use super::common::{
+    Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of, json_of,
+};
 
 /// The first eight characters of a job id, as the Python's `_joblog` printed them.
 fn short(job: &str) -> String {
@@ -50,12 +52,24 @@ async fn a_page_url_is_captured_and_the_runner_gets_the_url_and_options() {
     assert_eq!(reply["kind"], "page");
     assert_eq!(reply["type"], "text/html");
     assert_eq!(reply["path"], "media/Fake Capture.html");
-    assert_eq!(String::from_utf8(serve.read("media/Fake Capture.html")).expect("utf8"), handles.runner_result.lock().expect("result").clone().expect("page"));
+    assert_eq!(
+        String::from_utf8(serve.read("media/Fake Capture.html")).expect("utf8"),
+        handles
+            .runner_result
+            .lock()
+            .expect("result")
+            .clone()
+            .expect("page")
+    );
     let calls = handles.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
     let (url, opts, executable) = &calls[0];
     assert_eq!(url.as_str(), web.url("/page"));
-    assert_eq!(opts.get("blockScripts"), Some(&json!(true)), "scripts are blocked by default: a snapshot, not a live app");
+    assert_eq!(
+        opts.get("blockScripts"),
+        Some(&json!(true)),
+        "scripts are blocked by default: a snapshot, not a live app"
+    );
     assert_eq!(opts.get("insertMetaCSP"), Some(&json!(true)));
     assert_eq!(opts.get("loadDeferredContent"), Some(&json!(true)));
     assert_eq!(executable.as_deref(), None);
@@ -76,7 +90,11 @@ async fn the_answer_comes_at_once_and_the_job_is_running_first() {
     let reply = json_of(&body);
     let state = reply["status"].as_str().expect("status");
     assert!(["running", "done", "error"].contains(&state), "{reply}");
-    let final_reply = if state == "running" { serve.wait(&job).await } else { reply };
+    let final_reply = if state == "running" {
+        serve.wait(&job).await
+    } else {
+        reply
+    };
     assert_eq!(final_reply["status"], "done", "{final_reply}");
 }
 
@@ -128,7 +146,10 @@ async fn a_pdf_suffix_forces_a_pdf_download_even_when_the_server_says_html() {
     // Then it is downloaded as a PDF — the suffix wins — and the page capture never ran.
     assert_eq!(reply["kind"], "file");
     assert_eq!(reply["type"], "application/pdf");
-    assert!(handles.calls.lock().expect("calls").is_empty(), "the page capture must not run for a .pdf path");
+    assert!(
+        handles.calls.lock().expect("calls").is_empty(),
+        "the page capture must not run for a .pdf path"
+    );
     assert_eq!(serve.read("media/x.pdf"), PAGE);
 }
 
@@ -160,7 +181,14 @@ async fn head_refused_falls_back_to_get() {
     // Then the probe asked with HEAD first and GET after, and the page was captured.
     assert_eq!(reply["status"], "done");
     assert_eq!(reply["kind"], "page");
-    let methods: Vec<String> = handles.requests.lock().expect("requests").iter().filter(|(_, p)| p.starts_with("/nohead")).map(|(m, _)| m.clone()).collect();
+    let methods: Vec<String> = handles
+        .requests
+        .lock()
+        .expect("requests")
+        .iter()
+        .filter(|(_, p)| p.starts_with("/nohead"))
+        .map(|(m, _)| m.clone())
+        .collect();
     assert_eq!(methods[0], "HEAD");
     assert!(methods.contains(&"GET".to_owned()), "{methods:?}");
 }
@@ -176,7 +204,10 @@ async fn the_page_probe_uses_head() {
     wait_for_idle(&serve, &handles, 1).await;
 
     // Then the first request the site saw was a HEAD.
-    assert_eq!(handles.requests.lock().expect("requests")[0], ("HEAD".to_owned(), "/page".to_owned()));
+    assert_eq!(
+        handles.requests.lock().expect("requests")[0],
+        ("HEAD".to_owned(), "/page".to_owned())
+    );
 }
 
 #[rstest::rstest]
@@ -224,12 +255,17 @@ async fn an_unreachable_url_is_an_error_not_a_crash() {
     let (serve, handles, _web) = arranged().await;
 
     // When starting a job on it.
-    let job = serve.start(&format!("http://127.0.0.1:{port}/page"), None, false).await;
+    let job = serve
+        .start(&format!("http://127.0.0.1:{port}/page"), None, false)
+        .await;
     let reply = serve.wait(&job).await;
 
     // Then it is an error, and the runner was never called.
     assert_eq!(reply["status"], "error");
-    assert!(handles.calls.lock().expect("calls").is_empty(), "nothing is captured for an unreachable URL");
+    assert!(
+        handles.calls.lock().expect("calls").is_empty(),
+        "nothing is captured for an unreachable URL"
+    );
 }
 
 #[rstest::rstest]
@@ -261,7 +297,11 @@ async fn a_job_logs_its_phases() {
 
     // Then the job's lines name its phases in order, every one under the job's id.
     let lines = Captured::lines_with(&short(&job));
-    assert_eq!(phases_of(&lines), ["start", "probing", "running", "done"], "{lines:?}");
+    assert_eq!(
+        phases_of(&lines),
+        ["start", "probing", "running", "done"],
+        "{lines:?}"
+    );
     assert!(lines[1].contains("page"), "{lines:?}");
     assert!(lines[3].contains("media/"), "{lines:?}");
 
@@ -275,7 +315,10 @@ async fn a_job_logs_its_phases() {
 
 /// The phase word of each line: the word after `capture`, or `running` for the longer one.
 fn phases_of(lines: &[String]) -> Vec<&str> {
-    lines.iter().map(|line| line.split_whitespace().nth(1).unwrap_or("")).collect()
+    lines
+        .iter()
+        .map(|line| line.split_whitespace().nth(1).unwrap_or(""))
+        .collect()
 }
 
 #[rstest::rstest]
@@ -287,7 +330,9 @@ async fn a_non_http_scheme_is_rejected_before_any_job(#[case] bad: &str) {
     let (serve, _handles, _web) = arranged().await;
 
     // When starting a job on a non-http(s) URL.
-    let (status, body) = serve.post(&format!("/import?url={}&job=1", encode(bad)), b"").await;
+    let (status, body) = serve
+        .post(&format!("/import?url={}&job=1", encode(bad)), b"")
+        .await;
 
     // Then it is 400 "unsupported scheme".
     assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
@@ -301,10 +346,17 @@ async fn the_one_shot_image_import_is_untouched() {
     let (serve, handles, web) = arranged().await;
 
     // When importing the image without `job=1`, then the page.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/noext?id=7"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!("/import?url={}", encode(&web.url("/noext?id=7"))),
+            b"",
+        )
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json_of(&body)["path"], "media/noext.jpg");
-    let (status, _body) = serve.post(&format!("/import?url={}", encode(&web.url("/page"))), b"").await;
+    let (status, _body) = serve
+        .post(&format!("/import?url={}", encode(&web.url("/page"))), b"")
+        .await;
 
     // Then the page is 415 and the runner never ran.
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -320,13 +372,28 @@ async fn a_redownload_with_a_name_overwrites_that_file_and_never_suffixes() {
     std::fs::write(serve.path("media/Example.html"), b"old").expect("write");
 
     // When re-downloading the page under that name.
-    let job = serve.start(&web.url("/page"), Some("Example.html"), false).await;
+    let job = serve
+        .start(&web.url("/page"), Some("Example.html"), false)
+        .await;
     let reply = serve.wait(&job).await;
 
     // Then it is the same path, with the new bytes, and no sibling was made.
     assert_eq!(reply["path"], "media/Example.html");
-    assert_eq!(String::from_utf8(serve.read("media/Example.html")).expect("utf8"), handles.runner_result.lock().expect("result").clone().expect("page"));
-    let siblings: Vec<String> = std::fs::read_dir(serve.path("media")).expect("read_dir").flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Example")).collect();
+    assert_eq!(
+        String::from_utf8(serve.read("media/Example.html")).expect("utf8"),
+        handles
+            .runner_result
+            .lock()
+            .expect("result")
+            .clone()
+            .expect("page")
+    );
+    let siblings: Vec<String> = std::fs::read_dir(serve.path("media"))
+        .expect("read_dir")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("Example"))
+        .collect();
     assert_eq!(siblings, ["Example.html"]);
 }
 
@@ -339,7 +406,9 @@ async fn a_file_redownload_overwrites_in_place() {
     std::fs::write(serve.path("media/noext.jpg"), b"old").expect("write");
 
     // When re-downloading the file under that name.
-    let job = serve.start(&web.url("/noext?id=7"), Some("noext.jpg"), false).await;
+    let job = serve
+        .start(&web.url("/noext?id=7"), Some("noext.jpg"), false)
+        .await;
     let reply = serve.wait(&job).await;
 
     // Then it is the same path with the new bytes.
@@ -380,7 +449,8 @@ async fn an_unknown_job_is_404() {
 async fn a_page_without_a_title_is_named_by_its_host() {
     // Given a runner whose page has no title.
     let (serve, handles, web) = arranged().await;
-    *handles.runner_result.lock().expect("result") = Ok("<html><body>no title</body></html>".into());
+    *handles.runner_result.lock().expect("result") =
+        Ok("<html><body>no title</body></html>".into());
 
     // When starting a capture.
     let job = serve.start(&web.url("/page"), None, false).await;
@@ -416,7 +486,9 @@ async fn a_file_labelled_pdf_whose_bytes_are_not_a_pdf_is_an_error() {
     let (serve, _handles, web) = arranged().await;
 
     // When downloading it under a .pdf name.
-    let job = serve.start(&web.url("/x.pdf"), Some("doc.pdf"), false).await;
+    let job = serve
+        .start(&web.url("/x.pdf"), Some("doc.pdf"), false)
+        .await;
     let reply = serve.wait(&job).await;
 
     // Then it is refused "not a PDF" and nothing was written.
@@ -463,7 +535,11 @@ async fn an_options_file_naming_the_browser_is_honoured_by_the_job() {
     let (serve, handles, web) = arranged().await;
     let browser = tempfile::NamedTempFile::new().expect("tempfile");
     let path = browser.path().to_string_lossy().into_owned();
-    std::fs::write(serve.path("singlefile.json"), format!(r#"{{"browserExecutablePath": {path:?}}}"#)).expect("write");
+    std::fs::write(
+        serve.path("singlefile.json"),
+        format!(r#"{{"browserExecutablePath": {path:?}}}"#),
+    )
+    .expect("write");
 
     // When the job runs.
     serve.start(&web.url("/page"), None, false).await;
@@ -479,7 +555,11 @@ async fn an_options_file_naming_the_browser_is_honoured_by_the_job() {
 async fn a_configured_browser_that_is_missing_fails_the_job_with_its_path() {
     // Given a singlefile.json naming a browser that exists nowhere.
     let (serve, _handles, web) = arranged().await;
-    std::fs::write(serve.path("singlefile.json"), r#"{"browserExecutablePath": "/nonexistent/chromium"}"#).expect("write");
+    std::fs::write(
+        serve.path("singlefile.json"),
+        r#"{"browserExecutablePath": "/nonexistent/chromium"}"#,
+    )
+    .expect("write");
 
     // When the job runs.
     let job = serve.start(&web.url("/page"), None, false).await;
@@ -487,7 +567,10 @@ async fn a_configured_browser_that_is_missing_fails_the_job_with_its_path() {
 
     // Then it is an error naming the path.
     assert_eq!(reply["status"], "error");
-    assert_eq!(reply["error"], "browserExecutablePath is not a file: /nonexistent/chromium");
+    assert_eq!(
+        reply["error"],
+        "browserExecutablePath is not a file: /nonexistent/chromium"
+    );
 }
 
 #[rstest::rstest]
@@ -497,7 +580,9 @@ async fn cli_missing_is_an_error_by_name() {
     // `SINGLE_FILE_BIN = None`.
     let dir = tempfile::tempdir().expect("tempdir");
     let project = std::sync::Arc::new(pinboard_host::Project::open(dir.path()).expect("open"));
-    let runner = std::sync::Arc::new(pinboard_import::capture::SingleFile::with_bin(None, &project));
+    let runner = std::sync::Arc::new(pinboard_import::capture::SingleFile::with_bin(
+        None, &project,
+    ));
     let (serve, handles) = Serve::with_dir_and_runner(dir, runner);
     let web = Web::start(handles.requests.clone()).await;
 

@@ -47,18 +47,31 @@ impl Serve {
         let calls = Arc::default();
         let runner_result = Arc::new(Mutex::new(Ok(DEFAULT_FAKE_PAGE.into())));
         let requests = Arc::default();
-        let runner = Arc::new(FakeRunner { calls: Arc::clone(&calls), result: Arc::clone(&runner_result) });
+        let runner = Arc::new(FakeRunner {
+            calls: Arc::clone(&calls),
+            result: Arc::clone(&runner_result),
+        });
         let mut host = SliceHost::new(project);
         pinboard_static::activate(&mut host);
         pinboard_board::activate(&mut host);
         pinboard_import::activate_with(&mut host, runner);
-        let serve = Self { dir, router: host.finish() };
-        let handles = Handles { requests, calls, runner_result };
+        let serve = Self {
+            dir,
+            router: host.finish(),
+        };
+        let handles = Handles {
+            requests,
+            calls,
+            runner_result,
+        };
         (serve, handles)
     }
 
     /// A project at `dir` with the slice mounted over `runner` of the caller's choosing.
-    pub fn with_dir_and_runner(dir: TempDir, runner: Arc<dyn pinboard_import::capture::CaptureRunner>) -> (Self, Handles) {
+    pub fn with_dir_and_runner(
+        dir: TempDir,
+        runner: Arc<dyn pinboard_import::capture::CaptureRunner>,
+    ) -> (Self, Handles) {
         let project = Arc::new(Project::open(dir.path()).expect("open"));
         let calls = Arc::default();
         let runner_result = Arc::new(Mutex::new(Ok(DEFAULT_FAKE_PAGE.into())));
@@ -67,8 +80,15 @@ impl Serve {
         pinboard_static::activate(&mut host);
         pinboard_board::activate(&mut host);
         pinboard_import::activate_with(&mut host, runner);
-        let serve = Self { dir, router: host.finish() };
-        let handles = Handles { requests, calls, runner_result };
+        let serve = Self {
+            dir,
+            router: host.finish(),
+        };
+        let handles = Handles {
+            requests,
+            calls,
+            runner_result,
+        };
         (serve, handles)
     }
 
@@ -81,7 +101,14 @@ impl Serve {
     }
 
     pub async fn get(&self, path: &str) -> (StatusCode, Vec<u8>) {
-        let (status, _, body) = self.request(Request::builder().uri(path).body(Body::empty()).expect("request")).await;
+        let (status, _, body) = self
+            .request(
+                Request::builder()
+                    .uri(path)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await;
         (status, body)
     }
 
@@ -100,10 +127,18 @@ impl Serve {
     }
 
     async fn request(&self, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request).await.expect("oneshot");
+        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request)
+            .await
+            .expect("oneshot");
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.into_body().collect().await.expect("body").to_bytes().to_vec();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec();
         (status, headers, body)
     }
 
@@ -118,7 +153,11 @@ impl Serve {
         }
         let (status, body) = self.post(&path, b"").await;
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-        json_of(&body).get("job").and_then(Value::as_str).expect("job id").to_owned()
+        json_of(&body)
+            .get("job")
+            .and_then(Value::as_str)
+            .expect("job id")
+            .to_owned()
     }
 
     /// The Python's `wait`: poll a job until it is finished, and return the final reply.
@@ -141,7 +180,8 @@ impl Serve {
 }
 
 /// What the fake runner answers unless a test says otherwise.
-pub const DEFAULT_FAKE_PAGE: &str = "<html><head><title>Fake Capture</title></head><body>fake</body></html>";
+pub const DEFAULT_FAKE_PAGE: &str =
+    "<html><head><title>Fake Capture</title></head><body>fake</body></html>";
 
 /// What a test holds to read the fake web and steer the fake runner. Give `requests` to
 /// [`Web::start`] so the web records into the same log the test reads.
@@ -166,7 +206,11 @@ impl pinboard_import::capture::CaptureRunner for FakeRunner {
         executable: Option<&'a str>,
     ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
-            self.calls.lock().expect("calls").push((url.to_owned(), opts.clone(), executable.map(str::to_owned)));
+            self.calls.lock().expect("calls").push((
+                url.to_owned(),
+                opts.clone(),
+                executable.map(str::to_owned),
+            ));
             self.result.lock().expect("result").clone()
         })
     }
@@ -205,14 +249,19 @@ async fn serve(mut socket: tokio::net::TcpStream, requests: Arc<Mutex<Vec<WebReq
     let method = parts.next().unwrap_or("").to_owned();
     let raw = parts.next().unwrap_or("/").to_owned();
     let path = raw.split('?').next().unwrap_or("/").to_owned();
-    requests.lock().expect("requests").push((method.clone(), raw.clone()));
+    requests
+        .lock()
+        .expect("requests")
+        .push((method.clone(), raw.clone()));
 
     if method == "HEAD" && path.starts_with("/nohead") {
         let _ = socket.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         return;
     }
     let Some((ctype, data)) = reply(&path) else {
-        let _ = socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let _ = socket
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
         return;
     };
     let head = format!(
@@ -235,7 +284,9 @@ fn reply(path: &str) -> Option<(&'static str, Vec<u8>)> {
         _ if path.starts_with("/doc.pdf") => Some(("application/pdf", b"%PDF-1.4 fake".to_vec())),
         _ if path.starts_with("/clip.mp4") => Some(("video/mp4", b"\x00\x00 fake mp4".to_vec())),
         _ if path.starts_with("/pic.png") => Some(("image/png", PAGE_PNG.to_vec())),
-        _ if path.starts_with("/big.png") => Some(("image/png", vec![0u8; pinboard_import::MAX_DOWNLOAD + 10])),
+        _ if path.starts_with("/big.png") => {
+            Some(("image/png", vec![0u8; pinboard_import::MAX_DOWNLOAD + 10]))
+        }
         _ => None,
     }
 }
@@ -252,7 +303,13 @@ pub struct Captured;
 impl Captured {
     /// The lines that mention `job`'s short id, in order.
     pub fn lines_with(job: &str) -> Vec<String> {
-        LINES.lock().expect("lines").iter().filter(|l| l.contains(job)).cloned().collect()
+        LINES
+            .lock()
+            .expect("lines")
+            .iter()
+            .filter(|l| l.contains(job))
+            .cloned()
+            .collect()
     }
 }
 
@@ -276,7 +333,10 @@ struct CaptureLayer;
 /// Writes `message` then `field=value` pairs, each followed by a space.
 struct LineVisitor(String);
 
-#[expect(clippy::use_debug, reason = "tracing records most fields as Debug; this is the one place a test reads them back")]
+#[expect(
+    clippy::use_debug,
+    reason = "tracing records most fields as Debug; this is the one place a test reads them back"
+)]
 impl tracing::field::Visit for LineVisitor {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
         use std::fmt::Write as _;
@@ -300,7 +360,11 @@ impl tracing::field::Visit for LineVisitor {
 }
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
-    fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
         let _ = self;
         let mut visitor = LineVisitor(String::new());
         event.record(&mut visitor);
@@ -315,12 +379,20 @@ pub fn json_of(body: &[u8]) -> Value {
 
 /// `json.loads(body)["path"]` as a `String`.
 pub fn path_of(body: &[u8]) -> String {
-    json_of(body).get("path").and_then(Value::as_str).expect("path is a string").to_owned()
+    json_of(body)
+        .get("path")
+        .and_then(Value::as_str)
+        .expect("path is a string")
+        .to_owned()
 }
 
 /// `json.loads(body)["error"]` as a `String`.
 pub fn error_of(body: &[u8]) -> String {
-    json_of(body).get("error").and_then(Value::as_str).expect("error is a string").to_owned()
+    json_of(body)
+        .get("error")
+        .and_then(Value::as_str)
+        .expect("error is a string")
+        .to_owned()
 }
 
 /// sha256 hex of `data`, the Python tests' `_sha`.
@@ -334,7 +406,9 @@ pub fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => {
+                out.push(b as char);
+            }
             _ => {
                 let _ = write!(out, "%{b:02X}");
             }

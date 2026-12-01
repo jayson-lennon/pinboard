@@ -1,8 +1,8 @@
 //! `POST /import?url=`, ported test for test from `test/test_server.py`'s `ImportUrlTest`.
 //! A fake web on a loopback socket stands in for the internet; nothing leaves the machine.
 
-use axum::http::StatusCode;
 use super::common::{PAGE_PNG, Serve, Web, encode, error_of, path_of};
+use axum::http::StatusCode;
 
 #[rstest::rstest]
 #[tokio::test]
@@ -12,7 +12,12 @@ async fn import_url_downloads_an_image_into_media() {
     let web = Web::start(handles.requests.clone()).await;
 
     // When importing that image by URL.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/pic.png"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!("/import?url={}", encode(&web.url("/pic.png"))),
+            b"",
+        )
+        .await;
 
     // Then it lands in media/ under the URL's name with the reply's bytes.
     assert_eq!(status, StatusCode::OK);
@@ -28,7 +33,15 @@ async fn import_url_strips_the_query_string_from_the_name() {
     let web = Web::start(handles.requests.clone()).await;
 
     // When importing it with a query string.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/pic.png?c=ex-abc_123&x=1"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!(
+                "/import?url={}",
+                encode(&web.url("/pic.png?c=ex-abc_123&x=1"))
+            ),
+            b"",
+        )
+        .await;
 
     // Then the name is the path segment, never the query.
     assert_eq!(status, StatusCode::OK);
@@ -46,7 +59,12 @@ async fn import_url_adds_the_mime_extension_when_the_url_has_none() {
     let web = Web::start(handles.requests.clone()).await;
 
     // When importing it.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/noext?id=7"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!("/import?url={}", encode(&web.url("/noext?id=7"))),
+            b"",
+        )
+        .await;
 
     // Then the file gets the MIME type's extension.
     assert_eq!(status, StatusCode::OK);
@@ -61,7 +79,9 @@ async fn import_url_rejects_an_html_reply_with_415() {
     let web = Web::start(handles.requests.clone()).await;
 
     // When importing it as an image.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/page"))), b"").await;
+    let (status, body) = serve
+        .post(&format!("/import?url={}", encode(&web.url("/page"))), b"")
+        .await;
 
     // Then it is 415 "not an image" and nothing is written.
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -79,7 +99,9 @@ async fn import_url_rejects_a_non_http_scheme_with_400(#[case] bad: &str) {
     let (serve, _handles) = Serve::fake();
 
     // When importing a non-http(s) URL.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(bad)), b"").await;
+    let (status, body) = serve
+        .post(&format!("/import?url={}", encode(bad)), b"")
+        .await;
 
     // Then it is 400 "unsupported scheme".
     assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
@@ -98,7 +120,15 @@ async fn import_url_unreachable_is_502() {
     let (serve, _handles) = Serve::fake();
 
     // When importing from it.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&format!("http://127.0.0.1:{port}/x.png"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!(
+                "/import?url={}",
+                encode(&format!("http://127.0.0.1:{port}/x.png"))
+            ),
+            b"",
+        )
+        .await;
 
     // Then it is 502 "fetch failed".
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -113,7 +143,12 @@ async fn import_url_404_is_502() {
     let web = Web::start(handles.requests.clone()).await;
 
     // When importing a path it does not have.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/missing.png"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!("/import?url={}", encode(&web.url("/missing.png"))),
+            b"",
+        )
+        .await;
 
     // Then it is 502 "fetch failed".
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -128,7 +163,12 @@ async fn import_url_refuses_an_oversized_image_with_413() {
     let web = Web::start(handles.requests.clone()).await;
 
     // When importing it.
-    let (status, body) = serve.post(&format!("/import?url={}", encode(&web.url("/big.png"))), b"").await;
+    let (status, body) = serve
+        .post(
+            &format!("/import?url={}", encode(&web.url("/big.png"))),
+            b"",
+        )
+        .await;
 
     // Then it is 413 "too large" and nothing is written.
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);

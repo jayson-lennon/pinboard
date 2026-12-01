@@ -26,23 +26,40 @@ pub struct BoardState {
 
 /// Mount `POST /save`.
 pub fn activate(host: &mut SliceHost) {
-    let state = BoardState { project: Arc::clone(host.project()) };
-    host.mount(axum::Router::new().route("/save", axum::routing::post(save)).with_state(state));
+    let state = BoardState {
+        project: Arc::clone(host.project()),
+    };
+    host.mount(
+        axum::Router::new()
+            .route("/save", axum::routing::post(save))
+            .with_state(state),
+    );
 }
 
 /// `POST /save`: validate, write atomically, answer `{"ok": true}`.
 async fn save(State(state): State<BoardState>, body: Body) -> Response {
     let bytes = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
         Ok(bytes) => bytes,
-        Err(error) => return json_error(StatusCode::BAD_REQUEST, &serde_json::json!({ "error": "could not read the body", "detail": error.to_string() })),
+        Err(error) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "error": "could not read the body", "detail": error.to_string() }),
+            );
+        }
     };
     // Any JSON is accepted; the server never reads the board, it only keeps it.
     if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
-        return json_error(StatusCode::BAD_REQUEST, &serde_json::json!({ "error": "invalid JSON" }));
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &serde_json::json!({ "error": "invalid JSON" }),
+        );
     }
     match write_board_atomically(&state.project, &bytes) {
         Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(error) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &serde_json::json!({ "error": "could not write board.json", "detail": error.to_string() })),
+        Err(error) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &serde_json::json!({ "error": "could not write board.json", "detail": error.to_string() }),
+        ),
     }
 }
 
@@ -53,7 +70,10 @@ async fn save(State(state): State<BoardState>, body: Body) -> Response {
 /// fsync and the rename the atomicity depends on, and `NamedTempFile::persist` is the
 /// one rename that also cleans up on failure.
 fn write_board_atomically(project: &Project, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = tempfile::Builder::new().prefix(".board.").suffix(".tmp").tempfile_in(project.root())?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".board.")
+        .suffix(".tmp")
+        .tempfile_in(project.root())?;
     tmp.write_all(bytes)?;
     tmp.flush()?;
     tmp.as_file().sync_all()?;

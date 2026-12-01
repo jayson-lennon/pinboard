@@ -24,7 +24,10 @@ use crate::project::Project;
 /// The Python's `SAFE_NAME`: every run of characters outside this set becomes one `_`.
 /// Compiled once; a static pattern that fails to compile is a programming error, and the
 /// one `expect` on it is at initialisation where the test suite would catch it.
-#[expect(clippy::expect_used, reason = "a static regex that does not compile is a bug the tests catch")]
+#[expect(
+    clippy::expect_used,
+    reason = "a static regex that does not compile is a bug the tests catch"
+)]
 static SAFE_NAME: std::sync::LazyLock<Regex> =
     std::sync::LazyLock::new(|| Regex::new(r"[^A-Za-z0-9._ -]+").expect("a static pattern"));
 
@@ -98,7 +101,9 @@ pub fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
     let names = std::fs::read_dir(project.media()).ok()?;
     let mut paths: Vec<PathBuf> = names.flatten().map(|e| e.path()).collect();
     paths.sort();
-    paths.into_iter().find_map(|path| matches_hash(project, &path, digest))
+    paths
+        .into_iter()
+        .find_map(|path| matches_hash(project, &path, digest))
 }
 
 /// Whether `path` is a regular file inside `media/` whose bytes hash to `digest`.
@@ -120,7 +125,10 @@ fn matches_hash(project: &Project, path: &Path, digest: &str) -> Option<String> 
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "arranging a test fixture is the test's own claim")]
+    #![allow(
+        clippy::expect_used,
+        reason = "arranging a test fixture is the test's own claim"
+    )]
 
     use rstest::rstest;
     use sha2::{Digest, Sha256};
@@ -163,7 +171,10 @@ mod tests {
 
         // Then it lands as "dup (1).txt" and the first is untouched.
         assert_eq!(written, Some(("media/dup (1).txt".into(), 3)));
-        assert_eq!(std::fs::read(project.media().join("dup.txt")).expect("read"), b"one");
+        assert_eq!(
+            std::fs::read(project.media().join("dup.txt")).expect("read"),
+            b"one"
+        );
     }
 
     #[rstest]
@@ -177,8 +188,16 @@ mod tests {
 
         // Then it is the same path, with the new bytes, and no sibling.
         assert_eq!(written, Some(("media/x.txt".into(), 4)));
-        assert_eq!(std::fs::read(project.media().join("x.txt")).expect("read"), b"new!");
-        assert_eq!(std::fs::read_dir(project.media()).expect("read_dir").count(), 1);
+        assert_eq!(
+            std::fs::read(project.media().join("x.txt")).expect("read"),
+            b"new!"
+        );
+        assert_eq!(
+            std::fs::read_dir(project.media())
+                .expect("read_dir")
+                .count(),
+            1
+        );
     }
 
     #[rstest]
@@ -214,7 +233,8 @@ mod tests {
         let (project, dir) = project();
         std::fs::write(project.board(), b"sentinel").expect("write");
         std::fs::create_dir_all(project.media()).expect("mkdir");
-        std::os::unix::fs::symlink(project.board(), project.media().join("sneaky.txt")).expect("symlink");
+        std::os::unix::fs::symlink(project.board(), project.media().join("sneaky.txt"))
+            .expect("symlink");
 
         // When looking up the board's hash.
         let digest = format!("{:x}", Sha256::digest(b"sentinel"));

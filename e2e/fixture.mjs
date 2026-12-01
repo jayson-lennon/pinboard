@@ -2,7 +2,7 @@
 // @playwright/test.
 //
 // Per test: a fresh browser context and page over a per-WORKER scratch project (one
-// server.py per worker; a project holds a copy of build/ and its own board.json).
+// server binary per worker; a project holds only its own board.json and media/).
 // A test arranges its own starting state with seedBoard() BEFORE openPage(), so nothing
 // one test does is visible to another. Any page error or console.error fails the test.
 import { test as base, expect } from '@playwright/test';
@@ -72,7 +72,7 @@ export const test = base.extend({
       seedBoard: (tabs, board) => seedBoard(project.dir, tabs, board),
       // The board.json the app last saved.
       savedBoard: () => readBoard(project.dir),
-      // Write a theme into the live project's build/themes/ (listed on the next load): a folder
+      // Write a theme into the live project's themes/ (listed on the next load): a folder
       // when a palette is given, a loose file otherwise.
       dropInTheme: (id, css, palette = null) => dropInTheme(project.dir, id, css, palette),
       // Navigate and wait until the app has booted (the test hook exists and the rail is up).

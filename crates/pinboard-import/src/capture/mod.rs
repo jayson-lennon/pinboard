@@ -20,15 +20,15 @@ mod runner;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::ImportQuery;
 use axum::http::StatusCode;
+use axum::response::IntoResponse as _;
 use axum::response::Response;
 use pinboard_host::{Project, json_error, write_media_exact};
 use serde_json::json;
-use axum::response::IntoResponse as _;
-use crate::ImportQuery;
 
 pub use options::{default_capture, load_capture_options, resolve_chromium};
-pub use probe::{probe, Kind};
+pub use probe::{Kind, probe};
 pub use runner::{CaptureRunner, SingleFile};
 
 /// A job's result as the client reads it: `running`, `done` with the file, or `error`.
@@ -54,7 +54,9 @@ impl Job {
     pub fn to_json(&self) -> serde_json::Value {
         match self {
             Self::Running => json!({ "status": "running" }),
-            Self::Done { path, kind, ctype } => json!({ "status": "done", "path": path, "kind": kind, "type": ctype }),
+            Self::Done { path, kind, ctype } => {
+                json!({ "status": "done", "path": path, "kind": kind, "type": ctype })
+            }
             Self::Error(error) => json!({ "status": "error", "error": error }),
         }
     }
@@ -75,7 +77,9 @@ impl Jobs {
     /// it; the table is a plain map, so carrying on under the poison is safe and better than
     /// taking every job down with it.
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Job>> {
-        self.table.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Insert a running job and return the id it will be answered under. `Err` only when the
@@ -111,25 +115,40 @@ fn new_job_id() -> Result<String, String> {
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 /// `POST /import?url=<addr>&job=1`: start a capture and answer `{"job": "<id>"}` at once.
 /// A non-http(s) scheme is 400 before any job exists.
 pub fn start_job(state: &crate::ImportState, q: &ImportQuery) -> Response {
     let Some(url) = &q.url else {
-        return json_error(StatusCode::BAD_REQUEST, &json!({ "error": "unsupported scheme" }));
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "unsupported scheme" }),
+        );
     };
     if !is_http(url) {
-        return json_error(StatusCode::BAD_REQUEST, &json!({ "error": "unsupported scheme" }));
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "unsupported scheme" }),
+        );
     }
-    let name = q.name.as_deref().filter(|n| !n.is_empty()).map(str::to_owned);
+    let name = q
+        .name
+        .as_deref()
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned);
     let scripts = q.scripts.as_deref() == Some("1");
     let Ok(id) = state.jobs.insert_running() else {
-        return json_error(StatusCode::INTERNAL_SERVER_ERROR, &json!({ "error": "the OS RNG refused" }));
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({ "error": "the OS RNG refused" }),
+        );
     };
     let project = Arc::clone(&state.project);
     let runner = Arc::clone(&state.runner);
@@ -139,7 +158,15 @@ pub fn start_job(state: &crate::ImportState, q: &ImportQuery) -> Response {
     let task_url = url.clone();
     let task_id = id.clone();
     tokio::spawn(async move {
-        let job = run_job(&task_log, &project, runner.as_ref(), &task_url, name.as_deref(), scripts).await;
+        let job = run_job(
+            &task_log,
+            &project,
+            runner.as_ref(),
+            &task_url,
+            name.as_deref(),
+            scripts,
+        )
+        .await;
         jobs.finish(&task_id, job);
     });
     tracing::info!(job = logged.id(), url, "capture start");
@@ -179,7 +206,14 @@ impl JobLog {
 /// The thread body of the Python's `run_job`: decide what the URL is, fetch it accordingly,
 /// and return the outcome. Every failure is one line on the console and an error job;
 /// nothing here panics.
-async fn run_job(log: &JobLog, project: &Project, runner: &dyn CaptureRunner, url: &str, name: Option<&str>, scripts: bool) -> Job {
+async fn run_job(
+    log: &JobLog,
+    project: &Project,
+    runner: &dyn CaptureRunner,
+    url: &str,
+    name: Option<&str>,
+    scripts: bool,
+) -> Job {
     let started = std::time::Instant::now();
     match run_job_inner(log, project, runner, url, name, scripts).await {
         Ok(job) => {
@@ -195,7 +229,14 @@ async fn run_job(log: &JobLog, project: &Project, runner: &dyn CaptureRunner, ur
     }
 }
 
-async fn run_job_inner(log: &JobLog, project: &Project, runner: &dyn CaptureRunner, url: &str, name: Option<&str>, scripts: bool) -> Result<Job, String> {
+async fn run_job_inner(
+    log: &JobLog,
+    project: &Project,
+    runner: &dyn CaptureRunner,
+    url: &str,
+    name: Option<&str>,
+    scripts: bool,
+) -> Result<Job, String> {
     let (kind, ctype) = probe(url).await?;
     tracing::info!(job = log.id(), kind = as_str(kind), %ctype, "capture probing");
     let (mut opts, configured) = load_capture_options(project);
@@ -207,10 +248,17 @@ async fn run_job_inner(log: &JobLog, project: &Project, runner: &dyn CaptureRunn
     // without a restart — the same moment the Python read it.
     let chrome_path = std::env::var("CHROME_PATH").ok().filter(|p| !p.is_empty());
     let executable = resolve_chromium(configured, chrome_path)?;
-    let block_scripts = opts.get("blockScripts").and_then(serde_json::Value::as_bool).unwrap_or(true);
+    let block_scripts = opts
+        .get("blockScripts")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
     match kind {
         Kind::Page => {
-            tracing::info!(job = log.id(), scripts = if block_scripts { "blocked" } else { "kept" }, "capture running single-file");
+            tracing::info!(
+                job = log.id(),
+                scripts = if block_scripts { "blocked" } else { "kept" },
+                "capture running single-file"
+            );
             let html = runner.capture(url, &opts, executable.as_deref()).await?;
             if html.trim().is_empty() {
                 return Err("empty capture".into());
@@ -221,18 +269,32 @@ async fn run_job_inner(log: &JobLog, project: &Project, runner: &dyn CaptureRunn
                 return Err("not a PDF".into());
             }
             let fname = name.map_or_else(|| page_filename(url, &html), str::to_owned);
-            let (path, _) = write_media_exact(project, &fname, html.as_bytes()).ok_or("missing filename")?;
-            Ok(Job::Done { path, kind: "page".into(), ctype: "text/html".into() })
+            let (path, _) =
+                write_media_exact(project, &fname, html.as_bytes()).ok_or("missing filename")?;
+            Ok(Job::Done {
+                path,
+                kind: "page".into(),
+                ctype: "text/html".into(),
+            })
         }
         Kind::File => {
             let data = download(url).await?;
             // The .pdf rule trusts the suffix; the bytes are inspected afterwards, as Zotero does.
-            if name.is_some_and(|n| n.to_ascii_lowercase().ends_with(".pdf")) && !data.starts_with(b"%PDF-") {
+            if name.is_some_and(|n| n.to_ascii_lowercase().ends_with(".pdf"))
+                && !data.starts_with(b"%PDF-")
+            {
                 return Err("not a PDF".into());
             }
-            let fname = name.map_or_else(|| crate::url_filename(url, &ctype, Some(&file_ext)), str::to_owned);
+            let fname = name.map_or_else(
+                || crate::url_filename(url, &ctype, Some(&file_ext)),
+                str::to_owned,
+            );
             let (path, _) = write_media_exact(project, &fname, &data).ok_or("missing filename")?;
-            Ok(Job::Done { path, kind: "file".into(), ctype })
+            Ok(Job::Done {
+                path,
+                kind: "file".into(),
+                ctype,
+            })
         }
     }
 }
@@ -274,12 +336,18 @@ pub fn file_ext(ctype: &str) -> &'static str {
 /// The bytes at `url`, bounded, with the Python's errors. The probe already named the type;
 /// the download's own reply is what is kept.
 async fn download(url: &str) -> Result<Vec<u8>, String> {
-    crate::fetch::fetch(url, "*/*").await.into_job_result().map(|(_, data)| data)
+    crate::fetch::fetch(url, "*/*")
+        .await
+        .into_job_result()
+        .map(|(_, data)| data)
 }
 
 /// `<title>…</title>`, case-insensitive, across lines. Compiled once; the one `expect` is at
 /// initialisation, where the test suite would catch a pattern that does not compile.
-#[expect(clippy::expect_used, reason = "a static regex that does not compile is a bug the tests catch")]
+#[expect(
+    clippy::expect_used,
+    reason = "a static regex that does not compile is a bug the tests catch"
+)]
 static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"(?is)<title[^>]*>(.*?)</title>").expect("a static pattern")
 });
@@ -305,5 +373,9 @@ fn collapse_ws(s: &str) -> String {
 fn host_of(url: &str) -> String {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     let host = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() { "page".into() } else { host.to_owned() }
+    if host.is_empty() {
+        "page".into()
+    } else {
+        host.to_owned()
+    }
 }

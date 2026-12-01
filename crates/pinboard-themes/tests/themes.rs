@@ -40,7 +40,10 @@ impl Serve {
         let mut host = SliceHost::new(project);
         pinboard_static::activate(&mut host);
         pinboard_themes::activate(&mut host);
-        Self { dir, router: host.finish() }
+        Self {
+            dir,
+            router: host.finish(),
+        }
     }
 
     /// Write `text` to `<project>/themes/<rel>`, creating folders.
@@ -51,30 +54,57 @@ impl Serve {
     }
 
     async fn get(&self, path: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
-        let request = Request::builder().uri(path).body(Body::empty()).unwrap_or_else(|error| panic!("request {path:?}: {error}"));
-        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request).await.expect("oneshot");
+        let request = Request::builder()
+            .uri(path)
+            .body(Body::empty())
+            .unwrap_or_else(|error| panic!("request {path:?}: {error}"));
+        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request)
+            .await
+            .expect("oneshot");
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.into_body().collect().await.expect("body").to_bytes().to_vec();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec();
         (status, headers, body)
     }
 
     /// The listing's `themes` array.
     async fn themes(&self) -> Vec<Value> {
         let (status, _, body) = self.get("/themes").await;
-        assert_eq!(status, StatusCode::OK, "{} {}", status, String::from_utf8_lossy(&body));
-        serde_json::from_slice::<Value>(&body).expect("json")["themes"].as_array().expect("array").clone()
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{} {}",
+            status,
+            String::from_utf8_lossy(&body)
+        );
+        serde_json::from_slice::<Value>(&body).expect("json")["themes"]
+            .as_array()
+            .expect("array")
+            .clone()
     }
 
     /// The embedded themes' ids, as the asset crate lists them.
     fn embedded_ids() -> Vec<String> {
-        pinboard_assets::themes().into_iter().map(|t| t.id).collect()
+        pinboard_assets::themes()
+            .into_iter()
+            .map(|t| t.id)
+            .collect()
     }
 
     /// The disk-side entries only: those whose id is not one of the embedded themes.
     async fn disk_themes(&self) -> Vec<Value> {
         let embedded = Self::embedded_ids();
-        self.themes().await.into_iter().filter(|t| !embedded.contains(&t["id"].as_str().expect("id").to_owned())).collect()
+        self.themes()
+            .await
+            .into_iter()
+            .filter(|t| !embedded.contains(&t["id"].as_str().expect("id").to_owned()))
+            .collect()
     }
 
     /// The entry with `id`, or `None`.
@@ -95,8 +125,14 @@ async fn themes_lists_theme_folders_with_their_css_and_palette() {
     // Given two theme folders on disk, each with a stylesheet and a palette.
     let serve = Serve::new();
     for name in ["sonokai", "one-light"] {
-        serve.theme_file(&format!("{name}/theme.css"), &format!("/* theme name={} mode=dark */", title_case(name)));
-        serve.theme_file(&format!("{name}/palette.json"), &format!(r#"{{"name": "{name}", "tokenColors": []}}"#));
+        serve.theme_file(
+            &format!("{name}/theme.css"),
+            &format!("/* theme name={} mode=dark */", title_case(name)),
+        );
+        serve.theme_file(
+            &format!("{name}/palette.json"),
+            &format!(r#"{{"name": "{name}", "tokenColors": []}}"#),
+        );
     }
 
     // When listing the themes.
@@ -105,8 +141,22 @@ async fn themes_lists_theme_folders_with_their_css_and_palette() {
     // Then it is JSON, and both folders are listed by id, lower-cased, with their files.
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
-    assert_eq!(serve.entry("one-light").await, Some(theme("one-light", "one-light/theme.css", Some("one-light/palette.json"))));
-    assert_eq!(serve.entry("sonokai").await, Some(theme("sonokai", "sonokai/theme.css", Some("sonokai/palette.json"))));
+    assert_eq!(
+        serve.entry("one-light").await,
+        Some(theme(
+            "one-light",
+            "one-light/theme.css",
+            Some("one-light/palette.json")
+        ))
+    );
+    assert_eq!(
+        serve.entry("sonokai").await,
+        Some(theme(
+            "sonokai",
+            "sonokai/theme.css",
+            Some("sonokai/palette.json")
+        ))
+    );
 }
 
 #[rstest::rstest]
@@ -136,7 +186,11 @@ async fn themes_listing_ignores_a_folder_without_theme_css_and_non_theme_files()
     let disk = serve.disk_themes().await;
 
     // Then none of them is a theme.
-    assert_eq!(disk, Vec::<Value>::new(), "only a folder with theme.css, or a loose .css, is a theme");
+    assert_eq!(
+        disk,
+        Vec::<Value>::new(),
+        "only a folder with theme.css, or a loose .css, is a theme"
+    );
 }
 
 #[rstest::rstest]
@@ -145,14 +199,24 @@ async fn a_folder_and_a_loose_file_with_the_same_id_are_one_theme_and_the_folder
     // Given a folder and a loose stylesheet with the same id.
     let serve = Serve::new();
     serve.theme_file("sepia/theme.css", "/* theme name=Sepia mode=dark */");
-    serve.theme_file("sepia/palette.json", r#"{"name": "sepia", "tokenColors": []}"#);
+    serve.theme_file(
+        "sepia/palette.json",
+        r#"{"name": "sepia", "tokenColors": []}"#,
+    );
     serve.theme_file("sepia.css", "/* theme name=Sepia mode=dark */");
 
     // When listing.
     let disk = serve.disk_themes().await;
 
     // Then there is one entry, the folder's: the loose file is shadowed, never the reverse.
-    assert_eq!(disk, [theme("sepia", "sepia/theme.css", Some("sepia/palette.json"))]);
+    assert_eq!(
+        disk,
+        [theme(
+            "sepia",
+            "sepia/theme.css",
+            Some("sepia/palette.json")
+        )]
+    );
 }
 
 #[rstest::rstest]
@@ -179,12 +243,19 @@ async fn themes_listing_is_reread_so_a_dropped_in_theme_needs_no_restart() {
 
     // When a second theme folder appears and the list is read again.
     serve.theme_file("bbb-second/theme.css", "/* theme name=Second mode=dark */");
-    serve.theme_file("bbb-second/palette.json", r#"{"name": "bbb-second", "tokenColors": []}"#);
+    serve.theme_file(
+        "bbb-second/palette.json",
+        r#"{"name": "bbb-second", "tokenColors": []}"#,
+    );
     let after = serve.disk_themes().await;
 
     // Then the new folder is on the next request, with its palette, sorted.
     assert_eq!(ids(&before), ["aaa-first"]);
-    assert_eq!(ids(&after), ["aaa-first", "bbb-second"], "the new folder is listed on the next request");
+    assert_eq!(
+        ids(&after),
+        ["aaa-first", "bbb-second"],
+        "the new folder is listed on the next request"
+    );
     assert_eq!(after[1]["palette"], "bbb-second/palette.json");
 }
 
@@ -209,13 +280,21 @@ async fn themes_without_a_themes_folder_is_an_empty_list_not_an_error() {
 async fn a_theme_folders_palette_is_served_at_its_listed_path() {
     // Given a theme folder with a palette, listed.
     let serve = Serve::new();
-    serve.theme_file("sepia/palette.json", r#"{"name": "sepia", "tokenColors": []}"#);
+    serve.theme_file(
+        "sepia/palette.json",
+        r#"{"name": "sepia", "tokenColors": []}"#,
+    );
     serve.theme_file("sepia/theme.css", "/* theme name=Sepia mode=dark */");
     let entry = serve.entry("sepia").await.expect("sepia is listed");
 
     // When fetching the palette at its listed path (the listing's paths are relative to
     // themes/, as the Python's were; the client fetches them under themes/).
-    let (status, _, body) = serve.get(&format!("/themes/{}", entry["palette"].as_str().expect("palette"))).await;
+    let (status, _, body) = serve
+        .get(&format!(
+            "/themes/{}",
+            entry["palette"].as_str().expect("palette")
+        ))
+        .await;
 
     // Then it is the file.
     assert_eq!(status, StatusCode::OK);
@@ -233,11 +312,18 @@ async fn the_embedded_themes_are_listed_on_an_empty_project() {
     // When listing.
     let listed = serve.themes().await;
 
-    // Then every embedded theme is there, each with its stylesheet and palette.
+    // Then every embedded theme is there, with paths relative to themes/ — the client
+    // prefixes them (`themes/${css}` in themes.js), so a full path here would be fetched
+    // as themes/themes/<id>/… and 404 on every boot.
     for embedded in pinboard_assets::themes() {
-        let entry = listed.iter().find(|t| t["id"] == embedded.id).unwrap_or_else(|| panic!("{} missing", embedded.id));
+        let entry = listed
+            .iter()
+            .find(|t| t["id"] == embedded.id)
+            .unwrap_or_else(|| panic!("{} missing", embedded.id));
+        assert_eq!(entry["css"], format!("{}/theme.css", embedded.id));
         assert_eq!(entry["css"], embedded.css);
         assert_eq!(entry["palette"].as_str(), embedded.palette.as_deref());
+        assert!(!entry["css"].as_str().expect("css").starts_with("themes/"));
     }
 }
 
@@ -246,8 +332,14 @@ async fn the_embedded_themes_are_listed_on_an_empty_project() {
 async fn a_disk_theme_with_an_embedded_id_wins() {
     // Given a disk theme whose id is one of the embedded seven, with a different stylesheet.
     let serve = Serve::new();
-    let id = Serve::embedded_ids().into_iter().next().expect("an embedded theme");
-    serve.theme_file(&format!("{id}/theme.css"), "/* theme name=Overridden mode=dark */");
+    let id = Serve::embedded_ids()
+        .into_iter()
+        .next()
+        .expect("an embedded theme");
+    serve.theme_file(
+        &format!("{id}/theme.css"),
+        "/* theme name=Overridden mode=dark */",
+    );
 
     // When listing.
     let listed = serve.themes().await;
@@ -256,7 +348,12 @@ async fn a_disk_theme_with_an_embedded_id_wins() {
     // coincide, so the proof is that the served stylesheet is the disk's bytes).
     let entries: Vec<&Value> = listed.iter().filter(|t| t["id"] == id).collect();
     assert_eq!(entries.len(), 1, "{id} is listed once");
-    let (status, _, body) = serve.get(&format!("/themes/{}", entries[0]["css"].as_str().expect("css"))).await;
+    let (status, _, body) = serve
+        .get(&format!(
+            "/themes/{}",
+            entries[0]["css"].as_str().expect("css")
+        ))
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"/* theme name=Overridden mode=dark */");
 }
@@ -266,8 +363,14 @@ async fn a_disk_theme_with_an_embedded_id_wins() {
 async fn a_disk_folder_without_a_palette_leaves_the_embedded_palette_unlisted() {
     // Given a disk folder named like an embedded theme, holding only theme.css.
     let serve = Serve::new();
-    let id = Serve::embedded_ids().into_iter().find(|i| pinboard_assets::find(&format!("themes/{i}/palette.json")).is_some()).expect("an embedded theme with a palette");
-    serve.theme_file(&format!("{id}/theme.css"), "/* theme name=Overridden mode=dark */");
+    let id = Serve::embedded_ids()
+        .into_iter()
+        .find(|i| pinboard_assets::find(&format!("themes/{i}/palette.json")).is_some())
+        .expect("an embedded theme with a palette");
+    serve.theme_file(
+        &format!("{id}/theme.css"),
+        "/* theme name=Overridden mode=dark */",
+    );
 
     // When listing.
     let entry = serve.entry(&id).await.expect("listed");
@@ -285,7 +388,9 @@ async fn a_disk_theme_is_served_from_the_project_folder() {
 
     // When fetching its stylesheet at the listed path.
     let entry = serve.entry("sepia").await.expect("sepia is listed");
-    let (status, _, body) = serve.get(&format!("/themes/{}", entry["css"].as_str().expect("css"))).await;
+    let (status, _, body) = serve
+        .get(&format!("/themes/{}", entry["css"].as_str().expect("css")))
+        .await;
 
     // Then it is served — by the static slice's project-first rule, no new route.
     assert_eq!(status, StatusCode::OK);
@@ -328,21 +433,33 @@ fn listing_reads_the_disk_now() {
 
 /// The ids of a listing, in order.
 fn ids(themes: &[Value]) -> Vec<String> {
-    themes.iter().map(|t| t["id"].as_str().expect("id").to_owned()).collect()
+    themes
+        .iter()
+        .map(|t| t["id"].as_str().expect("id").to_owned())
+        .collect()
 }
 
 fn ids_from(body: &[u8]) -> Vec<String> {
-    ids(serde_json::from_slice::<Value>(body).expect("json")["themes"].as_array().expect("array"))
+    ids(
+        serde_json::from_slice::<Value>(body).expect("json")["themes"]
+            .as_array()
+            .expect("array"),
+    )
 }
 
 /// The Python's `.title()` for a hyphenated name: each word capitalised.
 fn title_case(name: &str) -> String {
-    name.split('-').map(capitalise).collect::<Vec<_>>().join("-")
+    name.split('-')
+        .map(capitalise)
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 fn capitalise(word: &str) -> String {
     let mut chars = word.chars();
-    let mut out = chars.next().map_or_else(String::new, |first| first.to_uppercase().collect());
+    let mut out = chars
+        .next()
+        .map_or_else(String::new, |first| first.to_uppercase().collect());
     out.push_str(chars.as_str());
     out
 }

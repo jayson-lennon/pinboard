@@ -36,12 +36,17 @@ pub async fn probe(url: &str) -> Result<(Kind, String), String> {
         Ok(ctype) => ctype,
         // A HEAD refused outright (405/501) or never answered is retried as a GET. Any
         // other status is the answer on both attempts.
-        Err(refused) if refused.retry_as_get() => {
-            content_type(&client, url, reqwest::Method::GET).await.map_err(status_to_error)?
-        }
+        Err(refused) if refused.retry_as_get() => content_type(&client, url, reqwest::Method::GET)
+            .await
+            .map_err(status_to_error)?,
         Err(answer) => return Err(status_to_error(answer)),
     };
-    let ctype = ctype.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ctype = ctype
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if is_pdf_path(url) {
         return Ok((Kind::File, "application/pdf".into()));
     }
@@ -79,8 +84,17 @@ fn status_to_error(error: ProbeError) -> String {
 
 /// The `Content-Type` of `url`'s reply to `method`, from one request. The response is
 /// dropped the moment the headers are read: a GET's body is abandoned, not downloaded.
-async fn content_type(client: &reqwest::Client, url: &str, method: reqwest::Method) -> Result<String, ProbeError> {
-    let response = client.request(method, url).header("Accept", "*/*").send().await.map_err(|e| ProbeError::Transport(e.to_string()))?;
+async fn content_type(
+    client: &reqwest::Client,
+    url: &str,
+    method: reqwest::Method,
+) -> Result<String, ProbeError> {
+    let response = client
+        .request(method, url)
+        .header("Accept", "*/*")
+        .send()
+        .await
+        .map_err(|e| ProbeError::Transport(e.to_string()))?;
     let status = response.status();
     if !status.is_success() {
         return Err(ProbeError::Status(status.as_u16()));
@@ -95,7 +109,13 @@ async fn content_type(client: &reqwest::Client, url: &str, method: reqwest::Meth
 
 /// Whether the URL's path ends in `.pdf`, case-insensitively, query and fragment dropped.
 fn is_pdf_path(url: &str) -> bool {
-    let path = url.split('#').next().unwrap_or(url).split('?').next().unwrap_or(url);
+    let path = url
+        .split('#')
+        .next()
+        .unwrap_or(url)
+        .split('?')
+        .next()
+        .unwrap_or(url);
     std::path::Path::new(path)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))

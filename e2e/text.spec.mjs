@@ -336,7 +336,7 @@ test('the theme picker lists the themes of the active mode and sits next to the 
 });
 
 test('a theme folder dropped into the live project appears in the picker without a rebuild', async ({ page, pinboard }) => {
-  // Given the running project, with a new dark theme FOLDER (theme.css + its own palette) and a broken loose file written into build/themes/
+  // Given the running project, with a new dark theme FOLDER (theme.css + its own palette) and a broken loose file written into themes/
   pinboard.dropInTheme('sepia', SEPIA, SEPIA_PALETTE);
   pinboard.dropInTheme('broken.css', BROKEN);
   pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });

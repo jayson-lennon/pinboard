@@ -1,6 +1,9 @@
 //! `POST /save`, ported test for test from `test/test_server.py`.
 
-#![allow(clippy::expect_used, reason = "arranging a test fixture is the test's own claim")]
+#![allow(
+    clippy::expect_used,
+    reason = "arranging a test fixture is the test's own claim"
+)]
 #![allow(clippy::panic, reason = "a failed arrangement is a failed test")]
 
 use std::sync::Arc;
@@ -24,7 +27,10 @@ impl Serve {
         let project = Arc::new(Project::open(dir.path()).expect("open"));
         let mut host = SliceHost::new(Arc::clone(&project));
         pinboard_board::activate(&mut host);
-        Self { dir, router: host.finish() }
+        Self {
+            dir,
+            router: host.finish(),
+        }
     }
 
     fn board(&self) -> Option<Vec<u8>> {
@@ -32,10 +38,22 @@ impl Serve {
     }
 
     async fn post(&self, path: &str, body: &[u8]) -> (StatusCode, Vec<u8>) {
-        let request = Request::builder().method("POST").uri(path).body(Body::from(body.to_vec())).expect("request");
-        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request).await.expect("oneshot");
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .body(Body::from(body.to_vec()))
+            .expect("request");
+        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request)
+            .await
+            .expect("oneshot");
         let status = response.status();
-        let body = response.into_body().collect().await.expect("body").to_bytes().to_vec();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec();
         (status, body)
     }
 }
@@ -103,7 +121,8 @@ async fn save_overwrites_the_existing_file() {
     serve.post("/save", br#"{"n": 2}"#).await;
 
     // Then the file is the second board.
-    let board = serde_json::from_slice::<serde_json::Value>(&serve.board().expect("board")).expect("json");
+    let board =
+        serde_json::from_slice::<serde_json::Value>(&serve.board().expect("board")).expect("json");
     assert_eq!(board, serde_json::json!({ "n": 2 }));
 }
 

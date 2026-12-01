@@ -58,10 +58,17 @@ pub fn themes() -> Vec<EmbeddedTheme> {
         .iter()
         .filter(|a| a.path.starts_with("themes/") && a.path.ends_with("/theme.css"))
         .map(|a| {
-            let id = a.path.trim_start_matches("themes/").trim_end_matches("/theme.css").to_lowercase();
+            let id = a
+                .path
+                .trim_start_matches("themes/")
+                .trim_end_matches("/theme.css")
+                .to_lowercase();
             EmbeddedTheme {
-                css: a.path.to_owned(),
-                palette: find(&format!("themes/{id}/palette.json")).map(|_| format!("themes/{id}/palette.json")),
+                // Relative to themes/, as the listing has always named them: the client
+                // prefixes `themes/` itself.
+                css: format!("{id}/theme.css"),
+                palette: find(&format!("themes/{id}/palette.json"))
+                    .map(|_| format!("{id}/palette.json")),
                 id,
             }
         })
@@ -89,12 +96,23 @@ mod tests {
         let themes = super::themes();
 
         // Then each `themes/<id>/theme.css` is one entry, and the palette is named when present.
-        let folders: Vec<&str> = ASSETS.iter().map(|a| a.path).filter(|p| p.starts_with("themes/") && p.ends_with("/theme.css")).collect();
+        let folders: Vec<&str> = ASSETS
+            .iter()
+            .map(|a| a.path)
+            .filter(|p| p.starts_with("themes/") && p.ends_with("/theme.css"))
+            .collect();
         assert_eq!(themes.len(), folders.len());
         for theme in &themes {
-            let has_palette = ASSETS.iter().any(|a| a.path == format!("themes/{}/palette.json", theme.id));
+            let has_palette = ASSETS
+                .iter()
+                .any(|a| a.path == format!("themes/{}/palette.json", theme.id));
             assert_eq!(theme.palette.is_some(), has_palette, "{}", theme.id);
-            assert_eq!(theme.css, format!("themes/{}/theme.css", theme.id));
+            // Relative to themes/, as the client expects to prefix them.
+            assert_eq!(theme.css, format!("{}/theme.css", theme.id));
+            assert_eq!(
+                theme.palette,
+                has_palette.then(|| format!("{}/palette.json", theme.id))
+            );
         }
     }
 
@@ -105,7 +123,14 @@ mod tests {
         let ids: Vec<String> = super::themes().into_iter().map(|t| t.id).collect();
 
         // Then the seven in the repo's themes/ are all there.
-        for id in ["catppuccin-latte", "catppuccin-mocha", "github-dark", "github-light", "one-light", "sonokai"] {
+        for id in [
+            "catppuccin-latte",
+            "catppuccin-mocha",
+            "github-dark",
+            "github-light",
+            "one-light",
+            "sonokai",
+        ] {
             assert!(ids.iter().any(|i| i == id), "{id} missing: {ids:?}");
         }
     }
