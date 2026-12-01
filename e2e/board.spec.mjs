@@ -969,7 +969,7 @@ test('the cursor over a rotation zone is an image cursor, not a hand', async ({ 
   const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
   await selectItem(page, id);
   // When the zone's computed cursor is read
-  const cursor = await page.locator(`.item[data-id="${id}"] .handle[data-handle="rotate-se"]`).evaluate((el) => getComputedStyle(el).cursor);
+  const cursor = await page.locator(`.item[data-id="${id}"] .handle[data-handle="rotate-se"]`).evaluate((el) => getComputedStyle(el, '::before').cursor);
   // Then it is a URL image (the curved arrow), with grab only as the fallback
   expect(cursor.startsWith('url(')).toBe(true);
   expect(cursor).not.toBe('grab');
@@ -1071,7 +1071,7 @@ test('with the debug flag on, every handle is tinted', async ({ page, pinboard }
   const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
   await selectItem(page, id);
   // When each handle's computed background is read
-  const bgs = await page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.kind, getComputedStyle(h).backgroundColor])), id);
+  const bgs = await page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.kind, getComputedStyle(h, '::before').backgroundColor])), id);
   // Then both kinds carry a tint, not transparent and not the plain white grip
   expect(bgs.resize).toMatch(/rgba?\(/);
   expect(bgs.resize).not.toBe('rgb(255, 255, 255)');
@@ -1169,4 +1169,30 @@ test('the painted grip shows over the filename chip, and the chip\'s pushpin sti
   expect(r.gripZ).toBeGreaterThan(r.chipZ);
   expect(r.handleTransform).toBe('none');
   expect(r.pinHit).toBe('item-pin');
+});
+
+test('every handle sits on its own corner: the four rotation zones are not piled on the NW grip', async ({ page, pinboard }) => {
+  // Given a selected image item with known corners
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 300, y: 250 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].id);
+  await selectItem(page, id);
+  const centres = await page.evaluate((id) => {
+    const b = document.getElementById('app').__pinboard.board, it = b.store.tab.items.find((i) => i.id === id);
+    const corner = (dx, dy) => b.camera.toScreen(it.x + dx * it.w, it.y + dy * it.h);
+    const want = { nw: corner(0, 0), ne: corner(1, 0), sw: corner(0, 1), se: corner(1, 1) };
+    const got = {};
+    for (const h of document.querySelectorAll(`.item[data-id="${id}"] .handle`)) {
+      const r = h.getBoundingClientRect(); got[h.dataset.handle] = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    return { want, got };
+  }, id);
+  // When each handle's centre is compared with its corner's
+  const off = Object.entries(centres.got).filter(([name, c]) => {
+    const k = name.replace('rotate-', ''); return Math.abs(c.x - centres.want[k].x) > 0.5 || Math.abs(c.y - centres.want[k].y) > 0.5;
+  }).map(([name]) => name);
+  // Then every one — grips and rotation zones alike — is on the corner it is named for
+  expect(off).toEqual([]);
 });

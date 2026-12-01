@@ -160,6 +160,8 @@ test('with the debug flag on, the stylesheet tints both the resize grip and the 
   const css = readFileSync(new URL('./board.css', import.meta.url), 'utf8');
   // When the debug rules are looked for
   // Then each handle kind has one, keyed on the flag the boot writes to <html>
-  assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="resize"\]\s*\{[^}]*background:/);
-  assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="rotate"\]\s*\{[^}]*background:/);
+  // The tint is on the hit surface (::before), which carries the clip: tinting .handle itself
+  // would colour the whole square box, not the shape a press can land on.
+  assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="resize"\]::before\s*\{[^}]*background:/);
+  assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="rotate"\]::before\s*\{[^}]*background:/);
 });
