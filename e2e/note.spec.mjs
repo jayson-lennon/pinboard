@@ -883,3 +883,20 @@ test('the right-edge grip is the bare orange block, not a circle with a glyph on
   expect(e.glyphW).toBeLessThan(e.w);
   expect(e.color).not.toBe('rgba(0, 0, 0, 0)');
 });
+
+test('the right-edge block turns with the note, staying parallel to the edge it drags', async ({ page, pinboard }) => {
+  // Given a note at 0 degrees, and the same note rotated 30 degrees, each selected in turn
+  const block = (page) => page.locator('.item[data-id="n1"] .handle[data-handle="e"] > .handle-grip').evaluate((el) => ({ transform: getComputedStyle(el).transform, w: el.getBoundingClientRect().width }));
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  const upright = await block(page);
+  await page.evaluate(() => { document.getElementById('app').__pinboard.store.tab.items[0].rotation = 30; document.getElementById('app').__pinboard.board.render(); });
+  await selectItem(page, 'n1');
+  const turned = await block(page);
+  // When the two are compared
+  // Then the block does not undo the note's rotation (a corner grip's paint does): its own
+  // transform is none, and its square box has turned with the note — a square tilted 30° has
+  // a screen box (cos30 + sin30) = 1.366 times its side, which is exactly what is measured
+  expect(turned.transform).toBe('none');
+  expect(turned.w / upright.w).toBeCloseTo(Math.cos(Math.PI / 6) + Math.sin(Math.PI / 6), 2);
+});

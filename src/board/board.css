@@ -319,7 +319,10 @@
   transform: rotate(var(--counter, 0deg));
 }
 
+/* The PAINTED grip is half the hit area's diameter, centred in it (inset 25%): the eye is
+   shown a small circle while the grab area around it stays the comfortable 32px. */
 .handle[data-kind="resize"] > .handle-grip {
+  inset: 25%;
   background: var(--on-accent); border: 1.5px solid var(--accent);
   box-shadow: 0 1px 3px var(--shadow);
 }
@@ -335,9 +338,13 @@
   clip-path: polygon(35% 0, 100% 0, 100% 100%, 35% 100%);
 }
 
+/* The edge grip's block turns WITH the box — it is parallel to the edge it drags, so on a
+   rotated note it is rotated too. It is the one painted part that does not counter-rotate,
+   and it fills its hit area (it is a glyph, not a circle). */
 .handle[data-handle="e"] > .handle-grip {
-  background: none; border: 0; box-shadow: none; border-radius: 0;
+  inset: 0; background: none; border: 0; box-shadow: none; border-radius: 0;
   display: grid; place-items: center;
+  transform: none;
 }
 
 .handle[data-handle="e"] > .handle-grip::before {

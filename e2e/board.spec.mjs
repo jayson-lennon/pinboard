@@ -914,20 +914,24 @@ test('a corner grip is a circle that overlaps the item, and the rotation zone un
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
   const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
   await selectItem(page, id);
-  const hb = await handleBoxes(page, id);
+  const hb = await handleBoxes(page, id);                      // the painted parts
+  const areas = await page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.handle, h.getBoundingClientRect().toJSON()])), id);   // the hit areas
   const item = await box(page, id);
-  // When the SE grip and its rotation zone are measured against the item's SE corner
-  const grip = hb.se, zone = hb['rotate-se'];
-  // Then the grip is round, comfortably larger than the old 12px grip, and its top-left
+  // When the SE grip's hit area, its painted circle and its rotation zone are measured
+  const grip = hb.se, area = areas.se, zone = areas['rotate-se'];
+  // Then the hit area is a round, comfortable grab (not the old 12px), and its top-left
   // quadrant lies inside the item
+  expect(Math.abs(area.width - area.height)).toBeLessThan(1);
+  expect(area.width).toBeGreaterThanOrEqual(24);
+  expect(area.x).toBeLessThan(item.x + item.width);
+  expect(area.y).toBeLessThan(item.y + item.height);
+  // And the painted circle is round and exactly half the hit area's diameter
   expect(Math.abs(grip.width - grip.height)).toBeLessThan(1);
-  expect(grip.width).toBeGreaterThanOrEqual(24);
-  expect(grip.x).toBeLessThan(item.x + item.width);
-  expect(grip.y).toBeLessThan(item.y + item.height);
+  expect(grip.width / area.width).toBeCloseTo(0.5, 1);
   // And the zone is a larger circle on the same corner, with a live ring wide enough to
-  // grab: the band outside the grip is at least 24px on a full-size item
-  expect(zone.width).toBeGreaterThan(grip.width);
-  expect((zone.width - grip.width) / 2).toBeGreaterThanOrEqual(24);
+  // grab: the band outside the hit area is at least 24px on a full-size item
+  expect(zone.width).toBeGreaterThan(area.width);
+  expect((zone.width - area.width) / 2).toBeGreaterThanOrEqual(24);
   expect(zone.x + zone.width / 2).toBeCloseTo(grip.x + grip.width / 2, 0);
   expect(zone.y + zone.height / 2).toBeCloseTo(grip.y + grip.height / 2, 0);
 });
