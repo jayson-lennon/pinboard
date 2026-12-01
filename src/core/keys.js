@@ -4,7 +4,7 @@ export const CONFIG = {
     // Alt is the default; some Wayland window managers grab Alt+drag (see README, "Interact").
     interactModifier: 'alt',
     // Palette shown in the toolbar. First entry is the default stroke color.
-    palette: ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#32adee', '#4f8cff', '#af52de', '#ffffff', '#1b1d22'],
+    palette: ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#32adee', '#4f8cff', '#af52de'],
     defaultColor: '#ff3b30',
     defaultWidth: 4,
     // Rotation of the board grid, in degrees from horizontal (1–89). The lattice is symmetric
