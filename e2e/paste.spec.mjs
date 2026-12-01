@@ -56,19 +56,26 @@ test('pasting HTML with an <img src> downloads the picture into media/ and makes
 });
 
 // ---------- a URL ----------
+// A pasted URL is captured at once (server job → SingleFile CLI). These tests are about the
+// link card itself, which is the state after a capture that failed; so each pastes an
+// address on a closed local port — the server's probe is refused at once, offline, and the
+// link stays. No switch exists for this (the capture is always on); the arrangement is the
+// unreachable host. DEAD = a port nothing listens on.
+const DEAD = 'http://127.0.0.1:1';
+const deadLink = async (page, path) => { await pasteClipboard(page, { text: DEAD + path }); await waitCount(page, 1); };
+
 
 test('pasting an https URL creates a link item that shows the URL and opens it in a new tab', async ({ page, pinboard }) => {
   // Given an empty board
   await openPage(pinboard);
   // When a bare URL is pasted
-  await pasteClipboard(page, { text: 'https://example.com/a/b?c=d' });
-  await waitCount(page, 1);
+  await deadLink(page, '/a/b?c=d');
   // Then there is one link item whose anchor shows the whole URL and targets a new tab
   const [it] = await items(page);
   expect(it.type).toBe('link');
   const a = linkAnchor(page, it.id);
-  await expect(a).toHaveText('https://example.com/a/b?c=d');
-  await expect(a).toHaveAttribute('href', 'https://example.com/a/b?c=d');
+  await expect(a).toHaveText(DEAD + '/a/b?c=d');
+  await expect(a).toHaveAttribute('href', DEAD + '/a/b?c=d');
   await expect(a).toHaveAttribute('target', '_blank');
   await expect(a).toHaveAttribute('rel', 'noopener');
 });
@@ -76,8 +83,7 @@ test('pasting an https URL creates a link item that shows the URL and opens it i
 test('a link item is clickable only in INTERACT: the shield covers it until the item is double-clicked', async ({ page, pinboard }) => {
   // Given a link item on the board
   await openPage(pinboard);
-  await pasteClipboard(page, { text: 'https://example.com' });
-  await waitCount(page, 1);
+  await deadLink(page, '/');
   const [it] = await items(page);
   // When the element at the middle of the link's box is read before and after a double-click
   const box = await page.locator(`.item[data-id="${it.id}"]`).boundingBox();
@@ -105,12 +111,13 @@ test('a short address makes a narrow card, no wider than it needs to be', async 
   // Given an empty board
   await openPage(pinboard);
   // When a short URL is pasted
-  await pasteClipboard(page, { text: 'https://x.dev' });
-  await waitCount(page, 1);
-  // Then the card is at the minimum width and only one line tall — not a fixed 480×160 card
+  await deadLink(page, '/x');
+  // Then the card is only one line tall and well under the maximum width — not a fixed
+  // 480×160 card. (The exact minimum is fitWidth's, proved in the unit tier; a dead address
+  // cannot be as short as https://x.dev, so the width here is that address's own.)
   const [it] = await items(page);
   const box = await cardBox(page, it.id);
-  expect(Math.round(box.width)).toBe(160);
+  expect(box.width).toBeLessThan(300);
   expect(box.height).toBeLessThan(60);
 });
 
@@ -133,14 +140,13 @@ test('a long address makes a card at the maximum width that wraps and grows tall
 test('the card shows a globe before the address', async ({ page, pinboard }) => {
   // Given a pasted link
   await openPage(pinboard);
-  await pasteClipboard(page, { text: 'https://example.com' });
-  await waitCount(page, 1);
+  await deadLink(page, '/');
   // When the card's content is read
   const [it] = await items(page);
   const card = page.locator(`.item[data-id="${it.id}"] .item-link`);
   // Then a globe comes first, and the address follows it
   await expect(card.locator('.item-link-icon')).toHaveText('🌐');
-  await expect(card.locator('a.item-link-url')).toHaveText('https://example.com');
+  await expect(card.locator('a.item-link-url')).toHaveText(DEAD + '/');
   const [first, second] = await card.evaluate((el) => [el.firstChild.className, el.lastChild.className]);
   expect(first).toContain('item-link-icon');
   expect(second).toContain('item-link-url');
@@ -149,8 +155,7 @@ test('the card shows a globe before the address', async ({ page, pinboard }) => 
 test('a wrapped address keeps every line beside the globe, not under it', async ({ page, pinboard }) => {
   // Given a long address pasted, so its card wraps to several lines
   await openPage(pinboard);
-  await pasteClipboard(page, { text: 'https://example.com/' + 'a-very-long-path-segment/'.repeat(12) });
-  await waitCount(page, 1);
+  await deadLink(page, '/' + 'a-very-long-path-segment/'.repeat(12));
   // When the left edge of every rendered line of the address is read against the card
   const [it] = await items(page);
   const geom = await page.evaluate((id) => {
@@ -180,19 +185,20 @@ test('a wrapped address keeps every line beside the globe, not under it', async 
 });
 
 test('a link card, once made, keeps its box across a reload', async ({ page, pinboard }) => {
-  // Given a short link whose card was sized to its address, saved
+  // Given a link whose card was sized to its address, saved
   const before = JSON.stringify(pinboard.savedBoard());
   await openPage(pinboard);
-  await pasteClipboard(page, { text: 'https://x.dev' });
-  await waitCount(page, 1);
+  await deadLink(page, '/x');
   await waitForSavedBoard(pinboard, before);
   const [it] = await items(page);
+  const boxBefore = await cardBox(page, it.id);
   // When the page is reloaded
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
   // Then the card is the same box — the size was fixed at creation and is not re-derived
-  const box = await cardBox(page, it.id);
-  expect(Math.round(box.width)).toBe(160);
+  const boxAfter = await cardBox(page, it.id);
+  expect(Math.round(boxAfter.width)).toBe(Math.round(boxBefore.width));
+  expect(Math.round(boxAfter.height)).toBe(Math.round(boxBefore.height));
 });
 
 // ---------- a file path ----------
@@ -332,14 +338,13 @@ test('a link item survives a reload, duplicates with Ctrl+D and undoes with Ctrl
   // Given a link item, saved
   const before = JSON.stringify(pinboard.savedBoard());
   await openPage(pinboard);
-  await pasteClipboard(page, { text: 'https://example.com' });
-  await waitCount(page, 1);
+  await deadLink(page, '/');
   await waitForSavedBoard(pinboard, before);
   // When the page is reloaded
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
   // Then the link is back on screen with its address
-  await expect(page.locator('a.item-link-url')).toHaveText('https://example.com');
+  await expect(page.locator('a.item-link-url')).toHaveText(DEAD + '/');
   // And duplicating it makes two, and undo makes one again
   const [it] = await items(page);
   await selectItem(page, it.id);

@@ -165,12 +165,62 @@ test('missingThemeVars reports every theme variable a theme leaves out', () => {
   // Given a theme block that defines only --bg.
   const css = '{--bg:0}';
 
-  // When the gaps are listed.
-  const missing = missingThemeVars(css);
+  // When the gaps are listed strictly, as the build lists them.
+  const missing = missingThemeVars(css, { strict: true });
 
-  // Then every other theme variable is reported.
+  // Then every other theme variable is reported, the optional ones included.
   assert.deepEqual(missing, THEME_VARS.filter((v) => v !== '--bg'));
 });
+
+test('missingThemeVars forgives the optional timer variables a dropped-in theme predates', () => {
+  // Given a theme block that defines every core variable and none of the four timer ones
+  const css = `{${THEME_VARS.filter((v) => !v.startsWith('--timer-')).map((v) => `${v}:0`).join(';')}}`;
+
+  // When the gaps are listed without strict, as discover() lists them for a dropped-in file
+  const missing = missingThemeVars(css);
+
+  // Then there are none — the :root fallback backstops the timer colours
+  assert.deepEqual(missing, []);
+});
+
+test('missingThemeVars, strict, still demands the timer variables of a shipped theme', () => {
+  // Given the same block, with every core variable and none of the four timer ones
+  const css = `{${THEME_VARS.filter((v) => !v.startsWith('--timer-')).map((v) => `${v}:0`).join(';')}}`;
+
+  // When the gaps are listed strictly, as the build lists them for themes that ship
+  const missing = missingThemeVars(css, { strict: true });
+
+  // Then all three timer variables are reported
+  assert.deepEqual(missing, ['--timer-green', '--timer-yellow', '--timer-red']);
+});
+
+test('missingThemeVars still rejects a theme that omits a core variable, strict or not', () => {
+  // Given a theme block that omits --fg and every timer variable
+  const css = `{${THEME_VARS.filter((v) => v !== '--fg' && !v.startsWith('--timer-')).map((v) => `${v}:0`).join(';')}}`;
+
+  // When the gaps are listed without strict
+  const missing = missingThemeVars(css);
+
+  // Then --fg is reported, because no fallback makes a theme without a foreground colour
+  assert.deepEqual(missing, ['--fg']);
+});
+
+// One test per timer stage per shipped theme, so a failure names both. The completeness
+// check above already enforces the mechanism; this names the four the tab timer reads.
+for (const file of themeFiles) {
+  for (const v of ['--timer-green', '--timer-yellow', '--timer-red']) {
+    test(`${file} defines the tab timer's ${v}`, () => {
+      // Given the theme file's text.
+      const css = cssOf(file);
+
+      // When looking for the variable's declaration.
+      const found = new RegExp(`${v}\\s*:\\s*#[0-9a-fA-F]{3,8}\\s*;`).test(css);
+
+      // Then it is there, as a hex colour, so the timer tint is a colour and not a placeholder.
+      assert.ok(found, `${file} declares ${v}`);
+    });
+  }
+}
 
 // ---------- the shipped themes/ folder ----------
 
@@ -450,6 +500,20 @@ test('discover() never throws for a bad theme file', async () => {
   assert.equal(outcome.ok, true, 'discover() resolved');
   assert.deepEqual(outcome.r, []);
   assert.equal(warnings.length, 1);
+});
+
+test('discover() loads a dropped-in theme that predates the timer variables, without a warning', async () => {
+  // Given a listing holding one shipped theme and an end user's file written before the four
+  // timer variables existed — every core variable, none of the optional ones.
+  const old = `/* theme name="Old" mode=dark tm=sonokai */\n[data-theme=old]{${THEME_VARS.filter((v) => !v.startsWith('--timer-')).map((v) => `${v}:#123456`).join(';')}}`;
+  const files = { 'dark.css': GOOD('Dark'), 'old.css': old };
+
+  // When the themes are discovered, with console.warn captured.
+  const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files) }));
+
+  // Then both load and nothing is warned — the :root fallback supplies the timer colours.
+  assert.deepEqual(records.map((r) => r.id), ['dark', 'old']);
+  assert.deepEqual(warnings, []);
 });
 
 // A server that lists `extra` besides dark.css, serves dark.css, and 404s everything else.

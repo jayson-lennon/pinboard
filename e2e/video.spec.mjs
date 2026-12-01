@@ -32,7 +32,10 @@ async function dropVideo(page, pinboard) {
 // loaded machine can stall for a long time — and the fact under test is "it plays", not "the
 // promise resolved". Waiting on `!paused` bounds a stall to a short, named failure.
 async function play(page) {
-  await page.evaluate(() => { document.querySelector('video').play(); });
+  // The promise is caught in the page, as the app's own play() is: a range that stops the
+  // video on the next frame rejects it ("interrupted by a call to pause()"), and an unhandled
+  // rejection there is a pageerror, which fails the test for a reason that is not the app's.
+  await page.evaluate(() => { document.querySelector('video').play().catch(() => {}); });
   await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused; }, null, { timeout: 6000 });
 }
 
@@ -77,21 +80,22 @@ test('Home on a selected video shows a toast naming the new start mark', async (
 });
 
 test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
-  // Given a video with marks 2..4 and the playhead at 2
+  // Given a video with marks 2..4, playing from the start mark
   await dropVideo(page, pinboard);
   await seek(page, 2);
   await page.keyboard.press('Home');
   await seek(page, 4);
   await page.keyboard.press('End');
   await seek(page, 2);
-  // When it plays for longer than the range
   await play(page);
-  await page.waitForTimeout(600);
+  // When the playhead reaches the end mark while playing. The playhead is moved there by a
+  // seek rather than by waiting for the media clock to run two seconds: the stop is driven
+  // by timeupdate/seeked/requestAnimationFrame on the ELEMENT (video/index.js), so a seek to
+  // just before the mark is the same event to the app as playing up to it — and it costs no
+  // wall time, which a headless media thread under contention does not reliably provide.
   const during = await videoEl(page);
-  // The range is 2s long, but a headless media clock runs slower than wall time while the
-  // tier's other workers contend for the CPU. The wait returns as soon as the video pauses —
-  // it costs nothing on a quiet machine — so the budget is the test's default, not 2s + slack.
-  await page.waitForFunction(() => document.querySelector('video').paused, null);
+  await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
+  await page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 5000 });
   // Then it was playing inside the range, then paused back at the start mark
   expect(during.paused).toBe(false);
   expect(during.t).toBeGreaterThanOrEqual(2);

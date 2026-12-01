@@ -126,3 +126,73 @@ test('the resize handle is centred on the rail\'s inner edge while docked left',
   expect(Math.abs(centre - rail.right)).toBeLessThanOrEqual(1);
   expect(Math.abs((handle.right - rail.right) - 6)).toBeLessThanOrEqual(1);
 });
+
+// ---------- the accent bar ----------
+// The active tab's accent bar is a ::before pseudo-element on .tab, in the tab bar's padding;
+// the timer colour is the .tab-body's background inside it. The geometry is read from the
+// computed style and both boxes, so the gap between bar and colour is asserted as a distance.
+const accentBar = (page) => page.evaluate(() => {
+  const el = document.querySelector('#rail .tab.active');
+  const r = el.getBoundingClientRect();
+  const body = el.querySelector('.tab-body').getBoundingClientRect();
+  const cs = getComputedStyle(el, '::before');
+  const w = parseFloat(cs.width);
+  const top = parseFloat(cs.top);
+  const side = document.getElementById('app').dataset.railSide;
+  // The bar's x-span relative to the tab bar, on whichever edge it sits.
+  const x0 = side === 'right' ? parseFloat(cs.left) : r.width - parseFloat(cs.right) - w;
+  const x1 = x0 + w;
+  // The body's x-span relative to the tab bar.
+  const bx0 = body.left - r.left;
+  const bx1 = body.right - r.left;
+  return { w, top, x0, x1, bx0, bx1, side, width: r.width, height: r.height };
+});
+
+test('the accent bar is a 6px bar with a gap from the edge and from the colour, docked right', async ({ page, pinboard }) => {
+  // Given a board docked right, so the canvas is to the rail's left
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the active tab's accent bar and tinted body are measured
+  const bar = await accentBar(page);
+  // Then the bar is 6px wide, 3px in from the canvas-facing edge and the top, and sits between
+  // that edge and the body with a gap on its inner side too
+  expect(bar.w).toBe(6);
+  expect(bar.top).toBe(3);
+  expect(bar.x0).toBe(3);
+  expect(bar.x1).toBeLessThan(bar.bx0);
+  expect(bar.bx0 - bar.x1).toBeGreaterThanOrEqual(3);
+});
+
+test('the accent bar moves to the other edge, with the same gaps, when the rail is docked left', async ({ page, pinboard }) => {
+  // Given a board docked right
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the dock pill flips the rail to the left, so the canvas is to its right
+  await page.click('#rail .tab-dock');
+  await expect(page.locator('#rail .tab-dock')).toHaveAttribute('title', 'Dock rail right');
+  const bar = await accentBar(page);
+  // Then the bar is 3px in from the right edge, the body is to its left, with a gap between
+  expect(bar.w).toBe(6);
+  expect(bar.x1).toBe(bar.width - 3);
+  expect(bar.bx1).toBeLessThan(bar.x0);
+  expect(bar.x0 - bar.bx1).toBeGreaterThanOrEqual(3);
+});
+
+test('the accent bar is in the theme accent, not the timer colour', async ({ page, pinboard }) => {
+  // Given a board under the default dark theme
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the accent bar's colour and the theme accent are read
+  const colours = await page.evaluate(() => ({
+    bar: getComputedStyle(document.querySelector('#rail .tab.active'), '::before').backgroundColor,
+    accent: getComputedStyle(document.getElementById('app')).getPropertyValue('--accent').trim(),
+  }));
+  // Then the bar is the accent colour
+  expect(colours.bar).toBe(hexToRgb(colours.accent));
+});
+
+// A #rrggbb string as the rgb() form getComputedStyle returns.
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}

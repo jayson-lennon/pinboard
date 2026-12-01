@@ -2,7 +2,7 @@
 // The iframe is always shielded by the board (shield is a sibling the board adds).
 //
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
-import { mediaUrl, placeholder } from '../common.js';
+import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CHIP } from '../common.js';
 
 export const type = 'html';
 export const extensions = ['html', 'htm'];
@@ -10,9 +10,13 @@ export const keys = [];
 
 export const mime = (file) => file?.type === 'text/html';
 
-// An HTML item carries no fields beyond the shared geometry.
-export const normalize = () => ({});
-export const serialize = () => ({});
+// An HTML item's own fields are only the capture field: `url` is set when the page was
+// captured from that address (a dropped file has none, and so no re-download button).
+const fields = withCaptureFields();
+export const normalize = fields.normalize;
+export const serialize = fields.serialize;
+export const copy = fields.copy;
+export const chipControls = CAPTURE_CHIP;
 
 export const initialSize = () => ({ w: 960, h: 640 });
 
@@ -34,6 +38,10 @@ export function mount(item) {
     el: frame,
     kind: 'html',
     setInteract(on) { frame.tabIndex = on ? 0 : -1; },
+    // The same file, fetched again: a re-download overwrote it in media/ and the frame would
+    // otherwise keep showing the page it loaded. Navigating to the same URL re-reads it (the
+    // server answers media/ with no-cache, so the browser revalidates rather than reuse).
+    reload() { frame.src = mediaUrl(item.src); },
     destroy() { frame.removeAttribute('src'); frame.src = 'about:blank'; },
   };
 }

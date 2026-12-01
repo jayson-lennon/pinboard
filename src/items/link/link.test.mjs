@@ -184,3 +184,62 @@ test('a width between the bounds is rounded, never fractional', () => {
   // Then it is a whole number of pixels.
   assert.equal(Number.isInteger(w), true);
 });
+
+// ---------- the capture field ----------
+
+test('a link normalised with a url keeps it', () => {
+  // Given a link record carrying its address
+  // When it is normalised
+  const out = link.normalize({ url: 'https://example.com/a' });
+  // Then the url is kept
+  assert.deepEqual(out, { url: 'https://example.com/a' });
+});
+
+test('a link normalised without a url adds none', () => {
+  // Given a link record with no address remembered, and one with junk
+  // When each is normalised
+  // Then neither grows a url, so the re-download button has nothing to fire at
+  assert.deepEqual(link.normalize({}), {});
+  assert.deepEqual(link.normalize({ url: 42 }), {});
+  assert.deepEqual(link.normalize({ url: '' }), {});
+});
+
+test('a link serialises its url only when it has one', () => {
+  // Given a link with and one without an address
+  // When each is serialised
+  // Then the field appears only when set, so an older board stays byte-identical
+  assert.deepEqual(link.serialize({ url: 'https://example.com/a' }), { url: 'https://example.com/a' });
+  assert.deepEqual(link.serialize({}), {});
+});
+
+test('a link normalised with scripts true keeps it, and anything else is dropped', () => {
+  // Given records with the box ticked, unticked, and junk
+  // When each is normalised
+  // Then only a literal true survives: absent is the default, blocked, and never written
+  assert.deepEqual(link.normalize({ scripts: true }), { scripts: true });
+  assert.deepEqual(link.normalize({ scripts: false }), {});
+  assert.deepEqual(link.normalize({ scripts: 'yes' }), {});
+});
+
+test('a link serialises scripts only when ticked', () => {
+  // Given a link with the box ticked and one without
+  // When each is serialised
+  // Then the field appears only when set
+  assert.deepEqual(link.serialize({ scripts: true }), { scripts: true });
+  assert.deepEqual(link.serialize({ scripts: false }), {});
+});
+
+test('a duplicated link is not marked as capturing', () => {
+  // Given a link whose capture is running
+  // When it is copied
+  const c = link.copy({ id: 'a', src: 'https://example.com', capturing: true, url: 'https://example.com' });
+  // Then the copy remembers the address but has no running capture of its own
+  assert.equal(c.capturing, undefined);
+  assert.equal(c.url, 'https://example.com');
+  assert.equal(c.id, 'a');
+  // And the scripts choice is a setting of the item, carried to the copy
+  assert.equal(link.copy({ scripts: true }).scripts, true);
+  // But the reload count is not: the copy's view mounts fresh
+  assert.equal(link.copy({ reloads: 3 }).reloads, undefined);
+  assert.equal('reloads' in link.serialize({ reloads: 3 }), false);
+});

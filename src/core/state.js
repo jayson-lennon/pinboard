@@ -10,7 +10,7 @@
 //          'dark' or 'light', which resolve to the renamed themes),
 //   mode: 'light' | 'dark' | 'system' (default 'system' — follows the OS),
 //   currentTab: <index into tabs>,
-//   tabs: [ { id, name, camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
+//   tabs: [ { id, name, limitMinutes (optional; written only when not 5), camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
 // }
 // Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a media/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
@@ -30,7 +30,9 @@
 // always produces the current shape (PDF items get highlights: [] when missing; v2 rects
 // cannot become viewer annotations and load as none — DIVERGENCES D-22). theme/mode were
 // added inside v3 (optional fields): an older board simply loads dark + system. railWidth was
-// added the same way (optional): an older board loads the 200px default.
+// added the same way (optional): an older board loads the 200px default. limitMinutes was
+// added the same way (optional, per tab): an older board loads 5 for every tab, and a tab at
+// the default writes no key so the board stays byte-identical.
 
 export const SCHEMA_VERSION = 3;
 
@@ -67,8 +69,22 @@ export function clampRailWidth(w, max = MAX_RAIL_WIDTH) {
   return Math.min(Math.max(MIN_RAIL_WIDTH, Math.round(max)), Math.max(MIN_RAIL_WIDTH, v));
 }
 
+// A tab's time limit, in minutes. The shell's tab timer turns the elapsed time into a colour
+// relative to this; the default is what every new tab gets and what an older board loads. The
+// floor is a tenth of a minute so a short beat can be half a minute; the ceiling is an hour,
+// past which the colour ramp stops meaning anything to a presenter.
+export const DEFAULT_LIMIT_MIN = 5;
+export const MIN_LIMIT_MIN = 0.1;
+export const MAX_LIMIT_MIN = 60;
+export function clampLimit(v) {
+  // Only a real number counts: a numeric string is junk and loads the default, as with every
+  // other strictly-read field, rather than being coerced.
+  const n = typeof v === 'number' ? v : NaN;
+  return Number.isFinite(n) ? Math.min(MAX_LIMIT_MIN, Math.max(MIN_LIMIT_MIN, n)) : DEFAULT_LIMIT_MIN;
+}
+
 export function makeTab(name = 'Tab') {
-  return { id: uid('tab'), name, camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] };
+  return { id: uid('tab'), name, limitMinutes: DEFAULT_LIMIT_MIN, camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] };
 }
 
 export function emptyBoard(railSide = 'right') {
@@ -208,6 +224,9 @@ export function normalize(raw) {
     tabs: tabs.map((t) => ({
       id: (t && typeof t.id === 'string' && t.id) || uid('tab'),
       name: (t && typeof t.name === 'string' && t.name) || 'Tab',
+      // Optional (added inside v3): a missing or junk limit loads the default. Only a finite
+      // number counts — a string is junk, as with the other strictly-read fields.
+      limitMinutes: clampLimit(t?.limitMinutes),
       camera: {
         x: num(t?.camera?.x, 0),
         y: num(t.camera?.y, 0),
@@ -260,6 +279,10 @@ export function serialize(board) {
     tabs: board.tabs.map((t) => ({
       id: t.id,
       name: t.name,
+      // Written only when it differs from the default, for the same reason `pinned` is written
+      // only when true: a board whose tabs are all at 5 stays byte-identical to one saved before
+      // the field existed, which the preservation fixtures pin.
+      ...(t.limitMinutes !== DEFAULT_LIMIT_MIN ? { limitMinutes: t.limitMinutes } : {}),
       camera: { x: t.camera.x, y: t.camera.y, scale: t.camera.scale },
       items: t.items.map((it) => {
         const type = typeByName(it.type);

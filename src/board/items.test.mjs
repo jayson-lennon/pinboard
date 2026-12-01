@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../core/state.js';
 import * as ops from './items.js';
+import { convertInPlace } from '../core/items.js';
 
 // An item-shaped object the ops accept: the type's normalize is what Store would run, but
 // the ops only ever read id/x/y and push/splice — a plain object with an id is enough.
@@ -348,4 +349,26 @@ test('undoing a reorder restores the order', () => {
   s.history.undo();
   // Then the order is a, b again
   assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b']);
+});
+
+// ---------- a captured item and the add entry ----------
+
+test('an item converted in place after add is undone and redone as the captured item', () => {
+  // Given a link added to the tab, then captured — rewritten in place into an html item
+  const s = new Store();
+  const placed = ops.add(s, item('k', 120, 80, { type: 'link', src: 'https://example.com/p' }));
+  convertInPlace(placed, 'html', 'media/p.html', { w: 960, h: 640 });
+  assert.equal(s.tab.items[0].type, 'html');
+  // When the paste is undone
+  s.history.undo();
+  // Then the item is gone, and the stack holds only the add — the capture made no entry
+  assert.equal(s.tab.items.length, 0);
+  assert.equal(s.history.stack.length, 1);
+  // And when redone, it comes back as the captured html item, at the same corner
+  s.history.redo();
+  assert.equal(s.tab.items.length, 1);
+  assert.equal(s.tab.items[0].type, 'html');
+  assert.equal(s.tab.items[0].src, 'media/p.html');
+  assert.equal(s.tab.items[0].x, 120);
+  assert.equal(s.tab.items[0].y, 80);
 });

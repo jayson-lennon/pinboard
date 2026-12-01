@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyBoard, makeTab } from '../core/state.js';
-import { insertIndex, nextTabName, insertTab, dropIndex, moveTab, uniqueTabName } from './tab-rules.js';
+import { insertIndex, nextTabName, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, formatElapsed, formatLimit, timerText, parseLimit } from './tab-rules.js';
 
 // A board whose tabs are named A, B, C in order, with `current` selected.
 const board = (current = 0) => {
@@ -121,4 +121,153 @@ test('a copied tab name skips taken numbers: "A (copy)" and "A (copy) 2" taken g
   // When A is copied again
   // Then the copy is "A (copy) 3"
   assert.equal(uniqueTabName(builder, 'A (copy)'), 'A (copy) 3');
+});
+
+// ---------- tab timer ----------
+
+// The three stages against a 5-minute limit, each as a fraction of it. The cut-points are the
+// user's: green under 70%, yellow to the limit, red at and past it.
+const MIN = 60_000;
+const STAGES = [
+  ['zero elapsed is green', 0, 'green'],
+  ['just under 70% is green', 3.5 * MIN - 1, 'green'],
+  ['exactly 70% is yellow', 3.5 * MIN, 'yellow'],
+  ['just under the limit is yellow', 5 * MIN - 1, 'yellow'],
+  ['exactly the limit is red', 5 * MIN, 'red'],
+  ['one and a half times the limit is still red', 7.5 * MIN, 'red'],
+];
+
+for (const [what, ms, stage] of STAGES) {
+  test(`timerColor: ${what}`, () => {
+    // Given that much elapsed time against a 5-minute limit
+    // When the timer colour is asked for
+    const got = timerColor(ms, 5);
+    // Then it is the stage the cut-points give
+    assert.equal(got, stage);
+  });
+}
+
+test('timerColor uses the default limit when the limit is junk', () => {
+  // Given a NaN limit and an elapsed time that is just under 70% of the default 5 minutes
+  // When the timer colour is asked for
+  const got = timerColor(209_999, NaN);
+  // Then it reads as green, so a junk limit divides by 5 minutes and not by NaN
+  assert.equal(got, 'green');
+  // And at 70% of the default it is yellow, so the cut really is on the default limit
+  assert.equal(timerColor(210_000, NaN), 'yellow');
+});
+
+test('timerColor treats a non-positive limit as the default', () => {
+  // Given a zero limit and an elapsed time that is exactly 70% of the default 5 minutes
+  // When the timer colour is asked for
+  const got = timerColor(210_000, 0);
+  // Then it reads as yellow, the stage for exactly 70% of 5 minutes
+  assert.equal(got, 'yellow');
+});
+
+test('timerColor keys the stage on the tab\'s own limit, not a shared one', () => {
+  // Given one minute elapsed against a 1-minute limit
+  // When the timer colour is asked for
+  const got = timerColor(60_000, 1);
+  // Then it is red, because the whole limit has run
+  assert.equal(got, 'red');
+});
+
+test('timerColor reads a half-minute limit as thirty seconds', () => {
+  // Given twenty seconds elapsed against a half-minute limit — two thirds through, short of
+  // the 70% cut
+  // When the timer colour is asked for
+  const got = timerColor(20_000, 0.5);
+  // Then it is green, so a decimal limit is a fraction of a minute and not zero
+  assert.equal(got, 'green');
+  // And twenty-two seconds, past the 70% cut of thirty, is yellow
+  assert.equal(timerColor(22_000, 0.5), 'yellow');
+  // And thirty seconds, the whole limit, is red
+  assert.equal(timerColor(30_000, 0.5), 'red');
+});
+
+const CLOCK = [
+  ['zero is 00:00:00', 0, '00:00:00'],
+  ['under a second is 00:00:00', 999, '00:00:00'],
+  ['one second is 00:00:01', 1000, '00:00:01'],
+  ['twelve minutes thirty-four is 00:12:34', 754_000, '00:12:34'],
+  ['one hour two minutes ten is 01:02:10', 3_730_000, '01:02:10'],
+  ['a hundred hours is not capped', 360_000_000, '100:00:00'],
+  ['a negative elapsed is clamped to zero', -5, '00:00:00'],
+  ['a NaN elapsed is zero', NaN, '00:00:00'],
+];
+
+for (const [what, ms, want] of CLOCK) {
+  test(`formatElapsed: ${what}`, () => {
+    // Given that many elapsed milliseconds
+    // When they are formatted
+    const got = formatElapsed(ms);
+    // Then the text is the fixed-width HH:MM:SS form
+    assert.equal(got, want);
+  });
+}
+
+const LIMITS = [
+  ['a whole number is itself', '5', 5],
+  ['a decimal is kept', '7.5', 7.5],
+  ['half a minute is kept', '0.5', 0.5],
+  ['a bare leading dot is half a minute', '.5', 0.5],
+  ['a bare dot with hundredths is kept', '.25', 0.25],
+  ['surrounding space is ignored', ' 3 ', 3],
+  ['zero is clamped up to a tenth of a minute', '0', 0.1],
+  ['ninety is clamped down to sixty', '90', 60],
+  ['an empty entry is null', '', null],
+  ['letters are null', 'abc', null],
+  ['a negative number is null', '-2', null],
+  ['a colon form is null', '1:30', null],
+  ['a unit suffix is null', '5min', null],
+  ['a lone dot is null', '.', null],
+  ['a second dot is null', '0.5.5', null],
+  ['a trailing dot is the whole number', '5.', 5],
+  ['an exponent form is a number', '1e-1', 0.1],
+  ['a hex form is a number', '0x10', 16],
+  ['Infinity is null', 'Infinity', null],
+];
+
+for (const [what, text, want] of LIMITS) {
+  test(`parseLimit: ${what}`, () => {
+    // Given that text from the limit editor
+    // When it is parsed
+    const got = parseLimit(text);
+    // Then it is the clamped number, or null for junk
+    assert.equal(got, want);
+  });
+}
+
+const LIMIT_CLOCK = [
+  ['five minutes is 00:05:00', 5, '00:05:00'],
+  ['a minute and a half is 00:01:30', 1.5, '00:01:30'],
+  ['half a minute is 00:00:30', 0.5, '00:00:30'],
+  ['a junk limit is the default', NaN, '00:05:00'],
+];
+
+for (const [what, limit, want] of LIMIT_CLOCK) {
+  test(`formatLimit: ${what}`, () => {
+    // Given a limit of that many minutes
+    // When it is formatted
+    const got = formatLimit(limit);
+    // Then it is the fixed-width HH:MM:SS form, to the nearest second
+    assert.equal(got, want);
+  });
+}
+
+test('timerText is the elapsed time over the limit', () => {
+  // Given twelve minutes thirty-four elapsed against a limit of one minute twenty-three
+  // When the timer text is built
+  const got = timerText(754_000, 1 + 23 / 60);
+  // Then it reads elapsed, a slash, limit
+  assert.equal(got, '00:12:34 / 00:01:23');
+});
+
+test('timerText shows a half-minute limit as thirty seconds', () => {
+  // Given nothing elapsed against a half-minute limit
+  // When the timer text is built
+  const got = timerText(0, 0.5);
+  // Then the limit reads as thirty seconds, which is what typing 0.5 means
+  assert.equal(got, '00:00:00 / 00:00:30');
 });
