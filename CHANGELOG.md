@@ -24,3 +24,4 @@
 - Add `?debugHandles` query param to visualize handles
 - Add a new rotation cursor.
 - Drawings now appear on initial load with the other items.
+- Imported markdown files now adhere to theme colors.
