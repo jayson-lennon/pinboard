@@ -12,14 +12,15 @@ empty is fine — and holds only the board and its material. Build the binary on
 it from the project folder:
 
 ```
-just build                        # once: the JS bundle and the server binary
-target/release/pinboard           # from the project folder
+just serve                    # from the repo: builds if needed, serves the current folder
+just serve ~/show             # …or any folder — empty is fine
+just serve ~/show 9000        # …on another port
 ```
 
 Then open **http://localhost:8765/** in a browser. Everything lives in that folder:
 `board.json`, and a `media/` folder holding every file you add (created on the first one).
 
-Options:
+The binary alone, anywhere:
 
 ```
 target/release/pinboard --port 9000     # or -p 9000, or just: pinboard 9000

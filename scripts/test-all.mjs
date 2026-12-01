@@ -11,7 +11,7 @@ const root = new URL('..', import.meta.url).pathname;
 const LOG = new URL('../.test-output.log', import.meta.url).pathname;
 
 if (!existsSync(new URL('../build/index.html', import.meta.url))) {
-  console.error('test: build/index.html is missing — run `just build` first (the e2e tier serves the built bundle).');
+  console.error('test: target/release/pinboard is missing — run `just build` first (the e2e tier serves the binary).');
   process.exit(1);
 }
 
@@ -24,7 +24,7 @@ const TIERS = [
   ['e2e', 'scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
   ['keybinds', 'node scripts/check_keybinds.mjs'],
   ['rust', 'cargo test --workspace --no-fail-fast'],
-  ['server', 'python3 -m unittest discover -s test -p "test_*.py"'],
+  ['python', 'python3 -m unittest discover -s test -p "test_*.py"'],
 ];
 
 // Run one command with its stdout+stderr teed into `log`, echoed live. Resolves its exit code.
@@ -59,7 +59,7 @@ const failingNames = {
   unit: (s) => [...s.matchAll(/^\s*✖ (.+?) \(\d+(?:\.\d+)?ms\)$/gm)].map((m) => m[1]),
   e2e: (s) => [...s.matchAll(/^\s*✘\s+\d+\s+\S+\s+›\s+(.+?) \(\d+(?:\.\d+)?m?s\)$/gm)].map((m) => m[1]),
   rust: (s) => [...s.matchAll(/^\s{4}(\S+::\S+)$/gm)].map((m) => m[1]),
-  server: (s) => [...s.matchAll(/^FAIL: (.+?) \((.+)\)$/gm)].map((m) => `${m[1]} (${m[2]})`),
+  python: (s) => [...s.matchAll(/^FAIL: (.+?) \((.+)\)$/gm)].map((m) => `${m[1]} (${m[2]})`),
 };
 const counts = {
   unit: (s) => { const p = s.match(/^ℹ pass (\d+)$/m), f = s.match(/^ℹ fail (\d+)$/m); return p && f ? `${p[1]} passed, ${f[1]} failed` : null; },

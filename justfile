@@ -1,13 +1,32 @@
-# pinboard's recipes. Every build, lint, test and commit command lives here; AGENTS.md
+# pinboard's recipes. Every build, run, lint, test and commit command lives here; AGENTS.md
 # resolves each role to a recipe. Always `just <recipe>` — never invoke a runner directly,
 # so the capture-and-summarise discipline (one run, read the log) is in one place.
 
 # ---- build ----
+#
+# The front-end build runs INSIDE `cargo build`: the assets crate's build.rs runs
+# `node scripts/build.mjs` and embeds the output, so the binary can never serve a stale
+# bundle. Node and npm are therefore build prerequisites of the Rust tree as well. There is
+# deliberately no separate JS-build recipe — a `build/` on disk is a by-product, not an
+# artifact anything serves.
 
-[doc("Build both halves — the JS bundle and the server binary — so the e2e tier serves what the source says.")]
+[doc("Build the server binary in release mode. The JS bundle is built inside cargo and embedded, so the binary is the whole app.")]
 build:
-    node scripts/build.mjs
     cargo build --release -p pinboard
+
+# ---- run ----
+
+# The one recipe a user needs. A project folder is any folder — empty is fine — and holds
+# only board.json and media/. The binary's path is resolved absolutely before the cd so it
+# can be run from any DIR.
+[doc("Build if needed, then serve DIR (default: the current folder) at http://localhost:PORT (default 8765).")]
+serve DIR="." PORT="8765": build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin="{{ absolute_path('target/release/pinboard') }}"
+    mkdir -p '{{DIR}}'
+    echo "pinboard: serving $(cd '{{DIR}}' && pwd) at http://localhost:{{PORT}}/"
+    cd '{{DIR}}' && exec "$bin" {{PORT}}
 
 # ---- lint ----
 
@@ -35,8 +54,8 @@ unit-one FILTER:
 
 # ---- test: e2e (Playwright; ~100 tests, several workers, shuffled) ----
 
-# The e2e tier serves build/, so it builds first: a run against a stale bundle is the
-# trap this recipe exists to prevent.
+# The e2e tier serves the binary (with the bundle embedded), so it builds first: a run
+# against a stale binary is the trap this recipe exists to prevent.
 #
 # Every Playwright run goes through scripts/e2e-hermetic.sh: a network namespace holding
 # only loopback, so the tier cannot reach the live network. The browser flags the harness
@@ -60,17 +79,20 @@ e2e-one SPEC GREP="":
     scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
     echo '==> e2e-one green'
 
-# ---- test: server (Python stdlib unittest) ----
-
-[doc("The server tier: server.py and the CLI, via unittest discover.")]
-server:
+# ---- test: python (the reference server, stdlib unittest) ----
+#
+# server.py stays in tree as the reference the Rust port is checked against until the port
+# is confirmed; this tier keeps its tests honest. It is NOT how the server is run — that
+# is `just serve`.
+[doc("The Python reference server's test tier: server.py and its CLI, via unittest discover. Not the way to run the server — see `just serve`.")]
+python-test:
     python3 -m unittest discover -s test -p "test_*.py"
 
 # ---- test: everything, once ----
 
 # One suite run: every tier, full output captured to .test-output.log with a summary and
 # the failing test names — details via `just test-failures`, never a re-run to tally. Builds
-# first: the e2e tier serves build/, and a run against a stale bundle fails on code that
+# first: the e2e tier serves the binary, and a run against a stale one fails on code that
 # has already changed — the single most expensive way to lose an hour.
 [doc("Build, then run every tier once, capturing full output to .test-output.log and printing a summary with failing test names.")]
 test: build
@@ -80,15 +102,7 @@ test: build
 test-failures:
     node scripts/test-failures.mjs
 
-# ---- rust: the server binary ----
-#
-# The front-end build runs INSIDE `cargo build`: the assets crate's build.rs runs
-# `node scripts/build.mjs` and embeds the output, so the binary can never serve a stale
-# bundle. Node and npm are therefore build prerequisites of the Rust tree as well.
-
-[doc("Build the server binary in release mode (runs the JS build first, inside cargo).")]
-binary:
-    cargo build --release -p pinboard
+# ---- rust ----
 
 [doc("The Rust tier: every crate's tests, each under the global RSTEST_TIMEOUT (see .cargo/config.toml).")]
 rust-test:

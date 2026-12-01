@@ -88,12 +88,12 @@ Important:
 - **Unit** — `node --test --test-randomize` over every `*.test.mjs` under `src/`, beside the module it tests, inside its slice. The run prints its seed; pin it with `node --test --test-randomize --test-random-seed=<n>`. No DOM, no build, about a second.
 - **E2E** — `@playwright/test` under `e2e/`, several workers, shuffled, no retries, no trace, no screenshots — nothing reads them, so they are cost without a gate. Every test gets its own browser context over a **project per worker**: a scratch folder holding only the fixtures, its own `board.json`, its own `media/`, and `singlefile.json`, served by its own `pinboard` binary on a free port — the app is embedded, so nothing is copied per worker. The isolation is structural, not a rule anyone has to remember. The whole tier runs inside a loopback-only network namespace (`scripts/e2e-hermetic.sh`, wrapped by every recipe that starts Playwright): no test can reach the live network, by construction rather than by discipline.
 - **Keybinds** — `scripts/check_keybinds.mjs`: README's table must agree exactly with the assembled bindings.
-- **Server** — `python3 -m unittest discover -s test -p "test_*.py"`: the Python `server.py` and its CLI, kept as the reference the Rust port is checked against until the port is confirmed.
+- **Python** — `python3 -m unittest discover -s test -p "test_*.py"`: the Python `server.py` and its CLI, kept as the reference the Rust port is checked against until the port is confirmed.
 - **Rust** — `cargo test --workspace`: the Rust server's own tests, every one an `#[rstest]` under the global `RSTEST_TIMEOUT` (`.cargo/config.toml`), so no runner hangs. The port is proved test-for-test against the Python suite (`.plans/rust-port/TEST-MAP.md`).
 
 ### The E2E Harness
 
-Specs import `test` and `expect` from `e2e/fixture.mjs`, never from `@playwright/test`. The fixture provides the `pinboard` handle and the setup verbs, and a spec never spells a port, a base URL, or an on-disk path. **Any page error or `console.error` fails the test that was running** — the fixture collects them and asserts at teardown; nothing is merely printed. The tier serves `build/`, so `just test` and `just e2e` build first.
+Specs import `test` and `expect` from `e2e/fixture.mjs`, never from `@playwright/test`. The fixture provides the `pinboard` handle and the setup verbs, and a spec never spells a port, a base URL, or an on-disk path. **Any page error or `console.error` fails the test that was running** — the fixture collects them and asserts at teardown; nothing is merely printed. The tier serves the binary, so `just test` and `just e2e` build first.
 
 **The tier never leaves loopback, and two things want to.** Every recipe that starts Playwright (`just e2e`, `just e2e-one`, `just test`) does so through `scripts/e2e-hermetic.sh`, which runs it in a user + network namespace holding only `lo`; on a host that refuses an unprivileged namespace the wrapper says so on stderr and runs plainly, so a log that lacks that line is a log from an isolated run. The namespace is the wall, and the harness keeps what hits it few:
 
@@ -158,11 +158,12 @@ Skills refer to commands by **role**; the table below resolves each role to this
 | `unit-one`       | `just unit-one <filter>`       | Only unit tests whose file path or name matches. The cheap fix loop.                                                         |
 | `e2e`            | `just e2e`                     | Build, then the e2e tier in a loopback-only network namespace: several workers, shuffled.                                 |
 | `e2e-one`        | `just e2e-one <spec> [grep]`   | Build, then one spec (optionally narrowed by title), in the same namespace.                                               |
-| `server`         | `just server`                  | The Python server tier: `server.py` and the CLI (the reference; stays until the port is confirmed).                          |
+| `serve`          | `just serve [dir] [port]`      | Build, then run the server over `dir` (default `.`) at `http://localhost:<port>` (default 8765). The way to run pinboard.         |
+| `python-test`    | `just python-test`             | The Python reference server's tests (`server.py` and its CLI). Not how the server is run — that is `just serve`.               |
 | `rust-test`      | `just rust-test`               | The Rust server's tests: `cargo test --workspace`, every test under the global timeout.                                      |
 | `rust-test-one`  | `just rust-test-one <filter>`  | Only Rust tests matching the filter. The Rust inner loop.                                                                    |
 | `rust-lint`      | `just rust-lint`               | `cargo fmt --check`, `cargo clippy -D warnings`, and the every-test-is-`#[rstest]` guard.                                    |
-| `build`          | `just build`                   | Build the front end into `build/` **and** the server binary (`cargo build --release -p pinboard`).                           |
+| `build`          | `just build`                   | Build the server binary (`cargo build --release -p pinboard`); the JS bundle is built inside cargo and embedded.               |
 | `commit`         | `just commit '<message>'`      | Stage everything (dotfiles included) and commit.                                                                            |
 
 ## 8. Misc
