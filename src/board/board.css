@@ -209,8 +209,9 @@
    The visible box is drawn on the inner .item-filename-box. */
 .item-filename {
   position: absolute; left: 0; bottom: 100%;
-  /* Above the selection handles (z 3), which are 28px circles centred on the corners and so
-     reach up under this chip: the pushpin must win the click, not the NW grip. */
+  /* Above the selection overlay (z 3), whose NW grip's hit area reaches up under this
+     chip: the pushpin must win the click, not the grip. The grip's PAINT still shows
+     over the chip box — that is .handle-grip's own z-index, in the item's context. */
   z-index: 4;
   display: none; align-items: center; gap: 4px;
   max-width: 100%;
@@ -260,6 +261,15 @@
 .item-pin[aria-pressed="true"] { color: var(--amber); }
 
 /* selection frame + handles (uniform across item types) */
+/* A selected item paints above every other item. Wrappers are positioned siblings with no
+   z-index, so they paint in DOM order — and the handles, which now reach well past the
+   item's edge, would be covered by any later item's body (the pointer still reached them,
+   since that item's shield stops at its own edge, but the paint was hidden under it). */
+/* A selected item paints above every other item. Wrappers are positioned siblings with no
+   z-index, so they paint in DOM order, and a later item's body would cover an earlier
+   item's handles — which now reach well past its edge — wherever the two overlap. */
+.item.selected { z-index: 1; }
+
 .item.selected > .item-content { outline: 1.5px solid var(--accent); outline-offset: 0; }
 
 .item.selected.interact > .item-content { outline-color: var(--amber); }
@@ -270,7 +280,13 @@
    handles live inside its own wrapper and are not affected. */
 #item-layer.spotlight .item:not(.selected) { opacity: 0.25; transition: opacity 160ms ease; }
 
-.item-handles { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.item-handles {
+  position: absolute; inset: 0; pointer-events: none;
+  /* UNDER the filename chip (z 4), so the chip's pushpin wins the click where the NW
+     grip's hit area reaches up under it. The grips' PAINT is lifted separately —
+     .handle-grip, z 6 — so it still shows over the chip box. */
+  z-index: 3;
+}
 
 /* Selection handles. The board sets each node's width/height inline (in board units, from
    CONFIG and the camera scale) and data-kind (rotate | resize) plus data-handle (its name:
@@ -295,7 +311,9 @@
 .handle {
   position: absolute; pointer-events: auto;
   border-radius: 50%;
-  transform: translate(-50%, -50%);
+  /* Centred on its anchor by a margin the board sets from the size (-size/2), NOT a
+     transform: a transform would make this a stacking context, and the painted grip
+     (.handle-grip, z 6) must rise above the chip box (z 4) in the item's own context. */
 }
 
 /* Outside-the-item half, per corner, in the item's own frame: the half-plane away from the
@@ -332,6 +350,10 @@
 
 .handle-grip {
   position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  /* Above the chip box (z 4): the painted grip is the topmost paint in the item, so no
+     inner element's corner ever shows over a resize handle. It takes no pointer and its
+     parent overlay is under the chip, so the pushpin still wins its click. */
+  z-index: 6;
   /* Undo the wrapper's rotation: a rotated 32px box has a 45px screen footprint, which
      reads as the grip "growing" while the item turns. Translate is on the parent; here only
      the turn is undone, about the grip's centre. */

@@ -392,6 +392,9 @@ export class Board {
       g.dataset.handle = hd.name;
       g.dataset.kind = hd.kind;
       g.style.width = g.style.height = `${hd.size}px`;
+      // Centred on its anchor by the margin, not a transform (see .handle in board.css):
+      // a transform would make the hit area a stacking context and trap the grip's paint.
+      g.style.margin = `${-hd.size / 2}px`;
       // A double-click on a grip is a reset (size, or rotation for a zone) and must never
       // reach the wrapper's own dblclick, which toggles INTERACT.
       g.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, hd.name));

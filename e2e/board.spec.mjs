@@ -1146,3 +1146,27 @@ test('the rotation ring outside a corner is 25% narrower than before, and still 
   expect(ring).toBeGreaterThanOrEqual(50);
   expect(ring).toBeLessThan(64);
 });
+
+test('the painted grip shows over the filename chip, and the chip\'s pushpin still takes its click', async ({ page, pinboard }) => {
+  // Given a selected, pinned image: its filename chip sits above the top edge, and the NW
+  // grip's painted circle is centred on the corner, so the two overlap by a couple of pixels
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 500, y: 400 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).pinned = true; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  // When the stacking is read: the grip's paint above the chip box, and what a press on the pushpin hits
+  const r = await page.evaluate((id) => {
+    const w = document.querySelector(`.item[data-id="${id}"]`);
+    const grip = w.querySelector('[data-handle="nw"] > .handle-grip'), chip = w.querySelector('.item-filename-box'), pin = w.querySelector('.item-pin');
+    const pr = pin.getBoundingClientRect();
+    return { gripZ: +getComputedStyle(grip).zIndex, chipZ: +getComputedStyle(chip.closest('.item-filename')).zIndex, handleTransform: getComputedStyle(w.querySelector('.handle')).transform, pinHit: document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2)?.className ?? null };
+  }, id);
+  // Then the painted grip stacks above the chip, the hit area is no stacking context (so that
+  // z-index competes in the item's own context), and the pushpin wins the click
+  expect(r.gripZ).toBeGreaterThan(r.chipZ);
+  expect(r.handleTransform).toBe('none');
+  expect(r.pinHit).toBe('item-pin');
+});
