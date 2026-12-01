@@ -183,6 +183,55 @@ test('the capture bar hides with the chip when INTERACT is left', async ({ page,
   await expect(w.locator('.item-capture-bar')).toBeHidden();
 });
 
+test('the scripts box is unticked by default, and ticking it then refreshing captures the page with its scripts', async ({ page, pinboard }) => {
+  // Given a captured page in INTERACT, saved without scripts
+  const id = await capturedPage(page, pinboard);
+  await enterInteract(page, id);
+  const w = wrapper(page, id);
+  const box = w.locator('.item-scripts-box');
+  await expect(box).not.toBeChecked();
+  const { src } = await firstItem(page);
+  expect(hasScriptBody(readFileSync(join(pinboard.root, src), 'utf8'))).toBe(false);
+  // When the box is ticked and the refresh button pressed
+  await box.check();
+  await expect(box).toBeChecked();
+  const file = join(pinboard.root, src);
+  const mtimeBefore = statSync(file).mtimeMs;
+  await w.locator('.item-redo').click();
+  // Then the capture runs (spinner in the bar, rightmost) and the same file now holds the script
+  await expect(w).toHaveClass(/capturing/, { timeout: 5000 });
+  const spin = await w.locator('.item-capture-spin').boundingBox();
+  const scriptsBox = await w.locator('.item-scripts').boundingBox();
+  const redoBox = await w.locator('.item-redo').boundingBox();
+  expect(spin.x).toBeGreaterThanOrEqual(scriptsBox.x + scriptsBox.width);
+  expect(scriptsBox.x).toBeGreaterThanOrEqual(redoBox.x + redoBox.width);
+  await expect(w).not.toHaveClass(/capturing/, { timeout: 60000 });
+  await expect.poll(() => statSync(file).mtimeMs > mtimeBefore).toBe(true);
+  expect(hasScriptBody(readFileSync(file, 'utf8'))).toBe(true);
+  // And the tick is the item's, saved with the board
+  expect((await firstItem(page)).scripts).toBe(true);
+  await expect.poll(() => pinboard.savedBoard().tabs[0].items[0].scripts).toBe(true);
+});
+
+test('the page on screen changes to the re-downloaded one with no browser reload', async ({ page, pinboard }) => {
+  // Given a captured page showing the SNAPSHOT — its script is not in the file, so the
+  // button cannot answer a click — in INTERACT
+  const id = await capturedPage(page, pinboard);
+  await enterInteract(page, id);
+  const ping = page.frameLocator(joinSelector(id) + ' iframe.item-html').locator('#ping');
+  await ping.click();
+  await expect(ping).toHaveText('ping');
+  // When the scripts box is ticked and the page is fetched again over the same file
+  await wrapper(page, id).locator('.item-scripts-box').check();
+  await wrapper(page, id).locator('.item-redo').click();
+  await expect(wrapper(page, id)).toHaveClass(/capturing/, { timeout: 5000 });
+  await expect(wrapper(page, id)).not.toHaveClass(/capturing/, { timeout: 60000 });
+  // Then the frame on screen is the re-downloaded page, scripts and all — the button now
+  // answers — and the browser was never reloaded
+  await ping.click();
+  await expect(ping).toHaveText('pong');
+});
+
 // Enter INTERACT for one item by double-clicking 60,50 into its box (the centre of a 960×640
 // item can be below the viewport, where a click reaches nothing).
 async function enterInteract(page, id) {

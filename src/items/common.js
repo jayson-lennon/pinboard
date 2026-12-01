@@ -109,8 +109,9 @@ export const CAPTURE_FIELDS = {
   // an undo step.
   normalizeScripts: (it) => (it?.scripts === true ? { scripts: true } : {}),
   serializeScripts: (it) => (it.scripts === true ? { scripts: true } : {}),
-  // A duplicate has no running capture of its own: the job belongs to the original.
-  copy: (item) => { const c = { ...item }; delete c.capturing; return c; },
+  // A duplicate has no running capture of its own: the job belongs to the original. Nor a
+  // reload history: its view mounts fresh, so the count would only read as "stale".
+  copy: (item) => { const c = { ...item }; delete c.capturing; delete c.reloads; return c; },
 };
 
 // Compose a type's own field functions with the capture field: the type's keys first (the

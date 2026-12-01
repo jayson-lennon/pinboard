@@ -39,6 +39,10 @@ export async function startCapture(item, url, { job, create, emit, toast, warn, 
     try { size = await create(to, r.path); } catch { size = undefined; }
     convert(item, to, r.path, size);
     item.url = url;
+    // The file at item.src is new (a first capture, or a re-download over the same path).
+    // A view already mounted for that path cannot tell from the path alone, so the item
+    // counts its reloads; the board compares against the count its view was mounted for.
+    item.reloads = (item.reloads || 0) + 1;
   } catch (e) {
     item.capturing = false;
     warn(e);

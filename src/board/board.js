@@ -146,9 +146,26 @@ export class Board {
       let w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
       if (!w) { w = this.makeWrapper(item); this.layer.appendChild(w); this.mountView(item, w); }
       else if (!w.classList.contains(`item-${item.type}`)) this.remountView(item, w);
+      else this.reloadViewIfMoved(item);
       this.styleWrapper(w, item, idx);
     });
     this.renderSelection();
+  }
+
+  // An item whose FILE changed under its view while its type did not: a re-download wrote
+  // the same media/ path with new contents. The view remembers the src it was mounted for;
+  // a different one now means the file is new and the view is asked to show it (the type's
+  // optional `reload`, for a view that can re-read in place; otherwise a remount). The board
+  // never reaches into a view — it says "your file changed", the view does the rest.
+  reloadViewIfMoved(item) {
+    const v = this.views.get(item.id);
+    if (!v) return;
+    // Either the file's path changed, or the file at the same path was rewritten (the item's
+    // reload count moved on): in both cases what the view shows is stale.
+    const stale = (v.src ?? item.src) !== item.src || (v.reloads || 0) !== (item.reloads || 0);
+    if (!stale) return;
+    if (v.reload) { v.reload(); v.src = item.src; v.reloads = item.reloads || 0; }
+    else { const w = this.wrapperFor(item); if (w) this.remountView(item, w); }
   }
 
   // An item that changed type under its wrapper (a link that became a captured page, or a
@@ -277,6 +294,10 @@ export class Board {
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
     content.appendChild(view.el);
+    // What this view shows: the path, and the item's reload count at mount. Either moving
+    // on means the view is stale (reloadViewIfMoved).
+    view.src = item.src;
+    view.reloads = item.reloads || 0;
     this.views.set(item.id, view);
     // A view whose content has its own height (a note's text) may report that the stored
     // box disagrees with it. Apply it straight to the model and re-style this one wrapper

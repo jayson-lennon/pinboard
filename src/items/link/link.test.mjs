@@ -239,4 +239,7 @@ test('a duplicated link is not marked as capturing', () => {
   assert.equal(c.id, 'a');
   // And the scripts choice is a setting of the item, carried to the copy
   assert.equal(link.copy({ scripts: true }).scripts, true);
+  // But the reload count is not: the copy's view mounts fresh
+  assert.equal(link.copy({ reloads: 3 }).reloads, undefined);
+  assert.equal('reloads' in link.serialize({ reloads: 3 }), false);
 });
