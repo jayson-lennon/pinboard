@@ -14,8 +14,12 @@ import { CONFIG } from '../core/keys.js';
 
 export async function activateAll(host) {
   // A boot-time DOM flag, not a slice's business: with it on, the stylesheet tints every
-  // selection handle's grab area so the geometry can be eyeballed while it is tuned.
-  if (CONFIG.debugHandles) document.documentElement.dataset.debugHandles = '1';
+  // selection handle's grab area so the geometry can be eyeballed while it is tuned. It is
+  // on when CONFIG says so OR the URL carries ?debugHandles — the query form needs no
+  // rebuild, so the geometry can be looked at on the build that is already being served.
+  if (CONFIG.debugHandles || new URL(location.href).searchParams.has('debugHandles')) {
+    document.documentElement.dataset.debugHandles = '1';
+  }
   // 1. Persistence first. It listens to the store for 'change'/'camera' and schedules the
   //    save; board.persistCamera() emits 'camera' during ITS activate and relies on a
   //    listener already being registered (Trap 4 in the contract).

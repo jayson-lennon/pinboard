@@ -287,7 +287,11 @@
 .handle {
   position: absolute; pointer-events: auto;
   border-radius: 50%;
-  transform: translate(-50%, -50%);
+  /* Centre on the corner, then undo the wrapper's rotation so the handle's own box stays
+     upright: a rotated 28px box has a 40px screen footprint, which reads as the handle
+     "growing" when the item turns. The order matters — translate first, in the handle's
+     own frame, then rotate about the (now corner-centred) transform-origin. */
+  transform: translate(-50%, -50%) rotate(var(--counter, 0deg));
 }
 
 .handle[data-kind="resize"] {
@@ -321,9 +325,13 @@
    the "text cursor" glyph — because what it changes is where the text wraps. The glyph is a
    data-URL SVG used as a MASK so the fill can be the theme's amber (a data URL cannot read a
    CSS variable; a mask lets the colour come from the theme, as every other accent does). */
+/* The edge grip is the glyph ALONE: it opts out of the resize circle (background, border,
+   shadow) so the I-beam stands free at the edge midpoint, with the same circular grab area
+   behind it. The debug tint still applies to it like every handle. */
 .handle[data-handle="e"] {
   left: 100%; top: 50%; cursor: ew-resize;
   display: grid; place-items: center;
+  background: none; border: 0; box-shadow: none;
 }
 
 .handle[data-handle="e"]::before {

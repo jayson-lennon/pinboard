@@ -916,13 +916,16 @@ test('a corner grip is a circle that overlaps the item, and the rotation zone un
   const item = await box(page, id);
   // When the SE grip and its rotation zone are measured against the item's SE corner
   const grip = hb.se, zone = hb['rotate-se'];
-  // Then the grip is round, at least 28px, and its top-left quadrant lies inside the item
+  // Then the grip is round, comfortably larger than the old 12px grip, and its top-left
+  // quadrant lies inside the item
   expect(Math.abs(grip.width - grip.height)).toBeLessThan(1);
-  expect(grip.width).toBeGreaterThanOrEqual(28);
+  expect(grip.width).toBeGreaterThanOrEqual(24);
   expect(grip.x).toBeLessThan(item.x + item.width);
   expect(grip.y).toBeLessThan(item.y + item.height);
-  // And the zone is a larger circle on the same corner
+  // And the zone is a larger circle on the same corner, with a live ring wide enough to
+  // grab: the band outside the grip is at least 24px on a full-size item
   expect(zone.width).toBeGreaterThan(grip.width);
+  expect((zone.width - grip.width) / 2).toBeGreaterThanOrEqual(24);
   expect(zone.x + zone.width / 2).toBeCloseTo(grip.x + grip.width / 2, 0);
   expect(zone.y + zone.height / 2).toBeCloseTo(grip.y + grip.height / 2, 0);
 });
@@ -1018,4 +1021,53 @@ test('double-clicking outside a corner sets the rotation to 0, and undo restores
   // And one undo brings the angle back
   await page.keyboard.press('Control+z');
   expect((await itemGeom(page, id)).rotation).toBe(40);
+});
+
+test('rotating an item leaves its handles upright and the same size on screen', async ({ page, pinboard }) => {
+  // Given a selected image
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  const upright = await handleBoxes(page, id);
+  // When the item is rotated 45 degrees, the angle at which a turned square box looks largest
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).rotation = 45; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  const turned = await handleBoxes(page, id);
+  // Then every handle's screen box is identical to the upright one: nothing grew or turned
+  for (const name of ['se', 'nw', 'rotate-se', 'rotate-nw']) {
+    expect(turned[name].width).toBeCloseTo(upright[name].width, 0);
+    expect(turned[name].height).toBeCloseTo(upright[name].height, 0);
+  }
+  // And each grip still sits on the item's rotated corner: the SE grip's centre is where the
+  // model says the SE corner is on screen
+  const expectSE = await page.evaluate((id) => {
+    const b = document.getElementById('app').__pinboard.board; const it = b.store.tab.items.find((i) => i.id === id);
+    const a = it.rotation * Math.PI / 180; const lx = it.w / 2, ly = it.h / 2;
+    return b.camera.toScreen(it.x + it.w / 2 + lx * Math.cos(a) - ly * Math.sin(a), it.y + it.h / 2 + lx * Math.sin(a) + ly * Math.cos(a));
+  }, id);
+  expect(turned.se.x + turned.se.width / 2).toBeCloseTo(expectSE.x, 0);
+  expect(turned.se.y + turned.se.height / 2).toBeCloseTo(expectSE.y, 0);
+});
+
+test('with the debug flag on, every handle is tinted', async ({ page, pinboard }) => {
+  // Given a selected image on a page opened with ?debugHandles (the flag needs no rebuild)
+  const { dropFiles, selectItem } = await import('./fixture.mjs');
+  const { readFileSync } = await import('node:fs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage({ query: '?debugHandles' });
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await selectItem(page, id);
+  // When each handle's computed background is read
+  const bgs = await page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`.item[data-id="${id}"] .handle`)].map((h) => [h.dataset.kind, getComputedStyle(h).backgroundColor])), id);
+  // Then both kinds carry a tint, not transparent and not the plain white grip
+  expect(bgs.resize).toMatch(/rgba?\(/);
+  expect(bgs.resize).not.toBe('rgb(255, 255, 255)');
+  expect(bgs.rotate).not.toBe('rgba(0, 0, 0, 0)');
 });

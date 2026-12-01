@@ -16,12 +16,14 @@ export const CONFIG = {
     zoomDuration: 150,
     // Selection handles, in SCREEN pixels so the grab area is about the hand and not the
     // board: a resize grip's diameter, and a rotation zone's (the zone is centred on the same
-    // corner and painted UNDER the grip, so only its outer ring is live). Both are clamped
-    // to a fraction of the item's shorter edge at low zoom (see board/handles.js).
-    handleResize: 28,
-    handleRotate: 56,
+    // corner and painted UNDER the grip, so only its outer ring is live). The ring that
+    // rotates is (handleRotate - handleResize) / 2 wide: 32px here, a comfortable grab. Both
+    // are clamped to a fraction of the item's shorter edge at low zoom (see board/handles.js).
+    handleResize: 32,
+    handleRotate: 96,
     // Debug: tint every handle's grab area and grip so the geometry can be eyeballed. Applied
-    // as data-debug-handles on <html> at boot; the stylesheet does the tinting.
+    // as data-debug-handles on <html> at boot (also on for a page opened with ?debugHandles,
+    // which needs no rebuild); the stylesheet does the tinting.
     debugHandles: false,
 };
 

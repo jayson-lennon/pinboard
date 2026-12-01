@@ -92,8 +92,9 @@ test('at 25% zoom both handles are clamped to a fraction of the shorter edge, th
   // When the two sizes are read
   const r = list.find((h) => h.name === 'rotate-se').size;
   const g = list.find((h) => h.name === 'se').size;
-  // Then the grip is still under its cap (112 < 120), and the zone is capped at the larger one
-  assert.equal(g, CONFIG.handleResize / 0.25);
+  // Then both are clamped: the grip at 0.4x the 300px edge (128 unclamped would exceed
+  // 120), the zone at the larger cap
+  assert.equal(g, ZOOM_CLAMP_FRACTION * 300);
   assert.equal(r, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR * 300);
 });
 

@@ -867,3 +867,19 @@ test('double-clicking a corner grip puts the note back to its created box and fo
   expect(undone.fontSize).toBeCloseTo(big.fontSize, 1);
   expect(undone.w).toBeCloseTo(big.w, 0);
 });
+
+// ---------- the edge grip is the glyph alone ----------
+
+test('the right-edge grip is the bare I-beam, not a circle with a glyph on it', async ({ page, pinboard }) => {
+  // Given a selected note
+  await openWithNote(page, pinboard);
+  await selectItem(page, 'n1');
+  // When the edge grip's own box styling and its glyph are read
+  const e = await page.locator('.item[data-id="n1"] .handle[data-handle="e"]').evaluate((el) => { const cs = getComputedStyle(el); const b = getComputedStyle(el, '::before'); return { bg: cs.backgroundColor, border: cs.borderTopWidth, glyphW: parseFloat(b.width), color: b.backgroundColor, w: el.getBoundingClientRect().width }; });
+  // Then the grip paints no circle, and the orange glyph is there inside its grab area
+  expect(e.bg).toBe('rgba(0, 0, 0, 0)');
+  expect(e.border).toBe('0px');
+  expect(e.glyphW).toBeGreaterThan(4);
+  expect(e.glyphW).toBeLessThan(e.w);
+  expect(e.color).not.toBe('rgba(0, 0, 0, 0)');
+});

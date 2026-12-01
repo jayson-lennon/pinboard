@@ -380,6 +380,12 @@ export class Board {
     const view = this.views.get(item.id);
     const h = document.createElement('div');
     h.className = 'item-handles';
+    // The overlay is inside the rotated wrapper, so its ANCHORS follow the item's rotated
+    // corners for free — but each handle must not itself turn: a grip's box, the edge grip's
+    // I-beam and each zone's screen-aligned clip quadrant all have to stay upright. Each
+    // handle counter-rotates by -rotation (the stylesheet reads this variable), so what the
+    // user sees never changes size or shape when the item is rotated.
+    h.style.setProperty('--counter', `${-item.rotation}deg`);
     for (const hd of handlesFor(item, { edge: !!view?.wantsEdgeGrip, scale: this.camera.scale })) {
       const g = document.createElement('div');
       g.className = 'handle';
