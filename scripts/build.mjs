@@ -1,12 +1,12 @@
 // esbuild bundler for pinboard.
 // Produces build/index.html, build/bundle.js, build/styles.css, build/pdfjs/ (the pdf.js viewer),
-// and build/themes/ (one CSS file per theme). There is deliberately no theme manifest: the
-// server lists build/themes/ and the app parses each file's header at startup.
+// and build/themes/ (one folder per theme). There is deliberately no theme manifest: the
+// server lists build/themes/ and the app parses each theme's header at startup.
 import { build } from 'esbuild';
-import { cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { missingThemeVars, parseThemeHeader, themeIdFromFile } from '../src/core/theme-header.js';
+import { missingThemeVars, parseThemeHeader } from '../src/core/theme-header.js';
 import { concatStyles } from './styles.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -15,33 +15,12 @@ const out = join(root, 'build');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-// ---------- TextMate theme registry (generated) ----------
-// A theme file's `tm=` may name ANY TextMate theme @shikijs/themes publishes. Each one becomes a
-// lazy import in its own esbuild chunk, so only the palettes a project's theme files actually
-// name are ever fetched. The list comes from the package's own `themeNames`, so a package update
-// adds themes with no code change; this file is regenerated on every build.
-const { themeNames } = await import('@shikijs/themes');
-const tmCases = themeNames.map((id) => `    case '${id}': return (await import('@shikijs/themes/${id}')).default;`).join('\n');
-const tmRegistryPath = join(root, 'src/core/tm-registry.generated.js');
-const tmRegistryPrev = existsSync(tmRegistryPath) ? readFileSync(tmRegistryPath, 'utf8') : '';
-const tmRegistryNext = readFileSync(join(root, 'scripts/tm-registry.template.js'), 'utf8')
-  .replace('/*IDS*/[]', JSON.stringify(themeNames))
-  .replace('/*CASES*/', tmCases);
-// Write only on change, so an unchanged registry doesn't churn git or rebuild caches.
-if (tmRegistryNext !== tmRegistryPrev) writeFileSync(tmRegistryPath, tmRegistryNext);
-
 await build({
   entryPoints: [join(root, 'src/app/main.js')],
   bundle: true,
-  // Splitting is what lets a `tm=` load one palette chunk on demand instead of inlining all 65.
-  splitting: true,
   format: 'esm',
   target: 'es2022',
   outdir: out,
-  // Keep chunk names stable and readable: chunk-<hash>.js beside bundle.js.
-  chunkNames: 'chunks/[name]-[hash]',
-  // src/ is the base, so chunks land in build/chunks/ rather than build/src/chunks/.
-  outbase: join(root, 'src'),
   entryNames: 'bundle',
   sourcemap: false,
   minify: false,
@@ -68,23 +47,35 @@ copyFileSync(join(root, 'src/laser/frame-cursor.css'), join(out, 'laser-cursor.c
 writeFileSync(join(out, 'styles.css'), concatStyles(root));
 
 // ---------- themes ----------
-// A theme is a CSS file in themes/ whose leading comment declares name/mode/tm (parsed by
-// src/theme-header.js — the SAME parser the app uses at runtime, so a theme that passes this
-// check is guaranteed to load). The build only VALIDATES and COPIES: it writes no manifest,
+// A theme is a FOLDER in themes/: theme.css (whose leading comment declares name/mode — parsed
+// by src/core/theme-header.js, the SAME parser the app uses at runtime, so a theme that passes
+// this check is guaranteed to load) and, beside it, palette.json: the TextMate palette its code
+// and markdown are coloured with. The build only VALIDATES and COPIES: it writes no manifest,
 // because the server lists build/themes/ live and the app reads the headers itself. Adding a
-// theme is "drop a CSS file in themes/ and rebuild" for development, or just "drop it in
+// theme is "drop a folder in themes/ and rebuild" for development, or just "drop it in
 // build/themes/" for an end user — no code change either way.
 const themesDir = join(root, 'themes');
-const themeFiles = readdirSync(themesDir).filter((f) => f.endsWith('.css')).sort();
 const themes = [];
-for (const file of themeFiles) {
-  const css = readFileSync(join(themesDir, file), 'utf8');
+for (const name of readdirSync(themesDir).sort()) {
+  const dir = join(themesDir, name);
+  if (!statSync(dir).isDirectory()) continue;
+  const cssPath = join(dir, 'theme.css');
+  if (!existsSync(cssPath)) throw new Error(`themes/${name}: a theme folder must hold theme.css`);
+  const css = readFileSync(cssPath, 'utf8');
   const meta = parseThemeHeader(css);
-  if (!meta) throw new Error(`themes/${file}: missing or malformed header — expected a leading "/* theme name=… mode=light|dark tm=… */"`);
+  if (!meta) throw new Error(`themes/${name}/theme.css: missing or malformed header — expected a leading "/* theme name=… mode=light|dark */"`);
   const missing = missingThemeVars(css, { strict: true });
-  if (missing.length) throw new Error(`themes/${file}: does not define ${missing.join(', ')} (every theme must define the complete set)`);
-  themes.push({ id: themeIdFromFile(file), file, ...meta });
+  if (missing.length) throw new Error(`themes/${name}/theme.css: does not define ${missing.join(', ')} (every theme must define the complete set)`);
+  const palettePath = join(dir, 'palette.json');
+  if (existsSync(palettePath)) {
+    let palette;
+    try { palette = JSON.parse(readFileSync(palettePath, 'utf8')); } catch (e) { throw new Error(`themes/${name}/palette.json: not valid JSON — ${e.message}`); }
+    if (!palette || !Array.isArray(palette.tokenColors)) throw new Error(`themes/${name}/palette.json: not a TextMate palette (no tokenColors array)`);
+  }
+  themes.push({ id: name.toLowerCase(), ...meta, palette: existsSync(palettePath) });
 }
+if (!themes.some((t) => t.mode === 'dark')) throw new Error('themes/: at least one dark theme must ship');
+if (!themes.some((t) => t.mode === 'light')) throw new Error('themes/: at least one light theme must ship');
 cpSync(themesDir, join(out, 'themes'), { recursive: true });
 
 console.log(`pinboard: build/ written (${themes.length} theme${themes.length === 1 ? '' : 's'}: ${themes.map((t) => t.id).join(', ')})`);

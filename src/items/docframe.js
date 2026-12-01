@@ -3,25 +3,21 @@
 //
 // Shared by the text item (src/items/text.js) and the markdown item (src/items/markdown.js).
 //
-// WHICH colours a document gets is not decided here. Each app theme file declares its own
-// TextMate palette in its header (`tm=sonokai`, `tm=monokai`, …) and that declaration is the
-// single source of truth: nothing in this module maps light or dark to a palette. A frame is
-// rendered for a PAIR of palettes — the one the installed light theme names and the one the
-// installed dark theme names — so the 3-way mode toggle flips it by attribute alone. When a
-// theme is picked whose `tm=` differs from the pair a frame was built with, the frame is
-// re-rendered for the new pair (board.setTheme → view.setPalette).
+// WHICH colours a document gets is not decided here. Each theme folder holds its own TextMate
+// palette (palette.json, beside theme.css) and that file is the single source of truth: nothing
+// in this module maps light or dark to a palette. A frame is rendered for a PAIR of palettes —
+// the installed light theme's and the installed dark theme's — so the 3-way mode toggle flips it
+// by attribute alone. When a theme is picked whose palette differs from the pair a frame was
+// built with, the frame is re-rendered for the new pair (board.setTheme → view.setPalette).
 //
 // Sandboxing (plan invariant 12): sandbox="allow-same-origin" and NO allow-scripts. The
 // frame cannot run script; with markdown-it's html:false the source cannot even contain any.
 //
-// Grammars are imported statically and inlined. TextMate palettes are lazy: each lives in its
-// own esbuild chunk (src/tm-registry.generated.js) and is fetched only when a theme file names
-// it, from build/ — never the network (invariant 4).
+// Grammars are imported statically and inlined. A palette is a JSON file under build/themes/
+// fetched the first time a document needs it (ensurePalette) — never the network (invariant 4).
 
 import { createHighlighterCore } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
-import { loadPublishedTm } from '../core/tm-registry.generated.js';
-import sonokaiJson from '../../themes/sonokai-default.json' with { type: 'json' };
 import javascript from '@shikijs/langs/javascript';
 import typescript from '@shikijs/langs/typescript';
 import tsx from '@shikijs/langs/tsx';
@@ -47,25 +43,25 @@ import make from '@shikijs/langs/make';
 import htmlLang from '@shikijs/langs/html';
 
 export const PLAIN = 'text';
-// Palette-id resolution lives in core/tm.js (pure; the themes slice reads it too). Re-exported
-// here for the item views that already import it from this module.
-import { FALLBACK_TM, DEFAULT_PALETTE, tmIds, isTm, resolveTm } from '../core/tm.js';
-export { FALLBACK_TM, DEFAULT_PALETTE, tmIds, isTm, resolveTm };
+// The default palette pair (and the fallback for a theme without one) lives in core/palettes.js
+// (pure; the themes slice reads it too). Re-exported here for the item views that import it
+// from this module.
+import { DEFAULT_PALETTE, paletteNameFor } from '../core/palettes.js';
+export { DEFAULT_PALETTE };
 // The curated grammars (plan §9). A dropped .html stays a live HTML item; the html grammar
 // is only ever used for ```html fences inside markdown.
 const LANGS = [javascript, typescript, tsx, jsx, css, python, bash, rust, go, c, cpp, java, kotlin, ruby, json, yaml, toml, ini, sql, markdown, docker, make, htmlLang];
 
-// ---------- TextMate palette registry ----------
+// ---------- TextMate palettes ----------
 
-// Make the vendored VS Code theme loadable by Shiki under a stable, lower-cased id. Shiki
-// finds a theme by EXACT match on its `name`, and the vendored file says "Sonokai". The ONLY
-// change needed is the lower-cased name. Do NOT add a `settings` key: this file's
-// tokenColors[0] is already the global background/foreground rule, and a top-level `settings`
-// entry overrides every scoped rule (verified: all tokens collapse to the foreground colour).
-// Returns a new object; the vendored file is never edited.
-export function normaliseTheme(json, name = 'sonokai') {
+// Make a palette JSON loadable by Shiki under the given name. Shiki finds a theme by EXACT match
+// on its `name`, so the name is what the pair's URLs resolve to (paletteNameFor). Do NOT add a
+// `settings` key: a top-level `settings` entry overrides every scoped rule (verified: all tokens
+// collapse to the foreground colour). Returns a new object; the file's JSON is never mutated.
+// Null for anything that is not a TextMate palette (no tokenColors array).
+export function normaliseTheme(json, name) {
   if (!json || typeof json !== 'object' || !Array.isArray(json.tokenColors)) return null;
-  return { ...json, name };
+  return { ...json, name: name || paletteNameFor(null, json) };
 }
 
 // The theme's default background / foreground. Shiki reads these from the first GLOBAL rule
@@ -81,13 +77,16 @@ export function themeColors(json) {
 
 let highlighterPromise = null;
 let highlighter = null;
-const loadedTm = new Set();      // palette ids Shiki already holds
-const loadedJson = new Map();    // palette id -> its theme JSON, for deriving prose colours
+// Keyed by the palette's URL. `loadedJson` holds the theme as loaded (for deriving prose
+// colours); `loadedName` holds the name it was loaded under, since Shiki resolves a theme by
+// name and the pair handed around the app is URLs.
+const loadedJson = new Map();
+const loadedName = new Map();
 
 function getHighlighter() {
   if (!highlighterPromise) {
     highlighterPromise = createHighlighterCore({
-      themes: [], // nothing pre-loaded: a palette enters only when a theme file names it
+      themes: [], // nothing pre-loaded: a palette enters only when a document needs it
       langs: LANGS,
       engine: createJavaScriptRegexEngine(),
     }).then((hl) => { highlighter = hl; LOADED = new Set(hl.getLoadedLanguages()); return hl; });
@@ -95,24 +94,51 @@ function getHighlighter() {
   return highlighterPromise;
 }
 
-// Make sure Shiki holds the palette `id`. Resolves to the id actually loaded, or null when the
-// palette could not be fetched (a missing chunk) so the caller can fall back.
-async function ensureTm(id) {
+// The last resort: an app-owned palette of plain fg-on-bg with no token rules, used when a
+// pair's half could not be loaded AND the mode's default palette could not either (a build/
+// with no themes at all, a server that serves nothing). A frame is always built — a document
+// degrades to monochrome, never to an exception. It is a URL in the pair like any other, so
+// every consumer of a pair stays uniform; ensurePalette recognises it before trying to fetch.
+export const PLAIN_PALETTE = Object.freeze({ light: 'plain:light', dark: 'plain:dark' });
+const PLAIN_THEMES = {
+  'plain:light': { name: 'plain-light', type: 'light', colors: { 'editor.background': '#ffffff', 'editor.foreground': '#000000' }, tokenColors: [] },
+  'plain:dark': { name: 'plain-dark', type: 'dark', colors: { 'editor.background': '#000000', 'editor.foreground': '#ffffff' }, tokenColors: [] },
+};
+
+// Make sure Shiki holds the palette at `url` (a path under build/themes/, relative to the app
+// root, or a plain: URL). Resolves to the url when loaded, or null when it could not be — a
+// fetch that fails or a file that is not a TextMate palette — so the caller can fall back; the
+// reason is warned, never thrown. Fetched once and cached; a second document naming the same
+// palette fetches nothing. opts.fetch lets tests inject a fake; defaults to the global fetch.
+export async function ensurePalette(url, { fetch: fetchImpl = globalThis.fetch } = {}) {
+  if (typeof url !== 'string' || !url) return null;
+  if (loadedJson.has(url)) return url;
   const hl = await getHighlighter();
-  if (loadedTm.has(id)) return id;
-  const json = id === 'sonokai' ? normaliseTheme(sonokaiJson) : await loadPublishedTm(id);
-  if (!json) return null;
-  await hl.loadTheme(json);
-  loadedTm.add(id);
-  loadedJson.set(id, json);
-  return id;
+  let theme;
+  if (url in PLAIN_THEMES) {
+    theme = PLAIN_THEMES[url];
+  } else {
+    try {
+      const r = await fetchImpl(url, { cache: 'no-store' });
+      if (!r.ok) { console.warn(`palettes: ${url} could not be fetched (${r.status})`); return null; }
+      theme = normaliseTheme(await r.json(), paletteNameFor(url));
+    } catch (e) {
+      console.warn(`palettes: ${url} could not be read — ${e.message}`);
+      return null;
+    }
+    if (!theme) { console.warn(`palettes: ${url} is not a TextMate palette (no tokenColors)`); return null; }
+  }
+  await hl.loadTheme(theme);
+  loadedJson.set(url, theme);
+  loadedName.set(url, theme.name);
+  return url;
 }
 
 // The theme JSON for both palettes of a `pair`, as { light, dark } — the shape docColorVars()
 // consumes. Either half is null if that palette has not been loaded. Valid after
 // readyHighlighter(pair).
 export function paletteJson(pair) {
-  const one = (id) => loadedJson.get(typeof id === 'string' ? id : '') || null;
+  const one = (url) => loadedJson.get(typeof url === 'string' ? url : '') || null;
   return { light: one(pair?.light), dark: one(pair?.dark) };
 }
 
@@ -125,28 +151,44 @@ export function isKnownLang(lang) {
   return typeof lang === 'string' && LOADED.has(lang.toLowerCase());
 }
 
-// Load the highlighter and the two palettes `pair` names, so highlighting can then be
-// synchronous (markdown-it's fence callback). Resolves once both are loaded.
-export async function readyHighlighter(pair) {
-  const [light, dark] = await Promise.all([ensureTm(pair.light), ensureTm(pair.dark)]);
-  return { light: light || FALLBACK_TM.light, dark: dark || FALLBACK_TM.dark };
+// Load the highlighter and the two palettes `pair` names (URLs), so highlighting can then be
+// synchronous (markdown-it's fence callback). A half that fails to load falls back to that
+// mode's default palette — the one time a mode is consulted for a colour, and only after the
+// theme folder's own palette failed — and, if that fails too, to the app's own plain palette,
+// so the resolved pair is never missing a half and a frame is always buildable. The grammars
+// are loaded whatever the palettes do, so isKnownLang is valid after this resolves even when
+// every palette failed. Resolves to the pair ACTUALLY loaded, so a caller that renders for the
+// result never renders for a palette it does not have.
+export async function readyHighlighter(pair, opts = {}) {
+  const one = async (url, fallback, plain) => (await ensurePalette(url, opts)) || (await ensurePalette(fallback, opts)) || (await ensurePalette(plain, opts));
+  const [light, dark] = await Promise.all([
+    one(pair?.light, DEFAULT_PALETTE.light, PLAIN_PALETTE.light),
+    one(pair?.dark, DEFAULT_PALETTE.dark, PLAIN_PALETTE.dark),
+  ]);
+  await getHighlighter();
+  return { light, dark };
 }
 
 // Synchronous highlight — only valid after readyHighlighter(pair) has resolved for THIS pair.
-// Throws if the highlighter is not loaded yet (a programming error, not a file error).
+// Throws if the highlighter is not loaded yet or a palette of the pair is not (a programming
+// error, not a file error). Shiki resolves themes by NAME, so the pair's URLs are mapped
+// through loadedName first; never hand a URL to codeToHtml.
 export function highlightDualSync(code, lang, pair) {
   if (!highlighter) throw new Error('highlightDualSync before readyHighlighter()');
   if (!pair?.light || !pair?.dark) throw new Error('highlightDualSync needs a palette pair');
+  const names = { light: loadedName.get(pair.light), dark: loadedName.get(pair.dark) };
+  if (!names.light || !names.dark) throw new Error(`highlightDualSync: palette not loaded (${!names.light ? pair.light : pair.dark})`);
   const use = isKnownLang(lang) ? lang.toLowerCase() : PLAIN;
-  return highlighter.codeToHtml(code ?? '', { lang: use, themes: { light: pair.light, dark: pair.dark } });
+  return highlighter.codeToHtml(code ?? '', { lang: use, themes: names });
 }
 
 // Highlight `code` once for BOTH palettes in `pair`. The markup carries the light colours as
 // plain `color:` and the dark ones as `--shiki-dark` custom properties; the frame's stylesheet
 // picks one set by data-mode. An unknown or missing lang renders as plain text.
 // Returns the inner HTML (<pre class="shiki …"><code>…</code></pre>), never throws.
-export async function highlightDual(code, lang, pair) {
-  const p = await readyHighlighter(pair);
+// opts.fetch lets tests inject a fake fetch; defaults to the global one.
+export async function highlightDual(code, lang, pair, opts = {}) {
+  const p = await readyHighlighter(pair, opts);
   return highlightDualSync(code, lang, p);
 }
 

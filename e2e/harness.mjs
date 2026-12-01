@@ -18,9 +18,8 @@ if (!existsSync(join(root, 'build', 'index.html'))) {
   process.exit(1);
 }
 
-// A project directory holding a copy of build/ (whole: pdfjs, themes, chunks — a project
-// without chunks/ 404s on the first code item) and an empty media/. The caller owns its
-// lifetime.
+// A project directory holding a copy of build/ (whole: pdfjs, theme folders with their
+// palettes) and an empty media/. The caller owns its lifetime.
 export function makeProject() {
   const dir = mkdtempSync(join(tmpdir(), 'pinboard-e2e-'));
   cpSync(join(root, 'build'), join(dir, 'build'), { recursive: true });
@@ -80,10 +79,19 @@ export function readBoard(dir) {
   return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null;
 }
 
-// Write a theme file straight into the LIVE project's build/themes/ (the end-user path:
-// they have build/ and server.py, nothing else). The server lists it on the next /themes
-// with no rebuild and no restart. Returns the path written.
-export function dropInTheme(dir, file, css) {
-  writeFileSync(join(dir, 'build', 'themes', file), css);
-  return join(dir, 'build', 'themes', file);
+// Write a theme straight into the LIVE project's build/themes/ (the end-user path: they have
+// build/ and server.py, nothing else). A theme is a folder, so `palette` given means
+// build/themes/<id>/theme.css + palette.json; without it the css lands as a loose file — the
+// shape themes had before folders, still a theme. The server lists it on the next /themes
+// with no rebuild and no restart. Returns the folder (or file) written.
+export function dropInTheme(dir, id, css, palette = null) {
+  const base = join(dir, 'build', 'themes');
+  if (palette === null) {
+    writeFileSync(join(base, id.endsWith('.css') ? id : `${id}.css`), css);
+    return join(base, id);
+  }
+  mkdirSync(join(base, id), { recursive: true });
+  writeFileSync(join(base, id, 'theme.css'), css);
+  writeFileSync(join(base, id, 'palette.json'), typeof palette === 'string' ? palette : JSON.stringify(palette));
+  return join(base, id);
 }

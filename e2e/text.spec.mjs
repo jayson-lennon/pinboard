@@ -16,8 +16,15 @@ const SCRIPT = fx('script.md', 'text/markdown');
 // A complete drop-in dark theme: the header names its TextMate palette, and the body defines
 // the full variable set. A theme missing any variable is skipped by discovery (themes.js),
 // so the set here must be whole.
-const SEPIA = '/* theme name=Sepia mode=dark tm=monokai */\n[data-theme="sepia"]{\n  --bg:#2b2416;--bg-grid:#3a3122;--bg-panel:#1f1a10;--bg-panel-2:#3a3122;--fg:#e8dcc0;--fg-dim:#9c8f74;--accent:#d9a05b;--amber:#e0b45a;--border:#4a3f2a;--shadow:rgba(0,0,0,.5);--on-accent:#1b1408;--on-amber:#1b1408;--item-bg:#241e13;\n}\n';
+const SEPIA = '/* theme name=Sepia mode=dark */\n[data-theme="sepia"]{\n  --bg:#2b2416;--bg-grid:#3a3122;--bg-panel:#1f1a10;--bg-panel-2:#3a3122;--fg:#e8dcc0;--fg-dim:#9c8f74;--accent:#d9a05b;--amber:#e0b45a;--border:#4a3f2a;--shadow:rgba(0,0,0,.5);--on-accent:#1b1408;--on-amber:#1b1408;--item-bg:#241e13;\n}\n';
 const BROKEN = '/* this file has no theme header so it must be ignored */\n[data-theme="broken"]{ --bg:#f0f; }\n';
+// Sepia's own code palette — NOT one the app ships, so a frame that paints it proves the palette
+// came from the dropped-in folder and not from a fallback. Its background is the theme's own
+// --bg so the document matches the board around it; its keyword colour is a warm accent that
+// no shipped dark palette uses.
+const SEPIA_BG = 'rgb(43, 36, 22)';
+const SEPIA_KW = 'rgb(217, 160, 91)';
+const SEPIA_PALETTE = { name: 'Sepia', type: 'dark', colors: { 'editor.background': '#2b2416', 'editor.foreground': '#e8dcc0' }, tokenColors: [{ scope: ['keyword', 'storage.type', 'entity.name.function'], settings: { foreground: '#d9a05b' } }] };
 
 const theme = (page) => page.evaluate(() => document.documentElement.dataset.theme);
 const modeBtn = (page) => page.evaluate(() => document.querySelector('.mode-btn')?.textContent ?? '');
@@ -328,9 +335,9 @@ test('the theme picker lists the themes of the active mode and sits next to the 
   expect(gap).toBe(true);
 });
 
-test('a theme file dropped into the live project appears in the picker without a rebuild', async ({ page, pinboard }) => {
-  // Given the running project, with a new dark theme and a broken one written into build/themes/
-  pinboard.dropInTheme('sepia.css', SEPIA);
+test('a theme folder dropped into the live project appears in the picker without a rebuild', async ({ page, pinboard }) => {
+  // Given the running project, with a new dark theme FOLDER (theme.css + its own palette) and a broken loose file written into build/themes/
+  pinboard.dropInTheme('sepia', SEPIA, SEPIA_PALETTE);
   pinboard.dropInTheme('broken.css', BROKEN);
   pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
   // When the page loads
@@ -342,9 +349,24 @@ test('a theme file dropped into the live project appears in the picker without a
   expect(options.some((o) => /broken/i.test(o))).toBe(false);
 });
 
+test('a loose theme file dropped into the live project is still a theme, with no palette of its own', async ({ page, pinboard }) => {
+  // Given the running project, with Sepia written as a single loose .css file — the shape themes
+  // had before folders — on a dark board
+  pinboard.dropInTheme('sepia', SEPIA);
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  // When the page loads and Sepia is chosen
+  await pinboard.openPage();
+  await page.waitForFunction(() => [...document.querySelectorAll('.theme-select option')].some((o) => /sepia/i.test(o.textContent)), null, { timeout: 4000 });
+  await page.selectOption('.theme-select', 'sepia');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sepia', null, { timeout: 4000 });
+  // Then it applies — a theme from before this change does not vanish
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(bg).toBe(SEPIA_BG);
+});
+
 test('selecting the dropped-in theme applies it and it is saved', async ({ page, pinboard }) => {
-  // Given the dropped-in Sepia theme on a dark board
-  pinboard.dropInTheme('sepia.css', SEPIA);
+  // Given the dropped-in Sepia theme folder on a dark board
+  pinboard.dropInTheme('sepia', SEPIA, SEPIA_PALETTE);
   pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
   await pinboard.openPage();
   await page.waitForFunction(() => [...document.querySelectorAll('.theme-select option')].some((o) => /sepia/i.test(o.textContent)), null, { timeout: 4000 });
@@ -353,8 +375,32 @@ test('selecting the dropped-in theme applies it and it is saved', async ({ page,
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'sepia', null, { timeout: 4000 });
   // Then the app is on sepia and board.json records it after the save
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(bg).toBe('rgb(43, 36, 22)');
+  expect(bg).toBe(SEPIA_BG);
   await expect.poll(() => pinboard.savedBoard()?.theme, { timeout: 8000 }).toBe('sepia');
+});
+
+test('a code item under a dropped-in theme is coloured by the palette in its folder', async ({ page, pinboard }) => {
+  // Given the dropped-in Sepia theme folder (with its own palette) selected on a dark board
+  pinboard.dropInTheme('sepia', SEPIA, SEPIA_PALETTE);
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark', theme: 'sepia' });
+  await pinboard.openPage();
+  // The theme is fully applied only when the board holds Sepia's pair — <html data-theme> is
+  // written a step earlier, so arrange on the pair, not the attribute (the test hook is for
+  // arranging; the assertions below are all screen facts).
+  await page.waitForFunction(() => document.getElementById('app')?.__pinboard?.board?.palette?.dark === 'themes/sepia/palette.json', null, { timeout: 4000 });
+  // When a Rust file is dropped and its frame has rendered
+  await dropCode(page);
+  // Then the code is painted with Sepia's OWN palette — its background and its keyword colour —
+  // and the markup names the palette under its folder's id, not a shipped one
+  const painted = await inFrame(page, 0, (d) => {
+    const pre = d.querySelector('pre.shiki');
+    const fn = [...d.querySelectorAll('pre.shiki span')].find((s) => s.textContent === 'fn');
+    return pre && fn ? { preClass: pre.className, preBg: getComputedStyle(pre).backgroundColor, fnColor: getComputedStyle(fn).color } : null;
+  });
+  expect(painted).not.toBeNull();
+  expect(painted.preBg).toBe(SEPIA_BG);
+  expect(painted.fnColor).toBe(SEPIA_KW);
+  expect(painted.preClass).toMatch(/\bsepia\b/);
 });
 
 test('each of the four extra shipped themes can be selected and applies', async ({ page, pinboard }) => {

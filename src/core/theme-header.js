@@ -1,13 +1,18 @@
 // Theme discovery: the one place a theme's metadata is read.
 //
-// A theme is a CSS file in build/themes/. Its metadata lives in the file's leading block comment
-// so a theme really is one file — nothing else to keep in sync:
+// A theme is a folder in build/themes/ holding theme.css and, beside it, the TextMate palette
+// its item content is coloured with (palette.json). The CSS file's leading block comment carries
+// the metadata, so the folder is the whole theme — nothing else to keep in sync:
 //
-//   /* theme name=Dark mode=dark tm=sonokai */
+//   /* theme name=Dark mode=dark */
 //
 //   name  the label shown in the toolbar picker
 //   mode  light | dark  (which half of the 3-way toggle offers it)
-//   tm    the TextMate theme id its item content uses for syntax colours
+//   tm    optional, ignored: the palette id older theme files named. Parsed and returned so an
+//         old file still reads, but the palette a theme uses is its folder's palette.json.
+//
+// A loose .css file in build/themes/ (the shape themes had before they were folders) is still a
+// theme; it simply has no palette and its documents take the mode's default.
 //
 // This module is pure (no fs, no DOM) and is shared by BOTH the app and the build: src/themes.js
 // parses each file the server lists at startup (so a dropped-in theme needs no rebuild), and
@@ -33,7 +38,7 @@ export const OPTIONAL_THEME_VARS = ['--timer-green', '--timer-yellow', '--timer-
 // 3-way toggle — src/themes.js MODES — which adds 'system'.)
 export const THEME_MODES = ['light', 'dark'];
 
-// -> { name, mode, tm } | null
+// -> { name, mode, tm? } | null   (tm only when the header carries one)
 export function parseThemeHeader(css) {
   if (typeof css !== 'string') return null;
   // Only the file's FIRST comment counts, and it must be the very first thing in the file.
@@ -53,9 +58,9 @@ export function parseThemeHeader(css) {
   }
   const name = attrs.name;
   const mode = attrs.mode;
-  const tm = attrs.tm;
-  if (!name || !THEME_MODES.includes(mode) || !tm) return null;
-  return { name, mode, tm };
+  if (!name || !THEME_MODES.includes(mode)) return null;
+  // A palette id in the header is read but not required: the palette is palette.json now.
+  return attrs.tm ? { name, mode, tm: attrs.tm } : { name, mode };
 }
 
 // -> the custom-property names the stylesheet defines anywhere in it, e.g. ['--bg', …].
@@ -77,7 +82,9 @@ export function missingThemeVars(css, { strict = false } = {}) {
   return required.filter((v) => !have.has(v));
 }
 
-// The id a theme file contributes: its basename without the .css extension.
+// The id a loose theme file contributes: its basename without the .css extension. A theme
+// FOLDER's id is its directory name, which the server reports — never derived from a path here
+// (this function would turn "sepia/theme.css" into "sepia/theme").
 export function themeIdFromFile(file) {
   return file.replace(/\.css$/i, '').toLowerCase();
 }

@@ -15,29 +15,45 @@ import { DEFAULT_THEME, MODES, Themes } from './themes.js';
 // read them are the slice's fixtures, read fresh on every run (never cached in module state).
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const themesDir = join(root, 'themes');
-const themeFiles = readdirSync(themesDir).filter((f) => f.endsWith('.css')).sort();
-const cssOf = (file) => readFileSync(join(themesDir, file), 'utf8');
+// The shipped themes are FOLDERS: themes/<id>/theme.css + palette.json. Found fresh on every run.
+const themeIds = readdirSync(themesDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+const themeFiles = themeIds; // the per-theme loops below iterate ids
+const cssOf = (id) => readFileSync(join(themesDir, id, 'theme.css'), 'utf8');
+const paletteOf = (id) => JSON.parse(readFileSync(join(themesDir, id, 'palette.json'), 'utf8'));
 
 // ---------- parseThemeHeader: what a valid header reads as ----------
 
 const HEADER_CASES = [
-  ['/* theme name=Dark mode=dark tm=sonokai */\n[data-theme=dark]{--bg:#000}', { name: 'Dark', mode: 'dark', tm: 'sonokai' }, 'a bare header followed by its rule'],
-  ['  /* theme name="My Theme" mode=\'light\' tm=one-light */', { name: 'My Theme', mode: 'light', tm: 'one-light' }, 'a quoted name and a quoted mode'],
-  ['/*\n  theme name=Sepia mode=light tm=one-light\n*/', { name: 'Sepia', mode: 'light', tm: 'one-light' }, 'the attributes on their own line inside the comment'],
+  ['/* theme name=Dark mode=dark */\n[data-theme=dark]{--bg:#000}', { name: 'Dark', mode: 'dark' }, 'a bare header followed by its rule'],
+  ['  /* theme name="My Theme" mode=\'light\' */', { name: 'My Theme', mode: 'light' }, 'a quoted name and a quoted mode'],
+  ['/*\n  theme name=Sepia mode=light\n*/', { name: 'Sepia', mode: 'light' }, 'the attributes on their own line inside the comment'],
+  ['/* theme name=Old mode=dark tm=sonokai */', { name: 'Old', mode: 'dark', tm: 'sonokai' }, 'a header from before palettes moved into the folder (tm= is read but unused)'],
 ];
 
 for (const [css, meta, what] of HEADER_CASES) {
-  test(`parseThemeHeader reads name/mode/tm from ${what}`, () => {
+  test(`parseThemeHeader reads name/mode from ${what}`, () => {
     // Given a theme file whose leading comment is the whole header.
     const src = css;
 
     // When the header is parsed.
     const parsed = parseThemeHeader(src);
 
-    // Then its three attributes come back as the theme's metadata.
+    // Then its attributes come back as the theme's metadata.
     assert.deepEqual(parsed, meta);
   });
 }
+
+test('parseThemeHeader does not require tm: a theme header is name and mode alone', () => {
+  // Given a theme header that names no palette (the palette is the folder's palette.json).
+  const src = '/* theme name=Dark mode=dark */';
+
+  // When the header is parsed.
+  const parsed = parseThemeHeader(src);
+
+  // Then it is a theme, with no tm key at all — not a null one.
+  assert.deepEqual(parsed, { name: 'Dark', mode: 'dark' });
+  assert.equal('tm' in parsed, false);
+});
 
 // ---------- parseThemeHeader: what it rejects (null, never a throw) ----------
 
@@ -46,7 +62,6 @@ const REJECT_CASES = [
   ['/* a plain comment */\n/* theme name=X mode=dark tm=y */', 'a header that is not the first comment'],
   ['/* theme mode=dark tm=y */', 'a header with no name'],
   ['/* theme name=X tm=y */', 'a header with no mode'],
-  ['/* theme name=X mode=dark */', 'a header with no tm'],
   ['/* theme name=X mode=neon tm=y */', 'a mode that is neither light nor dark'],
   ['/* theme name=X mode=DARK tm=y */', 'an upper-case mode'],
   [null, 'a null file'],
@@ -269,7 +284,7 @@ for (const file of themeFiles) {
     const meta = parseThemeHeader(css);
 
     // Then there is one — a leading "/* theme name=… mode=… tm=… */" comment.
-    assert.ok(meta, `${file}: has a leading "/* theme name=… mode=… tm=… */" header`);
+    assert.ok(meta, `${file}: has a leading "/* theme name=… mode=… */" header`);
   });
 
   test(`${file} defines every theme variable`, () => {
@@ -305,7 +320,41 @@ for (const file of themeFiles) {
     // Then there is none — the variables must live under the theme's own [data-theme=<id>] block.
     assert.equal(onRoot, false, `${file}: never defines variables on :root`);
   });
+
+  test(`${file}/palette.json is a TextMate palette: a tokenColors array with token rules`, () => {
+    // Given the palette beside the theme's css.
+    const json = paletteOf(file);
+
+    // When checking it is a theme Shiki can load.
+    const ok = !!json && typeof json === 'object' && Array.isArray(json.tokenColors) && json.tokenColors.length > 0;
+
+    // Then it is — a theme folder's code colours come from this file and nothing else.
+    assert.equal(ok, true, `${file}/palette.json: a TextMate palette with token rules`);
+  });
+
+  test(`${file}/palette.json declares a dark-or-light type matching the theme's mode`, () => {
+    // Given the palette beside the theme's css, and the mode the theme's header declares.
+    const json = paletteOf(file);
+    const mode = parseThemeHeader(cssOf(file)).mode;
+
+    // When reading the palette's own type.
+    const type = json?.type;
+
+    // Then it is the theme's mode — a light theme is coloured with a light palette and vice versa.
+    assert.equal(type, mode, `${file}/palette.json: type equals the theme's mode`);
+  });
 }
+
+test('the shipped palettes have distinct names', () => {
+  // Given every shipped palette's own name.
+  const names = themeIds.map((id) => paletteOf(id).name);
+
+  // When counting the distinct ones.
+  const distinct = new Set(names).size;
+
+  // Then there is one per theme — a copy-paste mistake in themes/ would ship two of the same palette.
+  assert.equal(distinct, names.length, `palette names are distinct: ${names.join(', ')}`);
+});
 
 // ---------- the stylesheets that read a theme's colours ----------
 
@@ -363,11 +412,11 @@ test('the :root fallback block in core/base.css defines every theme variable', (
 });
 
 for (const v of THEME_VARS) {
-  test(`the :root fallback for ${v} equals themes/sonokai.css value for value`, () => {
+  test(`the :root fallback for ${v} equals themes/sonokai/theme.css value for value`, () => {
     // Given the :root block of core/base.css, and the default dark theme it must match.
     const base = readFileSync(join(root, 'src/core/base.css'), 'utf8');
     const rootBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(base)?.[1] || '';
-    const dark = cssOf('sonokai.css');
+    const dark = cssOf('sonokai');
     const val = (css, name) => new RegExp(`${name}\\s*:\\s*([^;]+);`).exec(css)?.[1]?.trim().toLowerCase();
 
     // When the two values of ${v} are read.
@@ -375,18 +424,18 @@ for (const v of THEME_VARS) {
     const sonokai = val(dark, v);
 
     // Then they are equal — the block is the dark theme's values, kept in sync by this test.
-    assert.equal(fallback, sonokai, `${v}: :root fallback matches sonokai.css`);
+    assert.equal(fallback, sonokai, `${v}: :root fallback matches themes/sonokai/theme.css`);
   });
 }
 
 // ---------- themes/ holds no manifest ----------
 
 test('themes/ ships no index.json manifest', () => {
-  // Given the theme files on disk.
-  const files = themeFiles;
+  // Given everything directly under themes/.
+  const entries = readdirSync(themesDir);
 
   // When looking for an index.json.
-  const shipped = files.some((f) => f === 'index.json');
+  const shipped = entries.includes('index.json');
 
   // Then there is none — discovery is the server listing build/themes/.
   assert.equal(shipped, false, 'no index.json — discovery is the server listing build/themes/');
@@ -394,21 +443,35 @@ test('themes/ ships no index.json manifest', () => {
 
 // ---------- Themes.discover(): the server lists the folder, the app reads the headers ----------
 
-// A fake fetch serving a virtual build/themes/ out of a plain object.
-function fakeFs(files) {
+// A fake fetch serving a virtual build/ out of a plain object keyed by app-root-relative url
+// ("themes/sepia/theme.css", "themes/sepia/palette.json", "themes/legacy.css"). The listing is
+// derived from the keys the way server.py derives it from the folder: a key ending in
+// /theme.css is a theme folder (with a palette when palette.json sits beside it), a bare
+// themes/*.css is a loose file. `listing` overrides the derived listing when a test needs the
+// server to disagree with the files (an entry it cannot serve, a malformed entry).
+function fakeFs(files, listing = null) {
   const calls = [];
+  const derived = Object.keys(files).sort().flatMap((key) => {
+    const rel = key.replace(/^themes\//, '');
+    const m = /^(.*)\/theme\.css$/.exec(rel);
+    if (m) return [{ id: m[1], css: rel, palette: `themes/${m[1]}/palette.json` in files ? `${m[1]}/palette.json` : null }];
+    return rel.endsWith('.css') ? [{ id: rel.replace(/\.css$/, ''), css: rel, palette: null }] : [];
+  });
   const f = async (url, init) => {
     calls.push([url, init?.cache]);
-    if (url === 'themes') return { ok: true, json: async () => ({ files: Object.keys(files).sort() }) };
-    const name = decodeURIComponent(url.replace(/^themes\//, ''));
-    if (!(name in files)) return { ok: false, text: async () => { throw new Error('404'); } };
-    return { ok: true, text: async () => files[name] };
+    if (url === 'themes') return { ok: true, json: async () => ({ themes: listing || derived }) };
+    if (!(url in files)) return { ok: false, status: 404, text: async () => { throw new Error('404'); } };
+    return { ok: true, text: async () => files[url] };
   };
   f.calls = calls;
   return f;
 }
-// A complete, well-formed theme file for `id`, declaring `mode`.
-const GOOD = (id, mode = 'dark') => `/* theme name="${id}" mode=${mode} tm=sonokai */\n[data-theme=${id.toLowerCase()}]{${THEME_VARS.map((v) => `${v}:#123456`).join(';')}}`;
+// A complete, well-formed theme.css for `id`, declaring `mode` (no tm=: the palette is the folder's).
+const GOOD = (id, mode = 'dark') => `/* theme name="${id}" mode=${mode} */\n[data-theme=${id.toLowerCase()}]{${THEME_VARS.map((v) => `${v}:#123456`).join(';')}}`;
+// A minimal TextMate palette for `id`.
+const PAL = (id) => JSON.stringify({ name: id, type: 'dark', colors: { 'editor.background': '#111111', 'editor.foreground': '#eeeeee' }, tokenColors: [{ scope: 'comment', settings: { foreground: '#7f8490' } }] });
+// Three theme folders, the third with a palette beside it — the usual fixture.
+const THREE = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/light/theme.css': GOOD('Light', 'light'), 'themes/sepia/theme.css': GOOD('Sepia', 'light'), 'themes/sepia/palette.json': PAL('Sepia') };
 // Run fn() with console.warn captured instead of printed. Returns { value, warned } and restores
 // the real console.warn even when fn throws.
 const captureWarn = async (fn) => {
@@ -418,44 +481,47 @@ const captureWarn = async (fn) => {
   try { return { value: await fn(), warned }; } finally { console.warn = real; }
 };
 
-test('discover() reads every file the server lists', async () => {
-  // Given a server listing three theme files.
-  const files = { 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light'), 'sepia.css': GOOD('Sepia', 'light') };
+test('discover() reads every theme the server lists', async () => {
+  // Given a server listing three theme folders.
+  const files = THREE;
 
   // When the themes are discovered.
   const records = await Themes.discover({ fetch: fakeFs(files) });
 
-  // Then every listed file contributes a record, in the server's order.
+  // Then every listed theme contributes a record, in the server's order.
   assert.deepEqual(records.map((r) => r.id), ['dark', 'light', 'sepia']);
 });
 
-test('discover() takes name/mode/tm of a record from the file header', async () => {
-  // Given a server listing three theme files, the last declaring itself Sepia, light, sonokai.
-  const files = { 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light'), 'sepia.css': GOOD('Sepia', 'light') };
+test('discover() takes name/mode of a record from the theme.css header, and its palette path from the listing', async () => {
+  // Given three theme folders, the third (Sepia, light) carrying a palette.json.
+  const files = THREE;
 
   // When the themes are discovered.
   const records = await Themes.discover({ fetch: fakeFs(files) });
 
-  // Then that record carries the header's values under its own id and file name.
-  assert.deepEqual(records[2], { id: 'sepia', file: 'sepia.css', name: 'Sepia', mode: 'light', tm: 'sonokai' });
+  // Then that record carries the header's values, its css path, and its palette as an
+  // app-root-relative url — the base DEFAULT_PALETTE uses, so a pair is uniform wherever a half comes from.
+  assert.deepEqual(records[2], { id: 'sepia', css: 'sepia/theme.css', name: 'Sepia', mode: 'light', palette: 'themes/sepia/palette.json' });
+  // And a folder without a palette carries null for it.
+  assert.equal(records[0].palette, null);
 });
 
 test('discover() lists a theme dropped into the folder on the next call, with no rebuild', async () => {
   // Given a first listing without Solarized and a later one with it.
-  const before = { 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light') };
-  const after = { ...before, 'solarized.css': GOOD('Solarized') };
+  const before = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/light/theme.css': GOOD('Light', 'light') };
+  const after = { ...before, 'themes/solarized/theme.css': GOOD('Solarized') };
 
   // When both are discovered.
   const [first, second] = await Promise.all([Themes.discover({ fetch: fakeFs(before) }), Themes.discover({ fetch: fakeFs(after) })]);
 
-  // Then the earlier call lists the two originals, and the later call adds the new file — nothing else to update.
+  // Then the earlier call lists the two originals, and the later call adds the new folder — nothing else to update.
   assert.deepEqual(first.map((r) => r.id), ['dark', 'light']);
-  assert.deepEqual(second.map((r) => r.id), ['dark', 'light', 'solarized'], 'the new file is discovered on the next call, no rebuild');
+  assert.deepEqual(second.map((r) => r.id), ['dark', 'light', 'solarized'], 'the new folder is discovered on the next call, no rebuild');
 });
 
 test('a theme dropped into the folder is a full registry member with its real name', async () => {
   // Given a discovery over a listing that includes the newly dropped Solarized.
-  const files = { 'dark.css': GOOD('Dark'), 'light.css': GOOD('Light', 'light'), 'solarized.css': GOOD('Solarized') };
+  const files = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/light/theme.css': GOOD('Light', 'light'), 'themes/solarized/theme.css': GOOD('Solarized') };
 
   // When a registry is built from it and asked for the new theme.
   const records = await Themes.discover({ fetch: fakeFs(files) });
@@ -465,18 +531,72 @@ test('a theme dropped into the folder is a full registry member with its real na
   assert.equal(theme?.name, 'Solarized');
 });
 
+test('discover() still lists a loose .css file — the shape themes had before folders — with no palette', async () => {
+  // Given a listing with a theme folder and a loose legacy.css beside it.
+  const files = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/legacy.css': GOOD('Legacy') };
+
+  // When the themes are discovered.
+  const records = await Themes.discover({ fetch: fakeFs(files) });
+
+  // Then both are themes; the loose one's css is the bare file name and it has no palette.
+  assert.deepEqual(records.map((r) => r.id), ['dark', 'legacy']);
+  assert.deepEqual(records[1], { id: 'legacy', css: 'legacy.css', name: 'Legacy', mode: 'dark', palette: null });
+});
+
+test('discover() takes a loose theme\'s id from its file name', async () => {
+  // Given a listing that names a loose file but omits its id.
+  const files = { 'themes/legacy.css': GOOD('Legacy') };
+  const listing = [{ css: 'legacy.css', palette: null }];
+
+  // When the themes are discovered.
+  const records = await Themes.discover({ fetch: fakeFs(files, listing) });
+
+  // Then the id is derived from the file name, so the record is still usable.
+  assert.equal(records[0]?.id, 'legacy');
+});
+
+test('discover() keeps the FIRST of two entries that spell one id, warns naming the other, and never shadows a palette by sort order', async () => {
+  // Given a listing where a theme folder and a loose file both claim "sepia" — the folder
+  // (with its palette) listed first, as server.py lists it.
+  const files = { 'themes/sepia/theme.css': GOOD('Sepia'), 'themes/sepia/palette.json': PAL('Sepia'), 'themes/sepia.css': GOOD('Sepia') };
+  const listing = [{ id: 'sepia', css: 'sepia/theme.css', palette: 'sepia/palette.json' }, { id: 'sepia', css: 'sepia.css', palette: null }];
+
+  // When the themes are discovered, with console.warn captured.
+  const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files, listing) }));
+
+  // Then one theme is listed — the folder, palette intact — and the shadowed file is named once.
+  assert.deepEqual(records.map((r) => r.id), ['sepia']);
+  assert.equal(records[0].palette, 'themes/sepia/palette.json');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /themes\/sepia\.css: skipped — a theme named "sepia" is already listed \(sepia\/theme\.css\)/);
+});
+
+test('discover() skips a listing entry with no css path, warns once, and keeps the rest', async () => {
+  // Given a server whose listing holds a good theme and a malformed entry with no css path.
+  const files = { 'themes/dark/theme.css': GOOD('Dark') };
+  const listing = [{ id: 'dark', css: 'dark/theme.css', palette: null }, { id: 'nowhere' }];
+
+  // When the themes are discovered, with console.warn captured.
+  const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files, listing) }));
+
+  // Then the good theme survives, and the malformed entry is named in exactly one warning.
+  assert.deepEqual(records.map((r) => r.id), ['dark']);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /malformed listing entry/);
+});
+
 // A file that cannot be used is skipped with a warning naming the file and the reason. One test
 // per kind of bad file, each proving three things: the good themes survive, exactly one warning
 // fires, and it says why.
 const BAD_FILE_CASES = [
-  [['broken.css', '[data-theme=broken]{--bg:#000}'], 'a missing or malformed header', /themes\/broken\.css: skipped .* header/],
-  [['incomplete.css', '/* theme name=Incomplete mode=dark tm=sonokai */\n[data-theme=incomplete]{--bg:#000}'], 'an incomplete variable set', /themes\/incomplete\.css: skipped .* --bg-grid/],
+  [['themes/broken/theme.css', '[data-theme=broken]{--bg:#000}'], 'a missing or malformed header', /themes\/broken\/theme\.css: skipped .* header/],
+  [['themes/incomplete/theme.css', '/* theme name=Incomplete mode=dark */\n[data-theme=incomplete]{--bg:#000}'], 'an incomplete variable set', /themes\/incomplete\/theme\.css: skipped .* --bg-grid/],
 ];
 
 for (const [[file, css], why, pattern] of BAD_FILE_CASES) {
   test(`discover() skips ${file} for ${why}, warns once naming it, and keeps the rest`, async () => {
     // Given a listing holding two good themes and the bad file ${file} (${why}).
-    const files = { 'dark.css': GOOD('Dark'), [file]: css, 'light.css': GOOD('Light', 'light') };
+    const files = { 'themes/dark/theme.css': GOOD('Dark'), [file]: css, 'themes/light/theme.css': GOOD('Light', 'light') };
 
     // When the themes are discovered, with console.warn captured.
     const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files) }));
@@ -490,7 +610,7 @@ for (const [[file, css], why, pattern] of BAD_FILE_CASES) {
 
 test('discover() never throws for a bad theme file', async () => {
   // Given a listing holding a file with no header at all.
-  const files = { 'broken.css': '[data-theme=broken]{--bg:#000}' };
+  const files = { 'themes/broken/theme.css': '[data-theme=broken]{--bg:#000}' };
 
   // When the themes are discovered, with console.warn captured.
   const { value: outcome, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files) }).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })));
@@ -505,8 +625,8 @@ test('discover() never throws for a bad theme file', async () => {
 test('discover() loads a dropped-in theme that predates the timer variables, without a warning', async () => {
   // Given a listing holding one shipped theme and an end user's file written before the four
   // timer variables existed — every core variable, none of the optional ones.
-  const old = `/* theme name="Old" mode=dark tm=sonokai */\n[data-theme=old]{${THEME_VARS.filter((v) => !v.startsWith('--timer-')).map((v) => `${v}:#123456`).join(';')}}`;
-  const files = { 'dark.css': GOOD('Dark'), 'old.css': old };
+  const old = `/* theme name="Old" mode=dark */\n[data-theme=old]{${THEME_VARS.filter((v) => !v.startsWith('--timer-')).map((v) => `${v}:#123456`).join(';')}}`;
+  const files = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/old/theme.css': old };
 
   // When the themes are discovered, with console.warn captured.
   const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files) }));
@@ -516,68 +636,81 @@ test('discover() loads a dropped-in theme that predates the timer variables, wit
   assert.deepEqual(warnings, []);
 });
 
-// A server that lists `extra` besides dark.css, serves dark.css, and 404s everything else.
+// A server that lists `extra` entries besides dark, serves dark's theme.css, and 404s everything else.
 // Every request's url is pushed to `log` so a test can prove what was and was not fetched.
 const listingServer = (extra, log) => async (url) => {
   log.push(url);
-  if (url === 'themes') return { ok: true, json: async () => ({ files: ['dark.css', ...extra] }) };
-  if (url === 'themes/dark.css') return { ok: true, text: async () => GOOD('Dark') };
+  if (url === 'themes') return { ok: true, json: async () => ({ themes: [{ id: 'dark', css: 'dark/theme.css', palette: null }, ...extra] }) };
+  if (url === 'themes/dark/theme.css') return { ok: true, text: async () => GOOD('Dark') };
   return { ok: false, status: 404, text: async () => { throw new Error('404'); } };
 };
 
-test('discover() ignores a non-css entry in the listing', async () => {
-  // Given a server listing one theme and a readme.txt, and serving the theme.
-  const log = [];
+test('discover() ignores a non-theme file in the folder', async () => {
+  // Given build/themes/ holding one theme folder and a readme.txt beside it — which server.py
+  // never lists — so the listing carries only the theme.
+  const files = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/readme.txt': 'not a theme' };
 
   // When the themes are discovered, with console.warn captured.
-  const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: listingServer(['readme.txt'], log) }));
+  const { value: records, warned: warnings } = await captureWarn(() => Themes.discover({ fetch: fakeFs(files) }));
 
-  // Then only the theme is listed, and nothing was warned about — a non-css entry is not a bad file.
+  // Then only the theme is listed, and nothing was warned about — the server never named the txt file.
   assert.deepEqual(records.map((r) => r.id), ['dark']);
   assert.equal(warnings.length, 0);
 });
 
-test('discover() never fetches a non-css entry the server lists', async () => {
-  // Given a server listing one theme and a readme.txt.
-  const log = [];
+test('discover() never fetches a theme.css the server does not name', async () => {
+  // Given a fake server that records every request.
+  const f = fakeFs({ 'themes/dark/theme.css': GOOD('Dark'), 'themes/sepia/theme.css': GOOD('Sepia') }, [{ id: 'dark', css: 'dark/theme.css', palette: null }]);
 
-  // When the themes are discovered, with console.warn captured.
-  await captureWarn(() => Themes.discover({ fetch: listingServer(['readme.txt'], log) }));
+  // When the themes are discovered.
+  await Themes.discover({ fetch: f });
 
-  // Then the only requests are the listing and the theme file — readme.txt was never asked for.
-  assert.deepEqual(log, ['themes', 'themes/dark.css']);
+  // Then the only requests are the listing and dark's css — sepia's file exists but was never listed, so never fetched.
+  assert.deepEqual(f.calls.map((c) => c[0]), ['themes', 'themes/dark/theme.css']);
 });
 
 test('discover() ignores a file the server lists but cannot serve', async () => {
-  // Given a server that lists ghost.css but answers 404 for it.
+  // Given a server that lists ghost but answers 404 for its theme.css.
   const log = [];
 
   // When the themes are discovered, with console.warn captured.
-  const { value: records } = await captureWarn(() => Themes.discover({ fetch: listingServer(['ghost.css'], log) }));
+  const { value: records } = await captureWarn(() => Themes.discover({ fetch: listingServer([{ id: 'ghost', css: 'ghost/theme.css', palette: null }], log) }));
 
   // Then the servable theme is listed, and the unservable one is skipped rather than taking the app down.
   assert.deepEqual(records.map((r) => r.id), ['dark']);
-  assert.deepEqual(log, ['themes', 'themes/dark.css', 'themes/ghost.css'], 'the unservable file was tried, then skipped');
+  assert.deepEqual(log, ['themes', 'themes/dark/theme.css', 'themes/ghost/theme.css'], 'the unservable file was tried, then skipped');
 });
 
 test('discover() warns, naming the file, when the server lists a file it cannot serve', async () => {
-  // Given a server that lists ghost.css but answers 404 for it.
+  // Given a server that lists ghost but answers 404 for its theme.css.
   const log = [];
 
   // When the themes are discovered, with console.warn captured.
-  const { warned: warnings } = await captureWarn(() => Themes.discover({ fetch: listingServer(['ghost.css'], log) }));
+  const { warned: warnings } = await captureWarn(() => Themes.discover({ fetch: listingServer([{ id: 'ghost', css: 'ghost/theme.css', palette: null }], log) }));
 
   // Then exactly one warning is emitted, naming the file and the server's answer.
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /themes\/ghost\.css: skipped — 404/);
+  assert.match(warnings[0], /themes\/ghost\/theme\.css: skipped — 404/);
+});
+
+test('discover() requests a folder theme\'s css by its path, with the slash kept as a separator', async () => {
+  // Given a folder theme whose id has two words.
+  const f = fakeFs({ 'themes/one-light/theme.css': GOOD('One Light', 'light') });
+
+  // When the themes are discovered.
+  const records = await Themes.discover({ fetch: f });
+
+  // Then the css was requested as themes/one-light/theme.css — a %2F would 404, the server does not decode it.
+  assert.equal(f.calls[1][0], 'themes/one-light/theme.css');
+  assert.equal(records[0]?.id, 'one-light');
 });
 
 // discover() must degrade to "no themes" (the app falls back to the :root block) rather than
 // fail, whatever the server does. One test per way the listing can go wrong.
 const DEGRADE_CASES = [
   ['the server is unreachable', async () => { throw new Error('ECONNREFUSED'); }, false],
-  ['the server answers with an empty listing', async () => ({ ok: true, json: async () => ({ files: [] }) }), false],
-  ['the server answers non-OK', async () => ({ ok: false, json: async () => ({ files: ['x.css'] }) }), false],
+  ['the server answers with an empty listing', async () => ({ ok: true, json: async () => ({ themes: [] }) }), false],
+  ['the server answers non-OK', async () => ({ ok: false, json: async () => ({ themes: [{ id: 'x', css: 'x/theme.css' }] }) }), false],
 ];
 
 for (const [what, fetchImpl] of DEGRADE_CASES) {
@@ -595,25 +728,25 @@ for (const [what, fetchImpl] of DEGRADE_CASES) {
   });
 }
 
-test('discover() asks the server for the listing fresh (cache: no-store) so a dropped-in file is seen at once', async () => {
+test('discover() asks the server for the listing fresh (cache: no-store) so a dropped-in theme is seen at once', async () => {
   // Given a fake server that records how each request was made.
-  const f = fakeFs({ 'dark.css': GOOD('Dark') });
+  const f = fakeFs({ 'themes/dark/theme.css': GOOD('Dark') });
 
   // When the themes are discovered.
   await Themes.discover({ fetch: f });
 
   // Then the listing request is made with cache "no-store".
-  // And the theme file is then fetched by its own name.
+  // And the theme.css is then fetched by its own path, also fresh.
   assert.deepEqual(f.calls[0], ['themes', 'no-store']);
-  assert.equal(f.calls[1][0], 'themes/dark.css');
+  assert.deepEqual(f.calls[1], ['themes/dark/theme.css', 'no-store']);
 });
 
 // ---------- the Themes registry ----------
 
 const RECORDS = [
-  { id: 'dark', name: 'Dark', mode: 'dark', file: 'dark.css', tm: 'sonokai' },
-  { id: 'light', name: 'Light', mode: 'light', file: 'light.css', tm: 'one-light' },
-  { id: 'paper', name: 'Paper', mode: 'light', file: 'paper.css', tm: 'one-light' },
+  { id: 'dark', name: 'Dark', mode: 'dark', css: 'dark.css', palette: null },
+  { id: 'light', name: 'Light', mode: 'light', css: 'light.css', palette: null },
+  { id: 'paper', name: 'Paper', mode: 'light', css: 'paper.css', palette: null },
 ];
 function fakeMM(dark) {
   const listeners = new Set();
@@ -670,7 +803,7 @@ test('Themes.ofMode() lists only the themes of that mode', () => {
 
 test('Themes.fallback() prefers the dark default theme, wherever it sits in the list', () => {
   // Given a registry whose LAST entry is the dark default (sonokai, the id DEFAULT_THEME names).
-  const t = new Themes([RECORDS[1], RECORDS[2], { id: 'sonokai', name: 'Sonokai', mode: 'dark', file: 'sonokai.css', tm: 'sonokai' }], { matchMedia: () => fakeMM(false) });
+  const t = new Themes([RECORDS[1], RECORDS[2], { id: 'sonokai', name: 'Sonokai', mode: 'dark', css: 'sonokai/theme.css', palette: 'themes/sonokai/palette.json' }], { matchMedia: () => fakeMM(false) });
 
   // When asking for the fallback.
   const theme = t.fallback();
@@ -729,11 +862,11 @@ test('a junk entry in the registry is dropped, not thrown on', () => {
 // sorts first, whenever the saved theme doesn't fit the current mode. Before this, adding
 // "catppuccin-mocha" made a fresh board boot into it instead of Dark (alphabetical order).
 const MANY = [
-  { id: 'catppuccin-mocha', name: 'Catppuccin Mocha', mode: 'dark', file: 'a.css', tm: 'x' },
-  { id: 'sonokai', name: 'Sonokai', mode: 'dark', file: 'sonokai.css', tm: 'x' },
-  { id: 'github-dark', name: 'GitHub Dark', mode: 'dark', file: 'g.css', tm: 'x' },
-  { id: 'catppuccin-latte', name: 'Catppuccin Latte', mode: 'light', file: 'b.css', tm: 'x' },
-  { id: 'one-light', name: 'One Light', mode: 'light', file: 'one-light.css', tm: 'x' },
+  { id: 'catppuccin-mocha', name: 'Catppuccin Mocha', mode: 'dark', css: 'a.css', palette: null },
+  { id: 'sonokai', name: 'Sonokai', mode: 'dark', css: 'sonokai.css', palette: null },
+  { id: 'github-dark', name: 'GitHub Dark', mode: 'dark', css: 'g.css', palette: null },
+  { id: 'catppuccin-latte', name: 'Catppuccin Latte', mode: 'light', css: 'b.css', palette: null },
+  { id: 'one-light', name: 'One Light', mode: 'light', css: 'one-light.css', palette: null },
 ];
 
 test('resolve(): under a light OS the light default beats the alphabetically-earlier theme when the saved theme is dark', () => {
@@ -923,66 +1056,64 @@ test('normalizeMode maps a missing mode to system', () => {
 // ---------- the default themes are named for their palettes ----------
 
 for (const [mode, id] of Object.entries(DEFAULT_THEME)) {
-  test(`the ${mode} default theme ${id}.css ships`, () => {
+  test(`the ${mode} default theme ${id}/ ships`, () => {
     // Given the id DEFAULT_THEME names for ${mode}.
-    const file = `${id}.css`;
 
-    // When looking for it among the shipped theme files.
-    const ships = themeFiles.includes(file);
+    // When looking for it among the shipped theme folders.
+    const ships = themeIds.includes(id);
 
     // Then it is there — the theme a mode defaults to must be installed.
-    assert.ok(ships, `${file} ships (the ${mode} default)`);
+    assert.ok(ships, `themes/${id}/ ships (the ${mode} default)`);
   });
 
-  test(`${id}.css declares its palette's real name, mode=${mode}, and tm=${id}`, () => {
-    // Given the file DEFAULT_THEME names for ${mode}.
-    const css = cssOf(`${id}.css`);
+  test(`${id}/theme.css declares its palette's real name and mode=${mode}`, () => {
+    // Given the theme DEFAULT_THEME names for ${mode}.
+    const css = cssOf(id);
 
     // When its header is parsed.
     const meta = parseThemeHeader(css);
 
-    // Then name is the palette's real name, the mode is ${mode}, and tm is the palette itself.
-    // And so "Dark" is Sonokai and "Light" is One Light, by name.
-    assert.deepEqual(meta, { name: id === 'sonokai' ? 'Sonokai' : 'One Light', mode, tm: id });
+    // Then name is the palette's real name and the mode is ${mode} — "Sonokai" and "One Light", by name.
+    assert.deepEqual(meta, { name: id === 'sonokai' ? 'Sonokai' : 'One Light', mode });
   });
 
-  test(`${id}.css has an id equal to its palette name`, () => {
-    // Given the file DEFAULT_THEME names for ${mode}.
-    const file = `${id}.css`;
+  test(`${id}/palette.json is named for its palette`, () => {
+    // Given the palette beside the default theme's css.
+    const json = paletteOf(id);
 
-    // When its id is derived.
-    const theme = themeIdFromFile(file);
+    // When reading the palette's own name, lower-cased.
+    const name = String(json?.name || '').toLowerCase();
 
-    // Then the id is the palette — id == tm.
-    assert.equal(theme, id);
+    // Then it is the theme's id — the folder, the css scope and the palette agree on one name.
+    assert.equal(name, id);
   });
 
-  test(`${id}.css is scoped to its own id`, () => {
-    // Given the file DEFAULT_THEME names for ${mode}.
-    const css = cssOf(`${id}.css`);
+  test(`${id}/theme.css is scoped to its own id`, () => {
+    // Given the theme DEFAULT_THEME names for ${mode}.
+    const css = cssOf(id);
 
     // When looking for its own scope selector.
     const scoped = css.includes(`[data-theme="${id}"]`);
 
     // Then it is there.
-    assert.ok(scoped, `${id}.css: scoped to its own id`);
+    assert.ok(scoped, `themes/${id}/theme.css: scoped to its own id`);
   });
 }
 
 test('no theme is called by its MODE', () => {
-  // Given the shipped theme files.
-  const files = themeFiles;
+  // Given the shipped theme folders.
+  const files = themeIds;
 
   // When looking for one named after a mode.
-  const byMode = files.filter((f) => f === 'dark.css' || f === 'light.css');
+  const byMode = files.filter((f) => f === 'dark' || f === 'light');
 
-  // Then there is none — a theme file may be called anything, and the defaults are called by their palettes.
+  // Then there is none — a theme may be called anything, and the defaults are called by their palettes.
   assert.deepEqual(byMode, []);
 });
 
 // ---------- legacy ids from older boards ----------
 
-const LEGACY_FILES = { 'sonokai.css': GOOD('Sonokai'), 'one-light.css': GOOD('One Light', 'light'), 'catppuccin-mocha.css': GOOD('Catppuccin Mocha') };
+const LEGACY_FILES = { 'themes/sonokai/theme.css': GOOD('Sonokai'), 'themes/one-light/theme.css': GOOD('One Light', 'light'), 'themes/catppuccin-mocha/theme.css': GOOD('Catppuccin Mocha') };
 
 // The ids older boards may have saved, each with the registry state it is resolved under.
 const LEGACY_RESOLVE_CASES = [

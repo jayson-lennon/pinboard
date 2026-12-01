@@ -99,30 +99,88 @@ class ServerTest(unittest.TestCase):
 
     # ---- static ----
 
-    def test_themes_lists_css_files_in_build_themes(self):
-        os.makedirs(os.path.join(self.tmp, "build", "themes"), exist_ok=True)
-        for name in ("sonokai.css", "one-light.css", "notes.txt", "sonokai-default.json"):
-            with open(os.path.join(self.tmp, "build", "themes", name), "w") as f:
-                f.write("/* theme name=X mode=dark tm=y */" if name.endswith(".css") else "x")
+    def test_themes_lists_theme_folders_with_their_css_and_palette(self):
+        themes = os.path.join(self.tmp, "build", "themes")
+        for name in ("sonokai", "one-light"):
+            os.makedirs(os.path.join(themes, name), exist_ok=True)
+            with open(os.path.join(themes, name, "theme.css"), "w") as f:
+                f.write("/* theme name=%s mode=dark */" % name.title())
+            with open(os.path.join(themes, name, "palette.json"), "w") as f:
+                f.write(json.dumps({"name": name, "tokenColors": []}))
         status, headers, body = self.get("/themes")
         self.assertEqual(status, 200)
-        self.assertTrue(headers["Content-Type"].startswith("application/json"))
-        self.assertEqual(json.loads(body), {"files": ["one-light.css", "sonokai.css"]}, "only .css files, sorted")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(json.loads(body), {"themes": [
+            {"id": "one-light", "css": "one-light/theme.css", "palette": "one-light/palette.json"},
+            {"id": "sonokai", "css": "sonokai/theme.css", "palette": "sonokai/palette.json"},
+        ]}, "a folder holding theme.css is a theme, listed by id and sorted")
+
+    def test_themes_listing_omits_the_palette_of_a_folder_without_one(self):
+        themes = os.path.join(self.tmp, "build", "themes")
+        os.makedirs(os.path.join(themes, "bare"), exist_ok=True)
+        with open(os.path.join(themes, "bare", "theme.css"), "w") as f:
+            f.write("/* theme name=Bare mode=dark */")
+        self.assertEqual(json.loads(self.get("/themes")[2]), {"themes": [
+            {"id": "bare", "css": "bare/theme.css", "palette": None},
+        ]}, "a folder with theme.css but no palette.json is a theme with no palette")
+
+    def test_themes_listing_ignores_a_folder_without_theme_css_and_non_theme_files(self):
+        themes = os.path.join(self.tmp, "build", "themes")
+        os.makedirs(os.path.join(themes, "not-a-theme"), exist_ok=True)
+        with open(os.path.join(themes, "not-a-theme", "readme.txt"), "w") as f:
+            f.write("x")
+        for name in ("notes.txt", "palette.json"):
+            with open(os.path.join(themes, name), "w") as f:
+                f.write("x")
+        self.assertEqual(json.loads(self.get("/themes")[2]), {"themes": []}, "only a folder with theme.css, or a loose .css, is a theme")
+
+    def test_a_folder_and_a_loose_file_with_the_same_id_are_one_theme_and_the_folder_wins(self):
+        themes = os.path.join(self.tmp, "build", "themes")
+        os.makedirs(os.path.join(themes, "sepia"), exist_ok=True)
+        for name, text in (("theme.css", "/* theme name=Sepia mode=dark */"), ("palette.json", '{"name": "sepia", "tokenColors": []}')):
+            with open(os.path.join(themes, "sepia", name), "w") as f:
+                f.write(text)
+        with open(os.path.join(themes, "sepia.css"), "w") as f:
+            f.write("/* theme name=Sepia mode=dark */")
+        self.assertEqual(json.loads(self.get("/themes")[2]), {"themes": [
+            {"id": "sepia", "css": "sepia/theme.css", "palette": "sepia/palette.json"},
+        ]}, "the loose file is shadowed by the folder of the same id, never the other way round")
+
+    def test_themes_listing_still_lists_a_loose_css_file_with_no_palette(self):
+        themes = os.path.join(self.tmp, "build", "themes")
+        os.makedirs(themes, exist_ok=True)
+        with open(os.path.join(themes, "legacy.css"), "w") as f:
+            f.write("/* theme name=Legacy mode=dark */")
+        self.assertEqual(json.loads(self.get("/themes")[2]), {"themes": [
+            {"id": "legacy", "css": "legacy.css", "palette": None},
+        ]}, "the pre-folder shape is still a theme — it simply has no palette")
 
     def test_themes_listing_is_reread_so_a_dropped_in_theme_needs_no_restart(self):
         themes_dir = os.path.join(self.tmp, "build", "themes")
-        os.makedirs(themes_dir, exist_ok=True)
-        with open(os.path.join(themes_dir, "sonokai.css"), "w") as f:
-            f.write("/* theme name=Sonokai mode=dark tm=sonokai */")
+        os.makedirs(os.path.join(themes_dir, "sonokai"), exist_ok=True)
+        with open(os.path.join(themes_dir, "sonokai", "theme.css"), "w") as f:
+            f.write("/* theme name=Sonokai mode=dark */")
         before = json.loads(self.get("/themes")[2])
-        with open(os.path.join(themes_dir, "sepia.css"), "w") as f:
-            f.write("/* theme name=Sepia mode=dark tm=sonokai */")
+        os.makedirs(os.path.join(themes_dir, "sepia"), exist_ok=True)
+        for name, text in (("theme.css", "/* theme name=Sepia mode=dark */"), ("palette.json", '{"name": "sepia", "tokenColors": []}')):
+            with open(os.path.join(themes_dir, "sepia", name), "w") as f:
+                f.write(text)
         after = json.loads(self.get("/themes")[2])
-        self.assertEqual(before, {"files": ["sonokai.css"]})
-        self.assertEqual(after, {"files": ["sepia.css", "sonokai.css"]}, "the new file is listed on the next request")
+        self.assertEqual([t["id"] for t in before["themes"]], ["sonokai"])
+        self.assertEqual([t["id"] for t in after["themes"]], ["sepia", "sonokai"], "the new folder is listed on the next request")
+        self.assertEqual(after["themes"][0]["palette"], "sepia/palette.json")
 
     def test_themes_without_a_themes_folder_is_an_empty_list_not_an_error(self):
-        self.assertEqual(json.loads(self.get("/themes")[2]), {"files": []})
+        self.assertEqual(json.loads(self.get("/themes")[2]), {"themes": []})
+
+    def test_a_theme_folders_palette_is_served_at_its_listed_path(self):
+        themes = os.path.join(self.tmp, "build", "themes")
+        os.makedirs(os.path.join(themes, "sonokai"), exist_ok=True)
+        with open(os.path.join(themes, "sonokai", "palette.json"), "w") as f:
+            f.write('{"name": "sonokai", "tokenColors": []}')
+        status, headers, body = self.get("/themes/sonokai/palette.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["name"], "sonokai", "the palette is an ordinary static file under build/, served at its listed path")
 
     def test_index_served_at_root(self):
         status, headers, body = self.get("/")

@@ -1,11 +1,13 @@
 // Themes: discovers installed themes, applies one, and resolves the 3-way mode toggle.
 //
-// A theme is a CSS file in build/themes/ — and that is the whole of it. The server lists the
-// folder (GET /themes) and Themes.discover() reads each file's leading comment for its
-// name/mode/tm (src/theme-header.js, the same parser the build validates with). There is no
-// manifest: dropping a new .css file into the folder and reloading is enough. Applying a
-// theme sets data-theme="<id>" on <html> and loads its stylesheet through ONE
-// <link id="theme-css">, so switching themes swaps a single href and never stacks stylesheets.
+// A theme is a folder in build/themes/ holding theme.css and, beside it, palette.json — the
+// TextMate palette its documents are coloured with (a loose .css file is still a theme, with no
+// palette). The server lists the folder (GET /themes → {id, css, palette}) and Themes.discover()
+// reads each theme.css's leading comment for its name/mode (src/core/theme-header.js, the same
+// parser the build validates with). There is no manifest: dropping a new theme into the folder
+// and reloading is enough. Applying a theme sets data-theme="<id>" on <html> and loads its
+// stylesheet through ONE <link id="theme-css">, so switching themes swaps a single href and
+// never stacks stylesheets.
 //
 // Mode is 'light' | 'dark' | 'system'. 'system' follows prefers-color-scheme LIVE: a
 // matchMedia listener re-resolves when the OS flips. The listener is only registered while
@@ -28,12 +30,14 @@ const LEGACY_IDS = { dark: 'sonokai', light: 'one-light' };
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 export class Themes {
-  // themes: an iterable of theme records { id, file, name, mode, tm }
+  // themes: an iterable of theme records { id, css, name, mode, palette|null }. `css` is the
+  // theme's stylesheet path under build/themes/ ("sepia/theme.css", or "legacy.css" for a loose
+  // file); `palette` is its palette.json path, or null when it has none.
   // opts.matchMedia: a () => MediaQueryList factory. Defaults to window.matchMedia; tests pass a fake.
   constructor(themes = [], { matchMedia } = {}) {
     this.themes = new Map();
     for (const t of themes) {
-      if (t && typeof t.id === 'string' && t.file) this.themes.set(t.id, { ...t });
+      if (t && typeof t.id === 'string' && t.css) this.themes.set(t.id, { ...t });
     }
     this._mm = matchMedia || (() => globalThis.matchMedia?.(DARK_QUERY) || null);
     this._listener = null;
@@ -42,32 +46,48 @@ export class Themes {
     this.mode = 'system';
   }
 
-  // Discover the installed themes from the server's listing of build/themes/. Reads each CSS
-  // file and takes its metadata from the header. A file with no valid header, or one that does
-  // not define the full variable set, is skipped with a console warning rather than taking the
-  // app down — the same never-throw-for-a-bad-file rule the item views follow.
+  // Discover the installed themes from the server's listing of build/themes/ (GET /themes →
+  // {themes: [{id, css, palette}]}). Reads each theme.css and takes its metadata from the header.
+  // A file with no valid header, or one that does not define the full variable set, is skipped
+  // with a console warning rather than taking the app down — the same never-throw-for-a-bad-file
+  // rule the item views follow. The palette is carried as the server named it; whether it loads
+  // is decided when a document first needs it (docframe.ensurePalette).
   // opts.fetch lets tests inject a fake; defaults to the global fetch.
   static async discover({ fetch: fetchImpl = globalThis.fetch } = {}) {
     const records = [];
-    let files;
+    let entries;
     try {
       const r = await fetchImpl('themes', { cache: 'no-store' });
-      files = r.ok ? (await r.json()).files || [] : [];
+      entries = r.ok ? (await r.json()).themes || [] : [];
     } catch {
-      files = []; // no server / offline: the app starts with no themes and falls back to the :root block
+      entries = []; // no server / offline: the app starts with no themes and falls back to the :root block
     }
-    for (const file of files) {
-      if (typeof file !== 'string' || !file.toLowerCase().endsWith('.css')) continue;
-      const id = themeIdFromFile(file);
+    for (const entry of entries) {
+      const css = entry && typeof entry.css === 'string' ? entry.css : null;
+      if (!css) { console.warn('themes: skipped a malformed listing entry (no css path)'); continue; }
       try {
-        const css = await (await fetchImpl(`themes/${encodeURIComponent(file)}`, { cache: 'no-store' })).text();
-        const meta = parseThemeHeader(css);
-        if (!meta) { console.warn(`themes/${file}: skipped — missing or malformed header`); continue; }
-        const missing = missingThemeVars(css);
-        if (missing.length) { console.warn(`themes/${file}: skipped — does not define ${missing.join(', ')}`); continue; }
-        records.push({ id, file, ...meta });
+        // Encode per path segment: the server does not decode %2F back into a separator, and a
+        // theme folder's css is "sepia/theme.css".
+        const href = `themes/${css.split('/').map(encodeURIComponent).join('/')}`;
+        const text = await (await fetchImpl(href, { cache: 'no-store' })).text();
+        const meta = parseThemeHeader(text);
+        if (!meta) { console.warn(`themes/${css}: skipped — missing or malformed header`); continue; }
+        const missing = missingThemeVars(text);
+        if (missing.length) { console.warn(`themes/${css}: skipped — does not define ${missing.join(', ')}`); continue; }
+        // The palette is an app-root-relative URL (themes/<id>/palette.json), the same base
+        // DEFAULT_PALETTE uses, so the pair is uniform wherever a half comes from.
+        const id = typeof entry.id === 'string' && entry.id ? entry.id : themeIdFromFile(css);
+        // Two entries can claim one id — a theme folder and a loose file of the same name, as
+        // when a pre-folder theme was left beside the folder that replaced it. The one listed
+        // first wins and the other is named in a warning: silently shadowing a theme by sort
+        // order would leave the user with a theme whose palette is not the one they dropped in.
+        if (records.some((t) => t.id === id)) {
+          console.warn(`themes/${css}: skipped — a theme named "${id}" is already listed (${records.find((t) => t.id === id).css})`);
+          continue;
+        }
+        records.push({ id, css, name: meta.name, mode: meta.mode, palette: typeof entry.palette === 'string' ? `themes/${entry.palette}` : null });
       } catch (e) {
-        console.warn(`themes/${file}: skipped — ${e.message}`);
+        console.warn(`themes/${css}: skipped — ${e.message}`);
       }
     }
     return records;
@@ -121,11 +141,11 @@ export class Themes {
     if (!theme) theme = this.fallback();
     if (!theme) return null;
     if (!force && theme.id === this.current) return theme;
-    const ok = await loadStylesheet(`themes/${theme.file}`);
+    const ok = await loadStylesheet(`themes/${theme.css}`);
     if (!ok && theme.id !== this.fallback()?.id) {
-      console.warn(`themes: "${theme.file}" failed to load; falling back to ${this.fallback().id}`);
+      console.warn(`themes: "${theme.css}" failed to load; falling back to ${this.fallback().id}`);
       theme = this.fallback();
-      await loadStylesheet(`themes/${theme.file}`);
+      await loadStylesheet(`themes/${theme.css}`);
     }
     document.documentElement.dataset.theme = theme.id;
     this.current = theme.id;
