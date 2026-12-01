@@ -438,14 +438,14 @@
    CSS keyword says "rotate", and `grab` reads as a hand. The SVG is inline (no fetch), kept
    under 32px (Chromium ignores larger cursors), hot-spot at its centre; `grab` follows as
    the fallback for an engine that rejects the data URL. It reads on a light board and a dark
-   one — a cursor cannot take a theme variable, and the board is either — by a 1px WHITE
-   OUTLINE painted BEHIND a dark shape (paint-order: stroke), never a fat halo under a thin
-   line: a 4.2px white stroke under a 2.2px dark one bled 1px out of every edge and read as
-   a blur. Both parts are FILLED shapes (the arc a stroked line, the head a filled triangle)
-   so the outline hugs the shape exactly; the stroke is twice the rim, since half lands
-   under the fill. */
+   one — a cursor cannot take a theme variable, and the board is either — by a thin WHITE
+   outline behind each dark part, never a fat halo under a thin line: a 4.2px white stroke
+   under a 2.2px dark one bled 1px out of every edge and read as a blur. The outline is the
+   same geometry drawn once wider in white, then the dark part on top: the arc is an OPEN,
+   UNFILLED stroked line (fill='none' — a filled open arc closes into a black pie, which
+   read as a black disc in light mode) and the head a filled triangle. */
 .handle[data-kind="rotate"]::before {
-  cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g stroke='%23fff' stroke-width='2' stroke-linejoin='round' paint-order='stroke' fill='%23111'><path d='M18.5 12a6.5 6.5 0 1 1-2.77-5.33'/><path d='M19.6 3.4l.5 6.3-5.75-2.35z'/></g></svg>") 12 12, grab;
+  cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g stroke-linejoin='round' stroke-linecap='round'><path d='M18.5 12a6.5 6.5 0 1 1-2.77-5.33' fill='none' stroke='%23fff' stroke-width='3.6'/><path d='M19.6 3.4l.5 6.3-5.75-2.35z' fill='%23fff' stroke='%23fff' stroke-width='2'/><path d='M18.5 12a6.5 6.5 0 1 1-2.77-5.33' fill='none' stroke='%23111' stroke-width='2'/><path d='M19.6 3.4l.5 6.3-5.75-2.35z' fill='%23111'/></g></svg>") 12 12, grab;
 }
 
 /* Debug: with CONFIG.debugHandles on, the boot sets data-debug-handles on <html> and every

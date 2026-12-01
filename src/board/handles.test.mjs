@@ -219,17 +219,19 @@ test('handlesFor names the corner on every corner handle and on no edge grip', (
   for (const h of edge) assert.equal(h.corner, undefined);
 });
 
-test('the rotate cursor is a dark shape with a 1px outline painted behind it, never a fat halo', async () => {
+test('the rotate cursor is an OPEN dark arc and a filled head with a white outline behind, never a filled disc or a fat halo', async () => {
   // Given the rotation zone's cursor rule, decoded from its data URL
   const { readFileSync } = await import('node:fs');
   const css = readFileSync(new URL('./board.css', import.meta.url), 'utf8');
   const url = /\.handle\[data-kind="rotate"\]::before \{\s*cursor: url\("(data:image\/svg\+xml,[^"]*)"\) 12 12, grab;/.exec(css)?.[1];
   const svg = decodeURIComponent(url ?? '');
-  // When the two ways of making it read on a dark board are looked for
-  const outlineBehindFill = /paint-order='stroke'/.test(svg) && /stroke='#fff' stroke-width='2'/.test(svg);
-  const fatHalo = /stroke-width='4\.2'/.test(svg);
-  // Then the outline is behind the fill and no stroke is wider than 2 — the halo bled
+  // When the arc's fill and the two ways of making it read on a dark board are looked for
+  const arcOpen = /M18\.5 12a6\.5 6\.5 0 1 1-2\.77-5\.33' fill='none' stroke='#111'/.test(svg);
+  const outlineBehind = svg.indexOf("stroke='#fff'") < svg.indexOf("stroke='#111'");
+  // Then the arc is unfilled (a filled open arc closes into a black pie), the white pass is
+  // drawn before the dark one, and no stroke is the old 4.2px halo
   assert.ok(url, 'the cursor is an inline SVG with a grab fallback');
-  assert.ok(outlineBehindFill, 'a 2px white stroke painted behind the fill, so 1px shows as a rim');
-  assert.ok(!fatHalo, 'no 4.2px halo under a 2.2px line');
+  assert.ok(arcOpen, 'the arc is fill=none and stroked dark');
+  assert.ok(outlineBehind, 'the white outline is drawn before the dark shape');
+  assert.ok(!/stroke-width='4\.2'/.test(svg), 'no 4.2px halo under a 2.2px line');
 });
