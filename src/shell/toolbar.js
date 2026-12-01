@@ -7,6 +7,16 @@ export class Toolbar {
   constructor() {
     this.el = document.getElementById('toolbar');
     this._mounted = new Map(); // name -> what mount() returned
+    // The toolbar's height is content-driven, and the rail must start below it: the two
+    // share the top of the window and the toolbar is wide enough to reach the rail's top
+    // row. So the toolbar publishes its bottom edge as --toolbar-b on #app, now and on
+    // every later size change (a slot that grows, a theme's font metrics).
+    this._publishBottom();
+    new ResizeObserver(() => this._publishBottom()).observe(this.el);
+  }
+
+  _publishBottom() {
+    document.getElementById('app').style.setProperty('--toolbar-b', `${this.el.getBoundingClientRect().bottom}px`);
   }
 
   // Render every slot host knows about, in registration order. Idempotent per name:
@@ -17,6 +27,7 @@ export class Toolbar {
       if (this._mounted.size) this.el.appendChild(sep());
       this._mounted.set(name, mount(this.el) ?? null);
     }
+    this._publishBottom();
   }
 
   // The handle a slot's mount() returned, for the slice that registered it.

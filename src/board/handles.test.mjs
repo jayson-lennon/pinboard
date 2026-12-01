@@ -1,0 +1,164 @@
+// Unit tests for the selection-handle layout: the handle list in paint order, the
+// screen-pixel sizes as board units, and the low-zoom clamp.
+// No DOM, no state.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { handlesFor, boardDiameter, isRotate, ZOOM_CLAMP_FRACTION,
+  ROTATE_CAP_FACTOR, CORNERS } from './handles.js';
+import { CONFIG } from '../core/keys.js';
+
+const ITEM = { id: 'a', x: 0, y: 0, w: 400, h: 300, rotation: 0 };
+const names = (list) => list.map((h) => h.name);
+
+// ---------- the list ----------
+
+test('a plain item has the four rotation zones first, then the four resize grips', () => {
+  // Given an item with no edge grip
+  // When its handles are listed
+  const list = handlesFor(ITEM);
+  // Then the rotation zones come first (they paint under) in corner order, then the grips
+  assert.deepEqual(names(list), ['rotate-nw', 'rotate-ne', 'rotate-sw', 'rotate-se', 'nw', 'ne', 'sw', 'se']);
+});
+
+test('every rotation zone is kind rotate and every grip is kind resize', () => {
+  // Given a plain item's handles
+  const list = handlesFor(ITEM);
+  // When each entry is read
+  // Then the first four are rotate and the last four are resize
+  assert.deepEqual(list.map((h) => h.kind), ['rotate', 'rotate', 'rotate', 'rotate', 'resize', 'resize', 'resize', 'resize']);
+});
+
+test('each entry names the corner it sits on', () => {
+  // Given a plain item's handles
+  const list = handlesFor(ITEM);
+  // When each entry is read
+  // Then its corner is the one in its name
+  for (const h of list) assert.equal(h.corner, h.name.replace('rotate-', ''));
+});
+
+test('an item with an edge grip gets e last, after the corner grips', () => {
+  // Given an item whose view wants an edge grip
+  // When its handles are listed
+  const list = handlesFor(ITEM, { edge: true });
+  // Then e is the final entry and is a resize handle
+  const last = list[list.length - 1];
+  assert.equal(last.name, 'e');
+  assert.equal(last.kind, 'resize');
+  assert.equal(last.edge, true);
+  assert.equal(list.length, 9);
+});
+
+test('the edge grip is the same size as the corner grips', () => {
+  // Given an item with an edge grip
+  const list = handlesFor(ITEM, { edge: true });
+  // When the edge grip and a corner grip are compared
+  // Then they share a size: one rule for every resize handle
+  assert.equal(list.find((h) => h.name === 'e').size, list.find((h) => h.name === 'se').size);
+});
+
+// ---------- sizes: screen pixels, as board units ----------
+
+test('at 100% zoom a handle is its configured screen size in board units', () => {
+  // Given a 400x300 item at scale 1
+  const list = handlesFor(ITEM, { scale: 1 });
+  // When the sizes are read
+  // Then the grip is CONFIG.handleResize and the zone is CONFIG.handleRotate
+  assert.equal(list.find((h) => h.name === 'se').size, CONFIG.handleResize);
+  assert.equal(list.find((h) => h.name === 'rotate-se').size, CONFIG.handleRotate);
+});
+
+test('at 200% zoom a handle is half the board units, so it stays the same size on screen', () => {
+  // Given the item viewed at scale 2
+  const list = handlesFor(ITEM, { scale: 2 });
+  // When the sizes are read
+  // Then each is its screen size divided by the scale
+  assert.equal(list.find((h) => h.name === 'se').size, CONFIG.handleResize / 2);
+  assert.equal(list.find((h) => h.name === 'rotate-se').size, CONFIG.handleRotate / 2);
+});
+
+test('boardDiameter at scale 1 is the screen diameter', () => {
+  // Given any diameter
+  // When converted at scale 1
+  const d = boardDiameter(28, ITEM, 1);
+  // Then it is unchanged
+  assert.equal(d, 28);
+});
+
+// ---------- the clamp ----------
+
+test('at 25% zoom both handles are clamped to a fraction of the shorter edge, the zone to the larger one', () => {
+  // Given a 400x300 item viewed at scale 0.25: 56 screen px would be 224 board px
+  const list = handlesFor(ITEM, { scale: 0.25 });
+  // When the two sizes are read
+  const r = list.find((h) => h.name === 'rotate-se').size;
+  const g = list.find((h) => h.name === 'se').size;
+  // Then the grip is still under its cap (112 < 120), and the zone is capped at the larger one
+  assert.equal(g, CONFIG.handleResize / 0.25);
+  assert.equal(r, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR * 300);
+});
+
+test('the clamp keeps a live ring between the grip and the zone on a short item', () => {
+  // Given a note-like item, 34px tall on screen, where the grip fully clamps
+  const note = { ...ITEM, w: 320, h: 34 };
+  // When its handles are listed at any zoom
+  for (const scale of [1, 0.5, 0.25]) {
+    const list = handlesFor(note, { scale });
+    const r = list.find((h) => h.name === 'rotate-se').size;
+    const g = list.find((h) => h.name === 'se').size;
+    // Then the zone is strictly larger than the grip, so a ring between them stays live
+    assert.ok(r > g, `scale ${scale}: rotate ${r} <= resize ${g}`);
+  }
+});
+
+test('a handle is never clamped larger than the fraction of the shorter edge', () => {
+  // Given a tall, narrow item at a very low zoom
+  const narrow = { ...ITEM, w: 100, h: 900 };
+  // When the sizes are computed
+  const list = handlesFor(narrow, { scale: 0.05 });
+  // Then each kind respects its own cap: the grip 0.4x the short edge, the zone 1.75x that
+  for (const h of list) {
+    const cap = (h.kind === 'rotate' ? ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR : ZOOM_CLAMP_FRACTION) * 100;
+    assert.ok(h.size <= cap + 1e-9, `${h.name} ${h.size} > ${cap}`);
+  }
+});
+
+test('at high zoom nothing clamps: the screen size divided by the scale is the size', () => {
+  // Given the item at scale 4
+  const list = handlesFor(ITEM, { scale: 4 });
+  // When the zone's size is read
+  // Then it is the unclamped value (14 board px is well under the 120px cap)
+  assert.equal(list.find((h) => h.name === 'rotate-se').size, CONFIG.handleRotate / 4);
+});
+
+test('a non-positive scale is treated as 1 rather than dividing by zero', () => {
+  // Given a scale of 0
+  // When a diameter is converted
+  // Then it does not throw and matches scale 1
+  assert.equal(boardDiameter(28, ITEM, 0), boardDiameter(28, ITEM, 1));
+});
+
+// ---------- isRotate ----------
+
+test('isRotate is true for a rotation zone and false for a grip', () => {
+  // Given the handle names
+  // When each is tested
+  // Then only the rotate- prefixed ones are rotation
+  for (const c of CORNERS) assert.equal(isRotate(`rotate-${c}`), true);
+  for (const c of [...CORNERS, 'e']) assert.equal(isRotate(c), false);
+  assert.equal(isRotate(null), false);
+});
+
+// ---------- the debug tint ----------
+// The flag is a CONFIG const read at boot, so what a test can prove cheaply is that the
+// stylesheet keys the tint off the flag the boot sets, for BOTH kinds of handle. This is a
+// read of the slice's own stylesheet: a fact about the selector, not a pixel.
+
+test('with the debug flag on, the stylesheet tints both the resize grip and the rotation zone', async () => {
+  // Given the board's stylesheet
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('./board.css', import.meta.url), 'utf8');
+  // When the debug rules are looked for
+  // Then each handle kind has one, keyed on the flag the boot writes to <html>
+  assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="resize"\]\s*\{[^}]*background:/);
+  assert.match(css, /html\[data-debug-handles="1"\] \.handle\[data-kind="rotate"\]\s*\{[^}]*background:/);
+});

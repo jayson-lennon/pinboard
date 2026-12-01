@@ -1,7 +1,7 @@
 /* // pinboard base: reset, :root fallbacks (equal to themes/sonokai.css value for value), and element defaults. Concatenated first by scripts/build.mjs. */
 
 /* pinboard — a local whiteboard for recording.
-   Layering (bottom → top): board background, items, strokes, chrome (rail/status/toolbar).
+   Layering (bottom → top): board background, items, strokes, chrome (rail/toolbar).
 
    Colour comes from the active THEME: a CSS file in build/themes/, listed by server.py
    (GET /themes) and applied by src/themes.js as data-theme="<id>" on <html> through a single
@@ -27,7 +27,9 @@
   /* geometry + typography (not themed) */
   --edge: 10px;
   --rail-w: 200px;
-  --rail-h: 44px;
+  /* The toolbar's bottom edge, measured by the shell once its slots are mounted. The
+     fallback is the toolbar's height at the default font, for the first paint. */
+  --toolbar-b: 50px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -50,7 +52,7 @@ body {
    user-select:none (body is none so drags never select chrome). While an item is in
    INTERACT the whole chain html → body → … → .item must be 'text'. <html> carries
    data-interact="1" (set by board.js) so this applies only in INTERACT; BOARD stays
-   unselectable. Chrome (rail, status, toolbar) re-asserts none itself below. */
+   unselectable. Chrome (rail, toolbar) re-asserts none itself below. */
 html[data-interact="1"],
 html[data-interact="1"] body,
 html[data-interact="1"] #app,

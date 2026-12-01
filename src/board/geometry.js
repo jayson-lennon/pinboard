@@ -134,6 +134,21 @@ export function anchorTopLeft(box, anchor) {
   return { ...box, x: anchor.x - box.w / 2 + (box.w / 2) * c - (box.h / 2) * s, y: anchor.y - box.h / 2 + (box.w / 2) * s + (box.h / 2) * c };
 }
 
+// The geometry that puts an item back to the box it had at import, or null when the item has
+// no import size (a board from before the field existed) — the caller does nothing then. The
+// TOP-LEFT CORNER stays where it is, for the same reason a note's re-wrap anchors there: the
+// box rotates about its centre, so a size change alone would slide it. A note's import size
+// carries a font size; it comes back with the box so the two land together (the view then
+// re-measures the text and the board applies that height, exactly as after a grip drag).
+export function resetSize(item) {
+  const imp = item?.importSize;
+  if (!imp || !(imp.w > 0) || !(imp.h > 0)) return null;
+  const box = anchorTopLeft({ ...item, w: imp.w, h: imp.h }, topLeftCorner(item));
+  const out = { x: box.x, y: box.y, w: imp.w, h: imp.h };
+  if (imp.fontSize > 0) out.fontSize = imp.fontSize;
+  return out;
+}
+
 // The rotation a rotate-drag produces: the angle swept around the item's centre from the
 // pointer-down point to the current point, added to the start rotation. Shift snaps to 15°.
 export function rotation(start, from, to, shiftKey) {

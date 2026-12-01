@@ -21,8 +21,8 @@ export class Tabs {
   }
 
   // ---------- rail geometry (side + width) ----------
-  // The one place the board's rail facts land on the page. --rail-w is read by the rail, the
-  // status strip, and the hide-for-recording slide, so writing it here moves all three.
+  // The one place the board's rail facts land on the page. --rail-w is read by the rail
+  // and the hide-for-recording slide, so writing it here moves both.
   applyRailGeometry() {
     const b = this.host.store().board;
     b.railWidth = clampRailWidth(b.railWidth, window.innerWidth / 2);

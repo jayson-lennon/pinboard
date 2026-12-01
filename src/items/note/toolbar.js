@@ -1,6 +1,7 @@
 // The note's mini toolbar: font-size stepper, font face, colour, bold, italic. It floats above
-// the note ONLY while that note is the single selected item (the board places it in the item's
-// handle overlay), never in the shared toolbar — the user does not want note-only controls there.
+// the note ONLY while that note is the single selected item (the board mounts it in #floating,
+// the chrome band above strokes, and places it in screen coordinates so it stays upright), never
+// in the shared toolbar — the user does not want note-only controls there.
 //
 // Built ONCE per mount and reused: the board rebuilds the overlay on every drag frame, and
 // re-appending the same element is cheap and keeps a focused control's focus.

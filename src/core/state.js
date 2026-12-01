@@ -15,6 +15,10 @@
 // Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a media/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
 //         text/color/fontSize/font/bold/italic (note: the note IS its content — no file; src is '') ,
+//         importSize (optional): { w, h, fontSize? } — the box the item had when it was created
+//           (its file's natural fit, a note's default box at its default font). Never changed
+//           afterwards; a double-click on a corner grip restores it. Absent on a board saved
+//           before the field existed, so the reset is a no-op there.
 //         highlights (pdf): the pdf.js viewer's own highlight annotations, serialised —
 //         see normalizeHighlight(). Page-space, so they survive item resize/move/rotation. }
 // Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [x0,y0,x1,y1,...] }
@@ -130,6 +134,7 @@ export function normalizeItem(it) {
   // on-disk key order and the byte-identity test pins it. `pinned` is a base field because
   // it is about the board's filename chip, not about the file, so no type owns it; it is
   // read strictly, so junk in a hand-edited board loads as unpinned.
+  const importSize = normalizeImportSize(it.importSize);
   return {
     id: typeof it.id === 'string' && it.id ? it.id : uid('it'),
     type: it.type,
@@ -141,7 +146,27 @@ export function normalizeItem(it) {
     rotation: num(it.rotation, 0),
     pinned: it.pinned === true,
     ...type.normalize(it, normalizeHighlight),
+    // Last: no type owns it and none may clobber it. Omitted when absent, so a board saved
+    // before the field existed round-trips byte-identically and its reset is a no-op.
+    ...(importSize ? { importSize } : {}),
   };
+}
+
+// The size an item had at creation, or null when the stored value is not one. Only a finite
+// positive w and h count; fontSize is kept only when finite and positive (a note's).
+export function normalizeImportSize(s) {
+  if (!s || typeof s !== 'object') return null;
+  const w = num(s.w, NaN), h = num(s.h, NaN);
+  if (!(w > 0) || !(h > 0)) return null;
+  const out = { w, h };
+  const fs = num(s.fontSize, NaN);
+  if (fs > 0) out.fontSize = fs;
+  return out;
+}
+
+// The on-disk form: w and h in that order, fontSize only when there is one.
+export function serializeImportSize(s) {
+  return { w: s.w, h: s.h, ...(s.fontSize ? { fontSize: s.fontSize } : {}) };
 }
 
 export function normalizeStroke(s) {
@@ -244,6 +269,8 @@ export function serialize(board) {
           // before the field existed.
           ...(it.pinned ? { pinned: true } : {}),
           ...(type ? type.serialize(it) : {}),
+          // Same rule as `pinned`: a board from before the field existed must not grow a key.
+          ...(it.importSize ? { importSize: serializeImportSize(it.importSize) } : {}),
         };
       }),
       strokes: t.strokes.map((s) => ({ id: s.id, tool: s.tool, color: s.color, width: s.width, points: s.points })),

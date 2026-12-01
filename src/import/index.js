@@ -30,7 +30,9 @@ export async function importFiles(files) {
     try { src = await upload(file); } catch { continue; }
     let size;
     try { size = await type.create(src); } catch { size = { w: 480, h: 320 }; }
-    const item = normalizeItem({ type: type.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0 });
+    // The size the item is created at IS its import size: the one a corner-grip double-click
+    // restores. The fallback counts too — it is what this item had at import.
+    const item = normalizeItem({ type: type.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
     if (item) out.push(item);
   }
   return out;
@@ -64,7 +66,7 @@ export function activate(host) {
     if (!chosen) return;
     let size;
     try { size = await chosen.create(src); } catch { size = { w: 480, h: 320 }; }
-    const item = normalizeItem({ type: chosen.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0 });
+    const item = normalizeItem({ type: chosen.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
     if (item) host.cell('add')({ ...item }, null);
     host.emit('change');
   }

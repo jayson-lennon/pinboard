@@ -13,7 +13,7 @@ const strokes = (page) => page.evaluate(() => document.getElementById('app').__p
 const strokesAre = (page, n) => page.waitForFunction((n) => document.getElementById('app').__pinboard.store.tab.strokes.length === n, n, { timeout: 3000 });
 // Wait until the item's x equals (eq: true) or differs from (eq: false) `x`.
 const itemXIs = (page, id, x, eq) => page.waitForFunction(({ id, x, eq }) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return it && (eq ? it.x === x : it.x !== x); }, { id, x, eq }, { timeout: 3000 });
-const mode = (page) => page.evaluate(() => document.querySelector('.status-mode')?.textContent);
+const mode = (page) => page.evaluate(() => (document.getElementById('app').dataset.mode ?? '').toUpperCase());
 const stageListens = (page) => page.evaluate(() => document.getElementById('draw-layer').style.pointerEvents);
 const itemIds = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.id));
 // The Konva layer's opacity (1 = strokes at full strength, 0.25 = dimmed by the spotlight).
@@ -54,8 +54,8 @@ test('pressing a tool key switches to DRAW and marks that tool active', async ({
   await pinboard.openPage();
   // When the arrow tool key is pressed
   await page.keyboard.press('a');
-  // Then the badge reads DRAW · arrow and the arrow button is the active one
-  await expect(page.locator('.status-mode')).toHaveText('DRAW · arrow');
+  // Then the page mode is draw and the arrow button is the active one
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'draw');
   await expect(page.locator('.tool-btn.active')).toHaveAttribute('data-tool', 'arrow');
 });
 
@@ -66,8 +66,9 @@ test('every tool key selects its tool', async ({ page, pinboard }) => {
   // When each tool key is pressed in turn
   for (const [key, name] of [['p', 'freehand'], ['l', 'line'], ['a', 'arrow'], ['r', 'rect'], ['o', 'ellipse'], ['e', 'eraser']]) {
     await setTool(page, key);
-    // Then that tool is the active one and the badge names it
-    await expect(page.locator('.status-mode')).toHaveText('DRAW · ' + name);
+    // Then the page mode is draw and that tool's button is the active one
+    await expect(page.locator('#app')).toHaveAttribute('data-mode', 'draw');
+    await expect(page.locator('.tool-btn.active')).toHaveAttribute('data-tool', name);
   }
 });
 
@@ -297,7 +298,7 @@ test('strokes are saved to board.json and come back after a reload', async ({ pa
   await waitForSavedBoard(pinboard, beforeSave);
   const saved = pinboard.savedBoard();
   await page.reload({ waitUntil: 'load' });
-  await page.waitForSelector('.status-mode');
+  await page.waitForSelector('#rail .tab');
   await page.waitForTimeout(300);
   // Then board.json holds all four and so does the reloaded app
   expect(saved.tabs[0].strokes.map((s) => s.tool).sort()).toEqual(['arrow', 'ellipse', 'freehand', 'rect']);

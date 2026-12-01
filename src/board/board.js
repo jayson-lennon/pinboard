@@ -20,7 +20,8 @@ import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-g
 import { normalizeItem } from '../core/state.js';
 import { mountView as mountItem, isFileSrc } from '../items/index.js';
 import * as ops from './items.js';
-import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds } from './geometry.js';
+import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize } from './geometry.js';
+import { handlesFor, isRotate } from './handles.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -30,6 +31,7 @@ export class Board {
     this.store = host.store();
     this.layer = document.getElementById('item-layer');
     this.dom = document.getElementById('board');
+    this.floating = document.getElementById('floating');   // top-level: the note toolbar lives here, above strokes
     this.camera = new Camera(this.store.tab.camera);
     this.views = new Map();     // item.id -> view
     this.selected = new Set();  // item ids
@@ -82,6 +84,9 @@ export class Board {
     for (const v of this.views.values()) v.destroy?.();
     this.views.clear();
     this.layer.innerHTML = '';
+    // The note toolbar lives outside the item layer; a view's destroy removes its own, but a
+    // toolbar whose view is gone must not survive the tab switch.
+    this.floating.innerHTML = '';
   }
 
   setTool(tool) {
@@ -280,7 +285,12 @@ export class Board {
   // straight into editing. The type supplies its size and defaults; the board supplies the
   // place and the model's normalisation. Works in any tool, exactly like a file drop.
   addBlank(type) {
-    const record = { type: type.type, src: '', x: 0, y: 0, rotation: 0, ...type.initialSize(), ...type.defaults() };
+    const size = type.initialSize(), defaults = type.defaults();
+    const record = { type: type.type, src: '', x: 0, y: 0, rotation: 0, ...size, ...defaults };
+    // The box a note is created at is a function of its font size (the text re-wraps), so a
+    // note's import size carries the font too: a reset puts both back.
+    const fontSize = defaults.fontSize;
+    record.importSize = { w: size.w, h: size.h, ...(fontSize ? { fontSize } : {}) };
     // A note takes the current stroke colour (one palette for strokes and notes): the draw
     // slice publishes it as the --stroke CSS variable on <html>.
     const stroke = getComputedStyle(document.documentElement).getPropertyValue('--stroke').trim();
@@ -352,51 +362,112 @@ export class Board {
     this.host.emit('change');
   }
 
+  // The handles of the single selected item, rebuilt from the layout every time (it runs on
+  // every drag frame; the list is eight or nine small nodes). The layout list is in paint
+  // order, so appending in that order is the layering: rotation zones under, grips over.
+  // Each node carries data-handle (its name, what the drag carries) and data-kind (rotate /
+  // resize), which is all the stylesheet needs — nothing here names a colour or a shape.
   renderSelection() {
     this.layer.querySelectorAll('.item-handles').forEach((n) => n.remove());
+    // The mini toolbar lives outside the item layer, so the sweep above never reaches it. Take
+    // it down first and let mountToolbar put the selected item's own back: that way a toolbar
+    // never outlives the selection that asked for it, whatever is selected next.
+    this.floating.querySelector('.note-toolbar')?.remove();
     if (this.selected.size !== 1) return;
     const item = this.itemById([...this.selected][0]);
     if (!item) return;
     const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
+    const view = this.views.get(item.id);
     const h = document.createElement('div');
     h.className = 'item-handles';
-    for (const name of ['nw', 'ne', 'sw', 'se']) {
+    for (const hd of handlesFor(item, { edge: !!view?.wantsEdgeGrip, scale: this.camera.scale })) {
       const g = document.createElement('div');
-      g.className = `handle grip-${name}`;
-      g.dataset.handle = name;
-      g.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, name));
+      g.className = 'handle';
+      g.dataset.handle = hd.name;
+      g.dataset.kind = hd.kind;
+      g.style.width = g.style.height = `${hd.size}px`;
+      // A double-click on a grip is a reset (size, or rotation for a zone) and must never
+      // reach the wrapper's own dblclick, which toggles INTERACT.
+      g.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, hd.name));
+      g.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); this.onHandleDblClick(item, hd); });
       h.appendChild(g);
     }
-    const rot = document.createElement('div');
-    rot.className = 'handle grip-rotate';
-    rot.dataset.handle = 'rotate';
-    rot.addEventListener('pointerdown', (e) => this.onHandleDown(e, item, 'rotate'));
-    h.appendChild(rot);
-    // A view whose width is set independently of its height (a note: the text re-wraps) asks for
-    // a right-edge midpoint grip. Opt-in per view; every other item has the four corners only.
-    if (this.views.get(item.id)?.wantsEdgeGrip) {
-      const edge = document.createElement('div');
-      edge.className = 'handle grip-e';
-      edge.dataset.handle = 'e';
-      edge.addEventListener('pointerdown', (ev) => this.onHandleDown(ev, item, 'e'));
-      h.appendChild(edge);
-    }
     // A view may offer a mini toolbar for the selected item (a note's formatting). Built once
-    // per mount; placing it here, above the grips, shows it only while this item is the one
-    // selected. It floats above the note and rotates with it, like the grips.
-    const toolbar = this.views.get(item.id)?.toolbar;
-    if (toolbar) {
-      const el = toolbar(this.toolbarApi(item));
-      h.appendChild(el);
+    // per mount; it is shown only while this item is the one selected. It lives in #floating
+    // — the chrome band, above strokes — and is placed in screen coordinates (placeToolbar).
+    if (view?.toolbar) {
       w.appendChild(h);
-      // The toolbar floats above the note; when that would put it under the app's own toolbar
-      // (which spans the top of the window and sits above the board), flip it below the note.
-      // The threshold is the chrome's real bottom edge, not a hard-coded number.
-      const chromeBottom = document.getElementById('toolbar')?.getBoundingClientRect().bottom ?? 0;
-      el.classList.toggle('below', el.getBoundingClientRect().top < chromeBottom + 4);
+      this.mountToolbar(item, view);
       return;
     }
     w.appendChild(h);
+  }
+
+  // The selected item's mini toolbar, mounted in #floating (a top-level layer, so strokes
+  // never paint over it) and placed in SCREEN coordinates from the item's rotated box. The
+  // view builds the element ONCE per mount and hands back the same node every time, so
+  // re-appending it on each drag frame keeps a focused control's focus.
+  mountToolbar(item, view) {
+    const el = view.toolbar(this.toolbarApi(item));
+    // Tagged with the item it belongs to: it is outside that item's wrapper now, so this is
+    // how a spec (and the sweep in renderSelection) can tell whose it is.
+    el.dataset.for = item.id;
+    this.floating.appendChild(el);
+    this.placeToolbar(item, el);
+  }
+
+  // Put the toolbar 6px above the item's rotated top edge, left-aligned with the top-left
+  // corner of that edge, clamped inside the viewport. The toolbar is upright whatever the
+  // item's rotation. When there is no room above — the note sits under the app's own toolbar,
+  // which spans the top of the window and sits above the board — flip it below the note. The
+  // threshold is the chrome's real bottom edge, not a hard-coded number.
+  placeToolbar(item, el) {
+    const cam = this.camera;
+    // The item's four corners in screen space; the top edge is the lowest y.
+    const a = (item.rotation || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const cx = item.x + item.w / 2, cy = item.y + item.h / 2;
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([ux, uy]) => cam.toScreen(cx + (ux * item.w / 2) * c - (uy * item.h / 2) * s, cy + (ux * item.w / 2) * s + (uy * item.h / 2) * c));
+    let top = corners[0];
+    for (const p of corners) if (p.y < top.y) top = p;
+    const gap = 6;
+    const width = el.offsetWidth, height = el.offsetHeight;
+    const left = Math.max(8, Math.min(top.x, window.innerWidth - width - 8));
+    const chromeBottom = document.getElementById('toolbar')?.getBoundingClientRect().bottom ?? 0;
+    const below = top.y - height - gap < chromeBottom + 4;
+    const y = below ? Math.max(...corners.map((p) => p.y)) + gap : top.y - height - gap;
+    el.style.left = `${left}px`;
+    el.style.top = `${y}px`;
+    el.classList.toggle('below', below);
+  }
+
+  // A double-click on a handle is a reset: a grip puts the item back to its import size (a
+  // note's font with it), a rotation zone sets the rotation to 0. Each is ONE history entry,
+  // like a drag would have been, and a no-op when there is nothing to reset.
+  onHandleDblClick(item, hd) {
+    const view = this.views.get(item.id);
+    const commit = (label, before, after) => {
+      const it = item;
+      // The emit persists the change and re-renders through the store listener; the view's
+      // resize re-measures a note's text at the restored font.
+      const apply = (values) => { Object.assign(it, values); view?.resize?.(); this.host.emit('change'); };
+      this.store.history.push({ label, undo: () => apply(before), redo: () => apply(after) });
+      apply(after);
+    };
+    const before = snapshot(item, view?.fields);
+    if (hd.kind === 'rotate') {
+      if (item.rotation === 0) return;
+      item.rotation = 0;
+      commit('reset rotation', before, snapshot(item, view?.fields));
+      return;
+    }
+    const next = resetSize(item);
+    if (!next) return;
+    Object.assign(item, next);
+    // A note's real height is its text's: let the view re-measure at the restored font and
+    // width, then apply what it reports (which also keeps the top-left corner anchored).
+    view?.resize?.();
+    this.applyFit(item, view?.fit);
+    commit('reset size', before, snapshot(item, view?.fields));
   }
 
   // ---------- shield / interact ----------
@@ -532,7 +603,7 @@ export class Board {
     const view = this.views.get(it.id);
     if (!p.moved) { p.moved = true; p.before = snapshot(it, view?.fields); this.dom.setPointerCapture?.(p.pointerId); }
     if (!p.handle) { it.x = p.start.item.x + dx; it.y = p.start.item.y + dy; }
-    else if (p.handle === 'rotate') {
+    else if (isRotate(p.handle)) {
       it.rotation = rotation(p.start.item, p.start, b, e.shiftKey);
     } else if (view?.applyGrip) {
       // A view with its own grip behaviour (a note: corner = font scale, edge = width) applies
@@ -554,7 +625,7 @@ export class Board {
     this.renderSelection();
     // Keep the content crisp while a resize is in progress (not only at pointer-up).
     // Throttle to one re-render per frame: PDF/video re-renders are not free.
-    if (p.handle && p.handle !== 'rotate') this.resizeRenderFrame(p.item);
+    if (p.handle && !isRotate(p.handle)) this.resizeRenderFrame(p.item);
   }
 
   resizeRenderFrame(item) {
@@ -742,6 +813,17 @@ export class Board {
     // snapped to whole pixels, redraws once per frame at most, and skips work when nothing
     // that changes the picture has changed.
     this.grid.setCamera(this.camera);
+    // Handles are sized in board units from the camera scale, so a zoom changes them. Only
+    // a scale change matters (a pan moves the whole layer, handles with it), and a glide
+    // fires this per frame, so the rebuild is coalesced to one per animation frame.
+    const scaleChanged = this._lastScale !== this.camera.scale;
+    this._lastScale = this.camera.scale;
+    const toolbar = this.floating.querySelector('.note-toolbar');
+    // A pan moves the note on screen, so the toolbar must follow even at a fixed scale; a
+    // zoom changes the handle sizes too. Either way, coalesce to one update per frame.
+    if (scaleChanged || toolbar) {
+      if (!this._handlesRaf) this._handlesRaf = requestAnimationFrame(() => { this._handlesRaf = 0; this.renderSelection(); });
+    }
   }
 
   persistCamera() {
