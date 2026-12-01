@@ -1,0 +1,303 @@
+//! The import slice: getting bytes into `media/`.
+//!
+//! A port of `server.py`'s `_import`, `_import_path`, `_import_url` and `_hash_lookup`,
+//! plus — on the same path, `&job=1` — the capture jobs in [`capture`]. The dispatch is the
+//! Python's, keyed on which query key is present, with blank values kept so an empty
+//! `?path=` picks its own branch and gets that branch's "missing" answer:
+//!
+//! | Method | Query                    | Handler                                  |
+//! | ------ | ------------------------ | ---------------------------------------- |
+//! | GET    | `hash=<sha256>`          | the de-dupe lookup (a miss is 200/null)  |
+//! | GET    | `job=<id>`               | a job's status ([`capture`])              |
+//! | POST   | `path=<local path>`      | copy a local file in by its path          |
+//! | POST   | `url=<addr>&job=1`       | start a capture job ([`capture`])         |
+//! | POST   | `url=<addr>`             | download a remote image                   |
+//! | POST   | (otherwise)              | an upload: the body is the bytes          |
+//!
+//! Every writer lands in `media/` through the host's writers, never anywhere else.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+pub mod capture;
+mod fetch;
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use pinboard_host::{Project, SliceHost, find_by_hash, json_error, write_media};
+use serde::Deserialize;
+
+/// The slice's handler state: the project, the job table, and the capture runner.
+#[derive(Clone)]
+pub struct ImportState {
+    project: Arc<Project>,
+    jobs: Arc<capture::Jobs>,
+    runner: Arc<dyn capture::CaptureRunner>,
+}
+
+/// Mount `/import` for both methods, capturing through the real `single-file` CLI —
+/// resolved from `PATH` here, once, as the Python resolved it at import.
+pub fn activate(host: &mut SliceHost) {
+    let runner = Arc::new(capture::SingleFile::detect(host.project()));
+    activate_with(host, runner);
+}
+
+/// Mount `/import` with a capture runner of the caller's choosing. The composition root
+/// passes the real one; the tests pass a fake so no browser runs.
+pub fn activate_with(host: &mut SliceHost, runner: Arc<dyn capture::CaptureRunner>) {
+    let state = ImportState {
+        project: Arc::clone(host.project()),
+        jobs: Arc::new(capture::Jobs::default()),
+        runner,
+    };
+    host.mount(
+        axum::Router::new()
+            .route("/import", axum::routing::post(post_import).get(get_import))
+            .with_state(state),
+    );
+}
+
+/// Every key the Python's dispatch read, optional and blank-preserving (`keep_blank_values`):
+/// `Some("")` is a key that was present and empty, `None` one that was absent.
+#[derive(Debug, Default, Deserialize)]
+pub struct ImportQuery {
+    /// `name`: the file name for an upload, or a capture's exact output name.
+    pub name: Option<String>,
+    /// `path`: a local path to copy into `media/`.
+    pub path: Option<String>,
+    /// `url`: a remote address to fetch.
+    pub url: Option<String>,
+    /// `hash`: a sha256 hex digest to look up among `media/`.
+    pub hash: Option<String>,
+    /// `job`: a capture job id (GET) or `1` to start one (POST).
+    pub job: Option<String>,
+    /// `scripts=1`: keep the page's scripts for this one capture.
+    pub scripts: Option<String>,
+}
+
+/// The one `{"error": …}` shape with a detail, as the Python's `_json` sent it.
+fn error(status: StatusCode, error: &str, detail: Option<String>) -> Response {
+    let body = match detail {
+        Some(detail) => serde_json::json!({ "error": error, "detail": detail }),
+        None => serde_json::json!({ "error": error }),
+    };
+    json_error(status, &body)
+}
+
+/// The one `{"path": …, "bytes": …}` success shape.
+fn written(path: &str, bytes: usize) -> Response {
+    axum::Json(serde_json::json!({ "path": path, "bytes": bytes })).into_response()
+}
+
+/// `GET /import`: the hash lookup, or a job's status when `job` is present. Never reads a
+/// body — a POST with an empty body sends no `Content-Length` and would deadlock on one.
+async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuery>) -> Response {
+    if q.job.is_some() {
+        return capture::job_status(&state.jobs, &q);
+    }
+    hash_lookup(&state, &q)
+}
+
+/// `POST /import`: the Python's dispatch order.
+async fn post_import(
+    State(state): State<ImportState>,
+    Query(q): Query<ImportQuery>,
+    body: Bytes,
+) -> Response {
+    // The hash on a POST is ignored: a POST is an upload.
+    if let Some(path) = &q.path {
+        return import_path(&state, path).await;
+    }
+    if q.url.is_some() && q.job.is_some() {
+        return capture::start_job(&state, &q);
+    }
+    if let Some(url) = &q.url {
+        return import_url(&state, url).await;
+    }
+    let name = q.name.as_deref().unwrap_or("");
+    match write_media(&state.project, name, &body) {
+        Some((path, bytes)) => written(&path, bytes),
+        None => error(StatusCode::BAD_REQUEST, "missing filename", None),
+    }
+    .into_response()
+}
+
+/// `GET /import?hash=<sha256>`: the de-dupe lookup. A bad digest is 400; a miss is 200 with
+/// a null path, never a 404 — Chromium logs every 404 as a console error, and a first-time
+/// import is always a miss.
+fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
+    let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
+    if !is_sha256(&digest) {
+        return error(StatusCode::BAD_REQUEST, "bad hash", None);
+    }
+    let path = find_by_hash(&state.project, &digest);
+    axum::Json(serde_json::json!({ "path": path })).into_response()
+}
+
+/// Exactly 64 hex characters, the Python's `HASH_RE`.
+fn is_sha256(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `POST /import?path=<local path>`: copy a file from a path pasted from a file manager,
+/// which the browser cannot read. Only a regular file is taken: a missing path is 404 and
+/// anything else — a directory, a relative path — is 400, so the browser treats a failed
+/// path as plain text and never shows an item for it. A leading `~` expands.
+async fn import_path(state: &ImportState, path: &str) -> Response {
+    if path.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "missing path", None);
+    }
+    let full = expand_user(path, std::env::var("HOME").ok().as_deref());
+    if !full.is_absolute() {
+        return error(StatusCode::BAD_REQUEST, "path must be absolute", None);
+    }
+    // stat, not read: a directory answers 400 before any bytes are touched.
+    let Ok(meta) = tokio::fs::metadata(&full).await else {
+        return error(StatusCode::NOT_FOUND, "not found", None);
+    };
+    if !meta.is_file() {
+        return error(StatusCode::BAD_REQUEST, "not a regular file", None);
+    }
+    let Ok(data) = tokio::fs::read(&full).await else {
+        return error(StatusCode::NOT_FOUND, "not found", None);
+    };
+    let name = full
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    match write_media(&state.project, &name, &data) {
+        Some((path, bytes)) => written(&path, bytes),
+        None => error(StatusCode::BAD_REQUEST, "missing filename", None),
+    }
+}
+
+/// `os.path.expanduser` for a leading `~`: the home directory replaces it. No `~user`
+/// lookup — the Python's did one, but no pinboard user pastes another account's home. The
+/// home is a parameter so the expansion is pure and testable without touching the process
+/// environment (`std::env::set_var` is `unsafe` on edition 2024, and this crate forbids
+/// `unsafe`).
+fn expand_user(path: &str, home: Option<&str>) -> std::path::PathBuf {
+    match (path.strip_prefix("~/"), path == "~") {
+        (Some(rest), _) => home.map_or_else(
+            || path.into(),
+            |home| std::path::Path::new(&home).join(rest),
+        ),
+        (None, true) => home.map_or_else(|| path.into(), std::path::PathBuf::from),
+        _ => std::path::PathBuf::from(path),
+    }
+}
+
+/// The user agent the Python sent on every outbound request.
+pub const USER_AGENT: &str = "pinboard";
+
+/// A remote image larger than this is refused rather than written into the project.
+pub const MAX_DOWNLOAD: usize = 50 * 1024 * 1024;
+
+/// The probe's request timeout.
+pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `POST /import?url=<addr>`: a remote image named in pasted HTML, fetched once so the board
+/// never needs the network again. Only http(s) is fetched, only an image reply is kept, and
+/// the reply's status is the Python's: 400 for a scheme, 415 for a non-image, 502 for a
+/// fetch that failed (with the status or the error as `detail`), 413 over the limit.
+async fn import_url(state: &ImportState, url: &str) -> Response {
+    if !is_http(url) {
+        return error(StatusCode::BAD_REQUEST, "unsupported scheme", None);
+    }
+    let (ctype, data) = match fetch::fetch(url, "image/*").await.into_image_result() {
+        Ok(ok) => ok,
+        Err((status, body)) => return json_error(status, &body),
+    };
+    if !ctype.starts_with("image/") {
+        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image", None);
+    }
+    let name = url_filename(url, &ctype, None);
+    match write_media(&state.project, &name, &data) {
+        Some((path, bytes)) => written(&path, bytes),
+        None => error(StatusCode::BAD_REQUEST, "missing filename", None),
+    }
+}
+
+/// http:// or https://, case-insensitively.
+fn is_http(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// The extension a downloaded image gets when its URL carries none: the MIME type's, or
+/// `.img` for an image type the Python's table did not know.
+pub fn image_ext(ctype: &str) -> &'static str {
+    match ctype {
+        "image/png" => ".png",
+        "image/jpeg" => ".jpg",
+        "image/gif" => ".gif",
+        "image/webp" => ".webp",
+        "image/avif" => ".avif",
+        "image/svg+xml" => ".svg",
+        "image/bmp" => ".bmp",
+        _ => ".img",
+    }
+}
+
+/// The `media/` file name for a downloaded file: the URL's last path segment (query and
+/// fragment dropped, sanitised), with the type's extension appended when the segment has
+/// none — so the registry matches it by extension exactly as it would a dropped file.
+pub fn url_filename(url: &str, ctype: &str, exts: Option<&dyn Fn(&str) -> &'static str>) -> String {
+    let path = url
+        .split('#')
+        .next()
+        .unwrap_or(url)
+        .split('?')
+        .next()
+        .unwrap_or(url);
+    let seg = path
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("image");
+    let seg = pinboard_host::sanitize(seg).unwrap_or_else(|| "image".into());
+    if has_extension(&seg) {
+        seg
+    } else {
+        let ext = exts.map_or_else(|| image_ext(ctype), |table| table(ctype));
+        format!("{seg}{ext}")
+    }
+}
+
+/// `os.path.splitext(seg)[1]` non-empty: a dot after the first character.
+fn has_extension(seg: &str) -> bool {
+    seg.rfind('.').is_some_and(|i| i > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        reason = "arranging a test fixture is the test's own claim"
+    )]
+
+    use rstest::rstest;
+
+    use super::expand_user;
+
+    #[rstest]
+    #[case("~/tilde-file.txt", Some("/home/u"), "/home/u/tilde-file.txt")]
+    #[case("~", Some("/home/u"), "/home/u")]
+    #[case("/abs/file.txt", Some("/home/u"), "/abs/file.txt")]
+    #[case("~/tilde-file.txt", None, "~/tilde-file.txt")]
+    fn import_path_expands_a_leading_tilde(
+        #[case] path: &str,
+        #[case] home: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        // Given a pasted path and a HOME.
+        // When expanding it.
+        let full = expand_user(path, home);
+
+        // Then a leading ~ is the home directory; anything else is itself.
+        assert_eq!(full, std::path::PathBuf::from(expected));
+    }
+}

@@ -1,0 +1,498 @@
+//! The static routes, ported test for test from `test/test_server.py`'s static and Range
+//! sections. The router is the slice's own `activate` output, driven in-process with
+//! `oneshot`, so no socket and no process — the same shape the Python's tests had with a
+//! live `ThreadingHTTPServer`, at a fraction of the cost.
+
+#![allow(
+    clippy::expect_used,
+    reason = "arranging a test fixture is the test's own claim"
+)]
+#![allow(clippy::panic, reason = "a failed arrangement is a failed test")]
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::response::Response;
+use http_body_util::BodyExt;
+use pinboard_host::{Project, SliceHost};
+use tempfile::TempDir;
+
+/// The 16384 bytes the Python tests served as `media/clip.bin`: 0..=255, 64 times.
+fn clip() -> Vec<u8> {
+    (0..=255u8).cycle().take(16_384).collect()
+}
+
+/// A scratch project with a `media/clip.bin` and the slice's router over it.
+struct Serve {
+    dir: TempDir,
+    router: Router,
+}
+
+impl Serve {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir media");
+        std::fs::write(dir.path().join("media").join("clip.bin"), clip()).expect("write clip");
+        let project = Arc::new(Project::open(dir.path()).expect("open"));
+        let mut host = SliceHost::new(Arc::clone(&project));
+        pinboard_static::activate(&mut host);
+        Self {
+            dir,
+            router: host.finish(),
+        }
+    }
+
+    fn path(&self, rel: &str) -> std::path::PathBuf {
+        self.dir.path().join(rel)
+    }
+
+    async fn get(&self, path: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        self.request(
+            Request::builder()
+                .uri(path)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+    }
+
+    async fn get_with(&self, path: &str, range: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        self.request(
+            Request::builder()
+                .uri(path)
+                .header(header::RANGE, range)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+    }
+
+    async fn head(&self, path: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        self.request(
+            Request::builder()
+                .method("HEAD")
+                .uri(path)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+    }
+
+    async fn request(&self, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let response: Response = tower::ServiceExt::oneshot(self.router.clone(), request)
+            .await
+            .expect("oneshot");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec();
+        (status, headers, body)
+    }
+}
+
+/// `data[range]`, as a Vec, or empty when the range is out of bounds — never a panic.
+fn window(data: &[u8], start: usize, end: usize) -> Vec<u8> {
+    data.get(start..end).unwrap_or(&[]).to_vec()
+}
+
+/// `data[start..]`, as a Vec.
+fn tail(data: &[u8], start: usize) -> Vec<u8> {
+    data.get(start..).unwrap_or(&[]).to_vec()
+}
+
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .expect("header present")
+        .to_str()
+        .expect("utf8")
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn index_served_at_root() {
+    // Given a project.
+    let serve = Serve::new();
+
+    // When GET /.
+    let (status, headers, body) = serve.get("/").await;
+
+    // Then it is 200, HTML, and the app.
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("pinboard"));
+    assert!(header(&headers, "content-type").starts_with("text/html"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn missing_board_is_204_not_404() {
+    // Given a project with no board.json.
+    let serve = Serve::new();
+    assert!(!serve.path("board.json").exists());
+
+    // When GET /board.json.
+    let (status, headers, body) = serve.get("/board.json").await;
+
+    // Then it is 204 with no body and no-store, so a fresh project loads with a clean console.
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(body.len(), 0);
+    assert_eq!(header(&headers, "cache-control"), "no-store");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_saved_board_is_a_normal_file() {
+    // Given a project with a board.json on disk.
+    let serve = Serve::new();
+    std::fs::write(serve.path("board.json"), br#"{"n": 1}"#).expect("write board");
+
+    // When GET /board.json.
+    let (status, _, body) = serve.get("/board.json").await;
+
+    // Then it is 200 with the file's bytes.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, br#"{"n": 1}"#);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ping_is_204_with_no_body() {
+    // Given a project.
+    let serve = Serve::new();
+
+    // When GET /ping.
+    let (status, headers, body) = serve.get("/ping").await;
+
+    // Then it is 204, bodiless, and never cached.
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "the heartbeat's probe is answered 'alive, nothing to say'"
+    );
+    assert_eq!(body.len(), 0);
+    assert_eq!(
+        header(&headers, "cache-control"),
+        "no-store",
+        "a cached answer would hide a dead server"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ping_answers_head_like_get() {
+    // Given a project.
+    let serve = Serve::new();
+
+    // When HEAD /ping.
+    let (status, _, body) = serve.head("/ping").await;
+
+    // Then it is 204 with no body.
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        body.len(),
+        0,
+        "a HEAD never carries the body do_GET did not write"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_project_file_named_ping_cannot_shadow_the_probe() {
+    // Given a project with a file named `ping` in its root.
+    let serve = Serve::new();
+    std::fs::write(serve.path("ping"), b"not the probe").expect("write ping");
+
+    // When GET /ping.
+    let (status, _, body) = serve.get("/ping").await;
+
+    // Then it is the probe's 204, not the file.
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(body.len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_missing_file_is_404() {
+    // Given a project.
+    let serve = Serve::new();
+
+    // When GET a path that is neither a project file nor an embedded asset.
+    let (status, _, _) = serve.get("/media/nope.bin").await;
+
+    // Then it is 404.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_embedded_asset_is_served_at_its_root_path() {
+    // Given a project with no bundle.js of its own.
+    let serve = Serve::new();
+
+    // When GET /bundle.js.
+    let (status, headers, body) = serve.get("/bundle.js").await;
+
+    // Then the embedded bundle answers, as JavaScript.
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.is_empty(), "the bundle has bytes");
+    assert!(header(&headers, "content-type").contains("javascript"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_project_file_wins_over_the_embedded_asset_of_the_same_name() {
+    // Given a project with its own bundle.js beside the embedded one.
+    let serve = Serve::new();
+    std::fs::write(serve.path("bundle.js"), b"root wins").expect("write");
+
+    // When GET /bundle.js.
+    let (_, _, body) = serve.get("/bundle.js").await;
+
+    // Then the project file is served, as it won over build/.
+    assert_eq!(body, b"root wins");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_pdfjs_tree_is_served_under_pdfjs() {
+    // Given a project.
+    let serve = Serve::new();
+
+    // When GET the viewer's worker, the path the viewer resolves relative to itself.
+    let (status, headers, _) = serve.get("/pdfjs/build/pdf.worker.mjs").await;
+
+    // Then it is 200 and JavaScript — the `.mjs` type the Python added by hand.
+    assert_eq!(status, StatusCode::OK);
+    assert!(header(&headers, "content-type").contains("javascript"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_symlink_out_of_the_project_is_404() {
+    // Given a project whose media/ holds a symlink to a file outside it.
+    let serve = Serve::new();
+    let outside = tempfile::tempdir().expect("tempdir");
+    std::fs::write(outside.path().join("secret"), b"x").expect("write");
+    std::os::unix::fs::symlink(outside.path().join("secret"), serve.path("media/link"))
+        .expect("symlink");
+
+    // When GET the symlink.
+    let (status, _, _) = serve.get("/media/link").await;
+
+    // Then it is 404: the target is outside the project, as the Python's realpath check said.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_full_get_has_accept_ranges() {
+    // Given the 16384-byte clip.
+    let serve = Serve::new();
+
+    // When GET it whole.
+    let (status, headers, body) = serve.get("/media/clip.bin").await;
+
+    // Then it is 200 with Accept-Ranges and the whole file.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "accept-ranges"), "bytes");
+    assert_eq!(body, clip());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_range_with_start_and_end() {
+    // Given the clip.
+    let serve = Serve::new();
+
+    // When GET bytes=100-199.
+    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=100-199").await;
+
+    // Then 206 with the Content-Range, a 100-byte length, and those bytes.
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(header(&headers, "content-range"), "bytes 100-199/16384");
+    assert_eq!(header(&headers, "content-length"), "100");
+    assert_eq!(body, window(&clip(), 100, 200));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_open_ended_range() {
+    // Given the clip.
+    let serve = Serve::new();
+
+    // When GET bytes=16000-.
+    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=16000-").await;
+
+    // Then 206 to the end.
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(header(&headers, "content-range"), "bytes 16000-16383/16384");
+    assert_eq!(body, tail(&clip(), 16000));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_suffix_range() {
+    // Given the clip.
+    let serve = Serve::new();
+
+    // When GET bytes=-100.
+    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=-100").await;
+
+    // Then 206 with the last 100 bytes.
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(header(&headers, "content-range"), "bytes 16284-16383/16384");
+    assert_eq!(body, tail(&clip(), 16_284));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_unsatisfiable_range_is_the_bare_416() {
+    // Given the clip.
+    let serve = Serve::new();
+
+    // When GET bytes=99999-.
+    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=99999-").await;
+
+    // Then 416 with `Content-Range: bytes */16384` and no body.
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(header(&headers, "content-range"), "bytes */16384");
+    assert_eq!(body.len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_malformed_range_is_the_json_416() {
+    // Given the clip.
+    let serve = Serve::new();
+
+    // When GET with a Range in a form the Python did not accept.
+    let (status, headers, body) = serve.get_with("/media/clip.bin", "items=0-1").await;
+
+    // Then 416 with the JSON body — the other 416 shape.
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(header(&headers, "content-type"), "application/json");
+    assert_eq!(body, br#"{"error":"unsupported range"}"#);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_head_carries_the_headers_and_no_body() {
+    // Given the clip.
+    let serve = Serve::new();
+
+    // When HEAD it.
+    let (status, headers, body) = serve.head("/media/clip.bin").await;
+
+    // Then the status and headers are the GET's, with no body.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "content-length"), "16384");
+    assert_eq!(body.len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_project_file_carries_last_modified() {
+    // Given the clip on disk.
+    let serve = Serve::new();
+
+    // When GET it.
+    let (_, headers, _) = serve.get("/media/clip.bin").await;
+
+    // Then Last-Modified is the file's mtime, as the Python's `_serve_file` sent it.
+    assert!(headers.contains_key(header::LAST_MODIFIED));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_embedded_asset_carries_no_last_modified() {
+    // Given the embedded bundle.
+    let serve = Serve::new();
+
+    // When GET it.
+    let (_, headers, _) = serve.get("/bundle.js").await;
+
+    // Then there is no Last-Modified: an embedded asset has no mtime, and a fake one
+    // would make If-Modified-Since lie. (Logged as a divergence.)
+    assert!(!headers.contains_key(header::LAST_MODIFIED));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_range_on_an_embedded_asset() {
+    // Given the embedded bundle.
+    let serve = Serve::new();
+
+    // When GET its first 10 bytes.
+    let (status, headers, body) = serve.get_with("/bundle.js", "bytes=0-9").await;
+
+    // Then 206 with those bytes and the whole size in the Content-Range.
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    let expected = format!(
+        "bytes 0-9/{}",
+        pinboard_assets::find("bundle.js")
+            .expect("embedded")
+            .bytes
+            .len()
+    );
+    assert_eq!(header(&headers, "content-range"), expected);
+    assert_eq!(body.len(), 10);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_cache_control_is_no_cache() {
+    // Given a project file.
+    let serve = Serve::new();
+
+    // When GET it.
+    let (_, headers, _) = serve.get("/media/clip.bin").await;
+
+    // Then Cache-Control is exactly the Python's `no-cache`.
+    assert_eq!(header(&headers, "cache-control"), "no-cache");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_directory_is_404() {
+    // Given a project with a media/ folder.
+    let serve = Serve::new();
+
+    // When GET the folder itself.
+    let (status, _, _) = serve.get("/media").await;
+
+    // Then it is 404: the Python's `_serve_file` only ever served a regular file.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_traversal_out_of_the_project_is_404() {
+    // Given a project.
+    let serve = Serve::new();
+
+    // When GET a path with enough `..` to leave it (already-normalised by the client).
+    let (status, _, _) = serve.get("/../etc/passwd").await;
+
+    // Then it is 404, never the file.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[rstest::rstest]
+fn clip_is_16384_bytes_of_the_expected_pattern() {
+    // Given the fixture builder.
+    // When building it.
+    let data = clip();
+
+    // Then it is the Python tests' clip: 16384 bytes, 0..=255 sixty-four times.
+    assert_eq!(data.len(), 16_384);
+    assert_eq!(data.first(), Some(&0));
+    assert_eq!(data.get(255), Some(&255));
+    assert_eq!(data.get(256), Some(&0));
+}

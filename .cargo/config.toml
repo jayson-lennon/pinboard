@@ -1,0 +1,7 @@
+# rstest reads RSTEST_TIMEOUT at COMPILE TIME: the proc macro bakes Duration::from_secs(N)
+# into every generated test, so the variable must be in cargo's environment whenever rustc
+# runs — not only under `just`. A bare `cargo test`, rust-analyzer and CI all see it here.
+# An explicit #[timeout(...)] on one test overrides the default; use it only when a test
+# genuinely needs longer than 30 s, and say why beside it.
+[env]
+RSTEST_TIMEOUT = "30"

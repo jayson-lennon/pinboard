@@ -1,0 +1,282 @@
+//! The handlers. Each is one branch of the Python's `do_GET`; the shared file-serving
+//! path is [`file_response`], the port of `_serve_file`.
+//!
+//! A HEAD shares each GET's handler through axum's `.head(...)` routing, so the method is
+//! known at the route rather than sniffed from a header: the head handlers call the same
+//! resolution and drop the body.
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use pinboard_assets::Asset;
+use pinboard_host::range::{ByteRange, RangeError};
+use pinboard_host::{Project, json_error};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+use crate::StaticState;
+
+/// `/` and `""`: the embedded `index.html`, whatever the project folder holds at that path.
+pub async fn root(State(state): State<StaticState>, headers: HeaderMap) -> Response {
+    let resolved = resolve(&state.project, "index.html");
+    reply(resolved, &headers, false).await
+}
+
+/// `/ping`: a bodiless 204. The front end's liveness probe — the only way it can fail is
+/// the server not being there to answer it — so it is answered before any disk lookup.
+pub async fn ping() -> Response {
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_LENGTH,
+        header::HeaderValue::from_static("0"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// Every other GET: the Python's fallthrough, project file first, embedded asset second.
+pub async fn fallback(
+    State(state): State<StaticState>,
+    Path(path): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let resolved = resolve(&state.project, &path);
+    reply(resolved, &headers, false).await
+}
+
+/// The HEAD twins: the same resolution and headers, no body.
+pub async fn root_head(State(state): State<StaticState>, headers: HeaderMap) -> Response {
+    let resolved = resolve(&state.project, "index.html");
+    reply(resolved, &headers, true).await
+}
+
+/// [`fallback`] for a HEAD.
+pub async fn fallback_head(
+    State(state): State<StaticState>,
+    Path(path): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let resolved = resolve(&state.project, &path);
+    reply(resolved, &headers, true).await
+}
+
+/// What a request path resolved to, in the Python's order.
+enum Resolved {
+    /// No board yet: the 204 a fresh project gets.
+    NoBoard,
+    /// A regular file inside the project, canonicalised.
+    ProjectFile {
+        path: std::path::PathBuf,
+        size: u64,
+        modified: Option<std::time::SystemTime>,
+    },
+    /// An embedded asset.
+    Embedded(Asset),
+    /// Nothing: 404.
+    Missing,
+}
+
+/// The Python's lookup order: the 204 for a missing board, a project file, an embedded
+/// asset, else nothing. A symlink whose target leaves the project is nothing, as the
+/// Python's realpath check made it.
+fn resolve(project: &Project, path: &str) -> Resolved {
+    if path == "board.json" && !project.board().is_file() {
+        return Resolved::NoBoard;
+    }
+    let local = project.root().join(path);
+    if let Some(resolved) = project_file(project, &local) {
+        return resolved;
+    }
+    pinboard_assets::find(path).map_or(Resolved::Missing, Resolved::Embedded)
+}
+
+/// A project file at `local` when it is a regular file inside the project.
+fn project_file(project: &Project, local: &std::path::Path) -> Option<Resolved> {
+    let canonical = std::fs::canonicalize(local).ok()?;
+    if !canonical.is_file() || !canonical.starts_with(project.root()) {
+        return None;
+    }
+    let meta = std::fs::metadata(&canonical).ok()?;
+    Some(Resolved::ProjectFile {
+        path: canonical,
+        size: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+/// The port of `_serve_file`: parse the Range against the resolved size, answer the two
+/// 416s in their two shapes, and otherwise send the headers and (for a GET) the bytes.
+async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response {
+    let (size, ctype, modified, source) = match resolved {
+        Resolved::NoBoard => return no_board(),
+        Resolved::Missing => {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                &serde_json::json!({ "error": "not found" }),
+            );
+        }
+        Resolved::ProjectFile {
+            path,
+            size,
+            modified,
+        } => {
+            let ctype = pinboard_assets::content_type_for(&path.to_string_lossy());
+            (size, ctype, modified, Source::Disk(path))
+        }
+        Resolved::Embedded(asset) => (
+            asset.bytes.len() as u64,
+            asset.content_type.to_owned(),
+            None,
+            Source::Embedded(asset),
+        ),
+    };
+    let range = match ByteRange::parse(range_header(headers), size) {
+        Ok(range) => range,
+        Err(RangeError::Unsupported) => return unsupported_range_416(),
+        Err(RangeError::Unsatisfiable { size }) => return bare_416(size),
+    };
+    let (status, content_range, len) = match range {
+        ByteRange::Whole => (StatusCode::OK, None, size),
+        ByteRange::Partial { start, end } => (
+            StatusCode::PARTIAL_CONTENT,
+            Some(format!("bytes {start}-{end}/{size}")),
+            end - start + 1,
+        ),
+    };
+    // A HEAD carries the headers and no body, as the Python's `if self.command == "HEAD"` did.
+    if head {
+        return file_headers(status, &ctype, content_range, len, modified, Body::empty());
+    }
+    // A file stat'd then removed before the open is a 404, not a crash: the race is the
+    // user's delete, and the next request finds nothing either.
+    let Some(body) = body_from(source, &range).await else {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": "not found" }),
+        );
+    };
+    file_headers(status, &ctype, content_range, len, modified, body)
+}
+
+/// Where the bytes come from.
+enum Source {
+    /// A file on disk, streamed from the range's start.
+    Disk(std::path::PathBuf),
+    /// The embedded table; the slice for the range is taken in memory.
+    Embedded(Asset),
+}
+
+/// The body for a GET: a disk file streamed in 64 KiB chunks from the range's start, or
+/// the embedded bytes sliced to the range. `None` when the file vanished before the open.
+async fn body_from(source: Source, range: &ByteRange) -> Option<Body> {
+    match source {
+        Source::Disk(path) => {
+            let mut file = tokio::fs::File::open(path).await.ok()?;
+            let reader = match *range {
+                ByteRange::Whole => file.take(u64::MAX),
+                ByteRange::Partial { start, end } => {
+                    file.seek(std::io::SeekFrom::Start(start)).await.ok()?;
+                    file.take(end - start + 1)
+                }
+            };
+            Some(Body::from_stream(
+                tokio_util::io::ReaderStream::with_capacity(reader, 64 * 1024),
+            ))
+        }
+        Source::Embedded(asset) => match *range {
+            ByteRange::Whole => Some(Body::from(asset.bytes)),
+            ByteRange::Partial { start, end } => Some(Body::from(
+                asset
+                    .bytes
+                    .get(start as usize..=end as usize)
+                    .unwrap_or(&[]),
+            )),
+        },
+    }
+}
+
+/// `_serve_file`'s headers, in its order: Content-Type (charset included), Accept-Ranges,
+/// Cache-Control, Last-Modified when there is one, Content-Range on a 206, Content-Length.
+fn file_headers(
+    status: StatusCode,
+    ctype: &str,
+    content_range: Option<String>,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    body: Body,
+) -> Response {
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    if let Ok(value) = header::HeaderValue::from_str(ctype) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    headers.insert(
+        header::ACCEPT_RANGES,
+        header::HeaderValue::from_static("bytes"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-cache"),
+    );
+    if let Some(modified) = modified
+        && let Ok(value) = header::HeaderValue::from_str(&httpdate::fmt_http_date(modified))
+    {
+        headers.insert(header::LAST_MODIFIED, value);
+    }
+    if let Some(content_range) = content_range
+        && let Ok(value) = header::HeaderValue::from_str(&content_range)
+    {
+        headers.insert(header::CONTENT_RANGE, value);
+    }
+    if let Ok(value) = header::HeaderValue::from_str(&len.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
+    response
+}
+
+/// The JSON-bodied 416 for a malformed `Range` — the Python's `_json(416, …)`.
+fn unsupported_range_416() -> Response {
+    json_error(
+        StatusCode::RANGE_NOT_SATISFIABLE,
+        &serde_json::json!({ "error": "unsupported range" }),
+    )
+}
+
+/// The bare 416 for an unsatisfiable range: no body, `Content-Range: bytes */<size>`,
+/// `Content-Length: 0`.
+fn bare_416(size: u64) -> Response {
+    let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = header::HeaderValue::from_str(&format!("bytes */{size}")) {
+        headers.insert(header::CONTENT_RANGE, value);
+    }
+    headers.insert(
+        header::CONTENT_LENGTH,
+        header::HeaderValue::from_static("0"),
+    );
+    response
+}
+
+/// The 204 for a project with no board yet.
+fn no_board() -> Response {
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_LENGTH,
+        header::HeaderValue::from_static("0"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+fn range_header(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::RANGE)?.to_str().ok()
+}

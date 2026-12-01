@@ -18,12 +18,11 @@ const section = (name) => {
 const RULES = [
   ['unit', /^\s*✖ (.+?) \(\d+(?:\.\d+)?ms\)$/gm],
   ['e2e', /^\s*✘\s+\d+\s+\S+\s+›\s+(.+?) \(\d+(?:\.\d+)?m?s\)$/gm],
-  ['server', /^FAIL: (.+?) \((.+)\)$/gm],
 ];
 let any = false;
 for (const [name, re] of RULES) {
   // node --test prints each failure twice (inline and in its recap): names are de-duplicated.
-  for (const n of new Set([...section(name).matchAll(re)].map((m) => (name === 'server' ? `${m[1]} (${m[2]})` : m[1])))) {
+  for (const n of new Set([...section(name).matchAll(re)].map((m) => m[1]))) {
     any = true;
     console.log(`${name}: ${n}`);
   }

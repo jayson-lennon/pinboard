@@ -1,0 +1,4 @@
+# The default (1 MiB = 1048576 bytes), spelled out so the two assets over it are a visible
+# decision: each carries an `#[expect]` with a reason in the generated table rather than a
+# raised threshold, so the lint stays a tripwire for anything else.
+max-include-file-size = 1048576

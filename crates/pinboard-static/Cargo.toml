@@ -1,0 +1,26 @@
+[package]
+name = "pinboard-static"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The static slice: embedded assets at the root, project files beside them, HTTP Range, and the 204 for a board that does not exist yet."
+
+[dependencies]
+pinboard-host = { workspace = true }
+pinboard-assets = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { version = "0.7", features = ["io"] }
+httpdate = "1"
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+reqwest = { workspace = true }
+tempfile = { workspace = true }
+tower = { workspace = true }
+http-body-util = { workspace = true }
+
+[lints]
+workspace = true

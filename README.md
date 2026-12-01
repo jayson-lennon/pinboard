@@ -7,21 +7,25 @@ crashes, or the machine reboots.
 
 ## Starting pinboard
 
-From the project folder:
+pinboard is one binary with the whole app inside it. A **project folder** is any folder —
+empty is fine — and holds only the board and its material. Build the binary once, then run
+it from the project folder:
 
 ```
-python3 server.py
+just serve                    # from the repo: builds if needed, serves the current folder
+just serve ~/show             # …or any folder — empty is fine
+just serve ~/show 9000        # …on another port
 ```
 
 Then open **http://localhost:8765/** in a browser. Everything lives in that folder:
-the board itself, and a `media/` folder holding every file you add.
+`board.json`, and a `media/` folder holding every file you add (created on the first one).
 
-Options:
+The binary alone (a release build is `cargo build --release -p pinboard`):
 
 ```
-python3 server.py --port 9000     # or -p 9000, or just: python3 server.py 9000
-python3 server.py --dir ~/show    # or -d: serve a different project folder
-python3 server.py --help
+target/debug/pinboard --port 9000     # or -p 9000, or just: pinboard 9000
+target/debug/pinboard --dir ~/show    # or -d: serve a different project folder
+target/debug/pinboard --help
 ```
 
 If the port is taken, the server says so and suggests the next one.
@@ -210,7 +214,7 @@ if that happens, change the key in `src/keys.js` (`interactModifier`) and rebuil
 ### Config
 
 A few values that are not key bindings live in `src/keys.js` (`CONFIG`); edit and rebuild
-(`npm run build`):
+(`just build`):
 
 - `interactModifier` — the held key that reaches inside an item (`'alt'`).
 - `gridAngle` — the board grid's rotation in degrees, `1`–`89`. The lattice is symmetric
@@ -343,10 +347,12 @@ and a `tokenColors` array. Nothing about a palette is tied to its mode: a dark t
 carry a light palette and vice versa. Its palette is loaded only when a document needs it,
 so a project with two themes never fetches any other.
 
-Drop the folder into `build/themes/` and reload the page: the server lists that folder
-and the app reads each theme's header, so the new theme is in the picker at once — **no
-rebuild needed**. (Developers put it in `themes/` so `npm run build` copies it; the
-build also checks it.) Every variable from `themes/sonokai/theme.css` must be defined, and
+Drop the folder into a `themes/` folder **in the project** (`<project>/themes/`) and reload
+the page: the server lists that folder beside the themes it ships with, and the app reads
+each theme's header, so the new theme is in the picker at once — **no rebuild, no
+restart**. A dropped-in theme with the same name as a shipped one replaces it. (Developers
+put a theme they want *every* project to have in the repo's `themes/`, where the build
+embeds it and also checks it.) Every variable from `themes/sonokai/theme.css` must be defined, and
 `palette.json` must be a TextMate theme with a `tokenColors` array; the build fails
 on a theme that misses either, and at runtime such a theme's chrome is skipped or falls
 back to the default palette for its mode, with a warning in the browser console rather than

@@ -1,0 +1,139 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/pinboard",
+    "crates/pinboard-host",
+    "crates/pinboard-assets",
+    "crates/pinboard-static",
+    "crates/pinboard-themes",
+    "crates/pinboard-board",
+    "crates/pinboard-import",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+pinboard-host = { path = "crates/pinboard-host" }
+pinboard-assets = { path = "crates/pinboard-assets" }
+pinboard-static = { path = "crates/pinboard-static" }
+pinboard-themes = { path = "crates/pinboard-themes" }
+pinboard-board = { path = "crates/pinboard-board" }
+pinboard-import = { path = "crates/pinboard-import" }
+
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "rustls-tls",
+    "stream",
+    "blocking",
+    "json",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+which = "7"
+futures-util = { version = "0.3", default-features = false }
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+clap-verbosity-flag = "3"
+tower-http = { version = "0.6", features = ["trace"] }
+rstest = "0.26"
+http-body-util = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+doc_markdown = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+struct_excessive_bools = "allow"
+wildcard_imports = "allow"
+match_wildcard_for_single_variants = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_possible_wrap = "allow"
+float_cmp = "allow"
+implicit_hasher = "allow"
+single_match = "allow"
+single_match_else = "allow"
+min_ident_chars = "allow"
+rest_pat_in_fully_bound_structs = "allow"
+
+allow_attributes = "warn"
+allow_attributes_without_reason = "deny"
+as_underscore = "deny"
+create_dir = "deny"
+dbg_macro = "deny"
+else_if_without_else = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "deny"
+empty_structs_with_brackets = "deny"
+error_impl_error = "deny"
+exit = "deny"
+expect_used = "warn"
+field_scoped_visibility_modifiers = "warn"
+filetype_is_file = "warn"
+float_cmp_const = "deny"
+get_unwrap = "deny"
+if_then_some_else_none = "warn"
+impl_trait_in_params = "deny"
+large_include_file = "deny"
+lossy_float_literal = "deny"
+map_err_ignore = "deny"
+map_with_unused_argument_over_ranges = "warn"
+missing_assert_message = "warn"
+mixed_read_write_in_expression = "warn"
+multiple_unsafe_ops_per_block = "deny"
+mutex_atomic = "deny"
+mutex_integer = "deny"
+needless_raw_strings = "allow"
+needless_raw_string_hashes = "allow"
+non_zero_suggestions = "deny"
+too_many_arguments = "allow"
+panic = "deny"
+panic_in_result_fn = "deny"
+partial_pub_fields = "deny"
+pathbuf_init_then_push = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+pub_with_shorthand = "allow"
+rc_buffer = "warn"
+rc_mutex = "deny"
+redundant_test_prefix = "deny"
+redundant_type_annotations = "deny"
+renamed_function_params = "warn"
+return_and_then = "warn"
+same_name_method = "warn"
+str_to_string = "warn"
+string_add = "warn"
+string_slice = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+unneeded_field_pattern = "warn"
+unreachable = "warn"
+unused_result_ok = "warn"
+unwrap_in_result = "deny"
+unwrap_used = "warn"
+use_debug = "warn"
+verbose_file_reads = "warn"
+indexing_slicing = "deny"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

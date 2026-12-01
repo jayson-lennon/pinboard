@@ -1,8 +1,10 @@
 // The one place a test's environment is built. Specs never do this themselves.
 //
-// One server.py per RUN over a scratch project (a copy of build/), one fresh browser
-// context per TEST. A test arranges its own state through seedBoard() before the page
-// loads — nothing it does is visible to another test, and nothing is shared.
+// One server binary per RUN over a scratch project, one fresh browser context per TEST.
+// The binary embeds the whole front-end build, so a project is only board.json, media/ and
+// the fixtures — there is no build/ to copy. A test arranges its own state through
+// seedBoard() before the page loads — nothing it does is visible to another test, and
+// nothing is shared.
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,9 +18,12 @@ export { freePort, waitFor } from '../scripts/net.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium';
+// The server binary, with the front-end build embedded. Built by `just build` (and so by
+// `just e2e`); the e2e tier serves what the source says, never a stale bundle.
+const BINARY = join(root, 'target', 'debug', 'pinboard');
 
-if (!existsSync(join(root, 'build', 'index.html'))) {
-  console.error('e2e: build/index.html is missing — run `npm run build` first (the e2e tier serves the built bundle).');
+if (!existsSync(BINARY)) {
+  console.error('e2e: target/debug/pinboard is missing — run `just build` first (the e2e tier serves the embedded build).');
   process.exit(1);
 }
 
@@ -42,11 +47,10 @@ const CAPTURE_BROWSER_ARGS = [
   '--proxy-bypass-list=127.0.0.1;localhost',
 ];
 
-// A project directory holding a copy of build/ (whole: pdfjs, theme folders with their
-// palettes) and an empty media/. The caller owns its lifetime.
+// A project directory: an empty media/ and the fixtures. The app itself is in the binary.
+// The caller owns its lifetime.
 export function makeProject() {
   const dir = mkdtempSync(join(tmpdir(), 'pinboard-e2e-'));
-  cpSync(join(root, 'build'), join(dir, 'build'), { recursive: true });
   // The fixtures, served at /fixtures/<name> so a test can fetch one to build a File.
   cpSync(join(root, 'test/fixtures'), join(dir, 'fixtures'), { recursive: true });
   mkdirSync(join(dir, 'media'), { recursive: true });
@@ -59,12 +63,12 @@ export function removeProject(dir) {
   rmSync(dir, { recursive: true, force: true });
 }
 
-// Start server.py over `dir`. With `port`, bind THAT port (a test restarting a killed server
-// on the same address so the open page's heartbeat reaches it); otherwise a free one.
-// Resolves { baseUrl, stop }.
+// Start the server binary over `dir` (its working directory is the project). With `port`,
+// bind THAT port (a test restarting a killed server on the same address so the open page's
+// heartbeat reaches it); otherwise a free one. Resolves { baseUrl, stop }.
 export async function startServer(dir, port = null) {
   port = port ?? await freePort();
-  const proc = spawn('python3', [join(root, 'server.py'), String(port)], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(BINARY, [String(port)], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
@@ -107,13 +111,14 @@ export function readBoard(dir) {
   return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null;
 }
 
-// Write a theme straight into the LIVE project's build/themes/ (the end-user path: they have
-// build/ and server.py, nothing else). A theme is a folder, so `palette` given means
-// build/themes/<id>/theme.css + palette.json; without it the css lands as a loose file — the
+// Write a theme straight into the LIVE project's themes/ (the end-user path: they have the
+// binary and a project folder, nothing else). A theme is a folder, so `palette` given means
+// themes/<id>/theme.css + palette.json; without it the css lands as a loose file — the
 // shape themes had before folders, still a theme. The server lists it on the next /themes
-// with no rebuild and no restart. Returns the folder (or file) written.
+// with no rebuild and no restart, beside the themes embedded in the binary. Returns the
+// folder (or file) written.
 export function dropInTheme(dir, id, css, palette = null) {
-  const base = join(dir, 'build', 'themes');
+  const base = join(dir, 'themes');
   if (palette === null) {
     writeFileSync(join(base, id.endsWith('.css') ? id : `${id}.css`), css);
     return join(base, id);

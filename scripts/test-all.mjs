@@ -11,17 +11,19 @@ const root = new URL('..', import.meta.url).pathname;
 const LOG = new URL('../.test-output.log', import.meta.url).pathname;
 
 if (!existsSync(new URL('../build/index.html', import.meta.url))) {
-  console.error('test: build/index.html is missing — run `just build` first (the e2e tier serves the built bundle).');
+  console.error('test: target/debug/pinboard is missing — run `just build` first (the e2e tier serves the binary).');
   process.exit(1);
 }
 
 // The e2e tier runs inside scripts/e2e-hermetic.sh (a loopback-only network namespace) for
-// the same reason `just e2e` does: the capture browser phones home otherwise.
+// the same reason `just e2e` does: the capture browser phones home otherwise. The Rust tier
+// runs `cargo test` on the tree `just build` already built; cargo's fingerprinting makes the
+// second build a no-op, so no bundle is rebuilt here.
 const TIERS = [
   ['unit', 'node --test --test-randomize "src/**/*.test.mjs"'],
   ['e2e', 'scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
   ['keybinds', 'node scripts/check_keybinds.mjs'],
-  ['server', 'python3 -m unittest discover -s test -p "test_*.py"'],
+  ['rust', 'cargo test --workspace --no-fail-fast'],
 ];
 
 // Run one command with its stdout+stderr teed into `log`, echoed live. Resolves its exit code.
@@ -55,11 +57,12 @@ const section = (name) => {
 const failingNames = {
   unit: (s) => [...s.matchAll(/^\s*✖ (.+?) \(\d+(?:\.\d+)?ms\)$/gm)].map((m) => m[1]),
   e2e: (s) => [...s.matchAll(/^\s*✘\s+\d+\s+\S+\s+›\s+(.+?) \(\d+(?:\.\d+)?m?s\)$/gm)].map((m) => m[1]),
-  server: (s) => [...s.matchAll(/^FAIL: (.+?) \((.+)\)$/gm)].map((m) => `${m[1]} (${m[2]})`),
+  rust: (s) => [...s.matchAll(/^\s{4}(\S+::\S+)$/gm)].map((m) => m[1]),
 };
 const counts = {
   unit: (s) => { const p = s.match(/^ℹ pass (\d+)$/m), f = s.match(/^ℹ fail (\d+)$/m); return p && f ? `${p[1]} passed, ${f[1]} failed` : null; },
   e2e: (s) => { const p = s.match(/^\s*(\d+) passed/m), f = s.match(/^\s*(\d+) failed/m); return p || f ? `${p ? p[1] : 0} passed, ${f ? f[1] : 0} failed` : null; },
+  rust: (s) => { let ok = 0, fail = 0; for (const m of s.matchAll(/^test result: \w+\. (\d+) passed; (\d+) failed/gm)) { ok += Number(m[1]); fail += Number(m[2]); } return ok || fail ? `${ok} passed, ${fail} failed` : null; },
 };
 
 console.log('\n========== summary ==========');

@@ -1,0 +1,25 @@
+[package]
+name = "pinboard-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The composition surface: the project folder, the router a slice mounts onto, and the request/response vocabulary every slice shares."
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+tempfile = { workspace = true }
+tower = { workspace = true }
+http-body-util = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "pinboard-board"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The board slice: POST /save, the one writer of board.json, through a temp file and a rename."
+
+[dependencies]
+pinboard-host = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+tower = { workspace = true }
+http-body-util = { workspace = true }
+
+[lints]
+workspace = true

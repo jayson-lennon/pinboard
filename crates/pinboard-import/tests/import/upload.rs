@@ -1,0 +1,254 @@
+//! `POST /import?name=` and `GET /import?hash=`, ported test for test from
+//! `test/test_server.py`'s `ImportTest`.
+
+use super::common::{Serve, encode, error_of, json_of, path_of, sha};
+use axum::http::StatusCode;
+
+#[rstest::rstest]
+#[tokio::test]
+async fn import_writes_under_media() {
+    // Given a scratch project.
+    let (serve, _handles) = Serve::fake();
+
+    // When uploading "two words.png".
+    let (status, body) = serve
+        .post("/import?name=two%20words.png", b"\x89PNG fake")
+        .await;
+
+    // Then it lands under media/ with that name and those bytes.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/two words.png");
+    assert_eq!(serve.read("media/two words.png"), b"\x89PNG fake");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn import_collision_gets_suffix() {
+    // Given media/dup.txt already uploaded.
+    let (serve, _handles) = Serve::fake();
+    serve.post("/import?name=dup.txt", b"one").await;
+
+    // When uploading another dup.txt.
+    let (status, body) = serve.post("/import?name=dup.txt", b"two").await;
+
+    // Then the second is "dup (1).txt" and the first is untouched.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/dup (1).txt");
+    assert_eq!(serve.read("media/dup.txt"), b"one");
+    assert_eq!(serve.read("media/dup (1).txt"), b"two");
+}
+
+#[rstest::rstest]
+#[case::dotdot("../evil.txt")]
+#[case::encoded("..%2Fevil.txt")]
+#[case::deep("media/../../evil.txt")]
+#[case::absolute("/etc/evil.txt")]
+#[case::doubled("....//....//evil.txt")]
+#[tokio::test]
+async fn import_rejects_traversal(#[case] bad: &str) {
+    // Given a scratch project.
+    let (serve, _handles) = Serve::fake();
+
+    // When uploading under a traversing name.
+    let (status, body) = serve
+        .post(&format!("/import?name={}", encode(bad)), b"x")
+        .await;
+
+    // Then the file lands under media/ and nothing is written outside the project.
+    assert_eq!(status, StatusCode::OK);
+    let path = path_of(&body);
+    assert!(path.starts_with("media/"), "{bad} -> {path}");
+    assert!(!serve.path("evil.txt").exists(), "{bad}");
+    assert!(!serve.path("../evil.txt").exists(), "{bad}");
+    assert!(!std::path::Path::new("/etc/evil.txt").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn import_missing_name_is_400() {
+    // Given a scratch project.
+    let (serve, _handles) = Serve::fake();
+
+    // When uploading with no name.
+    let (status, body) = serve.post("/import", b"x").await;
+
+    // Then it is 400 "missing filename".
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_of(&body), "missing filename");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn import_never_writes_outside_media() {
+    // Given a saved board.json.
+    let (serve, _handles) = Serve::fake();
+    serve.post("/save", br#"{"sentinel": true}"#).await;
+
+    // When uploading under the name "../board.json".
+    serve.post("/import?name=../board.json", b"pwn").await;
+
+    // Then board.json is untouched: the name sanitised to a file under media/.
+    assert_ne!(serve.read("board.json"), b"pwn");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn import_same_name_different_bytes_still_suffixes() {
+    // Given media/collide.bin uploaded twice with different bytes.
+    let (serve, _handles) = Serve::fake();
+    serve.post("/import?name=collide.bin", b"AAA").await;
+
+    // When uploading collide.bin again.
+    let (status, body) = serve.post("/import?name=collide.bin", b"BBB").await;
+
+    // Then it is "collide (1).bin", and the lookup finds the first for AAA and nothing for CCC.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/collide (1).bin");
+    let (_, hit) = serve.get(&format!("/import?hash={}", sha(b"AAA"))).await;
+    assert_eq!(path_of(&hit), "media/collide.bin");
+    let (_, miss) = serve.get(&format!("/import?hash={}", sha(b"CCC"))).await;
+    let path: Option<String> = json_of(&miss)
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    assert_eq!(path, None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hash_lookup_hit() {
+    // Given nothing imported yet.
+    let (serve, _handles) = Serve::fake();
+
+    // When looking up a digest before and after importing its bytes.
+    let (status, body) = serve
+        .get(&format!("/import?hash={}", sha(b"unique-dedupe-bytes")))
+        .await;
+
+    // Then the first is 200 with a null path — a miss is never a 404.
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        json_of(&body)
+            .get("path")
+            .is_some_and(serde_json::Value::is_null)
+    );
+    let (_, uploaded) = serve
+        .post("/import?name=dedupe-hit.txt", b"unique-dedupe-bytes")
+        .await;
+    assert_eq!(path_of(&uploaded), "media/dedupe-hit.txt");
+    let (status, body) = serve
+        .get(&format!("/import?hash={}", sha(b"unique-dedupe-bytes")))
+        .await;
+
+    // And the second is 200 with the path.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/dedupe-hit.txt");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hash_lookup_miss_is_200_null() {
+    // Given a scratch project.
+    let (serve, _handles) = Serve::fake();
+
+    // When looking up a digest nothing has.
+    let (status, body) = serve
+        .get(&format!(
+            "/import?hash={}",
+            sha(b"never-importednever-importednever-importednever-importednever-imported")
+        ))
+        .await;
+
+    // Then it is 200 with a null path: a first-time import is always a miss, and a 404
+    // would make Chromium log every import as a console error.
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        json_of(&body)
+            .get("path")
+            .is_some_and(serde_json::Value::is_null)
+    );
+}
+
+#[rstest::rstest]
+#[case::short("zz")]
+#[case::long(
+    "abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabc"
+)]
+#[case::quote("'; drop table")]
+#[tokio::test]
+async fn hash_lookup_rejects_bad_hash(#[case] bad: &str) {
+    // Given a scratch project.
+    let (serve, _handles) = Serve::fake();
+
+    // When looking up a malformed digest.
+    let (status, body) = serve.get(&format!("/import?hash={}", encode(bad))).await;
+
+    // Then it is 400 "bad hash" — a malformed digest is never a scan.
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    assert!(String::from_utf8_lossy(&body).contains("bad hash"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hash_lookup_accepts_uppercase_hex() {
+    // Given media/upper.txt.
+    let (serve, _handles) = Serve::fake();
+    serve
+        .post("/import?name=upper.txt", b"upper-case-digest")
+        .await;
+
+    // When looking up its digest in upper case.
+    let (status, body) = serve
+        .get(&format!(
+            "/import?hash={}",
+            sha(b"upper-case-digest").to_uppercase()
+        ))
+        .await;
+
+    // Then it is found: the digest is normalised first.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/upper.txt");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hash_lookup_post_with_body_is_upload() {
+    // Given a scratch project.
+    let (serve, _handles) = Serve::fake();
+
+    // When POSTing with a hash on the query and a name.
+    let (status, body) = serve
+        .post(
+            &format!("/import?hash={}&name=with-body.txt", "0".repeat(64)),
+            b"payload",
+        )
+        .await;
+
+    // Then it is an upload; the hash is ignored.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/with-body.txt");
+    assert_eq!(serve.read("media/with-body.txt"), b"payload");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hash_lookup_ignores_symlink_outside_media() {
+    // Given board.json and a symlink in media/ pointing at it.
+    let (serve, _handles) = Serve::fake();
+    let sentinel = br#"{"sentinel": "hash-symlink"}"#;
+    serve.post("/save", sentinel).await;
+    std::fs::create_dir_all(serve.path("media")).expect("mkdir media");
+    std::os::unix::fs::symlink(serve.path("board.json"), serve.path("media/sneaky.txt"))
+        .expect("symlink");
+
+    // When looking up the board's hash.
+    let (status, body) = serve.get(&format!("/import?hash={}", sha(sentinel))).await;
+
+    // Then it is a miss: a path outside media/ is never handed back.
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        json_of(&body)
+            .get("path")
+            .is_some_and(serde_json::Value::is_null)
+    );
+}

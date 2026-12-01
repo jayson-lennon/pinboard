@@ -6,9 +6,8 @@ board.json
 board.json.*
 *.log
 .DS_Store
-__pycache__/
-*.pyc
 .plans/
 *.tmp
 .visual/
 .scratch/
+/target/
