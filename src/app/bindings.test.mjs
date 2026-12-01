@@ -14,6 +14,7 @@ const ev = (key, code, m = {}) => ({
 // Physical e.code for each non-letter key name we bind.
 const codeFor = {
   '[': 'BracketLeft', ']': 'BracketRight', '/': 'Slash',
+  '0': 'Digit0',
   pageup: 'PageUp', pagedown: 'PageDown', home: 'Home', end: 'End',
   delete: 'Delete', backspace: 'Backspace', f2: 'F2', escape: 'Escape',
   arrowleft: 'ArrowLeft', arrowright: 'ArrowRight', arrowup: 'ArrowUp', arrowdown: 'ArrowDown',

@@ -34,6 +34,14 @@ export class Camera {
     this.y += dy;
   }
 
+  // Put the board point (bx, by) at the centre of a viewport of vw × vh screen pixels,
+  // leaving the scale alone. It is toScreen solved for x and y at one point:
+  //   bx * scale + x = vw / 2   ⇒   x = vw / 2 - bx * scale
+  centerOn(bx, by, vw, vh) {
+    this.x = vw / 2 - bx * this.scale;
+    this.y = vh / 2 - by * this.scale;
+  }
+
   serialize() {
     return { x: this.x, y: this.y, scale: this.scale };
   }

@@ -642,3 +642,124 @@ test('choosing a drawing tool turns the spotlight off', async ({ page, pinboard 
   expect(await spotlit(page)).toBe(false);
   expect(await opacities(page, its.map((i) => i.id))).toEqual(['1', '1', '1', '1']);
 });
+
+// ---------- `0`: recenter on everything on the tab ----------
+// The bounds `0` aims at are unit-tested in src/board/geometry.test.mjs. Here the proof is
+// the screen fact: after the key, the centre of the seeded content lands at the centre of
+// the viewport, computed from the live camera the app actually applied.
+
+// The viewport centre, by the app's own camera maths, for the centre of the content as the
+// app holds it NOW. Items are read live from the store by id, never from the seed: a note's
+// height follows its text, so the mount-time fit can change it between seeding and the key.
+const centreOnScreen = (page, ids, strokes = []) => page.evaluate(
+  ({ ids, strokes }) => {
+    const b = document.getElementById('app').__pinboard.board.camera;
+    const items = document.getElementById('app').__pinboard.store.tab.items.filter((i) => ids.includes(i.id));
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const it of items) {
+      minX = Math.min(minX, it.x); maxX = Math.max(maxX, it.x + it.w);
+      minY = Math.min(minY, it.y); maxY = Math.max(maxY, it.y + it.h);
+    }
+    for (const s of strokes) for (let i = 0; i + 1 < s.points.length; i += 2) {
+      minX = Math.min(minX, s.points[i]); maxX = Math.max(maxX, s.points[i]);
+      minY = Math.min(minY, s.points[i + 1]); maxY = Math.max(maxY, s.points[i + 1]);
+    }
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    return { x: cx * b.scale + b.x, y: cy * b.scale + b.y };
+  },
+  { ids, strokes },
+);
+const idsOf = (items) => items.map((i) => i.id);
+
+test('0 centers the view on the items on the tab', async ({ page, pinboard }) => {
+  // Given two notes a few hundred pixels apart, far from the origin the camera is looking at
+  const items = [
+    { id: 'a', type: 'note', src: '', x: 4000, y: 3000, w: 320, h: 48, rotation: 0, text: 'far', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+    { id: 'b', type: 'note', src: '', x: 4400, y: 3200, w: 320, h: 48, rotation: 0, text: 'further', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+  ];
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items }]);
+  await pinboard.openPage();
+  await expect(page.locator('.item[data-id="a"]')).not.toBeInViewport();
+  await expect(page.locator('.item[data-id="b"]')).not.toBeInViewport();
+  // When 0 is pressed
+  await press(page, '0');
+  // Then the centre of both items is at the centre of the viewport, and both are on screen
+  const c = await centreOnScreen(page, idsOf(items));
+  const vp = page.viewportSize();
+  expect(Math.abs(c.x - vp.width / 2)).toBeLessThan(1);
+  expect(Math.abs(c.y - vp.height / 2)).toBeLessThan(1);
+  await expect(page.locator('.item[data-id="a"]')).toBeInViewport();
+  await expect(page.locator('.item[data-id="b"]')).toBeInViewport();
+});
+
+test('0 keeps the zoom', async ({ page, pinboard }) => {
+  // Given a note and the camera zoomed to 1.5
+  const items = [{ id: 'n', type: 'note', src: '', x: 1000, y: 800, w: 320, h: 48, rotation: 0, text: 'zoom me', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
+  await pinboard.seedBoard([{ name: 'T', camera: { x: -200, y: -100, scale: 1.5 }, items }]);
+  await pinboard.openPage();
+  // When 0 is pressed
+  await press(page, '0');
+  // Then the scale is still 1.5
+  expect((await camera(page)).scale).toBeCloseTo(1.5, 5);
+});
+
+test('0 does nothing on an empty tab', async ({ page, pinboard }) => {
+  // Given an empty tab with the camera panned away from the origin
+  await pinboard.seedBoard([{ name: 'T', camera: { x: -345, y: 678, scale: 1.25 } }]);
+  await pinboard.openPage();
+  // When 0 is pressed
+  await press(page, '0');
+  // Then the camera is exactly where it was
+  expect(await camera(page)).toEqual({ x: -345, y: 678, scale: 1.25 });
+});
+
+test('0 centers the view on the strokes when the tab holds only strokes', async ({ page, pinboard }) => {
+  // Given a tab with one stroke out at (2000, 1500)-(2400, 1800) and nothing else
+  const strokes = [{ id: 's1', tool: 'freehand', color: '#ff3b30', width: 4, points: [2000, 1500, 2200, 1700, 2400, 1800] }];
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, strokes }]);
+  await pinboard.openPage();
+  // When 0 is pressed
+  await press(page, '0');
+  // Then the stroke's centre is at the centre of the viewport
+  const c = await centreOnScreen(page, [], strokes);
+  const vp = page.viewportSize();
+  expect(Math.abs(c.x - vp.width / 2)).toBeLessThan(1);
+  expect(Math.abs(c.y - vp.height / 2)).toBeLessThan(1);
+});
+
+test('0 lands a running zoom glide at its target before recentring', async ({ page, pinboard }) => {
+  // Given a note and one wheel notch whose glide is still running
+  const items = [{ id: 'n', type: 'note', src: '', x: 3000, y: 2000, w: 320, h: 48, rotation: 0, text: 'glide', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items }]);
+  await pinboard.openPage();
+  await page.mouse.wheel(0, -100);
+  // When 0 is pressed while the glide is still running
+  await press(page, '0');
+  // Then the scale is the glide's target for that notch, and the item's centre is at the viewport centre
+  const after = await settledCamera(page);
+  expect(after.scale).toBeCloseTo(Math.exp(100 * 0.0015), 9);
+  const c = await centreOnScreen(page, idsOf(items));
+  const vp = page.viewportSize();
+  expect(Math.abs(c.x - vp.width / 2)).toBeLessThan(1);
+  expect(Math.abs(c.y - vp.height / 2)).toBeLessThan(1);
+});
+
+test('the recentered camera is saved and survives a tab switch', async ({ page, pinboard }) => {
+  // Given two tabs, the first with a note far off-screen and the camera panned away
+  const items = [{ id: 'n', type: 'note', src: '', x: 5000, y: 4000, w: 320, h: 48, rotation: 0, text: 'remember me', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
+  await pinboard.seedBoard([
+    { name: 'One', camera: { x: 0, y: 0, scale: 1 }, items },
+    { name: 'Two', camera: { x: 10, y: 20, scale: 1 } },
+  ]);
+  await pinboard.openPage();
+  await press(page, '0');
+  const recentered = await camera(page);
+  // When the saved board is read, and the tab is left and returned to
+  await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.camera, { timeout: 8000 }).toEqual(recentered);
+  await press(page, 'PageDown');
+  await expect(page.locator('.status-tab')).toHaveText('Two');
+  await press(page, 'PageUp');
+  await expect(page.locator('.status-tab')).toHaveText('One');
+  // Then the camera is still the recentered one
+  expect(await camera(page)).toEqual(recentered);
+});
