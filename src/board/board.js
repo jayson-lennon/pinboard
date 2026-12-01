@@ -20,7 +20,7 @@ import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-g
 import { normalizeItem } from '../core/state.js';
 import { mountView as mountItem, isFileSrc } from '../items/index.js';
 import * as ops from './items.js';
-import { snapshot, resize as resizeGeometry, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds } from './geometry.js';
+import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds } from './geometry.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -199,9 +199,9 @@ export class Board {
     content.innerHTML = '';
     content.appendChild(view.el);
     this.views.set(item.id, view);
-    // A view may report that the stored box disagrees with its content's own shape (an
-    // image whose h does not match its file's aspect). Apply it straight to the model and
-    // re-style this one wrapper — with NO emit. It is a normalisation, not a user change:
+    // A view whose content has its own height (a note's text) may report that the stored
+    // box disagrees with it. Apply it straight to the model and re-style this one wrapper
+    // — with NO emit. It is a normalisation, not a user change:
     // it makes no history entry and does not mark the board dirty (every emit does both),
     // so the next real change is what persists it. The width guard drops a correction that
     // raced a resize while the view was still mounting: a stale fit is simply discarded.
@@ -543,8 +543,12 @@ export class Board {
       const edge = p.handle === 'e' ? resizeWidth(p.start.item, p.start, b) : null;
       view.applyGrip(p.handle, { dx, dy, from: p.start, to: b, corner, edge }, p.start.item, it);
     } else {
+      // The mode is read on EVERY move, so a Ctrl tap mid-drag flips the next recompute.
+      // The lock is the view's intrinsic aspect when it has one (an image's file, a PDF
+      // page) and otherwise the pointer-down ratio — never the live box, or releasing Ctrl
+      // after a free stretch would lock to the stretched shape instead of repairing it.
       const aspect = view?.aspect || p.start.item.w / p.start.item.h;
-      Object.assign(it, resizeGeometry(p.start.item, p.handle, dx, dy, aspect));
+      Object.assign(it, resizeGeometry(p.start.item, p.handle, dx, dy, aspect, resizeMode(e.ctrlKey)));
     }
     this.styleWrapper(this.wrapperFor(it), it, this.store.tab.items.indexOf(it));
     this.renderSelection();

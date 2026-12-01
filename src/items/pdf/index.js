@@ -111,6 +111,18 @@ export function mount(item, ctx = {}) {
 
   const bridge = connectViewer(frame, item, ctx);
 
+  // The page's own proportions, so a proportional resize has a true shape to lock to. The
+  // viewer fits the page to its container, so the item's box is the page's shape until the
+  // user stretches it; reporting the page aspect (not the box's) lets a Ctrl-then-release
+  // drag put a stretched PDF back. `pageSize` caches per file, so this is the same load
+  // import already paid. It is undefined until the page is read; the board falls back to
+  // the box's pointer-down ratio in that window, and a resolution that lands after destroy
+  // is harmless — nothing reads a destroyed view.
+  let aspect;
+  pdfPageSize(mediaUrl(item.src), viewerUrl(), workerUrl())
+    .then((p) => { if (p.w > 0 && p.h > 0) aspect = p.w / p.h; })
+    .catch(() => { /* a file pdf.js cannot read keeps no aspect; resize still works */ });
+
   return {
     el: frame,
     kind: 'pdf',
@@ -118,6 +130,7 @@ export function mount(item, ctx = {}) {
     // The board calls this on every theme change; the bridge pushes it into the viewer.
     setMode(mode) { bridge.setMode(mode); },
     get numPages() { return bridge.numPages; },
+    get aspect() { return aspect; },
     // Jump to a page (1-based, clamped by the viewer). Called by this type's key actions.
     setPage(page) { bridge.setPage(page); },
     destroy() { bridge.destroy(); frame.removeAttribute('src'); frame.src = 'about:blank'; },

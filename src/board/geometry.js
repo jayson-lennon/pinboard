@@ -22,20 +22,34 @@ export function snapshot(item, extraKeys = []) {
   return s;
 }
 
-// Corner-grip resize is ALWAYS proportional (the user never wants non-uniform scaling, and a
-// non-uniform PDF item letterboxes its canvas, which used to slide the highlights off their
-// words — D-18). The aspect is the item's own at pointer-down, or the view's intrinsic
-// aspect (a PDF page's) when it has one. The dominant drag axis drives the size so a
-// near-vertical drag still grows the item instead of pinning it to a tiny width.
+// Which resize mode a corner drag runs in. Proportional is the default for every item type;
+// Ctrl held switches to free (width and height independent). Read on EVERY pointer move, so
+// a Ctrl tap mid-drag flips the next recompute rather than being latched at pointer-down.
+export function resizeMode(ctrlKey) {
+  return ctrlKey ? 'free' : 'proportional';
+}
+
+// Corner-grip resize in one of two modes. Proportional (the default) keeps the aspect: the
+// item's own at pointer-down, or the view's intrinsic aspect (an image's file, a PDF page)
+// when it has one — so releasing Ctrl mid-drag puts a stretched item back to its true shape.
+// The dominant drag axis drives the size so a near-vertical drag still grows the item instead
+// of pinning it to a tiny width. Free solves each axis from its own delta. Both modes fix the
+// corner opposite the grip and floor each axis at 16px.
 // Returns the new { x, y, w, h }; the item is not mutated.
-export function resize(start, handle, dx, dy, aspect) {
+export function resize(start, handle, dx, dy, aspect, mode = 'proportional') {
   const s = start;
   const hz = handle.includes('w'), vt = handle.includes('n');
-  // Which corner is fixed: the one opposite the grip.
-  const w0 = Math.abs(dx) >= Math.abs(dy) ? s.w + (hz ? -dx : dx) : (s.h + (vt ? -dy : dy)) * aspect;
-  let w = Math.max(16, w0);
-  let h = Math.max(16 / aspect, w / aspect);
-  w = h * aspect;
+  let w, h;
+  if (mode === 'free') {
+    w = Math.max(16, s.w + (hz ? -dx : dx));
+    h = Math.max(16, s.h + (vt ? -dy : dy));
+  } else {
+    // Which corner is fixed: the one opposite the grip.
+    const w0 = Math.abs(dx) >= Math.abs(dy) ? s.w + (hz ? -dx : dx) : (s.h + (vt ? -dy : dy)) * aspect;
+    w = Math.max(16, w0);
+    h = Math.max(16 / aspect, w / aspect);
+    w = h * aspect;
+  }
   const x = hz ? s.x + s.w - w : s.x;
   const y = vt ? s.y + s.h - h : s.y;
   return { x, y, w, h };

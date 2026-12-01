@@ -1,4 +1,7 @@
-// Image item. Keeps natural aspect ratio available so resize can lock to it.
+// Image item. Reports its file's natural aspect so a proportional resize can lock to it
+// (and a Ctrl-then-release drag can put a stretched box back to the file's shape). The box
+// itself is whatever the user last sized it to; it is never corrected on mount, so a
+// deliberate stretch survives a reload.
 //
 // The contract half (type, extensions, mime, initialSize, normalize, serialize) is pure and
 // safe to import in Node. `mount` is the only export that touches the DOM.
@@ -19,16 +22,6 @@ export function initialSize(naturalWidth, naturalHeight) {
   const w = naturalWidth || 640, h = naturalHeight || 480;
   const k = Math.min(1, 640 / w, 480 / h);
   return { w: Math.round(w * k), h: Math.round(h * k) };
-}
-
-// The box an image should have: its current width, and the height that gives the file's
-// aspect. Returns null when the box already matches within one pixel of height, or when the
-// aspect is not a finite positive number (a zero-width or zero-height file). Unrounded on
-// purpose: a rounded height would leave a sub-pixel sliver under the image's `fill`.
-export function fitToAspect(w, h, aspect) {
-  if (!(Number.isFinite(aspect) && aspect > 0) || !(w > 0)) return null;
-  const want = w / aspect;
-  return Math.abs(want - h) < 1 ? null : { w, h: want };
 }
 
 // A new item of this type from an imported file: the image is loaded once to read its
@@ -65,10 +58,6 @@ export async function mount(item) {
     aspect,
     naturalWidth: natural.naturalWidth,
     naturalHeight: natural.naturalHeight,
-    // The box the file's own shape calls for, or null when the stored one already matches.
-    // Reported, not applied: the board owns the model and decides what a `fit` means — the
-    // view never writes to the item it was handed.
-    fit: fitToAspect(item.w, item.h, aspect),
     destroy() { img.removeAttribute('src'); },
   };
 }

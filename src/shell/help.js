@@ -28,7 +28,7 @@ export function sections(rows) {
 
 // Pure. The one line of mouse gestures that are not key rows, shown under the key table so
 // the popup is the complete reference. Kept in step with README's sentence of the same name.
-export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · double-click an item = interact · hold Alt over an item = interact while held.';
+export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · double-click an item = interact · hold Alt over an item = interact while held · hold Ctrl during a corner drag = free (non-proportional) resize.';
 
 // Build the popup's DOM from grouped sections. Everything is set through textContent: no
 // description ever reaches innerHTML. The backdrop is the returned element; the panel is its

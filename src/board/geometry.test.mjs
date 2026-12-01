@@ -4,7 +4,7 @@
 // No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds } from './geometry.js';
+import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -125,6 +125,78 @@ test('resize does not mutate the item', () => {
   // Given an item
   // When resized
   resize(ITEM, 'se', 50, 25, 2);
+  // Then the item is unchanged
+  assert.deepEqual(snapshot(ITEM), { x: 100, y: 200, w: 400, h: 200, rotation: 30 });
+});
+
+// ---------- resizeMode: Ctrl flips the default ----------
+
+const MODE_CASES = [
+  { name: 'Ctrl not held', ctrl: false, want: 'proportional' },
+  { name: 'Ctrl held', ctrl: true, want: 'free' },
+];
+
+for (const c of MODE_CASES) {
+  test(`resize mode is ${c.want} when ${c.name}`, () => {
+    // Given ${c.name}.
+    // When asking for the resize mode.
+    const mode = resizeMode(c.ctrl);
+
+    // Then it is ${c.want}.
+    assert.equal(mode, c.want);
+  });
+}
+
+// ---------- resize: free (width and height independent) ----------
+
+test('a free resize grows the width and height by their own deltas', () => {
+  // Given a 400×200 item and a +100, +10 drag on the se grip (which violates the 2:1 aspect)
+  // When resized in free mode
+  const r = resize(ITEM, 'se', 100, 10, 2, 'free');
+  // Then width grows by 100 and height by 10 — the aspect is not enforced
+  assert.equal(r.w, 500);
+  assert.equal(r.h, 210);
+  // And the origin does not move
+  assert.equal(r.x, 100);
+  assert.equal(r.y, 200);
+});
+
+// Each corner fixes the corner opposite it. The expected sizes are the same for every
+// corner because the deltas are chosen to shrink by the same amount in each case; what
+// differs is which x, y has to move to keep the far corner still.
+const FREE_CORNERS = [
+  { handle: 'se', dx: -100, dy: -50, x: 100, y: 200 },
+  { handle: 'sw', dx: 100, dy: -50, x: 200, y: 200 },
+  { handle: 'ne', dx: -100, dy: 50, x: 100, y: 250 },
+  { handle: 'nw', dx: 100, dy: 50, x: 200, y: 250 },
+];
+
+for (const c of FREE_CORNERS) {
+  test(`a free resize of the ${c.handle} grip shrinks both axes and keeps the opposite corner fixed`, () => {
+    // Given a 400×200 item at (100, 200) and a shrink drag on the ${c.handle} grip
+    // When resized in free mode
+    const r = resize(ITEM, c.handle, c.dx, c.dy, 2, 'free');
+    // Then the box is 300×150 with the corner opposite the grip unmoved
+    assert.equal(r.w, 300);
+    assert.equal(r.h, 150);
+    assert.equal(r.x, c.x);
+    assert.equal(r.y, c.y);
+  });
+}
+
+test('a free resize floors each axis at 16px independently', () => {
+  // Given a 400×200 item and a drag that collapses the width but grows the height
+  // When resized in free mode
+  const r = resize(ITEM, 'se', -10000, 40, 2, 'free');
+  // Then the width stops at 16 while the height follows its own delta
+  assert.equal(r.w, 16);
+  assert.equal(r.h, 240);
+});
+
+test('a free resize does not mutate the item', () => {
+  // Given an item
+  // When resized in free mode
+  resize(ITEM, 'se', 50, 25, 2, 'free');
   // Then the item is unchanged
   assert.deepEqual(snapshot(ITEM), { x: 100, y: 200, w: 400, h: 200, rotation: 30 });
 });

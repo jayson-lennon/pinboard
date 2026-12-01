@@ -29,12 +29,14 @@ const box = (page, id) => page.locator('.item[data-id="' + id + '"]').boundingBo
 const opacities = (page, ids) => page.evaluate((ids) => ids.map((id) => getComputedStyle(document.querySelector('.item[data-id="' + id + '"]')).opacity), ids);
 const spotlit = (page) => page.evaluate(() => document.getElementById('item-layer').classList.contains('spotlight'));
 
-async function drag(page, x0, y0, x1, y1, { steps = 8, button = 'left', shift = false } = {}) {
+async function drag(page, x0, y0, x1, y1, { steps = 8, button = 'left', shift = false, ctrl = false } = {}) {
   await page.mouse.move(x0, y0);
   if (shift) await page.keyboard.down('Shift');
+  if (ctrl) await page.keyboard.down('Control');
   await page.mouse.down({ button });
   await page.mouse.move(x1, y1, { steps });
   await page.mouse.up({ button });
+  if (ctrl) await page.keyboard.up('Control');
   if (shift) await page.keyboard.up('Shift');
   await page.waitForTimeout(150);
 }
@@ -438,7 +440,7 @@ test('after a reload the items, the PDF page and the camera are exactly what was
 // front door (a drop), because a seeded board only writes board.json and a spec never
 // spells an on-disk path: drop, read the src the app assigned, seed, reload. Resolves the
 // seeded board's item.
-async function seedMismatchedImage(page, pinboard) {
+async function seedStretchedImage(page, pinboard) {
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const beforeDrop = JSON.stringify(pinboard.savedBoard());
@@ -450,24 +452,30 @@ async function seedMismatchedImage(page, pinboard) {
   // the dropped item, so let that save finish first: the page is then clean, and nothing
   // is pending to overwrite the board we seed.
   await waitForSavedBoard(pinboard, beforeDrop);
-  const item = { id: 'img_mismatch', type: 'image', src, x: 120, y: 80, w: 320, h: 240, rotation: -7.5 };
+  // Un-rotated, so the on-screen bounding box IS the box in board units and a ratio read
+  // from it is the item's own.
+  const item = { id: 'img_stretched', type: 'image', src, x: 120, y: 80, w: 320, h: 240, rotation: 0 };
   pinboard.seedBoard([{ name: 'T', items: [item] }]);
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
-  // The correction lands after an async image load, which is after the boot hook exists.
+  // The view mounts after an async image load; wait on the picture having loaded (so the
+  // view's intrinsic aspect is known), never on a clock.
   await page.waitForFunction(() => {
-    const it = document.getElementById('app').__pinboard.store.tab.items[0];
-    return !!it && Math.abs(it.h - 200) < 1;
+    const img = document.querySelector('.item img.item-image');
+    return !!img && img.naturalWidth > 0;
   }, null, { timeout: 10000 });
   // Boot itself dirties the board once (the themes slice writes the resolved theme back and
-  // emits a change) and its debounced save clears the flag about a second later. That is not
-  // the correction — it happens for a board with no image at all — so let it settle before
-  // any test reads the dirty flag or the undo stack, or it would be reading boot's transient.
+  // emits a change) and its debounced save clears the flag about a second later. Let it
+  // settle before any test saves-and-reloads, or the reload would race boot's own save.
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.dirty === false, null, { timeout: 8000 });
   return item;
 }
 
-const seededItem = (page) => page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items[0]; return { w: it.w, h: it.h, x: it.x, y: it.y }; });
+// The wrapper's on-screen size, which for an un-rotated item is its board size.
+const screenSize = async (page, id) => {
+  const b = await box(page, id);
+  return { w: b.width, h: b.height };
+};
 
 test('a dropped image fills its box: the img is the same size as its wrapper', async ({ page, pinboard }) => {
   // Given four dropped items
@@ -481,54 +489,179 @@ test('a dropped image fills its box: the img is the same size as its wrapper', a
   expect(Math.abs(inner.height - wrap.height)).toBeLessThan(0.5);
 });
 
-test('a stored image whose box has the wrong shape is corrected on load to the file\'s proportions', async ({ page, pinboard }) => {
-  // Given a board seeded with a 320×240 box for a 320×200 file, placed off-origin and rotated
-  const seeded = await seedMismatchedImage(page, pinboard);
-  // When the corrected item is read back
-  const it = await seededItem(page);
-  // Then its height is the file's, its width and position are untouched
-  expect(it.h).toBeCloseTo(200, 0);
-  expect(it.w).toBe(320);
-  expect(it.x).toBe(seeded.x);
-  expect(it.y).toBe(seeded.y);
+test('a stored image whose box is not the file\'s shape keeps that box on load', async ({ page, pinboard }) => {
+  // Given a board seeded with a 320×240 box for a 320×200 file (1.33:1, not the file's 1.6:1)
+  await seedStretchedImage(page, pinboard);
+  // When the item's wrapper is measured after the picture has loaded
+  const s = await screenSize(page, 'img_stretched');
+  // Then it is still 320×240 — nothing snapped it back to the file's proportions
+  expect(s.w).toBeCloseTo(320, 0);
+  expect(s.h).toBeCloseTo(240, 0);
 });
 
-test('correcting an image box on load does not mark the board dirty', async ({ page, pinboard }) => {
-  // Given a board seeded with a mismatched image box, corrected on load
-  await seedMismatchedImage(page, pinboard);
-  // When the store's dirty flag is read
-  const dirty = await page.evaluate(() => document.getElementById('app').__pinboard.store.dirty);
-  // Then the board is not dirty — the correction is a normalisation, not a change
-  expect(dirty).toBe(false);
-});
-
-test('correcting an image box on load records no history entry', async ({ page, pinboard }) => {
-  // Given a board seeded with a mismatched image box, corrected on load
-  await seedMismatchedImage(page, pinboard);
-  // When the undo stack is read
-  const canUndo = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo);
-  // Then there is nothing to undo
-  expect(canUndo).toBe(false);
-});
-
-test('a grip drag on a corrected image keeps the file\'s aspect and the img still fills the wrapper', async ({ page, pinboard }) => {
-  // Given a corrected image box at the file's 1.6:1, selected so its grips are rendered
-  await seedMismatchedImage(page, pinboard);
-  const id = 'img_mismatch';
-  const before = await seededItem(page);
-  expect(before.w / before.h).toBeCloseTo(1.6, 2);
+test('a plain grip drag on a stretched image keeps the stretched proportions, not the file\'s', async ({ page, pinboard }) => {
+  // Given a stretched image selected so its grips are rendered
+  await seedStretchedImage(page, pinboard);
+  const id = 'img_stretched';
   await selectItem(page, id);
-  // When the SE grip is dragged down-right by (80, 50)
+  const before = await screenSize(page, id);
+  // When the SE grip is dragged down-right by (60, 30) with no modifier
   const grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
-  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 80, grip.y + grip.height / 2 + 50, { steps: 6 });
-  // Then the item grew, is still 1.6:1, and the img is still the wrapper's size
-  const after = await seededItem(page);
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 60, grip.y + grip.height / 2 + 30, { steps: 6 });
+  // Then the item grew and is at the FILE's 1.6:1 — the drag locked to the intrinsic aspect, repairing the stretch
+  const after = await screenSize(page, id);
   expect(after.w).toBeGreaterThan(before.w);
   expect(after.w / after.h).toBeCloseTo(1.6, 2);
-  const wrap = await box(page, id);
-  const inner = await page.locator(`.item[data-id="${id}"] img.item-image`).boundingBox();
-  expect(Math.abs(inner.width - wrap.width)).toBeLessThan(0.5);
-  expect(Math.abs(inner.height - wrap.height)).toBeLessThan(0.5);
+});
+
+test('a Ctrl drag on an image resizes it freely', async ({ page, pinboard }) => {
+  // Given a stretched image selected so its grips are rendered
+  await seedStretchedImage(page, pinboard);
+  const id = 'img_stretched';
+  await selectItem(page, id);
+  const before = await screenSize(page, id);
+  // When the SE grip is dragged by (120, 20) with Ctrl held
+  const grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 120, grip.y + grip.height / 2 + 20, { steps: 6, ctrl: true });
+  // Then width grew by 120 and height by 20 — the two axes moved independently
+  const after = await screenSize(page, id);
+  expect(after.w - before.w).toBeCloseTo(120, 0);
+  expect(after.h - before.h).toBeCloseTo(20, 0);
+});
+
+test('releasing Ctrl mid-drag puts a stretched image back to the file\'s proportions', async ({ page, pinboard }) => {
+  // Given a stretched image selected, with the pointer on its SE grip
+  await seedStretchedImage(page, pinboard);
+  const id = 'img_stretched';
+  await selectItem(page, id);
+  const grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  const gx = grip.x + grip.width / 2, gy = grip.y + grip.height / 2;
+  // When the drag runs free under Ctrl for part of its travel, then Ctrl is released and it continues
+  await page.keyboard.down('Control');
+  await page.mouse.move(gx, gy);
+  await page.mouse.down();
+  await page.mouse.move(gx + 120, gy + 120, { steps: 4 });
+  const free = await screenSize(page, id);
+  await page.keyboard.up('Control');
+  await page.mouse.move(gx + 160, gy + 180, { steps: 4 });
+  await page.mouse.up();
+  // Then the free phase squashed it well away from the file's ratio and the proportional phase repaired it
+  expect(Math.abs(free.w / free.h - 1.6)).toBeGreaterThan(0.3);
+  const after = await screenSize(page, id);
+  expect(after.w / after.h).toBeCloseTo(1.6, 2);
+});
+
+test('a Ctrl-stretched image keeps its stretched box after save and reload', async ({ page, pinboard }) => {
+  // Given a stretched image, stretched further by a Ctrl drag
+  await seedStretchedImage(page, pinboard);
+  const id = 'img_stretched';
+  await selectItem(page, id);
+  const grip = await page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  const before = JSON.stringify(pinboard.savedBoard());
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 200, grip.y + grip.height / 2 - 100, { steps: 6, ctrl: true });
+  const stretched = await screenSize(page, id);
+  expect(Math.abs(stretched.w / stretched.h - 1.6)).toBeGreaterThan(0.1);
+  // When the board is saved and the page reloaded
+  await waitForSavedBoard(pinboard, before);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const img = document.querySelector('.item img.item-image');
+    return !!img && img.naturalWidth > 0;
+  }, null, { timeout: 10000 });
+  // Then the wrapper measures what the drag left, not the file's proportions
+  const after = await screenSize(page, id);
+  expect(after.w).toBeCloseTo(stretched.w, 0);
+  expect(after.h).toBeCloseTo(stretched.h, 0);
+});
+
+// ---------- Ctrl resize: the default and the override on every type ----------
+
+// A PDF alone, dropped low enough that its top edge — and so its NE grip — is clear of the
+// toolbar chrome. The page is 612×792 and a drop puts the top-left at the pointer; at
+// dropFour's (40, 80) the NE grip lands at y≈7, inside the toolbar, and a press there is
+// swallowed by the chrome instead of starting a drag. The SE grip is off-screen either way.
+async function dropPdf(page, pinboard) {
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [PDF], { x: 40, y: 130 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  await page.waitForTimeout(500);
+  return byType(page, 'pdf');
+}
+
+test('a plain grip drag on a PDF keeps its proportions', async ({ page, pinboard }) => {
+  // Given a dropped PDF, selected so its grips are rendered
+  const pdf = await dropPdf(page, pinboard);
+  await selectItem(page, pdf.id);
+  const before = await screenSize(page, pdf.id);
+  // When the NE grip is dragged by (100, 10) with no modifier
+  const grip = await page.locator(`.item[data-id="${pdf.id}"] [data-handle="ne"]`).boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 100, grip.y + grip.height / 2 + 10, { steps: 6 });
+  // Then the item grew and its ratio is unchanged — the near-horizontal drag did not flatten it
+  const after = await screenSize(page, pdf.id);
+  expect(after.w).toBeGreaterThan(before.w);
+  expect(after.w / after.h).toBeCloseTo(before.w / before.h, 2);
+});
+
+test('a Ctrl drag on a PDF resizes it freely', async ({ page, pinboard }) => {
+  // Given a dropped PDF, selected so its grips are rendered
+  const pdf = await dropPdf(page, pinboard);
+  await selectItem(page, pdf.id);
+  const before = await screenSize(page, pdf.id);
+  // When the NE grip is dragged by (120, 20) with Ctrl held — right grows the width, down pulls the top edge in
+  const grip = await page.locator(`.item[data-id="${pdf.id}"] [data-handle="ne"]`).boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 120, grip.y + grip.height / 2 + 20, { steps: 6, ctrl: true });
+  // Then width grew by 120 and height shrank by 20 — the two axes moved independently
+  const after = await screenSize(page, pdf.id);
+  expect(after.w - before.w).toBeCloseTo(120, 0);
+  expect(before.h - after.h).toBeCloseTo(20, 0);
+});
+
+test('a proportional drag on a PDF locks to the page\'s proportions, not the box\'s', async ({ page, pinboard }) => {
+  // Given a dropped PDF whose untouched box IS the page's shape (import sizes it so), then stretched away from that shape by a Ctrl drag
+  const pdf = await dropPdf(page, pinboard);
+  const pageRatio = pdf.w / pdf.h;
+  await selectItem(page, pdf.id);
+  const grip0 = await page.locator(`.item[data-id="${pdf.id}"] [data-handle="ne"]`).boundingBox();
+  await drag(page, grip0.x + grip0.width / 2, grip0.y + grip0.height / 2, grip0.x + grip0.width / 2 + 150, grip0.y + grip0.height / 2 + 10, { steps: 6, ctrl: true });
+  const stretched = await screenSize(page, pdf.id);
+  // When a plain drag follows on the stretched box
+  const grip = await page.locator(`.item[data-id="${pdf.id}"] [data-handle="ne"]`).boundingBox();
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, grip.x + grip.width / 2 + 40, grip.y + grip.height / 2 + 40, { steps: 6 });
+  // Then the box is back at the page's ratio — the lock was the page, not the stretched box
+  const after = await screenSize(page, pdf.id);
+  expect(after.w / after.h).toBeCloseTo(pageRatio, 2);
+  // And the stretch had indeed moved it away from that ratio first
+  expect(Math.abs(stretched.w / stretched.h - pageRatio)).toBeGreaterThan(0.05);
+});
+
+test('tapping Ctrl mid-drag flips a PDF between proportional and free on successive moves', async ({ page, pinboard }) => {
+  // Given a dropped PDF, selected, with the pointer on its NE grip
+  const pdf = await dropPdf(page, pinboard);
+  await selectItem(page, pdf.id);
+  const start = await screenSize(page, pdf.id);
+  const grip = await page.locator(`.item[data-id="${pdf.id}"] [data-handle="ne"]`).boundingBox();
+  const gx = grip.x + grip.width / 2, gy = grip.y + grip.height / 2;
+  // When the drag starts proportional, Ctrl is pressed partway, then released, and it continues
+  await page.mouse.move(gx, gy);
+  await page.mouse.down();
+  await page.mouse.move(gx + 60, gy + 10, { steps: 4 });
+  const prop = await screenSize(page, pdf.id);
+  await page.keyboard.down('Control');
+  await page.mouse.move(gx + 160, gy + 10, { steps: 4 });
+  const free = await screenSize(page, pdf.id);
+  await page.keyboard.up('Control');
+  await page.mouse.move(gx + 200, gy + 50, { steps: 4 });
+  await page.mouse.up();
+  // Then each phase had its mode's shape: proportional kept the ratio, free broke it, and the release repaired it
+  expect(prop.w / prop.h).toBeCloseTo(start.w / start.h, 2);
+  expect(Math.abs(free.w / free.h - start.w / start.h)).toBeGreaterThan(0.05);
+  const after = await screenSize(page, pdf.id);
+  expect(after.w / after.h).toBeCloseTo(start.w / start.h, 2);
+  // And the whole thing is one undo step
+  const canUndo = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo);
+  expect(canUndo).toBe(true);
 });
 
 // ---------- spotlight ----------
