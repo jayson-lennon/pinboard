@@ -86,16 +86,16 @@ test('boardDiameter at scale 1 is the screen diameter', () => {
 
 // ---------- the clamp ----------
 
-test('at 25% zoom both handles are clamped to a fraction of the shorter edge, the zone to the larger one', () => {
-  // Given a 400x300 item viewed at scale 0.25: 56 screen px would be 224 board px
+test('at 25% zoom both handles are clamped: the grip by the shorter edge, the zone by the longer', () => {
+  // Given a 400x300 item viewed at scale 0.25: 144 screen px would be 576 board px
   const list = handlesFor(ITEM, { scale: 0.25 });
   // When the two sizes are read
   const r = list.find((h) => h.name === 'rotate-se').size;
   const g = list.find((h) => h.name === 'se').size;
   // Then both are clamped: the grip at 0.4x the 300px edge (128 unclamped would exceed
-  // 120), the zone at the larger cap
+  // 120), the zone at 2.25x that by the 400px edge (576 would exceed 360)
   assert.equal(g, ZOOM_CLAMP_FRACTION * 300);
-  assert.equal(r, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR * 300);
+  assert.equal(r, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR * 400);
 });
 
 test('the clamp keeps a live ring between the grip and the zone on a short item', () => {
@@ -111,16 +111,30 @@ test('the clamp keeps a live ring between the grip and the zone on a short item'
   }
 });
 
-test('a handle is never clamped larger than the fraction of the shorter edge', () => {
-  // Given a tall, narrow item at a very low zoom
+test('a grip is clamped by the shorter edge and a zone by the longer, each to its own fraction', () => {
+  // Given a tall, narrow item at a very low zoom, so both caps bind
   const narrow = { ...ITEM, w: 100, h: 900 };
   // When the sizes are computed
   const list = handlesFor(narrow, { scale: 0.05 });
-  // Then each kind respects its own cap: the grip 0.4x the short edge, the zone 1.75x that
+  // Then the grip is capped at 0.4x the 100px edge and the zone at 2.25x that — by the 900
   for (const h of list) {
-    const cap = (h.kind === 'rotate' ? ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR : ZOOM_CLAMP_FRACTION) * 100;
+    const cap = h.kind === 'rotate' ? ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR * 900 : ZOOM_CLAMP_FRACTION * 100;
     assert.ok(h.size <= cap + 1e-9, `${h.name} ${h.size} > ${cap}`);
   }
+  assert.equal(list.find((h) => h.name === 'se').size, ZOOM_CLAMP_FRACTION * 100);
+  assert.equal(list.find((h) => h.name === 'rotate-se').size, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR * 900);
+});
+
+test('a short, wide item — a link card — keeps a full rotation ring: its zone is capped by its width, not its height', () => {
+  // Given a link card, 480 wide and 40 tall at zoom 1, where the old shorter-edge cap gave
+  // the zone 36px and left a 10px ring
+  const link = { ...ITEM, w: 480, h: 40 };
+  // When its handles are listed
+  const list = handlesFor(link, { scale: 1 });
+  // Then the zone is its full 144px screen size, unclamped, and the ring is wide
+  const zone = list.find((h) => h.name === 'rotate-se').size, grip = list.find((h) => h.name === 'se').size;
+  assert.equal(zone, 144);
+  assert.ok((zone - grip) / 2 >= 50, `ring ${(zone - grip) / 2}`);
 });
 
 test('at high zoom nothing clamps: the screen size divided by the scale is the size', () => {

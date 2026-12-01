@@ -16,14 +16,14 @@
 //
 // Sizes are SCREEN pixels, divided by the camera scale to get board units, so the grab area
 // is about the hand and not the board. At low zoom that would make four rotation circles
-// wider than the item itself, so both are clamped to a fraction of the item's shorter edge:
-// the handles shrink, but keep their shape and their layering. The rotation zone's cap is
-// MUCH larger than the grip's (ROTATE_CAP_FACTOR x) for two reasons: a live ring must
-// always survive the clamp (a 34px-tall note would otherwise give both the same 13.6px and
-// the grip would cover the zone entirely), and rotation is grabbed in the open board
-// around the item, where reach is free — only the GRIP has to stay modest because it is
-// painted on the item. The zone is clipped to outside the item anyway, so a wide reach
-// costs nothing inside it.
+// wider than the item itself, so both are clamped: the handles shrink, but keep their shape
+// and their layering. WHAT each is clamped against differs, because the two are shaped by
+// different edges. A GRIP is painted on the item, so it is capped by the item's SHORTER edge
+// — it must never span the item. A ZONE is a ring that goes AROUND the item, and its room is
+// the item's LONGER edge: a link card 480 wide and 40 tall has plenty of board to its sides,
+// and capping its zone by the 40 would strangle the ring to nothing. The zone's cap is also
+// a multiple (ROTATE_CAP_FACTOR) of the grip's, so a live ring survives even a far zoom-out.
+// The zone is clipped to outside the item anyway, so a wide reach costs nothing inside it.
 import { CONFIG } from '../core/keys.js';
 
 // A resize grip never exceeds this times the item's shorter edge, in board units.
@@ -34,11 +34,12 @@ export const ROTATE_CAP_FACTOR = 2.25;
 
 export const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
-// A screen-pixel diameter as a board-unit diameter at `scale`, clamped to `cap`.
-export function boardDiameter(diameter, item, scale = 1, capFactor = ZOOM_CLAMP_FRACTION) {
+// A screen-pixel diameter as a board-unit diameter at `scale`, clamped to `capFactor` times
+// the item's shorter (`short`) or longer (`long`) edge.
+export function boardDiameter(diameter, item, scale = 1, capFactor = ZOOM_CLAMP_FRACTION, edge = 'short') {
   const s = scale > 0 ? scale : 1;
-  const cap = capFactor * Math.min(item.w, item.h);
-  return Math.min(diameter / s, cap);
+  const span = edge === 'long' ? Math.max(item.w, item.h) : Math.min(item.w, item.h);
+  return Math.min(diameter / s, capFactor * span);
 }
 
 // Every handle for one item, in paint order: the four rotation zones first (under), then the
@@ -49,9 +50,10 @@ export function boardDiameter(diameter, item, scale = 1, capFactor = ZOOM_CLAMP_
 // data-kind, never on the name, so one rule serves a corner's zone and its grip alike.
 export function handlesFor(item, { edge = false, scale = 1 } = {}) {
   const resize = boardDiameter(CONFIG.handleResize, item, scale);
-  // The zone's cap is strictly larger than the grip's, so even fully clamped (a short note,
-  // a far zoom-out) a ring of (ROTATE_CAP_FACTOR - 1) x the grip's reach stays live.
-  const rotate = Math.max(boardDiameter(CONFIG.handleRotate, item, scale, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR), resize);
+  // The zone is capped by the LONGER edge (see the header) and its cap is strictly larger
+  // than the grip's, so even fully clamped (a far zoom-out) a ring stays live between them.
+  const rotate = Math.max(
+    boardDiameter(CONFIG.handleRotate, item, scale, ZOOM_CLAMP_FRACTION * ROTATE_CAP_FACTOR, 'long'), resize);
   const out = [];
   for (const corner of CORNERS) out.push({ name: `rotate-${corner}`, kind: 'rotate', corner, size: rotate });
   for (const corner of CORNERS) out.push({ name: corner, kind: 'resize', corner, size: resize });
