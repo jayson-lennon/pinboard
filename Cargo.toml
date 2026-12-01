@@ -7,7 +7,6 @@ members = [
     "crates/pinboard-static",
     "crates/pinboard-board",
     "crates/pinboard-import",
-    "crates/pinboard-capture",
     "crates/pinboard-themes",
 ]
 
@@ -22,7 +21,6 @@ pinboard-assets = { path = "crates/pinboard-assets" }
 pinboard-static = { path = "crates/pinboard-static" }
 pinboard-board = { path = "crates/pinboard-board" }
 pinboard-import = { path = "crates/pinboard-import" }
-pinboard-capture = { path = "crates/pinboard-capture" }
 pinboard-themes = { path = "crates/pinboard-themes" }
 
 axum = { version = "0.8", features = ["macros"] }
@@ -39,6 +37,7 @@ serde_json = "1"
 regex = "1"
 sha2 = "0.10"
 which = "7"
+futures-util = { version = "0.3", default-features = false }
 tempfile = "3"
 thiserror = "2"
 tracing = "0.1"

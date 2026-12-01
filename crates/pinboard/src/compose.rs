@@ -20,11 +20,10 @@ pub fn compose(project: Project) -> Router {
     pinboard_static::activate(&mut host);
     // The board slice: POST /save, the one writer of board.json.
     pinboard_board::activate(&mut host);
-    // The import slice: POST /import by upload, path, image URL and hash — and the
-    // capture slice's job routes ride the same path, so import mounts first and capture
-    // adds the job forms beside it.
+    // The import slice: POST /import by upload, path, image URL and hash, the GET hash
+    // lookup, and — on the same path, `&job=1` — the capture jobs, which are a module of
+    // this slice because they share the route and the media/ writer.
     pinboard_import::activate(&mut host);
-    pinboard_capture::activate(&mut host);
     // The themes slice: GET /themes and the themes/ tree, embedded ∪ disk.
     pinboard_themes::activate(&mut host);
     host.finish()

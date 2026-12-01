@@ -12,6 +12,8 @@
 //! - [`range`] — the HTTP `Range` header as parsed by the Python server, including the
 //!   two different 416 shapes it answers.
 //! - [`reply`] — the JSON error envelope (`{"error": "…"}`) and the exact status codes.
+//! - [`media`] — the two `media/` writers (suffixing and exact) and the sha256 lookup,
+//!   shared by the import and capture slices.
 //! - [`host`] — [`SliceHost`]: the axum `Router` a slice mounts its routes onto, plus the
 //!   `Project` and anything else the slice's handlers need.
 
@@ -19,11 +21,13 @@
 #![warn(missing_docs)]
 
 pub mod host;
+pub mod media;
 pub mod project;
 pub mod range;
 pub mod reply;
 
 pub use host::SliceHost;
+pub use media::{find_by_hash, sanitize, write_media, write_media_exact};
 pub use project::Project;
 pub use range::ByteRange;
 pub use reply::{json_error, not_found};

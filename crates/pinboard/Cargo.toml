@@ -19,7 +19,6 @@ pinboard-assets = { workspace = true }
 pinboard-static = { workspace = true }
 pinboard-board = { workspace = true }
 pinboard-import = { workspace = true }
-pinboard-capture = { workspace = true }
 pinboard-themes = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
