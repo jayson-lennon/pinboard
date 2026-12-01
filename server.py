@@ -115,6 +115,15 @@ DEFAULT_CAPTURE = {
     "insertSingleFileComment": False,
     "includeInfobar": False,
     "filenameConflictAction": "overwrite",
+    # How the headless browser decides the page is ready. SingleFile's default, networkIdle,
+    # demands zero requests for 500 ms, which a page with one long-poll or analytics beacon
+    # never reaches: the CLI waits out its whole 60 s load budget, warns, and captures a page
+    # that is still mid-fetch (measured on a retail page: 66 s and 12 MB of half-loaded
+    # assets, against 17 s and 1 MB complete). networkAlmostIdle allows two open connections,
+    # so a beacon does not block it and a genuinely loading page still does.
+    "browserWaitUntil": "networkAlmostIdle",
+    "browserWaitUntilDelay": 100,
+    "browserLoadMaxTime": 30000,
 }
 
 # Capture jobs by id. A job is {"status": "running"} until its thread finishes, then

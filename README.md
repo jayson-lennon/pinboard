@@ -165,6 +165,11 @@ run by pinboard's server instead.
 - **What the capture keeps.** Scripts (the page stays live), lazy-loaded images, fonts. Frames
   are removed, as are videos and audio. The saved page carries a Content-Security-Policy meta
   tag, so it makes no further requests to the internet when it is shown.
+- **When the page counts as loaded.** The headless browser waits for the network to go almost
+  idle (at most two connections open for half a second), then 100 ms, and gives up waiting
+  after 30 s — capturing whatever is there, as the SingleFile CLI does. SingleFile's own
+  default, a fully idle network, never arrives on a page that keeps a beacon or long-poll open,
+  and the capture then spends the whole load budget waiting and saves a half-loaded page.
 - **A failed capture** (the site refuses a headless browser, the page is too large, nothing
   answers) leaves the link card and shows one toast: *Could not capture <host>*. The server's
   console carries the reason.
