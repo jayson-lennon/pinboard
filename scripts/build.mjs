@@ -81,7 +81,7 @@ for (const file of themeFiles) {
   const css = readFileSync(join(themesDir, file), 'utf8');
   const meta = parseThemeHeader(css);
   if (!meta) throw new Error(`themes/${file}: missing or malformed header — expected a leading "/* theme name=… mode=light|dark tm=… */"`);
-  const missing = missingThemeVars(css);
+  const missing = missingThemeVars(css, { strict: true });
   if (missing.length) throw new Error(`themes/${file}: does not define ${missing.join(', ')} (every theme must define the complete set)`);
   themes.push({ id: themeIdFromFile(file), file, ...meta });
 }

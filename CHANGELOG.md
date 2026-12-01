@@ -15,4 +15,5 @@
 - PDFs now follow the board's theme: dark paper and ink on a dark board, with photos dimmed instead of inverted.
 - Holding CTRL while resizing switches from proportional to free resize mode.
 - Add `0` hotkey to recenter
+- Add per-tab timers
 - Add `single-file` support
