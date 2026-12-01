@@ -45,6 +45,14 @@ test('pasting a page URL places a link at once with a spinner, then the same ite
   await expect(w).toHaveClass(/capturing/);
   await expect(w.locator('.item-capture-bar .item-capture-spin')).toBeVisible();
   const cornerBefore = await corner(page, id);
+  // And the bar is ON TOP at that moment — a hit at the spinner's centre lands in the bar,
+  // not on the board beneath. (A visibility check alone passes for a bar clipped by its
+  // own wrapper: it has a box and is not hidden, it simply cannot be reached or seen.)
+  const hitInBar = await w.locator('.item-capture-spin').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.item-capture-bar');
+  });
+  expect(hitInBar).toBe(true);
   // And when the capture lands, the same item is an html item showing the page as it stood
   // when captured. Its scripts ran in the headless browser while it loaded (that is how a
   // page is captured), so the DOM is the post-script one — but none of them is in the file,
@@ -120,8 +128,13 @@ test('the capture bar sits at the item\'s top-right, above its box, on the chip\
   const item = await w.boundingBox();
   const bar = await w.locator('.item-capture-bar').boundingBox();
   const chip = await w.locator('.item-filename').boundingBox();
-  // Then the bar is flush with the item's right edge, entirely above its top edge
-  expect(Math.abs(bar.x + bar.width - (item.x + item.width))).toBeLessThanOrEqual(1);
+  // Then the bar is flush with the item's right edge — or, when the item runs past the
+  // usable area (this 960-wide item at the centre does), with that edge, clear of the rail;
+  // and entirely above the item's top edge
+  const rail = await page.locator('#rail').boundingBox();
+  const usableRight = rail ? rail.x : page.viewportSize().width;
+  expect(Math.abs(bar.x + bar.width - Math.min(item.x + item.width, usableRight))).toBeLessThanOrEqual(1);
+  expect(bar.x + bar.width).toBeLessThanOrEqual(usableRight + 1);
   expect(bar.y + bar.height).toBeLessThanOrEqual(item.y + 1);
   // And on the same row as the chip, to its right, not overlapping it
   expect(Math.abs((bar.y + bar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(6);

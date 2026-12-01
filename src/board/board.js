@@ -77,6 +77,22 @@ export class Board {
       return;
     }
     if (kind === 'change') this.render();
+    // A pan or zoom moves the item's right edge on screen, so the capture bar — anchored
+    // there, and kept inside the viewport — follows the camera without a full render.
+    if (kind === 'camera') this.positionCaptureBars();
+  }
+
+  // Keep every capture bar on screen. The bar hangs from the item's top-right corner, which
+  // is off screen whenever the item runs past the viewport's right edge (a wide page, a
+  // zoomed-in board, a pan): the bar was drawn there, invisible, while the chip at the
+  // top-left — the corner items are placed by — stayed in view. So the bar's right edge is
+  // clamped to the viewport's, expressed as the wrapper-local `right` it needs. Board
+  // units throughout: the wrapper is scaled by the camera.
+  positionCaptureBars() {
+    for (const item of this.store.tab.items) {
+      const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
+      if (w) this.positionCaptureBar(w, item);
+    }
   }
 
   teardown() {
@@ -374,6 +390,23 @@ export class Board {
     // The chip is refreshed here, on every render, so undo/redo and a duplicate come out
     // right with no separate wiring: the model is the only source of its text and state.
     this.styleFilenameChip(w, item);
+    this.positionCaptureBar(w, item);
+  }
+
+  // The board x at the right edge of the board's USABLE area: the viewport minus the tab
+  // rail, which floats over one edge. Both the rail's side and width are board state, so
+  // this reads no DOM: the shell keeps --rail-w on #app in step with the same field.
+  captureBarRight(item) {
+    const s = this.camera.scale;
+    const board = this.store.board;
+    const railW = board.railSide === 'right' ? (board.railWidth || 0) : 0;
+    const usableRight = (window.innerWidth - railW - this.camera.x) / s;
+    return Math.max(0, item.x + item.w - usableRight);
+  }
+
+  positionCaptureBar(w, item) {
+    const bar = w.querySelector('.item-capture-bar');
+    if (bar) bar.style.right = `${this.captureBarRight(item)}px`;
   }
 
   // The file's name, without its folder: the chip shows `lib.rs`, never `media/lib.rs`.

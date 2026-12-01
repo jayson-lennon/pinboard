@@ -151,10 +151,17 @@
    content, so it is clickable only in INTERACT. The text breaks anywhere so a long URL never
    overflows the box, and wraps under itself (a hanging indent the width of the icon) rather
    than under the globe. The box itself is sized to the address when the link is created. */
-.item-link {
-  position: absolute; inset: 0; padding: 12px; font: 13px/1.4 var(--font);
+/* The card INSIDE the wrapper, and the off-screen card a new link is measured by (which
+   lives under <body>, so it is scoped by its own class): neither can be the wrapper. The
+   wrapper carries `item-link` too — the type class every wrapper has — and an unscoped rule
+   here gave it overflow:hidden, which clipped the chip and the capture bar that hang above
+   the item. The link was the one type whose content rule collided with its own wrapper. */
+.item-content > .item-link,
+.item-link.item-link-measure {
+  padding: 12px; font: 13px/1.4 var(--font);
   background: var(--item-bg); overflow: hidden;
 }
+.item-content > .item-link { position: absolute; inset: 0; }
 
 /* The globe is pinned in the card's top-left padding and takes no part in the text flow; the
    address is a block indented past it, so the first line sits beside the globe AND every

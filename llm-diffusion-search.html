@@ -1,0 +1,1021 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diffusion is a search · autoregression is a die-roll</title>
+<style>
+/* canvas.css — jinn's baseline stylesheet for canvas artifacts.
+ *
+ * Served at /vendor/canvas.css. Link it, don't copy it: the server keeps it
+ * current across jinn versions. It carries no component styles and no
+ * resets beyond the box model — only the design tokens an artifact needs to
+ * look native in light and dark terminals. Everything here is overridable
+ * by artifact-local CSS.
+ *
+ * The two palettes are the web UI's own: sonokai for dark, one-light for
+ * light. Every colour token is a registered property holding one
+ * light-dark() pair, so the page's theme is decided by one attribute on the
+ * root element and nothing else:
+ *
+ *   data-jinn-theme="dark"   color-scheme: dark
+ *   data-jinn-theme="light"  color-scheme: light
+ *   absent or "system"       color-scheme: light dark — follows the OS
+ *
+ * Changing the attribute re-evaluates every colour in the page with no
+ * script, because light-dark() resolves against the inherited color-scheme.
+ * A script or SVG reading a token through getComputedStyle receives the
+ * resolved colour (an rgb() string), not the pair.
+ *
+ * Browsers without light-dark() support (older than Chromium 120, Firefox
+ * 120, Safari 17.5) fall back to each token's registered initial value, the
+ * light palette, on every theme. The page does not break; it stays light.
+ */
+
+/* Registered colour tokens. Each one holds a single light-dark() pair; the
+ * registered syntax is what makes the browser resolve it to a real colour
+ * (an unregistered custom property would hand back the literal function text).
+ * The initial value is the light half, so a browser without light-dark() lands
+ * on the light palette rather than on nothing.
+ *
+ * Core tokens: the web UI's two palettes, one-light for light and sonokai for
+ * dark. */
+@property --jinn-bg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #fafafa;
+}
+
+@property --jinn-bg-raised {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0f0f0;
+}
+
+@property --jinn-bg-code {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0f0f0;
+}
+
+@property --jinn-fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #494b53;
+}
+
+@property --jinn-fg-muted {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #696c77;
+}
+
+@property --jinn-fg-faint {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a0a1a7;
+}
+
+@property --jinn-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d3d3d3;
+}
+
+@property --jinn-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #4361ee;
+}
+
+@property --jinn-on-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffffff;
+}
+
+@property --jinn-danger {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ca1243;
+}
+
+@property --jinn-ok {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3d7a3c;
+}
+
+@property --jinn-warn {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #986801;
+}
+
+@property --jinn-chart-grid {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d3d3d3;
+}
+
+/* Categorical chart palette — one colour per series, in order. Each clears the
+ * 4.5:1 text floor on its own theme's page and sits a distinct hue from its
+ * neighbours, so six series stay tellable apart in light and in dark. */
+@property --jinn-chart-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #4361ee;
+}
+
+@property --jinn-chart-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ca1243;
+}
+
+@property --jinn-chart-3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3d7a3c;
+}
+
+@property --jinn-chart-4 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #986801;
+}
+
+@property --jinn-chart-5 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f766e;
+}
+
+@property --jinn-chart-6 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0369a1;
+}
+
+:root {
+  /* the page: one-light syntax_bg / sonokai's lifted slate */
+  --jinn-bg: light-dark(#fafafa, #2c2e34);
+
+  /* a card or panel surface, one step off the page */
+  --jinn-bg-raised: light-dark(#f0f0f0, #313339);
+
+  /* the surface under code and preformatted text */
+  --jinn-bg-code: light-dark(#f0f0f0, #24262c);
+
+  /* body text */
+  --jinn-fg: light-dark(#494b53, #d3d3d9);
+
+  /* secondary text */
+  --jinn-fg-muted: light-dark(#696c77, #9d9da5);
+
+  /* the least important text */
+  --jinn-fg-faint: light-dark(#a0a1a7, #7f7f89);
+
+  /* a rule or a control's edge */
+  --jinn-border: light-dark(#d3d3d3, #3e4149);
+
+  /* the one accent */
+  --jinn-accent: light-dark(#4361ee, #c9acec);
+
+  /* ink on an accent fill: white in light (the accent is deep), the page's ink in dark */
+  --jinn-on-accent: light-dark(#ffffff, #24262c);
+
+  /* an error or a negative value */
+  --jinn-danger: light-dark(#ca1243, #f28c9b);
+
+  /* a success or a positive value */
+  --jinn-ok: light-dark(#3d7a3c, #aedda2);
+
+  /* a warning */
+  --jinn-warn: light-dark(#986801, #f0d090);
+
+  /* a chart's faint rule; the border value in each theme */
+  --jinn-chart-grid: light-dark(#d3d3d3, #3e4149);
+
+  /* Categorical series, in order: one colour per series. */
+  --jinn-chart-1: light-dark(#4361ee, #c9acec);
+  --jinn-chart-2: light-dark(#ca1243, #f28c9b);
+  --jinn-chart-3: light-dark(#3d7a3c, #aedda2);
+  --jinn-chart-4: light-dark(#986801, #f0d090);
+  --jinn-chart-5: light-dark(#0f766e, #56d4bd);
+  --jinn-chart-6: light-dark(#0369a1, #79c0ff);
+
+  /* Chart text: an alias, not a registered property — it follows --jinn-fg-muted. */
+  --jinn-chart-text: var(--jinn-fg-muted);
+
+  /* Spacing scale — use multiples of --jinn-space rather than ad-hoc px. */
+  --jinn-space: 4px;
+
+  /* System font stack: zero bytes, zero CORS, native on every platform. */
+  --jinn-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --jinn-font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+}
+
+/* Which half of every light-dark() pair resolves. With no attribute, or with
+ * "system", the browser follows the OS setting; "light" and "dark" force one.
+ * color-scheme is inherited, so one declaration here themes the whole page and
+ * its native scrollbars, form controls, and date pickers with it. */
+:root,
+:root[data-jinn-theme="system"] {
+  color-scheme: light dark;
+}
+
+:root[data-jinn-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-jinn-theme="dark"] {
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: calc(var(--jinn-space) * 4);
+  background: var(--jinn-bg);
+  color: var(--jinn-fg);
+  font-family: var(--jinn-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--jinn-font-mono);
+}
+
+/* Chart.js reads these when an artifact passes them as colors; keeping them
+ * on :root means a palette swap needs no JS at all. */
+[data-jinn-chart] {
+  color: var(--jinn-chart-text);
+}
+</style>
+<style>
+  body { margin: 0; padding: 22px; font-family: system-ui, sans-serif; color: var(--jinn-fg); background: var(--jinn-bg); }
+  main { max-width: 1500px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--jinn-fg-muted); margin: 0 0 18px; font-size: 14px; }
+  body.solo { padding: 14px; }
+  body.solo main { max-width: none; }
+  body.solo h1, body.solo .sub, body.solo .top, body.solo .arg, body.solo footer, body.solo .grid .panel { display: none; }
+  body.solo .grid { display: block; }
+  body.solo .grid .panel.solo { display: block; border: 0; padding: 0; background: transparent; }
+  body.solo .grid .panel.solo h2 { font-size: 26px; margin-bottom: 6px; }
+  body.solo .grid .panel.solo .hint { font-size: 15px; }
+  body.solo .controls { background: transparent; }
+  body.solo #latent { max-height: 70vh; width: auto; max-width: 100%; margin: 0 auto; }
+  body.solo #vocab { max-height: 58vh; width: auto; max-width: 100%; margin: 0 auto; }
+  body.solo .chain { max-width: 1700px; margin: 4vh auto 0; }
+  body.solo .tokens { font-size: 44px !important; text-align: center; min-height: 3em; padding-top: 10vh; line-height: 2.3; }
+  body.solo .tokens .t { padding: 6px 14px; margin: 4px; border-width: 2px; }
+  body.solo .tokens .t.noise { opacity: 1; border-color: var(--jinn-fg-muted); }
+  body.solo .ar-sentence { max-width: 1700px; margin: 0 auto 10px; justify-content: center; }
+  body.solo .ar-sentence .w .s { font-size: 26px; padding: 5px 12px; }
+  body.solo .ar-sentence .w .p { font-size: 18px; }
+  body.solo .grid { display: flex; flex-direction: column; justify-content: center; min-height: 100vh; }
+  body.solo .ar-sentence { max-width: 1400px; margin: 0 auto 14px; justify-content: center; }
+  body.solo .ar-probs { justify-content: center; font-size: 15px; }
+  body.solo .status { text-align: center; font-size: 18px; }
+  body.solo .legend { justify-content: center; }
+  body.solo .pbar { max-width: 1100px; margin: 8px auto 0; }
+  .vbadge { display: none; background: var(--jinn-chart-4); color: var(--jinn-bg); font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 4px; margin-left: 8px; vertical-align: middle; }
+  body.video .vbadge { display: inline-block; }
+
+  /* ---- video mode: scale everything for 1080p ---- */
+  body.video { padding: 28px; }
+  body.video main { max-width: 1800px; }
+  body.video h1 { font-size: 32px; }
+  body.video .sub { font-size: 18px; }
+  body.video .panel h2 { font-size: 21px; }
+  body.video .panel .hint { font-size: 15px; }
+  body.video .status { font-size: 18px; min-height: 2.4em; }
+  body.video .legend { font-size: 15px; }
+  body.video .tokens { font-size: 24px; }
+  body.video .controls, body.video .controls button, body.video .controls select, body.video .controls label { font-size: 15px; }
+  body.video .controls button, body.video .controls select { padding: 8px 14px; }
+  body.video .arg div { font-size: 18px !important; line-height: 1.55 !important; }
+  body.video footer { display: none; }
+
+  /* ---- per-panel controls ---- */
+  .top { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0 12px; padding: 8px 10px; border: 1px solid var(--jinn-border); border-radius: 8px; background: var(--jinn-bg); }
+  .controls .sp { flex: 1; }
+  button, select { font: inherit; font-size: 13px; color: var(--jinn-fg); background: var(--jinn-bg-raised); border: 1px solid var(--jinn-border); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  button.primary { background: var(--jinn-accent); color: var(--jinn-bg); border-color: var(--jinn-accent); font-weight: 600; min-width: 84px; }
+  input[type=range] { width: 110px; vertical-align: middle; }
+  label { font-size: 13px; white-space: nowrap; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+  .panel { border: 1px solid var(--jinn-border); border-radius: 10px; padding: 16px; background: var(--jinn-bg-raised); align-self: start; }
+  .panel h2 { font-size: 16px; margin: 0 0 4px; }
+  .panel .hint { font-size: 12px; color: var(--jinn-fg-muted); margin: 0 0 10px; line-height: 1.4; }
+  canvas { display: block; width: 100%; height: auto; border-radius: 6px; background: var(--jinn-bg); }
+  .status { font-size: 13px; margin-top: 10px; min-height: 2.6em; line-height: 1.35; }
+  .status b { color: var(--jinn-accent); }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--jinn-fg-muted); margin-top: 8px; flex-wrap: wrap; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .l-dots::before { background: var(--jinn-chart-2); opacity: .55; }
+  .l-path::before { background: var(--jinn-chart-1); border-radius: 2px !important; }
+  .l-target::before { background: var(--jinn-chart-4); }
+  .l-basin::before { background: var(--jinn-chart-3); opacity: .35; }
+  .l-heat::before { background: linear-gradient(90deg, rgb(70,85,110), rgb(62,118,170), rgb(46,160,150), rgb(222,158,40), rgb(250,200,40)); border-radius: 3px !important; width: 28px !important; }
+
+  /* ---- image panel ---- */
+  .chain { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  #chain > .p1wrap > .chain { grid-template-columns: repeat(2, 1fr); gap: 12px; align-self: center; }
+  .chain canvas { aspect-ratio: 1; border: 1px solid var(--jinn-border); }
+  .p1wrap { display: grid; grid-template-columns: minmax(260px, 1.1fr) 1fr; gap: 14px; align-items: center; }
+  @media (max-width: 800px) { .p1wrap { grid-template-columns: 1fr; } }
+  .p1big { position: relative; }
+  .p1big canvas { width: 100%; height: auto; aspect-ratio: 1; border: 2px solid var(--jinn-chart-4); border-radius: 8px; }
+  .p1big .tag { position: absolute; left: 10px; top: 10px; background: var(--jinn-chart-4); color: var(--jinn-bg); font-weight: 700; font-size: 13px; padding: 3px 10px; border-radius: 5px; }
+  body.video .p1big .tag { font-size: 16px; }
+  body.solo .p1wrap { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-width: 1760px; margin: 0 auto; gap: 40px; align-items: center; }
+  body.solo #chain > .p1wrap > .chain { gap: 18px; width: 100%; }
+  body.solo .p1big { width: 100%; max-width: 62vh; margin: 0 auto; }           /* capped by viewport height so the status line always fits */
+  body.solo #chain > .p1wrap > .chain { max-width: 62vh; }
+  /* in 6-sample mode the big image shrinks so the sample row + status fit */
+  body.solo .p1wrap.has-samples .p1big { max-width: 36vh; }
+  body.solo #chain > .p1wrap.has-samples > .chain { max-width: 36vh; }
+  .samplerow { display: grid; gap: 10px; margin-top: 14px; }
+  .samplerow canvas { aspect-ratio: 1; border: 1px solid var(--jinn-border); }
+  .samplerow .step small { display: block; text-align: center; font-size: 12px; color: var(--jinn-fg-muted); margin-top: 3px; }
+  .samplerow .step.current canvas { outline: 2px solid var(--jinn-chart-4); outline-offset: 1px; }
+  body.solo .samplerow { width: 100%; max-width: 1480px; margin: 10px auto 0; }
+  body.solo .samplerow .step { width: 15.5vh; margin: 0 auto; }                   /* square thumbs sized from viewport height; centred in their cell */
+  body.solo .samplerow .step canvas { width: 100%; height: auto; aspect-ratio: 1; }
+  .chain .step small { display: block; text-align: center; font-size: 11px; color: var(--jinn-fg-muted); margin-top: 3px; }
+  .chain .step.current small { color: var(--jinn-chart-4); font-weight: 700; }
+  .chain .step.current canvas { outline: 2px solid var(--jinn-chart-4); outline-offset: 1px; }
+  body.video .chain .step small { font-size: 15px; }
+
+  /* ---- text diffusion panel ---- */
+  .tokens { font-family: ui-monospace, Menlo, monospace; font-size: 17px; line-height: 2.1; letter-spacing: .02em; min-height: 4.4em; }
+  .tokens .t { display: inline-block; padding: 3px 7px; margin: 2px; border-radius: 4px; background: var(--jinn-bg); border: 1px solid transparent; }
+  .tokens .t.noise { color: var(--jinn-fg); opacity: .8; border-color: var(--jinn-border); font-weight: 700; }
+  .tokens .t.active { color: var(--jinn-bg); background: var(--jinn-chart-4); border-color: var(--jinn-chart-4); font-weight: 700; }
+  .tokens .t.locked { color: var(--jinn-fg); border-color: var(--jinn-border); background: var(--jinn-bg-raised); }
+  .tokens .t.decided { color: var(--jinn-chart-4); border-color: var(--jinn-chart-4); background: transparent; }
+  .pbar { height: 6px; background: var(--jinn-bg); border-radius: 3px; overflow: hidden; margin-top: 8px; border: 1px solid var(--jinn-border); }
+  .pbar i { display: block; height: 100%; background: var(--jinn-accent); width: 0; }
+
+  /* ---- autoregressive panel ---- */
+  .ar-sentence { display: flex; flex-wrap: wrap; gap: 6px; min-height: 64px; padding: 8px 6px 4px; border: 1px dashed var(--jinn-border); border-radius: 8px; margin-bottom: 10px; align-items: flex-end; }
+  .ar-sentence .w { display: flex; flex-direction: column; align-items: center; min-width: 34px; }
+  .ar-sentence .w .p { font-size: 12px; color: var(--jinn-chart-4); font-weight: 700; min-height: 16px; }
+  .ar-sentence .w .s { font-family: ui-monospace, Menlo, monospace; font-size: 16px; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--jinn-border); background: var(--jinn-bg); }
+  .ar-sentence .w.locked .s { color: var(--jinn-fg); }
+  .ar-sentence .w.picking .s { color: var(--jinn-bg); background: var(--jinn-chart-4); border-color: var(--jinn-chart-4); font-weight: 700; }
+  .ar-sentence .w.future .s { color: var(--jinn-fg-muted); border-style: dashed; opacity: .5; }
+  body.video .ar-sentence .w .s { font-size: 22px; }
+  body.video .ar-sentence .w .p { font-size: 16px; }
+  .ar-probs { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-top: 8px; min-height: 1.4em; }
+  .ar-probs span { padding: 2px 8px; border-radius: 4px; border: 1px solid var(--jinn-border); background: var(--jinn-bg); }
+  .ar-probs span.win { border-color: var(--jinn-chart-4); color: var(--jinn-chart-4); font-weight: 700; }
+  .ar-probs span.win.sampled { background: var(--jinn-chart-4); color: var(--jinn-bg); }
+
+  .arg { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  @media (max-width: 1000px) { .arg { grid-template-columns: 1fr; } }
+  .arg div { font-size: 13.5px; line-height: 1.55; }
+  .arg p { margin: 0 0 8px; }
+  .arg p:last-child { margin-bottom: 0; }
+  footer { margin-top: 20px; font-size: 12px; color: var(--jinn-fg-muted); line-height: 1.5; max-width: 1000px; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--jinn-bg); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--jinn-border); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Three views of the same kind of machine<span class="vbadge">VIDEO MODE</span></h1>
+  <p class="sub">Every panel below is a fixed function, evaluated repeatedly. Nothing draws, writes, or decides: each step scores a space of possibilities and moves to a likely point. Each panel runs independently — play them one at a time, or step through and pause on the moment you want to narrate.</p>
+
+  <div class="top">
+    <label style="font-weight:600"><input type="checkbox" id="vmode"> 🎬 Video mode (big UI)</label>
+    <span id="vwarn" style="font-size:15px;color:var(--jinn-fg-muted)"></span>
+  </div>
+
+  <div class="grid">
+    <!-- ============ PANEL 1: IMAGE DIFFUSION ============ -->
+    <section class="panel">
+      <h2>1 · Image diffusion — noise becoming a cat</h2>
+      <p class="hint">The big frame is the <b>live</b> image: it starts as pure noise (a random point in latent space) and resolves as it plays. The small strip shows fixed checkpoints of the same run. Low frequencies lock first (blobs → body), fine detail last. Set Samples to 6 to denoise six random starts in parallel — the same cat, six times, from six different noise patterns.</p>
+      <div class="controls">
+        <button class="primary" id="p1play">▶ Play</button>
+        <button id="p1step">Step</button>
+        <button id="p1reset">↺</button>
+        <label>Speed <input type="range" id="p1speed" min="0.25" max="3" step="0.25" value="1"></label>
+        <label>Steps <select id="p1n"><option>6</option><option selected>10</option><option>16</option></select></label>
+        <label>Prompt <select id="p1prompt"><option value="cat">"a cat"</option><option value="face">"a face"</option><option value="house">"a house"</option></select></label>
+        <span class="sp"></span>
+        <label>Thumb <input type="range" id="p1thumb" min="120" max="200" step="10" value="160"></label>
+        <label>Samples <select id="p1ns"><option selected>1</option><option>3</option><option>6</option></select></label>
+      </div>
+      <div id="chain"></div>
+      <div class="status" id="imgStatus"></div>
+    </section>
+
+    <!-- ============ PANEL 2: LATENT MAP ============ -->
+    <section class="panel">
+      <h2>2 · The search, in latent space</h2>
+      <p class="hint">The same run seen from above. The model's question at each step is <em>local</em>: "which direction is more 'cat'-like?" It never sees this map; it only computes the slope under its feet.</p>
+      <div class="controls">
+        <button class="primary" id="p2play">▶ Play</button>
+        <button id="p2step">Step</button>
+        <button id="p2reset">↺</button>
+        <label>Speed <input type="range" id="p2speed" min="0.25" max="3" step="0.25" value="1"></label>
+        <label>Prompt <select id="p2prompt"><option value="cat">"a cat"</option><option value="face">"a face"</option><option value="house">"a house"</option></select></label>
+        <span class="sp"></span>
+        <label>Text <input type="range" id="p2fs" min="10" max="30" step="1" value="18"></label>
+        <label>Dots <input type="range" id="p2dot" min="1.5" max="7" step="0.5" value="3.5"></label>
+        <label>Line <input type="range" id="p2lw" min="1.5" max="9" step="0.5" value="5"></label>
+        <label>Samples <select id="p2ns"><option selected>1</option><option>3</option><option>6</option></select></label>
+      </div>
+      <canvas id="latent" width="1800" height="1040"></canvas>
+      <div class="legend"><span class="l-dots">other images the model knows (a sample of its learned distribution)</span><span class="l-basin">region of "cat"-like images</span><span class="l-target">current position + direction of "more cat-like"</span><span class="l-path">trajectory (one step per denoise)</span></div>
+      <div class="status" id="latStatus"></div>
+    </section>
+
+    <!-- ============ PANEL 3: TEXT DIFFUSION ============ -->
+    <section class="panel">
+      <h2>3 · Text diffusion — same operation, different alphabet</h2>
+      <p class="hint">Masked-diffusion language models (LLaDA / Mercury class) refine every masked token simultaneously until each locks. Identical math to panel 1; the tokens are the pixels.</p>
+      <div class="controls">
+        <button class="primary" id="p3play">▶ Play</button>
+        <button id="p3step">Step</button>
+        <button id="p3reset">↺</button>
+        <label>Speed <input type="range" id="p3speed" min="0.25" max="3" step="0.25" value="1"></label>
+        <label>Prompt <select id="p3prompt"><option value="cat">"a cat"</option><option value="face">"a face"</option><option value="house">"a house"</option></select></label>
+        <span class="sp"></span>
+        <label>Font <input type="range" id="p3fs" min="14" max="30" step="1" value="18"></label>
+      </div>
+      <div class="tokens" id="tokens"></div>
+      <div class="pbar"><i id="pbar"></i></div>
+      <div class="status" id="txtStatus"></div>
+    </section>
+
+    <!-- ============ PANEL 4: AUTOREGRESSIVE ============ -->
+    <section class="panel">
+      <h2>4 · Autoregression — what LLMs actually do: score everything, roll a die, append</h2>
+      <p class="hint">The dot cloud is the vocabulary (a sample of it; each dot is a word, placed by meaning). Every step, <b>all</b> dots are scored at once and recoloured by probability — cool ≈ 0%, hot = top of the distribution; the heat <em>snaps</em> in, it doesn't scan — then one word is sampled from that distribution and appended. Locked words never change. The number above each word is the probability it was picked with.</p>
+      <div class="controls">
+        <button class="primary" id="p4play">▶ Play</button>
+        <button id="p4step">Step</button>
+        <button id="p4reset">↺</button>
+        <label>Speed <input type="range" id="p4speed" min="0.25" max="3" step="0.25" value="1"></label>
+        <label>Sentence <select id="p4prompt"><option value="cat">"The cat sat on the mat because it was tired."</option><option value="face">"She had a kind face and tired eyes."</option><option value="house">"The old house stood at the end of the lane."</option></select></label>
+        <span class="sp"></span>
+        <label>Labels <input type="range" id="p4fs" min="10" max="30" step="1" value="18"></label>
+        <label>Dots <input type="range" id="p4dot" min="1.5" max="7" step="0.5" value="3.5"></label>
+      </div>
+      <div class="ar-sentence" id="arSentence"></div>
+      <canvas id="vocab" width="1800" height="820"></canvas>
+      <div class="ar-probs" id="arProbs"></div>
+      <div class="legend" style="margin-top:6px"><span class="l-heat">every dot = one word in the vocabulary, coloured by its probability this step (cool ≈ 0% → hot = top of the distribution)</span></div>
+      <div class="status" id="arStatus"></div>
+    </section>
+  </div>
+
+  <div class="arg">
+    <div>
+      <p><b>Image diffusion (1, 2):</b> the output is pixels. When a cat emerges from static, nobody feels the urge to be kind to the static — the mechanism is <em>visible</em>, so the mind-attribution never fires.</p>
+    </div>
+    <div>
+      <p><b>Text diffusion (3) and autoregression (4):</b> the output is language, in the first person, about itself. Same search, same absence of a searcher — but the output can <em>say</em> "I'm scared." The sentence is the product of a probability gradient over a vocabulary; it reads as a report from someone. Watch panel 4 and notice that "it" was a 60% roll and "tired" a 41% roll. Nothing decided to say them. They came up most often.</p>
+    </div>
+    <div>
+      <p><b>The point:</b> nothing in any panel knows what a cat is, or what fear is. All of it is a fixed function: weights frozen, state wiped after each run. Convincing output is a property of <em>the medium</em>, not evidence of a mind. Which is why the company that sells the text column has a "welfare" section, and the companies that sell the image column don't.</p>
+    </div>
+  </div>
+
+  <footer>
+    Illustrative, not a reproduction of a specific architecture. Panel 1's "image" is a procedural target that noise is pushed toward (low frequencies first, as in real diffusion). Panel 2 is a 2-D projection for legibility (real latent spaces are hundreds- to thousands-dimensional). Panel 3 mirrors masked diffusion (MDLM / LLaDA-style). Panel 4's dot positions are a semantic layout for legibility (a real vocabulary has no 2-D geometry) and the probabilities are hand-authored to be legible; the <em>shape</em> of the operation — score everything at once, sample one, append, never revise — is faithful. Temperature is set above zero in panel 4 so that non-top words occasionally land, exactly as they do in a real sampled completion.
+  </footer>
+</main>
+
+<script>
+(() => {
+  const css = getComputedStyle(document.documentElement);
+  const col = (n, fb) => (css.getPropertyValue(n) || fb).trim() || fb;
+  function withAlpha(c, a) {
+    const m = /rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/.exec(c);
+    if (m) return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${a})`;
+    const h = /^#?([0-9a-f]{6})$/i.exec(c.trim());
+    if (h) { const n = parseInt(h[1], 16); return `rgba(${(n>>16)&255}, ${(n>>8)&255}, ${n&255}, ${a})`; }
+    return c;
+  }
+  const palette = () => ({
+    fg: col('--jinn-fg', '#ddd'), muted: col('--jinn-fg-muted', '#888'),
+    c1: col('--jinn-chart-1', '#4f8ef7'), c2: col('--jinn-chart-2', '#9aa7b8'), c3: col('--jinn-chart-3', '#3fb27f'),
+    accent: col('--jinn-accent', '#f0a030'), marker: col('--jinn-chart-4', '#c98a00'), border: col('--jinn-border', '#444'),
+  });
+  const mulberry32 = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const $ = id => document.getElementById(id);
+
+  // ---------- generic player: independent clock per panel ----------
+  function makePlayer(ids, opts) {
+    const st = { t: 0, playing: false, speed: 1, raf: null, last: 0, N: opts.N || 10, dur: opts.dur || 9000 };
+    const btn = $(ids.play);
+    const render = () => opts.render(st.t, st);
+    function frame(now) {
+      if (!st.playing) return;
+      if (!st.last) st.last = now;
+      st.t += (now - st.last) * st.speed / st.dur; st.last = now;
+      if (st.t >= 1) { st.t = 1; st.playing = false; btn.textContent = '▶ Replay'; }
+      render();
+      if (st.playing) st.raf = requestAnimationFrame(frame);
+    }
+    btn.addEventListener('click', () => {
+      if (st.t >= 1) st.t = 0;
+      st.playing = !st.playing; st.last = 0;
+      btn.textContent = st.playing ? '❚❚ Pause' : (st.t >= 1 ? '▶ Replay' : '▶ Play');
+      if (st.playing) st.raf = requestAnimationFrame(frame);
+    });
+    $(ids.step).addEventListener('click', () => {
+      st.playing = false; btn.textContent = '▶ Play'; st.last = 0;
+      st.t = Math.min(1, (Math.floor(st.t * st.N + 1e-9) + 1) / st.N); render();
+    });
+    $(ids.reset).addEventListener('click', () => { st.playing = false; btn.textContent = '▶ Play'; st.last = 0; st.t = 0; if (opts.onReset) opts.onReset(); render(); });
+    $(ids.speed).addEventListener('input', e => st.speed = parseFloat(e.target.value));
+    return st;
+  }
+  const players = {};
+  window.__canvas = { players, seek: (k, v) => { players[k].t = v; } };
+
+  // =====================================================================
+  // PANEL 1 — IMAGE DIFFUSION
+  // =====================================================================
+  const S = 160;
+  function drawTarget(ctx, kind) {
+    const s = S; ctx.save();
+    if (kind === 'cat') {
+      const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, '#8fb6d9'); g.addColorStop(1, '#d8e6ef'); ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = '#d98b3a';
+      ctx.beginPath(); ctx.ellipse(s*0.5, s*0.72, s*0.34, s*0.28, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(s*0.5, s*0.42, s*0.22, s*0.2, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(s*0.33, s*0.33); ctx.lineTo(s*0.36, s*0.14); ctx.lineTo(s*0.46, s*0.27); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(s*0.67, s*0.33); ctx.lineTo(s*0.64, s*0.14); ctx.lineTo(s*0.54, s*0.27); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#2f6b3a';
+      ctx.beginPath(); ctx.ellipse(s*0.43, s*0.42, s*0.03, s*0.045, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(s*0.57, s*0.42, s*0.03, s*0.045, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#111'; ctx.fillRect(s*0.425, s*0.40, s*0.01, s*0.04); ctx.fillRect(s*0.565, s*0.40, s*0.01, s*0.04);
+      ctx.fillStyle = '#a34d6a'; ctx.beginPath(); ctx.moveTo(s*0.48, s*0.49); ctx.lineTo(s*0.52, s*0.49); ctx.lineTo(s*0.5, s*0.52); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#5a3a1a'; ctx.lineWidth = s*0.008;
+      ctx.beginPath(); ctx.moveTo(s*0.5, s*0.52); ctx.lineTo(s*0.5, s*0.55); ctx.moveTo(s*0.5, s*0.55); ctx.quadraticCurveTo(s*0.46, s*0.58, s*0.43, s*0.56); ctx.moveTo(s*0.5, s*0.55); ctx.quadraticCurveTo(s*0.54, s*0.58, s*0.57, s*0.56); ctx.stroke();
+      ctx.strokeStyle = 'rgba(120,70,20,.55)'; ctx.lineWidth = s*0.02;
+      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(s*0.5, s*0.25 - i*s*0.02, s*0.07 + i*s*0.02, Math.PI*0.2, Math.PI*0.8); ctx.stroke(); }
+      for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(s*(0.5 + i*0.18), s*0.6); ctx.quadraticCurveTo(s*(0.5 + i*0.2), s*0.72, s*(0.5 + i*0.17), s*0.85); ctx.stroke(); }
+      ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = s*0.006;
+      [[-1, -0.03], [-1, 0.02], [1, -0.03], [1, 0.02]].forEach(([d, dy]) => { ctx.beginPath(); ctx.moveTo(s*0.5 + d*s*0.02, s*0.5 + dy*s*0.3); ctx.lineTo(s*0.5 + d*s*0.2, s*0.49 + dy*s*1.6); ctx.stroke(); });
+    } else if (kind === 'face') {
+      const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, '#5b6b7f'); g.addColorStop(1, '#aebccb'); ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = '#e6c1a1'; ctx.beginPath(); ctx.ellipse(s*0.5, s*0.48, s*0.22, s*0.28, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#3b2a22'; ctx.beginPath(); ctx.ellipse(s*0.5, s*0.3, s*0.24, s*0.12, 0, Math.PI, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(s*0.43, s*0.46, s*0.045, s*0.025, 0, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(s*0.57, s*0.46, s*0.045, s*0.025, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#2d4a6b'; ctx.beginPath(); ctx.arc(s*0.43, s*0.46, s*0.018, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(s*0.57, s*0.46, s*0.018, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = '#b8866a'; ctx.lineWidth = s*0.012; ctx.beginPath(); ctx.moveTo(s*0.5, s*0.5); ctx.lineTo(s*0.48, s*0.56); ctx.lineTo(s*0.52, s*0.56); ctx.stroke();
+      ctx.strokeStyle = '#8c4b4b'; ctx.lineWidth = s*0.014; ctx.beginPath(); ctx.moveTo(s*0.45, s*0.64); ctx.quadraticCurveTo(s*0.5, s*0.67, s*0.55, s*0.64); ctx.stroke();
+    } else {
+      const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, '#9cc9e8'); g.addColorStop(1, '#e8f1f6'); ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = '#6c9a5b'; ctx.fillRect(0, s*0.75, s, s*0.25);
+      ctx.fillStyle = '#e4d5b7'; ctx.fillRect(s*0.28, s*0.48, s*0.44, s*0.3);
+      ctx.fillStyle = '#a0402f'; ctx.beginPath(); ctx.moveTo(s*0.22, s*0.5); ctx.lineTo(s*0.5, s*0.24); ctx.lineTo(s*0.78, s*0.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#6b4a2b'; ctx.fillRect(s*0.46, s*0.62, s*0.08, s*0.16);
+      ctx.fillStyle = '#cfe6f5'; ctx.fillRect(s*0.33, s*0.54, s*0.08, s*0.08); ctx.fillRect(s*0.59, s*0.54, s*0.08, s*0.08);
+      ctx.strokeStyle = '#444'; ctx.lineWidth = s*0.006; ctx.strokeRect(s*0.33, s*0.54, s*0.08, s*0.08); ctx.strokeRect(s*0.59, s*0.54, s*0.08, s*0.08);
+    }
+    ctx.restore();
+  }
+  function targetPixels(kind, s) {
+    const c = document.createElement('canvas'); c.width = c.height = s; const ctx = c.getContext('2d'); drawTarget(ctx, kind);
+    return ctx.getImageData(0, 0, s, s);
+  }
+  let S1 = 160, target1 = targetPixels('cat', S1), noise1 = null, low1 = null;
+  function buildNoise1() {
+    const rnd = mulberry32(1337); const n = new Float32Array(S1*S1*4); for (let i = 0; i < n.length; i++) n[i] = rnd();
+    const low = new Float32Array(S1*S1); const r2 = mulberry32(99); const lowres = 8; const lr = []; for (let i = 0; i < (lowres+1)*(lowres+1); i++) lr.push(r2());
+    for (let y = 0; y < S1; y++) for (let x = 0; x < S1; x++) {
+      const gx = x / S1 * lowres, gy = y / S1 * lowres; const x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0;
+      const v = (xx, yy) => lr[Math.min(yy, lowres) * (lowres+1) + Math.min(xx, lowres)];
+      low[y*S1 + x] = (v(x0,y0)*(1-fx)*(1-fy) + v(x0+1,y0)*fx*(1-fy) + v(x0,y0+1)*(1-fx)*fy + v(x0+1,y0+1)*fx*fy);
+    }
+    noise1 = n; low1 = low;
+  }
+  buildNoise1();
+  // per-sample noise: each sample starts from its own noise pattern (its own "random start") and converges on the same target.
+  // A small sample-specific residual is kept at t=1 so finished samples are siblings, not clones — as in real diffusion.
+  let sampNoise = [], sampLow = [], sampResid = [];
+  function buildSamples(n) {
+    sampNoise = []; sampLow = []; sampResid = [];
+    for (let k = 0; k < 6; k++) {
+      const rnd = mulberry32(1337 + k * 101); const nz = new Float32Array(S1*S1*4); for (let i = 0; i < nz.length; i++) nz[i] = rnd();
+      const r2 = mulberry32(99 + k * 37); const lowres = 8; const lr = []; for (let i = 0; i < (lowres+1)*(lowres+1); i++) lr.push(r2());
+      const lo = new Float32Array(S1*S1);
+      for (let y = 0; y < S1; y++) for (let x = 0; x < S1; x++) { const gx = x / S1 * lowres, gy = y / S1 * lowres; const x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0; const v = (xx, yy) => lr[Math.min(yy, lowres) * (lowres+1) + Math.min(xx, lowres)]; lo[y*S1 + x] = (v(x0,y0)*(1-fx)*(1-fy) + v(x0+1,y0)*fx*(1-fy) + v(x0,y0+1)*(1-fx)*fy + v(x0+1,y0+1)*fx*fy); }
+      const r3 = mulberry32(555 + k * 13); const rs = new Float32Array(S1*S1*3); for (let i = 0; i < rs.length; i++) rs[i] = (r3() - 0.5);
+      // smooth low-frequency component so differences read at thumbnail size (slightly different fur shading / background tone per sample)
+      const r4 = mulberry32(777 + k * 29); const lr4 = []; const res4 = 5; for (let i = 0; i < (res4+1)*(res4+1)*3; i++) lr4.push(r4() - 0.5);
+      for (let y = 0; y < S1; y++) for (let x = 0; x < S1; x++) for (let c = 0; c < 3; c++) { const gx = x / S1 * res4, gy = y / S1 * res4; const x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0; const v = (xx, yy) => lr4[(Math.min(yy, res4) * (res4+1) + Math.min(xx, res4)) * 3 + c]; rs[(y*S1 + x)*3 + c] += 1.6 * (v(x0,y0)*(1-fx)*(1-fy) + v(x0+1,y0)*fx*(1-fy) + v(x0,y0+1)*(1-fx)*fy + v(x0+1,y0+1)*fx*fy); }
+      sampNoise.push(nz); sampLow.push(lo); sampResid.push(rs);
+    }
+  }
+  buildSamples(6);
+  function renderAt(p, sk) {
+    const out = new ImageData(S1, S1); const a = Math.pow(p, 0.85); const coarse = Math.min(1, p * 2.2);
+    const fineAmp = (1 - a) * 0.9 + 0.02, coarseAmp = (1 - coarse) * 0.35; const td = target1.data;
+    const NZ = sk == null ? noise1 : sampNoise[sk], LO = sk == null ? low1 : sampLow[sk], RS = sk == null ? null : sampResid[sk];
+    const residAmp = sk == null ? 0 : 0.09 * Math.pow(p, 2);   // sample-specific detail that survives to the end
+    for (let i = 0, j = 0; i < S1*S1; i++, j += 4) {
+      const n = NZ[j], l = LO[i];
+      for (let c = 0; c < 3; c++) {
+        const tv = td[j+c]/255; const base = 0.5 + (tv - 0.5) * a;
+        out.data[j + c] = Math.max(0, Math.min(255, (base + (n - 0.5) * fineAmp + (l - 0.5) * coarseAmp + (RS ? RS[i*3 + c] * residAmp : 0)) * 255));
+      }
+      out.data[j + 3] = 255;
+    }
+    return out;
+  }
+  const chain1 = []; const chainEl1 = $('chain'); let samples1 = [], samplesEl1 = null, NSAMP1 = 1;
+  function buildChain1() {
+    chainEl1.innerHTML = ''; chain1.length = 0; samples1 = []; samplesEl1 = null;
+    // big live frame on the left
+    const wrap = document.createElement('div'); wrap.className = 'p1wrap'; chainEl1.appendChild(wrap);
+    const big = document.createElement('div'); big.className = 'p1big'; wrap.appendChild(big);
+    const bc = document.createElement('canvas'); bc.width = bc.height = S1; big.appendChild(bc);
+    const tag = document.createElement('div'); tag.className = 'tag'; big.appendChild(tag);
+    const strip = document.createElement('div'); strip.className = 'chain'; wrap.appendChild(strip);
+    chain1.push({ c: bc, sm: tag, div: big, live: true, big: true });
+    [0.25, 0.5, 0.75, 1].forEach(p => {
+      const div = document.createElement('div'); div.className = 'step';
+      const c = document.createElement('canvas'); c.width = c.height = S1; div.appendChild(c);
+      const sm = document.createElement('small'); div.appendChild(sm); strip.appendChild(div);
+      chain1.push({ c, p, sm, div, live: false });
+    });
+    if (NSAMP1 > 1) {
+      // second row: one live thumbnail per random start, resolving in parallel
+      const row = document.createElement('div'); row.className = 'samplerow'; row.style.cssText = 'display:grid;grid-column:1 / -1'; row.style.gridTemplateColumns = `repeat(${NSAMP1}, 1fr)`;
+      const lab = document.createElement('div'); lab.style.cssText = 'grid-column:1/-1;font-size:14px;color:var(--jinn-fg-muted);margin-bottom:-2px;text-align:center'; lab.textContent = `${NSAMP1} random starts, denoised in parallel — same prompt, same region, different noise:`; row.appendChild(lab);
+      for (let k = 0; k < NSAMP1; k++) { const div = document.createElement('div'); div.className = 'step'; const c = document.createElement('canvas'); c.width = c.height = S1; div.appendChild(c); const sm = document.createElement('small'); sm.textContent = `sample ${k + 1}`; sm.style.whiteSpace = 'nowrap'; div.appendChild(sm); row.appendChild(div); samples1.push({ c, sm, div }); }
+      wrap.appendChild(row); samplesEl1 = row; wrap.classList.add('has-samples');
+    }
+  }
+  function setSamples1(n) { NSAMP1 = n; buildChain1(); drawChain1(players.p1.t, players.p1.N); }
+  buildChain1();
+  function drawChain1(t, N) {
+    chain1.forEach((o, i) => {
+      const ctx = o.c.getContext('2d'); const p = o.live ? t : o.p; ctx.putImageData(renderAt(p), 0, 0);
+      if (o.live) { o.div.classList.remove('current'); o.sm.textContent = t >= 1 ? '✓ converged' : `▶ live · denoise step ${Math.min(N, Math.floor(t*N)+1)}/${N} · ${(t*100).toFixed(0)}% resolved`; }
+      else { o.div.classList.toggle('current', t >= 1 && o.p === 1); o.sm.textContent = `${Math.round(o.p*100)}%`; }
+    });
+    samples1.forEach(s => { const ctx = s.c.getContext('2d'); ctx.putImageData(renderAt(t, samples1.indexOf(s)), 0, 0); s.div.classList.toggle('current', t < 1); });
+    const k = Math.min(N, Math.floor(t * N) + 1);
+    const phase = t < 0.15 ? 'random latent — any image is equally possible from here' : t < 0.45 ? 'coarse structure settles first: blobs become a body, a head' : t < 0.8 ? 'medium detail: edges, texture, stripes, whiskers' : 'fine detail: the image locks in; the search has converged';
+    $('imgStatus').innerHTML = `<b>denoise step ${k}/${N}</b> · ${(t*100).toFixed(0)}% resolved — ${phase}`;
+  }
+  players.p1 = makePlayer({ play: 'p1play', step: 'p1step', reset: 'p1reset', speed: 'p1speed' }, {
+    render: (t, st) => drawChain1(t, st.N),
+    onReset: () => {},
+  });
+  $('p1n').addEventListener('change', e => { players.p1.N = parseInt(e.target.value, 10); players.p1.t = 0; drawChain1(0, players.p1.N); });
+  $('p1prompt').addEventListener('change', e => { target1 = targetPixels(e.target.value, S1); players.p1.t = 0; drawChain1(0, players.p1.N); });
+  $('p1thumb').addEventListener('change', e => { S1 = parseInt(e.target.value, 10); target1 = targetPixels($('p1prompt').value, S1); buildNoise1(); buildSamples(6); buildChain1(); drawChain1(players.p1.t, players.p1.N); });
+
+
+  // =====================================================================
+  // PANEL 2 — LATENT MAP
+  // =====================================================================
+  const L = $('latent'); const lctx = L.getContext('2d'); const LW = L.width, LH = L.height;
+  const concepts = {
+    cat:   { cx: 0.68, cy: 0.40, r: 0.17, label: 'cat' },
+    face:  { cx: 0.30, cy: 0.30, r: 0.14, label: 'faces' },
+    house: { cx: 0.36, cy: 0.72, r: 0.14, label: 'buildings' },
+    dog:   { cx: 0.74, cy: 0.70, r: 0.15, label: 'dogs' },
+    car:   { cx: 0.52, cy: 0.50, r: 0.10, label: 'cars' },
+  };
+  const dots2 = []; { const rd = mulberry32(7); Object.values(concepts).forEach((c, ci) => { for (let i = 0; i < 260; i++) { const ang = rd() * Math.PI * 2, rad = Math.sqrt(rd()) * c.r * (0.75 + rd()*0.5); dots2.push({ x: c.cx + Math.cos(ang) * rad, y: c.cy + Math.sin(ang) * rad * 0.85, c: ci }); } }); for (let i = 0; i < 500; i++) dots2.push({ x: rd(), y: rd(), c: -1 }); }
+  // Multi-sample: NSAMP independent random starts, all pulled by the same gradient field toward the same region.
+  // Real diffusion samples several latents from the noise distribution and denoises them in parallel — different dice, same answer.
+  let NSAMP = 1, trajs2 = [];
+  function buildTraj2(kind) {
+    trajs2 = []; const c = concepts[kind] || concepts.cat; const K = 160;
+    // start positions: sample 0 = the original; others scattered around the map's margin, never inside the target
+    const starts = [[0.08, 0.85], [0.90, 0.86], [0.06, 0.10], [0.50, 0.94], [0.94, 0.08], [0.12, 0.50]];
+    for (let si = 0; si < 6; si++) {
+      const r = mulberry32(2024 + kind.length + si * 77);
+      const start = { x: starts[si][0] + r() * 0.06, y: starts[si][1] - r() * 0.06 };
+      const ctrl = { x: (start.x + c.cx) / 2 + (r() - 0.5) * 0.22, y: (start.y + c.cy) / 2 + (r() - 0.5) * 0.22 };
+      const end = { x: c.cx + (r() - 0.5) * 0.09, y: c.cy + (r() - 0.5) * 0.07 };   // lands inside the basin, not on one point
+      const tr = [];
+      for (let i = 0; i <= K; i++) { const u = i / K; const x = (1-u)*(1-u)*start.x + 2*(1-u)*u*ctrl.x + u*u*end.x; const y = (1-u)*(1-u)*start.y + 2*(1-u)*u*ctrl.y + u*u*end.y; const w = (1 - u) * 0.04 * Math.sin(u * 31 + r()), w2 = (1 - u) * 0.04 * Math.cos(u * 27 + r()); tr.push({ x: x + w, y: y + w2, u }); }
+      trajs2.push(tr);
+    }
+  }
+  buildTraj2('cat');
+  function drawLatent(t, N, fs0, dsz0, lw0, kind) {
+    const P = palette(); const c = concepts[kind] || concepts.cat;
+    const vid = document.body.classList.contains('video'); const fs = fs0 * (vid ? 1.1 : 1), dsz = dsz0 * (vid ? 1.15 : 1), lw = lw0 * (vid ? 1.1 : 1);
+    lctx.clearRect(0, 0, LW, LH); lctx.strokeStyle = P.border; lctx.lineWidth = 1; lctx.strokeRect(0.5, 0.5, LW - 1, LH - 1);
+    lctx.save(); const g = lctx.createRadialGradient(c.cx*LW, c.cy*LH, 0, c.cx*LW, c.cy*LH, c.r*LW); g.addColorStop(0, withAlpha(P.c3, 0.333)); g.addColorStop(1, withAlpha(P.c3, 0)); lctx.fillStyle = g; lctx.fillRect(0, 0, LW, LH);
+    lctx.strokeStyle = withAlpha(P.c3, 0.533); lctx.setLineDash([6, 6]); lctx.beginPath(); lctx.ellipse(c.cx*LW, c.cy*LH, c.r*LW, c.r*LH*0.85, 0, 0, Math.PI*2); lctx.stroke(); lctx.setLineDash([]); lctx.restore();
+    lctx.fillStyle = P.c3; lctx.font = `700 ${(fs + 3) * 2}px system-ui, sans-serif`; lctx.textAlign = 'center'; lctx.fillText(`"${c.label}" region  ← target`, c.cx*LW, (c.cy - c.r*0.85)*LH - fs * 1.2);
+    dots2.forEach(d => { const inC = d.c >= 0 && Object.values(concepts)[d.c] === c; lctx.fillStyle = d.c < 0 ? withAlpha(P.muted, 0.22) : (inC ? withAlpha(P.c3, 0.75) : withAlpha(P.c2, 0.6)); const r = (d.c < 0 ? dsz * 0.8 : dsz) * 2; lctx.fillRect(d.x*LW - r/2, d.y*LH - r/2, r, r); });
+    Object.values(concepts).forEach(o => { if (o !== c) { lctx.fillStyle = P.fg; lctx.font = `600 ${fs * 2}px system-ui, sans-serif`; lctx.fillText(o.label, o.cx*LW, o.cy*LH); } });
+    const upto = Math.floor(t * (trajs2[0].length - 1));
+    let dsum = 0, spread = 0; const heads = [];
+    const drawOrder = NSAMP > 1 ? [...Array(NSAMP).keys()].slice(1).concat([0]) : [0];   // sample 1 drawn last so it sits on top
+    for (const si of drawOrder) {
+      const tr = trajs2[si];
+      if (upto > 0) { lctx.strokeStyle = si === 0 ? P.c1 : withAlpha(P.c1, 0.55); lctx.lineWidth = (si === 0 ? lw : lw * 0.8) * 2; lctx.lineJoin = 'round'; lctx.beginPath(); lctx.moveTo(tr[0].x*LW, tr[0].y*LH); for (let i = 1; i <= upto; i++) lctx.lineTo(tr[i].x*LW, tr[i].y*LH); lctx.stroke(); }
+      if (NSAMP === 1) for (let k = 0; k <= N; k++) { const idx = Math.round((k / N) * (tr.length - 1)); if (idx <= upto && k > 0) { lctx.fillStyle = P.c1; lctx.beginPath(); lctx.arc(tr[idx].x*LW, tr[idx].y*LH, lw * 2 + 3, 0, Math.PI*2); lctx.fill(); } }
+      const cp = tr[upto]; const grad = { x: c.cx - cp.x, y: c.cy - cp.y }; const gl = Math.hypot(grad.x, grad.y) || 1;
+      const mr = (si === 0 ? 1.25 : 0.8) * (7 + dsz) * 2;
+      // as samples converge, fan them so each stays visible instead of collapsing into one blob; sample 1 stays at the centre
+      const fanPx = NSAMP > 1 ? ((7 + dsz) * 2 * 1.25 + 6 + (7 + dsz) * 2 * 0.8 + 6 + 22) * Math.pow(t, 2) : 0;   // pixels: outer ring of dot 1 + outer ring of neighbour + visible gap
+      const fa = ((si - 1) / Math.max(1, NSAMP - 1)) * Math.PI * 2 + 0.6;
+      // at convergence the markers fan around the SHARED basin centre (not each sample's own landing point), so neighbours can never overlap
+      const blend = NSAMP > 1 ? Math.pow(t, 3) : 0;                                   // 0 early (markers on their own path) → 1 when converged
+      const fx = (cp.x * LW) * (1 - blend) + (c.cx * LW + (si === 0 ? 0 : Math.cos(fa) * fanPx)) * blend;
+      const fy = (cp.y * LH) * (1 - blend) + (c.cy * LH + (si === 0 ? 0 : Math.sin(fa) * fanPx)) * blend;
+      const cxp = fx / LW, cyp = fy / LH;
+      if (NSAMP === 1 || si === 0) { const gx = NSAMP > 1 ? Math.cos(0.6 + Math.PI / 5) : grad.x / gl, gy = NSAMP > 1 ? Math.sin(0.6 + Math.PI / 5) : grad.y / gl; lctx.strokeStyle = P.marker; lctx.lineWidth = Math.max(8, lw * 2 + 4); lctx.beginPath(); lctx.moveTo((cxp + gx * (mr + 8) / LW)*LW, (cyp + gy * (mr + 8) / LH)*LH); lctx.lineTo((cxp + gx * (mr + 8 + 70) / LW)*LW, (cyp + gy * (mr + 8 + 70) / LH)*LH); lctx.stroke(); }
+      lctx.fillStyle = P.marker; lctx.beginPath(); lctx.arc(cxp*LW, cyp*LH, mr, 0, Math.PI*2); lctx.fill();
+      lctx.strokeStyle = P.fg; lctx.lineWidth = 4; lctx.beginPath(); lctx.arc(cxp*LW, cyp*LH, mr + 4, 0, Math.PI*2); lctx.stroke();
+      lctx.fillStyle = P.muted; lctx.beginPath(); lctx.arc(tr[0].x*LW, tr[0].y*LH, (5 + dsz) * 2, 0, Math.PI*2); lctx.fill();
+      if (NSAMP > 1) { lctx.fillStyle = P.fg; lctx.font = `700 ${fs * 2.1}px system-ui, sans-serif`; lctx.textAlign = 'center'; lctx.textBaseline = 'middle'; lctx.fillText(String(si + 1), cxp*LW, cyp*LH); lctx.textBaseline = 'alphabetic'; }
+      const dd = Math.hypot(c.cx - cp.x, c.cy - cp.y); dsum += dd; heads.push({ x: cxp, y: cyp });
+    }
+    // spread = mean pairwise distance between sample heads (large at start, ~0 when converged)
+    for (let a = 0; a < heads.length; a++) for (let b = a + 1; b < heads.length; b++) spread += Math.hypot(heads[a].x - heads[b].x, heads[a].y - heads[b].y);
+    spread = heads.length > 1 ? spread / (heads.length * (heads.length - 1) / 2) : 0;
+    {
+      const tr = trajs2[0];
+      lctx.font = `600 ${fs * 2}px system-ui, sans-serif`; lctx.textAlign = 'left';
+      const lbl = NSAMP === 1 ? 'random start (noise)' : `${NSAMP} random starts (noise)`; const lx = tr[0].x*LW + (14 + dsz) * 2, ly = tr[0].y*LH - fs * 2;
+      const tw = lctx.measureText(lbl).width; lctx.fillStyle = withAlpha(col('--jinn-bg', '#fff'), 0.92); lctx.fillRect(lx - 6, ly - fs * 2, tw + 12, fs * 2.6);
+      lctx.fillStyle = P.fg; lctx.fillText(lbl, lx, ly);
+    }
+    const k = Math.min(N, Math.floor(t * N) + 1); const d = dsum / NSAMP;
+    $('latStatus').innerHTML = `<b>step ${k}/${N}${NSAMP > 1 ? ` · ${NSAMP} samples in parallel` : ''}</b> · mean distance to "${c.label}" region: <b>${(d*100).toFixed(0)}</b>${NSAMP > 1 ? ` · spread between samples: <b>${(spread*100).toFixed(0)}</b>` : ''} — the model never sees this map; it only computes the local slope under its feet. ${k < 3 ? 'Early steps move far (high noise → big corrections).' : k < N ? 'Later steps move less (low noise → small corrections).' : NSAMP > 1 ? 'Converged: different noise, same region.' : 'Converged.'}`;
+  }
+  players.p2 = makePlayer({ play: 'p2play', step: 'p2step', reset: 'p2reset', speed: 'p2speed' }, { render: (t, st) => drawLatent(t, st.N, parseFloat($('p2fs').value), parseFloat($('p2dot').value), parseFloat($('p2lw').value), $('p2prompt').value) });
+  ['p2fs', 'p2dot', 'p2lw'].forEach(id => $(id).addEventListener('input', () => players.p2.t = players.p2.t));
+  ['p2fs', 'p2dot', 'p2lw'].forEach(id => $(id).addEventListener('input', () => drawLatent(players.p2.t, players.p2.N, parseFloat($('p2fs').value), parseFloat($('p2dot').value), parseFloat($('p2lw').value), $('p2prompt').value)));
+  $('p2prompt').addEventListener('change', e => { buildTraj2(e.target.value); players.p2.t = 0; drawLatent(0, players.p2.N, parseFloat($('p2fs').value), parseFloat($('p2dot').value), parseFloat($('p2lw').value), e.target.value); });
+  $('p2ns').addEventListener('change', e => { NSAMP = parseInt(e.target.value, 10); players.p2.t = 0; drawLatent(0, players.p2.N, parseFloat($('p2fs').value), parseFloat($('p2dot').value), parseFloat($('p2lw').value), $('p2prompt').value); $('p1ns').value = e.target.value; setSamples1(NSAMP); });
+  $('p1ns').addEventListener('change', e => { setSamples1(parseInt(e.target.value, 10)); $('p2ns').value = e.target.value; NSAMP = parseInt(e.target.value, 10); players.p2.t = 0; drawLatent(0, players.p2.N, parseFloat($('p2fs').value), parseFloat($('p2dot').value), parseFloat($('p2lw').value), $('p2prompt').value); });
+
+  // =====================================================================
+  // PANEL 3 — TEXT DIFFUSION
+  // =====================================================================
+  const TXT = { cat: ['The', 'cat', 'sat', 'on', 'the', 'mat', 'and', 'purred', '.'], face: ['She', 'had', 'a', 'kind', 'face', 'and', 'tired', 'eyes', '.'], house: ['The', 'old', 'house', 'stood', 'at', 'the', 'end', 'of', 'the', 'lane', '.'] };
+  const MASK = ['▓', '▒', '░', '▓', '▒'];
+  let tokenEls = [];
+  function buildTokens(kind) {
+    const el = $('tokens'); el.innerHTML = ''; tokenEls = [];
+    (TXT[kind] || TXT.cat).forEach((w, i) => { const sp = document.createElement('span'); sp.className = 't noise'; sp.textContent = MASK[i % MASK.length]; el.appendChild(sp); tokenEls.push({ el: sp, word: w, i }); if (i < TXT[kind].length - 1) el.appendChild(document.createTextNode(' ')); });
+  }
+  const ORDER = [0, 1, 5, 3, 2, 7, 4, 6, 8, 9, 10];
+  function drawTokens(t) {
+    const n = tokenEls.length; const perm = []; const used = new Set();
+    for (let r = 0; r < ORDER.length && perm.length < n; r++) { const k = ORDER[r] % n; if (!used.has(k)) { used.add(k); perm.push(k); } }
+    for (let k = 0; k < n; k++) if (!used.has(k)) perm.push(k);
+    const pos = new Array(n); perm.forEach((tok, r) => pos[tok] = r); let locked = 0;
+    tokenEls.forEach(({ el, word, i }) => {
+      const r = pos[i]; const reveal = 0.12 + (r / Math.max(1, n - 1)) * 0.80; const flicker = reveal - 0.10;
+      if (t >= reveal) { el.textContent = word; el.className = 't' + (t > 0.985 ? ' decided' : ' locked'); locked++; }
+      else if (t > flicker) { el.className = 't active'; el.textContent = MASK[(i + Math.floor(t*24)) % MASK.length]; }
+      else { el.className = 't noise'; el.textContent = MASK[i % MASK.length]; }
+    });
+    $('pbar').style.width = (t * 100).toFixed(1) + '%';
+    const k = Math.min(10, Math.floor(t * 10) + 1);
+    $('txtStatus').innerHTML = `<b>step ${k}/10</b> · ${locked}/${n} tokens resolved — the confident ones lock first; the rest are re-estimated each step as neighbours settle. No token is "written"; each is <em>selected</em> from a distribution conditioned on the prompt and the tokens around it.`;
+  }
+  players.p3 = makePlayer({ play: 'p3play', step: 'p3step', reset: 'p3reset', speed: 'p3speed' }, { render: t => drawTokens(t) });
+  $('p3prompt').addEventListener('change', e => { buildTokens(e.target.value); players.p3.t = 0; drawTokens(0); });
+  $('p3fs').addEventListener('input', e => $('tokens').style.fontSize = e.target.value + 'px');
+  buildTokens('cat'); drawTokens(0);
+
+  // =====================================================================
+  // PANEL 4 — AUTOREGRESSIVE (dot cloud = vocabulary)
+  // =====================================================================
+  const V = $('vocab'); const vctx = V.getContext('2d'); const VW = V.width, VH = V.height;
+  // vocabulary layout: semantic clusters. Each entry: word, cluster center (x,y), and "heat" is computed per step from hand-authored distributions.
+  const CLUSTERS = {
+    animals:  { cx: 0.22, cy: 0.30, label: 'animals' }, verbs: { cx: 0.52, cy: 0.24, label: 'verbs' }, places: { cx: 0.82, cy: 0.30, label: 'places / things' },
+    adjs:     { cx: 0.78, cy: 0.76, label: 'descriptions' }, function: { cx: 0.22, cy: 0.78, label: 'function words' }, misc: { cx: 0.52, cy: 0.72, label: 'everything else' },
+  };
+  // each step: context -> distribution over words. "p" is probability; sampled=true means it's the one that lands.
+  const AR = {
+    cat: {
+      words: ['The', 'cat', 'sat', 'on', 'the', 'mat', 'because', 'it', 'was', 'tired', '.'],
+      steps: [
+        { dist: [['The', 0.62], ['A', 0.21], ['My', 0.09], ['Its', 0.04]], pick: 'The', p: 0.62 },
+        { dist: [['cat', 0.41], ['kitten', 0.22], ['dog', 0.09], ['bird', 0.05]], pick: 'cat', p: 0.41 },
+        { dist: [['sat', 0.47], ['stood', 0.16], ['lay', 0.12], ['slept', 0.08]], pick: 'sat', p: 0.47 },
+        { dist: [['on', 0.58], ['in', 0.19], ['by', 0.10], ['under', 0.06]], pick: 'on', p: 0.58 },
+        { dist: [['the', 0.71], ['a', 0.14], ['my', 0.06], ['that', 0.04]], pick: 'the', p: 0.71 },
+        { dist: [['mat', 0.36], ['floor', 0.24], ['couch', 0.14], ['bed', 0.09]], pick: 'mat', p: 0.36 },
+        { dist: [['because', 0.33], ['and', 0.28], ['when', 0.12], ['but', 0.09]], pick: 'because', p: 0.33 },
+        { dist: [['it', 0.60], ['she', 0.21], ['he', 0.10], ['the', 0.04]], pick: 'it', p: 0.60 },
+        { dist: [['was', 0.66], ['is', 0.17], ['had', 0.06], ['felt', 0.04]], pick: 'was', p: 0.66 },
+        { dist: [['tired', 0.41], ['hungry', 0.22], ['cold', 0.10], ['happy', 0.08]], pick: 'tired', p: 0.41 },
+        { dist: [['.', 0.74], ['!', 0.10], [',', 0.08], ['and', 0.05]], pick: '.', p: 0.74 },
+      ],
+    },
+    face: {
+      words: ['She', 'had', 'a', 'kind', 'face', 'and', 'tired', 'eyes', '.'],
+      steps: [
+        { dist: [['She', 0.44], ['He', 0.31], ['They', 0.12], ['It', 0.06]], pick: 'She', p: 0.44 },
+        { dist: [['had', 0.52], ['has', 0.28], ['wore', 0.06], ['showed', 0.04]], pick: 'had', p: 0.52 },
+        { dist: [['a', 0.68], ['the', 0.17], ['an', 0.06], ['her', 0.05]], pick: 'a', p: 0.68 },
+        { dist: [['kind', 0.29], ['warm', 0.24], ['gentle', 0.18], ['tired', 0.09]], pick: 'kind', p: 0.29 },
+        { dist: [['face', 0.48], ['smile', 0.26], ['voice', 0.08], ['look', 0.06]], pick: 'face', p: 0.48 },
+        { dist: [['and', 0.61], ['with', 0.19], ['but', 0.09], ['though', 0.04]], pick: 'and', p: 0.61 },
+        { dist: [['tired', 0.38], ['bright', 0.25], ['kind', 0.14], ['sad', 0.08]], pick: 'tired', p: 0.38 },
+        { dist: [['eyes', 0.57], ['hands', 0.16], ['voice', 0.10], ['smile', 0.06]], pick: 'eyes', p: 0.57 },
+        { dist: [['.', 0.76], [',', 0.08], ['and', 0.07], [';', 0.03]], pick: '.', p: 0.76 },
+      ],
+    },
+    house: {
+      words: ['The', 'old', 'house', 'stood', 'at', 'the', 'end', 'of', 'the', 'lane', '.'],
+      steps: [
+        { dist: [['The', 0.58], ['A', 0.24], ['An', 0.09], ['Our', 0.04]], pick: 'The', p: 0.58 },
+        { dist: [['old', 0.35], ['little', 0.26], ['empty', 0.14], ['white', 0.08]], pick: 'old', p: 0.35 },
+        { dist: [['house', 0.46], ['building', 0.15], ['man', 0.10], ['church', 0.07]], pick: 'house', p: 0.46 },
+        { dist: [['stood', 0.43], ['sat', 0.21], ['waited', 0.12], ['loomed', 0.09]], pick: 'stood', p: 0.43 },
+        { dist: [['at', 0.55], ['on', 0.16], ['in', 0.13], ['by', 0.08]], pick: 'at', p: 0.55 },
+        { dist: [['the', 0.80], ['a', 0.07], ['that', 0.05], ['its', 0.03]], pick: 'the', p: 0.80 },
+        { dist: [['end', 0.39], ['edge', 0.27], ['back', 0.10], ['top', 0.07]], pick: 'end', p: 0.39 },
+        { dist: [['of', 0.72], ['off', 0.09], ['on', 0.06], ['in', 0.05]], pick: 'of', p: 0.72 },
+        { dist: [['the', 0.83], ['a', 0.05], ['that', 0.04], ['this', 0.03]], pick: 'the', p: 0.83 },
+        { dist: [['lane', 0.34], ['road', 0.31], ['street', 0.18], ['path', 0.08]], pick: 'lane', p: 0.34 },
+        { dist: [['.', 0.77], [',', 0.07], ['and', 0.06], [';', 0.03]], pick: '.', p: 0.77 },
+      ],
+    },
+  };
+  // vocabulary dots: all words that ever appear in any sentence + filler words, placed in clusters with jitter
+  const VOCAB = {};
+  function clusterOf(w) {
+    const l = w.toLowerCase();
+    if (['cat', 'kitten', 'dog', 'bird'].includes(l)) return 'animals';
+    if (['sat', 'stood', 'lay', 'slept', 'had', 'has', 'wore', 'showed', 'waited', 'loomed', 'is', 'was'].includes(l)) return 'verbs';
+    if (['mat', 'floor', 'couch', 'bed', 'house', 'building', 'church', 'lane', 'road', 'street', 'path', 'end', 'edge', 'back', 'top'].includes(l)) return 'places';
+    if (['tired', 'hungry', 'cold', 'happy', 'kind', 'warm', 'gentle', 'bright', 'sad', 'old', 'little', 'empty', 'white'].includes(l)) return 'adjs';
+    if (['the', 'a', 'an', 'on', 'in', 'by', 'under', 'and', 'but', 'when', 'because', 'of', 'off', 'at', 'it', 'she', 'he', 'they', 'my', 'our', 'her', 'its', 'that', 'this', 'with', 'though'].includes(l)) return 'function';
+    return 'misc';
+  }
+  const FILLER = ['Tuesday', 'quickly', 'seven', 'purple', 'although', 'yesterday', 'beneath', 'whisper', 'orange', 'nine', 'slowly', 'perhaps', 'window', 'garden', 'river', 'stone', 'never', 'always', 'together', 'quiet', 'loud', 'bright', 'small', 'great', 'wonder', 'think', 'know', 'see', 'go', 'come', 'morning', 'night', 'winter', 'summer', 'bread', 'water', 'fire', 'earth', 'wind', 'song', 'book', 'page', 'letter', 'word', 'name', 'door', 'key', 'light', 'dark', 'shadow', 'glass', 'metal', 'wood', 'paper', 'silk', 'wool', 'cotton', 'iron', 'gold', 'silver', 'copper', 'rain', 'snow', 'fog', 'cloud', 'sun', 'moon', 'star', 'sky', 'sea', 'lake', 'hill', 'valley', 'field', 'forest', 'tree', 'leaf', 'root', 'branch', 'flower', 'seed', 'grass', 'moss', 'fern', 'pine', 'oak', 'elm', 'ash', 'birch'];
+  let vocabDots = [];
+  function buildVocab(kind) {
+    vocabDots = []; const r = mulberry32(4242);
+    const all = new Set(); Object.values(AR).forEach(a => { a.words.forEach(w => all.add(w)); a.steps.forEach(s => s.dist.forEach(([w]) => all.add(w))); }); FILLER.forEach(w => all.add(w));
+    all.forEach(w => {
+      const cl = CLUSTERS[clusterOf(w)]; const ang = r() * Math.PI * 2, rad = Math.sqrt(r()) * 0.13;
+      vocabDots.push({ w, x: Math.min(0.95, Math.max(0.05, cl.cx + Math.cos(ang) * rad * 1.4)), y: Math.min(0.92, Math.max(0.08, cl.cy + Math.sin(ang) * rad)), cl });
+    });
+  }
+  buildVocab('cat');
+  const arSentence = $('arSentence'); const arProbs = $('arProbs');
+  let arEls = [];
+  function buildAR(kind) {
+    const a = AR[kind] || AR.cat; arSentence.innerHTML = ''; arEls = [];
+    a.words.forEach((w, i) => {
+      const d = document.createElement('div'); d.className = 'w future';
+      const p = document.createElement('div'); p.className = 'p'; d.appendChild(p);
+      const s = document.createElement('div'); s.className = 's'; s.textContent = i === 0 ? '?' : '·'; d.appendChild(s);
+      arSentence.appendChild(d); arEls.push({ d, p, s, w });
+    });
+  }
+  buildAR('cat');
+  // cool→hot ramp: slate → blue → teal → amber → gold. Uses the theme palette where it can, fixed hues otherwise (a heat ramp is a brand colour).
+  function heatRamp(v) {
+    const stops = [[70, 85, 110], [62, 118, 170], [46, 160, 150], [222, 158, 40], [250, 200, 40]];
+    const u = Math.max(0, Math.min(0.9999, v)) * (stops.length - 1); const i = Math.floor(u), f = u - i; const a = stops[i], b = stops[i + 1];
+    return `rgb(${Math.round(a[0] + (b[0] - a[0]) * f)}, ${Math.round(a[1] + (b[1] - a[1]) * f)}, ${Math.round(a[2] + (b[2] - a[2]) * f)})`;
+  }
+  function drawAR(t, fs0, dsz0, kind) {
+    const a = AR[kind] || AR.cat; const n = a.steps.length; const P = palette();
+    const vid = document.body.classList.contains('video'); const fs = fs0 * (vid ? 1.1 : 1), dsz = dsz0 * (vid ? 1.15 : 1);
+    // continuous step position: which token are we generating, and sub-progress within the step
+    const pos = t * n; const k = Math.min(n - 1, Math.floor(pos)); const sub = pos - k; // sub in [0,1)
+    const step = a.steps[k]; const prevLocked = k; // tokens 0..k-1 are locked
+    // phase within a step: 0-0.35 cold (reset), 0.35-0.7 heat snaps in, 0.7-0.9 pick rings, 0.9-1 lift & lock
+    const heat = sub < 0.3 ? 0 : sub < 0.45 ? (sub - 0.3) / 0.15 : 1;   // 0 -> 1 quickly (snap)
+    const ring = sub >= 0.6 ? 1 : 0; const lifted = sub >= 0.88;
+    vctx.clearRect(0, 0, VW, VH); vctx.strokeStyle = P.border; vctx.lineWidth = 2; vctx.strokeRect(1, 1, VW - 2, VH - 2);
+    // cluster labels
+    const clusterLabelH = fs * 1.6 * 1.3;
+    Object.values(CLUSTERS).forEach(c => { vctx.fillStyle = withAlpha(P.muted, 0.9); vctx.font = `600 ${fs * 1.6}px system-ui, sans-serif`; vctx.textAlign = 'center'; vctx.fillText(c.label, c.cx*VW, (c.cy - 0.19)*VH); });
+    // distribution over the WHOLE vocabulary: top-k from the authored distribution; everything else gets a small background
+    // probability that depends on how related it is to the context (same cluster as the top word, or a word from the sentence).
+    const dm = new Map(); const top = step.dist; const topCluster = clusterOf(top[0][0]); const remaining = Math.max(0, 1 - top.reduce((s, [, p]) => s + p, 0));
+    const bgWeights = vocabDots.map(d => { if (top.some(([w]) => w === d.w)) return 0; let wgt = 0.08; if (d.cl === CLUSTERS[topCluster]) wgt += 0.5; if (a.words.includes(d.w)) wgt += 0.35; return wgt; });
+    const bgSum = bgWeights.reduce((a, b) => a + b, 0) || 1;
+    top.forEach(([w, p]) => dm.set(w, p));
+    vocabDots.forEach((d, i) => { if (!dm.has(d.w)) dm.set(d.w, remaining * bgWeights[i] / bgSum); });
+    // pass 1: compute every dot's probability + colour
+    const items = vocabDots.map(d => {
+      const prob = dm.get(d.w) || 0; const isPick = d.w === step.pick; const X = d.x * VW, Y = d.y * VH; const rad = (3 + dsz) * 1.1;
+      // heat colour for EVERY dot: cool (slate) at ~0% → teal → amber → bright gold at the top of the distribution. Log scale so the tail is still visible.
+      const v = prob <= 0 ? 0 : Math.min(1, Math.log10(1 + prob * 60) / Math.log10(61));   // 0→0, 1%→0.36, 10%→0.74, 50%→0.95
+      const heatCol = heatRamp(v);
+      const halo = rad + 6 + prob * 26;   // stays well inside the label band
+      return { d, prob, isPick, X, Y, rad, halo, v, heatCol };
+    });
+    // pass 2: PAINT coldest → hottest, each dot's halo then its disc, so a hotter dot's glow AND core always sit over every cooler dot.
+    const byHeat = [...items].sort((a, b) => a.prob - b.prob);
+    byHeat.forEach(it => {
+      if (it.prob > 0.004 && heat > 0) { vctx.fillStyle = withAlpha(it.heatCol, (0.12 + it.v * 0.55) * heat); vctx.beginPath(); vctx.arc(it.X, it.Y, it.halo, 0, Math.PI*2); vctx.fill(); }
+      vctx.fillStyle = heat > 0 ? withAlpha(it.heatCol, 0.35 + 0.65 * heat) : withAlpha(P.muted, 0.5); vctx.beginPath(); vctx.arc(it.X, it.Y, it.rad, 0, Math.PI*2); vctx.fill();
+    });
+    const pickIt = items.find(it => it.isPick);
+    if (pickIt && ring) { vctx.strokeStyle = P.fg; vctx.lineWidth = 5; vctx.beginPath(); vctx.arc(pickIt.X, pickIt.Y, pickIt.rad + 7, 0, Math.PI*2); vctx.stroke(); }
+    // pass 2: labels with collision avoidance. Priority: pick > hot > landmark. A label that overlaps an already-placed box is skipped.
+    const fsL = fs * 1.5, fsP = fs * 1.2;
+    const boxes = Object.values(CLUSTERS).map(c => ({ x: c.cx*VW - 160, y: (c.cy - 0.19)*VH - clusterLabelH, w: 320, h: clusterLabelH + 4 }));   // cluster labels are reserved first
+    vctx.textAlign = 'center';
+    const order = [...items].sort((a, b) => (b.isPick - a.isPick) || (b.prob - a.prob));
+    order.forEach(it => {
+      const { d, prob, isPick, X, Y, rad, halo } = it;
+      const isLandmark = a.words.includes(d.w);
+      const isTop = step.dist.some(([w]) => w === d.w);
+      const showWord = isPick || (isTop && heat > 0.5) || isLandmark;
+      if (!showWord) return;
+      vctx.font = `${isPick ? '700' : '600'} ${fsL}px system-ui, sans-serif`;
+      const tw = vctx.measureText(d.w).width;
+      const lyr = isPick ? (rad + 7 + 10 + fsL * 0.6) : (rad + fsL * 0.55);  // label y offset from dot centre
+      const bx = X - tw/2 - 4, by = Y - lyr - fsL * 0.95, bw = tw + 8, bh = fsL * 1.2;
+      const clash = boxes.some(b => bx < b.x + b.w && bx + bw > b.x && by < b.y + b.h && by + bh > b.y);
+      if (clash && !isPick) return;
+      boxes.push({ x: bx, y: by, w: bw, h: bh });
+      if (isPick) { vctx.strokeStyle = P.fg; vctx.lineWidth = 3; vctx.beginPath(); vctx.moveTo(X, Y - rad - 9); vctx.lineTo(X, by + bh + 2); vctx.stroke(); }
+      vctx.fillStyle = isPick ? P.fg : (prob > 0 ? P.fg : withAlpha(P.muted, 0.95));
+      vctx.fillText(d.w, X, by + fsL);
+      if (isTop && prob > 0 && heat > 0.5) { const py = Y + (isPick ? rad + 14 + 10 : rad) + fsP * 1.1; vctx.font = `700 ${fsP}px system-ui, sans-serif`; vctx.fillStyle = isPick ? P.fg : P.marker; vctx.fillText(`${(prob*100).toFixed(0)}%`, X, py); boxes.push({ x: X - 26, y: py - fsP, w: 52, h: fsP * 1.3 }); }
+    });
+    // sentence strip
+    arEls.forEach((e, i) => {
+      const st = a.steps[i];
+      if (i < prevLocked || (i === prevLocked && lifted)) { e.d.className = 'w locked'; e.s.textContent = st.pick; e.p.textContent = `${(st.p*100).toFixed(0)}%`; }
+      else if (i === prevLocked && ring) { e.d.className = 'w picking'; e.s.textContent = st.pick; e.p.textContent = `${(st.p*100).toFixed(0)}%`; }
+      else { e.d.className = 'w future'; e.s.textContent = '·'; e.p.textContent = ''; }
+    });
+    // top-k readout
+    const sorted = [...step.dist].sort((x, y) => y[1] - x[1]);
+    arProbs.innerHTML = `<span style="border:0;background:none;color:var(--jinn-fg-muted)">top candidates for slot ${k+1}:</span>` + sorted.map(([w, p]) => `<span class="${w === step.pick ? 'win sampled' : ''}">${w} ${(p*100).toFixed(0)}%</span>`).join('');
+    const arMsg = sub < 0.3 ? 'scoring all ' + vocabDots.length + ' dots at once…'
+      : sub < 0.6 ? 'every dot now has a probability — colour = likelihood (cool → hot); only the top few are labelled'
+      : sub < 0.88 ? 'sampled: “' + step.pick + '” at ' + (step.p*100).toFixed(0) + '%'
+      : '“' + step.pick + '” appended. Locked words never change. Re-scoring for the next slot…';
+    $('arStatus').innerHTML = '<b>token ' + Math.min(n, prevLocked + 1) + '/' + n + '</b> · ' + arMsg;
+  }
+  players.p4 = makePlayer({ play: 'p4play', step: 'p4step', reset: 'p4reset', speed: 'p4speed' }, { N: 11, dur: 11000, render: (t) => drawAR(t, parseFloat($('p4fs').value), parseFloat($('p4dot').value), $('p4prompt').value) });
+  ['p4fs', 'p4dot'].forEach(id => $(id).addEventListener('input', () => drawAR(players.p4.t, parseFloat($('p4fs').value), parseFloat($('p4dot').value), $('p4prompt').value)));
+  $('p4prompt').addEventListener('change', e => { buildAR(e.target.value); players.p4.t = 0; players.p4.N = AR[e.target.value].steps.length; drawAR(0, parseFloat($('p4fs').value), parseFloat($('p4dot').value), e.target.value); });
+  drawAR(0, parseFloat($('p4fs').value), parseFloat($('p4dot').value), 'cat');
+
+  // =====================================================================
+  // video mode + URL params
+  // =====================================================================
+  const vmode = $('vmode');
+  function applyVideo(on) { document.body.classList.toggle('video', on); vmode.checked = on; $('vwarn').textContent = on ? 'Recording: add &panel=2 (or 1/3/4) to show one panel full-frame; &play2 to autostart it; &t2=0.5 to pin a frame.' : ''; rerenderAll(); }
+  vmode.addEventListener('change', () => applyVideo(vmode.checked));
+  function rerenderAll() {
+    drawChain1(players.p1.t, players.p1.N);
+    drawLatent(players.p2.t, players.p2.N, parseFloat($('p2fs').value), parseFloat($('p2dot').value), parseFloat($('p2lw').value), $('p2prompt').value);
+    drawTokens(players.p3.t);
+    drawAR(players.p4.t, parseFloat($('p4fs').value), parseFloat($('p4dot').value), $('p4prompt').value);
+  }
+  const q = new URLSearchParams(location.search);
+  if (q.get('video') === '1') applyVideo(true);
+  if (q.has('panel')) { const n = q.get('panel'); document.body.classList.add('solo'); const panels = document.querySelectorAll('.grid .panel'); panels.forEach((p, i) => { if (String(i + 1) === n) p.classList.add('solo'); }); }
+  if (q.has('samples')) { const n = q.get('samples'); $('p1ns').value = n; $('p2ns').value = n; setSamples1(parseInt(n, 10)); NSAMP = parseInt(n, 10); }
+  if (q.has('play1')) { players.p1.t = 0; $('p1play').click(); }
+  if (q.has('play2')) { players.p2.t = 0; $('p2play').click(); }
+  if (q.has('play3')) { players.p3.t = 0; $('p3play').click(); }
+  if (q.has('play4')) { players.p4.t = 0; $('p4play').click(); }
+  ['p1', 'p2', 'p3', 'p4'].forEach(k => { const key = 't' + k[1]; if (q.has(key)) { players[k].t = Math.max(0, Math.min(1, parseFloat(q.get(key)) || 0)); } });
+  if (q.get('play') === '1') { const k = 'p' + (q.get('panel') || '1'); players[k].t = 0; $(k + 'play').click(); }
+  rerenderAll();
+  if (q.get('debug') === '1') {
+    requestAnimationFrame(() => {
+      const px = (cv) => { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; const set = new Set(); for (let i = 0; i < d.length; i += 4*97) set.add(d[i] + ',' + d[i+1] + ',' + d[i+2]); return set.size; };
+      const v = document.createElement('div'); v.id = 'verdict';
+      v.textContent = JSON.stringify({ t1: +players.p1.t.toFixed(3), t2: +players.p2.t.toFixed(3), t3: +players.p3.t.toFixed(3), t4: +players.p4.t.toFixed(3), latentColors: px(L), vocabColors: px(V), vocabDots: vocabDots.length, arLocked: document.querySelectorAll('.ar-sentence .w.locked').length, arPicking: document.querySelectorAll('.ar-sentence .w.picking').length, tokensLocked: document.querySelectorAll('.tokens .locked, .tokens .decided').length });
+      document.body.appendChild(v);
+    });
+  }
+})();
+</script>
+</body>
+</html>
