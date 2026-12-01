@@ -57,7 +57,13 @@ pub fn activate_with(host: &mut SliceHost, runner: Arc<dyn capture::CaptureRunne
     host.mount(
         axum::Router::new()
             .route("/import", axum::routing::post(post_import).get(get_import))
-            .with_state(state),
+            .with_state(state)
+            // An upload's body IS the dropped file, and axum refuses any `Bytes` body over
+            // its 2 MB default before the handler runs. The Python read `Content-Length`
+            // bytes with no cap, the user drops files of hundreds of megabytes, and the
+            // server is local-only, so the limit is off here — and only here: this is the
+            // one route that extracts `Bytes`.
+            .layer(axum::extract::DefaultBodyLimit::disable()),
     );
 }
 
