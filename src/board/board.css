@@ -318,6 +318,14 @@
      transform: a transform would make this a stacking context, and the painted grip
      (.handle-grip, z 6) must rise above the chip box (z 4) in the item's own context. */
 }
+/* A resize grip is a stacking context of its own, ABOVE the rotation zones (which sit at
+   z 0). The two overlap at every corner, and without this the grip's box is z-index: auto —
+   not a context — while a zone's box is one; the painting order then puts the zone's tint
+   over the grip's outer quadrant and its clip edge (the item's edge) cut the disc diagonally,
+   whatever z-index the grip's painted child carried, since that child never shared a context
+   with the zone. Ordered by number, not by DOM order, so it survives the append order. */
+.handle[data-kind="resize"] { z-index: 1; }
+.handle[data-kind="rotate"] { z-index: 0; }
 
 /* The HIT SURFACE is a pseudo-element, not the element. The clip-path below shapes what a
    press lands on — and a clip-path on an element clips its CHILDREN's paint too. The painted

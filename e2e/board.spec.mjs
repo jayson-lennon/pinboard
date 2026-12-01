@@ -1196,3 +1196,43 @@ test('every handle sits on its own corner: the four rotation zones are not piled
   // Then every one — grips and rotation zones alike — is on the corner it is named for
   expect(off).toEqual([]);
 });
+
+test('the resize grip paints over the rotation zone where they overlap, not under it', async ({ page, pinboard }) => {
+  // Given a selected image item (debug tint OFF: the tints are translucent by design and
+  // would composite, which is not paint order), and the SE grip's opaque disc captured twice:
+  // once as is, once with every rotation zone removed from the paint
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [{ name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) }], { x: 300, y: 250 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].id);
+  // Rotated 30°: the rotation zone is counter-rotated to stay upright, and that transform makes
+  // it a stacking context — the condition under which DOM order alone lets it paint over the grip.
+  await page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); it.rotation = 30; document.getElementById('app').__pinboard.board.render(); }, id);
+  await selectItem(page, id);
+  const clip = await page.evaluate((id) => {
+    const g = document.querySelector(`.item[data-id="${id}"] [data-handle="se"] .handle-grip`).getBoundingClientRect();
+    return { x: Math.floor(g.left), y: Math.floor(g.top), width: Math.ceil(g.width), height: Math.ceil(g.height) };
+  }, id);
+  // The disc's interior only, and read as a colour: its anti-aliased border blends with the
+  // board behind it, which changes when the zone goes — that is compositing, not paint order.
+  const pixel = async () => {
+    const buf = await page.screenshot({ clip: { x: clip.x + 4, y: clip.y + 4, width: clip.width - 8, height: clip.height - 8 } });
+    return page.evaluate(async (b64) => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data, n = img.width * img.height;
+      // the opaque grip fill is one flat colour: every interior pixel shares it
+      const first = [d[0], d[1], d[2]];
+      return { first, uniform: Array.from({ length: n }, (_, i) => i * 4).every((o) => d[o] === first[0] && d[o + 1] === first[1] && d[o + 2] === first[2]) };
+    }, buf.toString('base64'));
+  };
+  // When the disc's interior is read with the zone painted, and again with the zone removed
+  const withZone = await pixel();
+  await page.evaluate((id) => { document.querySelectorAll(`.item[data-id="${id}"] .handle[data-kind="rotate"]`).forEach((z) => { z.style.display = 'none'; }); }, id);
+  const without = await pixel();
+  // Then the interior is one flat, opaque colour in both — the grip's fill, with nothing of the zone over it
+  expect(withZone.uniform).toBe(true);
+  expect(without).toEqual(withZone);
+});
