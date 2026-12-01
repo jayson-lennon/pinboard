@@ -23,6 +23,22 @@ async fn import_writes_under_media() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn import_accepts_a_body_over_the_axum_default_limit() {
+    // Given a scratch project and a body over axum's 2 MB default limit.
+    let (serve, _handles) = Serve::fake();
+    let big = vec![0u8; 3 * 1024 * 1024];
+
+    // When uploading it as big.bin.
+    let (status, body) = serve.post("/import?name=big.bin", &big).await;
+
+    // Then it is 200, lands under media/, and the whole body is on disk.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/big.bin");
+    assert_eq!(serve.read("media/big.bin").len(), big.len());
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn import_collision_gets_suffix() {
     // Given media/dup.txt already uploaded.
     let (serve, _handles) = Serve::fake();

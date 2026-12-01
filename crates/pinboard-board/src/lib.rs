@@ -38,7 +38,10 @@ pub fn activate(host: &mut SliceHost) {
 
 /// `POST /save`: validate, write atomically, answer `{"ok": true}`.
 async fn save(State(state): State<BoardState>, body: Body) -> Response {
-    let bytes = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
+    // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
+    // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
+    // `usize::MAX` stands for "no limit"; a transport error mid-body still fails below.
+    let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
         Err(error) => {
             return json_error(

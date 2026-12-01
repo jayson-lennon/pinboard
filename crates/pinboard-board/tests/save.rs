@@ -77,6 +77,23 @@ async fn save_writes_board_json() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn save_accepts_a_board_over_the_former_cap() {
+    // Given a project and a valid board over the 64 MiB the port once capped.
+    let serve = Serve::new();
+    let payload = format!("{{\"note\": \"{}\"}}", "a".repeat(65 * 1024 * 1024));
+
+    // When POST /save with it.
+    let (status, body) = serve.post("/save", payload.as_bytes()).await;
+
+    // Then 200 {"ok": true} and the file holds exactly the body.
+    assert_eq!(status, StatusCode::OK);
+    let replied = serde_json::from_slice::<serde_json::Value>(&body).expect("json");
+    assert_eq!(replied.get("ok"), Some(&serde_json::Value::Bool(true)));
+    assert_eq!(serve.board().as_deref(), Some(payload.as_bytes()));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn save_rejects_invalid_json_and_keeps_the_old_file() {
     // Given a board already saved.
     let serve = Serve::new();
