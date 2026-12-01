@@ -102,7 +102,10 @@ double-clicking (see below).
 Click an item to select it — you'll see four corner grips and a round grip above it.
 
 - **Move:** drag it.
-- **Resize:** drag a corner grip. Resizing always keeps the item's proportions.
+- **Resize:** drag a corner grip. Resizing keeps the item's proportions. Hold `Ctrl` while
+  dragging to stretch it freely instead — width and height move independently. You can tap
+  `Ctrl` mid-drag to switch, and for images and PDFs letting go of `Ctrl` snaps the item back
+  to its real proportions (the file's, the page's).
 - **Rotate:** drag the round grip. Hold `Shift` to snap to 15° steps.
 - **Delete:** `Delete` or `Backspace`. **Duplicate:** `Ctrl+D`.
 - **Nudge:** arrow keys (1px; hold `Shift` for 10px).
@@ -323,6 +326,7 @@ the browser console rather than breaking the app.
 
 Mouse: drag empty board or middle-drag = pan · wheel = zoom · `Shift+wheel` = scroll
 sideways · double-click an item = interact · hold `Alt` over an item = interact while held ·
+hold `Ctrl` during a corner drag = free (non-proportional) resize ·
 with the laser on (`K`) the cursor is hidden and the trail follows the mouse, clicks unchanged.
 
 ## License

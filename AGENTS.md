@@ -158,7 +158,7 @@ Skills refer to commands by **role**; the table below resolves each role to this
 
 ## 8. Misc
 
-- `Space` is not bound anywhere. `Shift` is a constraint key only; `Ctrl` is for app-wide shortcuts; `Alt` is the interact modifier.
+- `Space` is not bound anywhere. `Shift` is a constraint key only; `Ctrl` is for app-wide shortcuts and switches a corner drag to free (non-proportional) resize; `Alt` is the interact modifier.
 - Strokes render above items; items above the board background.
 - Dropped files are copied into `media/`; items reference `media/...` paths.
 - `server.py` imports only the Python standard library. No `requirements.txt`.
