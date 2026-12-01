@@ -237,13 +237,16 @@
 /* ---------- server-offline overlay ----------
    Above everything — the help backdrop (z 40), the laser trail (z 40) and toasts (z 30)
    included — because the server is down and nothing below it is safe to touch. The
-   background is OPAQUE (unlike help's translucent backdrop): the board must not look usable
-   underneath. There is no close affordance by design: the overlay lifts when the heartbeat
-   hears the server again. Colours are theme variables only, like the help popup. */
+   background is TRANSLUCENT, like help's: the board stays visible underneath so the screen
+   reads as "paused, server down", not as a crashed app. The backdrop still covers the whole
+   viewport with a painted background, so every pointer event lands on it and goes no
+   further — the dimming and the blocking are the same surface. There is no close affordance
+   by design: the overlay lifts when the heartbeat hears the server again. Colours are theme
+   variables only, like the help popup. */
 .offline-backdrop {
   position: absolute; inset: 0; z-index: 50;
   display: flex; align-items: center; justify-content: center;
-  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
   user-select: none; -webkit-user-select: none;
 }
 
