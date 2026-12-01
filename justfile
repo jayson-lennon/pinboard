@@ -35,12 +35,17 @@ unit-one FILTER:
 
 # The e2e tier serves build/, so it builds first: a run against a stale bundle is the
 # trap this recipe exists to prevent.
+#
+# Every Playwright run goes through scripts/e2e-hermetic.sh: a network namespace holding
+# only loopback, so the tier cannot reach the live network. The browser flags the harness
+# sets for the capture browser are not enough on their own (Chromium's DNS-over-HTTPS probe
+# bypasses them); the namespace is the wall, and the flags keep its attempts few.
 [doc("Build, then run the e2e tier: Playwright, several workers, shuffled (the seed is printed).")]
 e2e:
     #!/usr/bin/env bash
     set -euo pipefail
     just build
-    node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list
+    scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list
     echo '==> e2e green'
 
 [doc("Build, then run only the spec files matching SPEC; GREP, when given, narrows it to tests whose title matches.")]
@@ -50,7 +55,7 @@ e2e-one SPEC GREP="":
     just build
     grep_args=()
     if [[ -n '{{GREP}}' ]]; then grep_args=(--grep '{{GREP}}'); fi
-    node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
+    scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
     echo '==> e2e-one green'
 
 # ---- test: server (Python stdlib unittest) ----

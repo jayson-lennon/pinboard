@@ -482,10 +482,11 @@ test('holding the interact modifier over a code item shows the chip, and releasi
 });
 
 test('a pasted link item shows no filename chip, even in INTERACT, because its src is an address not a file', async ({ page, pinboard }) => {
-  // Given a link item pasted from a URL whose last path segment looks like a file name
+  // Given a link item pasted from a URL whose last path segment looks like a file name (a
+  // closed local port: the capture the paste starts is refused at once, offline)
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
-  await pasteClipboard(page, { text: 'https://example.com/docs/setup.rs' });
+  await pasteClipboard(page, { text: 'http://127.0.0.1:1/docs/setup.rs' });
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
   // When the link item is put in INTERACT
   await enterInteract(page);

@@ -86,13 +86,18 @@ Important:
 ### The Tiers
 
 - **Unit** — `node --test --test-randomize` over every `*.test.mjs` under `src/`, beside the module it tests, inside its slice. The run prints its seed; pin it with `node --test --test-randomize --test-random-seed=<n>`. No DOM, no build, about a second.
-- **E2E** — `@playwright/test` under `e2e/`, several workers, shuffled, no retries, no trace, no screenshots — nothing reads them, so they are cost without a gate. Every test gets its own browser context over a **project per worker**: a scratch folder holding a copy of `build/` and the fixtures, its own `board.json`, its own `media/`, and its own `server.py` on a free port. The isolation is structural, not a rule anyone has to remember.
+- **E2E** — `@playwright/test` under `e2e/`, several workers, shuffled, no retries, no trace, no screenshots — nothing reads them, so they are cost without a gate. Every test gets its own browser context over a **project per worker**: a scratch folder holding a copy of `build/` and the fixtures, its own `board.json`, its own `media/`, and its own `server.py` on a free port. The isolation is structural, not a rule anyone has to remember. The whole tier runs inside a loopback-only network namespace (`scripts/e2e-hermetic.sh`, wrapped by every recipe that starts Playwright): no test can reach the live network, by construction rather than by discipline.
 - **Keybinds** — `scripts/check_keybinds.mjs`: README's table must agree exactly with the assembled bindings.
 - **Server** — `python3 -m unittest discover -s test -p "test_*.py"`: `server.py` and the CLI.
 
 ### The E2E Harness
 
 Specs import `test` and `expect` from `e2e/fixture.mjs`, never from `@playwright/test`. The fixture provides the `pinboard` handle and the setup verbs, and a spec never spells a port, a base URL, or an on-disk path. **Any page error or `console.error` fails the test that was running** — the fixture collects them and asserts at teardown; nothing is merely printed. The tier serves `build/`, so `just test` and `just e2e` build first.
+
+**The tier never leaves loopback, and two things want to.** Every recipe that starts Playwright (`just e2e`, `just e2e-one`, `just test`) does so through `scripts/e2e-hermetic.sh`, which runs it in a user + network namespace holding only `lo`; on a host that refuses an unprivileged namespace the wrapper says so on stderr and runs plainly, so a log that lacks that line is a log from an isolated run. The namespace is the wall, and the harness keeps what hits it few:
+
+- **A URL a spec pastes is a URL the server dials.** A pasted link is captured at once: `server.py` probes it, and on a 2xx runs the SingleFile CLI over it. `example.com` in a spec is a live request to Cloudflare. A spec that wants a link to stay a link pastes an address on a closed local port (`http://127.0.0.1:1/…` — the `DEAD` constant in `paste.spec.mjs`), which the probe refuses at once, offline; the link-card tests' assertions do not depend on the host being real. The same holds for the `<img src>` of a pasted HTML: the file wins the item, but the paste still asks the server to fetch the address.
+- **The capture browser is a stock Chromium, and a stock Chromium talks to its vendor on startup** — component updates, field-trial fetches, and a DNS-over-HTTPS probe — whatever page it was opened on. `makeProject()` writes a `singlefile.json` into each scratch project with the browser args that point it at a dead proxy and a resolver that knows only loopback. Those flags are not the wall: the DoH probe bypasses every one of them, and the policy that would stop it is read only from a root-owned `/etc` path. The flags are what keep the probe's attempts down to a couple per capture instead of hundreds; the namespace is what makes every attempt fail at the kernel.
 
 ## 5. Documentation
 
@@ -150,8 +155,8 @@ Skills refer to commands by **role**; the table below resolves each role to this
 | `test-failures`  | `just test-failures`           | Show failing test names from the last run. Reads the captured log; re-runs nothing.                                          |
 | `unit`           | `just unit`                    | The unit tier alone, randomized. About a second.                                                                            |
 | `unit-one`       | `just unit-one <filter>`       | Only unit tests whose file path or name matches. The cheap fix loop.                                                         |
-| `e2e`            | `just e2e`                     | Build, then the e2e tier: several workers, shuffled.                                                                         |
-| `e2e-one`        | `just e2e-one <spec> [grep]`   | Build, then one spec (optionally narrowed by title).                                                                        |
+| `e2e`            | `just e2e`                     | Build, then the e2e tier in a loopback-only network namespace: several workers, shuffled.                                 |
+| `e2e-one`        | `just e2e-one <spec> [grep]`   | Build, then one spec (optionally narrowed by title), in the same namespace.                                               |
 | `server`         | `just server`                  | The server tier: `server.py` and the CLI.                                                                                    |
 | `build`          | `just build`                   | Build the front end into `build/`.                                                                                           |
 | `commit`         | `just commit '<message>'`      | Stage everything (dotfiles included) and commit.                                                                            |
@@ -162,7 +167,7 @@ Skills refer to commands by **role**; the table below resolves each role to this
 - Strokes render above items; items above the board background.
 - Dropped files are copied into `media/`; items reference `media/...` paths.
 - `server.py` imports only the Python standard library. No `requirements.txt`.
-- No runtime network fetches: everything is served from `build/` or `media/`.
+- The app makes no runtime network fetches of its own: everything is served from `build/` or `media/`. The one outbound path is the server's capture (`POST /import?url=…`), which fetches a user-pasted address once so the board never needs the network again; it is loopback-only in tests (see The E2E Harness).
 - Text and markdown items render in a sandboxed `srcdoc` iframe with `allow-same-origin` only — never add `allow-scripts`.
 - Vanilla JS ES modules. No framework, no state library, no CSS framework. Runtime npm dependencies are `konva`, `shiki` (plus its langs), and `markdown-it`; the Zotero fork of pdf.js is vendored (under `vendor/pdfjs/`, pinned — see its `VERSION` file) because its renderer is what gives PDF items dark mode. The only test dependency is `@playwright/test`. No jsdom, no vitest.
 - `src/app/main.js` is the only file that reads DOM ids from `index.html`. It contains no tool names, type names, mode names, or key handlers.
