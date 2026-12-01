@@ -55,8 +55,9 @@ export const test = base.extend({
       seedBoard: (tabs, board) => seedBoard(project.dir, tabs, board),
       // The board.json the app last saved.
       savedBoard: () => readBoard(project.dir),
-      // Write a theme into the live project's build/themes/ (listed on the next load).
-      dropInTheme: (file, css) => dropInTheme(project.dir, file, css),
+      // Write a theme into the live project's build/themes/ (listed on the next load): a folder
+      // when a palette is given, a loose file otherwise.
+      dropInTheme: (id, css, palette = null) => dropInTheme(project.dir, id, css, palette),
       // Navigate and wait until the app has booted (the test hook exists and the rail is up).
       // `query` is an optional URL query string (e.g. '?debugHandles') for a boot-time flag.
       openPage: async ({ query = '' } = {}) => {

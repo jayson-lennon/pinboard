@@ -6,20 +6,21 @@
 // re-skins its views from it. This slice never reaches into the board or the shell.
 import { Themes } from './themes.js';
 import { ThemeControls } from './toggle.js';
-import { resolveTm } from '../core/tm.js';
+import { DEFAULT_PALETTE } from '../core/palettes.js';
 
 export function activate(host) {
   const store = host.store();
   const themes = new Themes([]);
   const controls = new ThemeControls({ onCycleMode: cycleMode, onPickTheme: pickTheme });
 
-  // The two TextMate palettes documents are built for: whatever the installed light and dark
-  // theme files NAME in their headers, resolved against the bundled registry. This is the only
-  // place the pair is decided, and it asks the theme files — not the mode — for the colours.
+  // The two TextMate palettes documents are built for: the installed light theme's palette.json
+  // and the installed dark theme's. This is the only place the pair is decided, and it asks the
+  // theme folders — not the mode — for the colours; the mode is consulted only to pick which
+  // theme of each half is installed, and as the fallback when a theme ships no palette.
   function palettePair() {
     const pick = (mode) => {
       const t = themes.resolve(mode, store.board.theme);
-      return resolveTm(t?.tm, mode);
+      return t?.palette || DEFAULT_PALETTE[mode];
     };
     return { light: pick('light'), dark: pick('dark') };
   }

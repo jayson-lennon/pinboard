@@ -62,9 +62,9 @@ Each slice declares its rows in its own `keys.js` as pure data: `{ keys, desc, w
 
 A view must render a placeholder for a file it cannot read — never throw. `items/common.js` holds the placeholder helper; a text item that is not UTF-8 says so on screen. A type's `normalize(raw)` is likewise total: junk in loads the default, never a crash.
 
-### A Theme Is Its `tm=` Header
+### A Theme Is a Folder
 
-A theme file's `tm=` header is the single source of truth for document colours. NEVER map a mode to a palette or hard-code a document colour: palettes come from the generated registry (edit `scripts/tm-registry.template.js`, not the generated file) and prose accents are derived from the palette. The build splits each palette into its own chunk, so anything that copies `build/` into a temp project must copy `chunks/` too.
+A theme is a folder in `themes/` holding `theme.css` (a header naming its name and light-or-dark mode, plus the app's colour variables) and `palette.json` (the TextMate palette its documents are coloured with). The palette is the single source of truth for document colours. NEVER map a mode to a palette or hard-code a document colour: a theme's documents take their colours from its own `palette.json`, fetched at runtime, and prose accents are derived from the palette. A theme without a palette (a loose `.css` file, the pre-folder shape) falls back to the mode's default palette.
 
 ### `board.json` Is the Only Home for Board State
 
@@ -169,6 +169,6 @@ Skills refer to commands by **role**; the table below resolves each role to this
 - `server.py` imports only the Python standard library. No `requirements.txt`.
 - The app makes no runtime network fetches of its own: everything is served from `build/` or `media/`. The one outbound path is the server's capture (`POST /import?url=…`), which fetches a user-pasted address once so the board never needs the network again; it is loopback-only in tests (see The E2E Harness).
 - Text and markdown items render in a sandboxed `srcdoc` iframe with `allow-same-origin` only — never add `allow-scripts`.
-- Vanilla JS ES modules. No framework, no state library, no CSS framework. Runtime npm dependencies are `konva`, `shiki` (plus its langs and themes), and `markdown-it`; the Zotero fork of pdf.js is vendored (under `vendor/pdfjs/`, pinned — see its `VERSION` file) because its renderer is what gives PDF items dark mode. The only test dependency is `@playwright/test`. No jsdom, no vitest.
+- Vanilla JS ES modules. No framework, no state library, no CSS framework. Runtime npm dependencies are `konva`, `shiki` (plus its langs), and `markdown-it`; the Zotero fork of pdf.js is vendored (under `vendor/pdfjs/`, pinned — see its `VERSION` file) because its renderer is what gives PDF items dark mode. The only test dependency is `@playwright/test`. No jsdom, no vitest.
 - `src/app/main.js` is the only file that reads DOM ids from `index.html`. It contains no tool names, type names, mode names, or key handlers.
 - DO NOT USE CODE COMMENTS TO WRITE ABOUT "SPEC DIVERGENCES" OR "DIVERGENCES". Code comments in the codebase are not the place to discuss planning information. PLANS ARE NOT PERSISTED.

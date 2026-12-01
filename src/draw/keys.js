@@ -10,7 +10,7 @@ const KEY_DESC = {
   a: 'Arrow tool',
   r: 'Rectangle tool',
   o: 'Ellipse tool',
-  e: 'Eraser tool (click a stroke to delete it)',
+  e: 'Eraser tool (click or drag across strokes to delete them)',
 };
 
 // Every tool's key row: { keys, desc, when }. No run callback.

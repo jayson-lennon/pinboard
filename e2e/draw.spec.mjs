@@ -246,6 +246,116 @@ test('the eraser is undoable', async ({ page, pinboard }) => {
   expect((await strokes(page)).length).toBe(1);
 });
 
+// ---------- eraser: press-and-drag sweep ----------
+
+test('pressing the eraser on a stroke removes it before any movement', async ({ page, pinboard }) => {
+  // Given an arrow
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'a');
+  await drag(page, 220, 260, 1000, 560);
+  await setTool(page, 'e');
+  // When the eraser is pressed down on the arrow's midpoint and not moved or released
+  await page.mouse.move(600, 410);
+  await page.mouse.down();
+  // Then the arrow is gone
+  await strokesAre(page, 0);
+  expect((await strokes(page)).length).toBe(0);
+  await page.mouse.up();
+});
+
+test('one eraser drag removes every stroke it crosses and leaves a stroke away from its path', async ({ page, pinboard }) => {
+  // Given a horizontal arrow, a freehand just below it, and a rect far away at the bottom
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'l');
+  await drag(page, 300, 300, 900, 300);
+  await setTool(page, 'p');
+  await drag(page, 300, 400, 900, 400);
+  await setTool(page, 'r');
+  await drag(page, 300, 650, 500, 750);
+  await strokesAre(page, 3);
+  // When the eraser is dragged down the length of x=600 from above the line to below the freehand
+  await setTool(page, 'e');
+  await drag(page, 600, 250, 600, 450);
+  // Then the line and the freehand are gone and the rect remains
+  await strokesAre(page, 1);
+  const s = await strokes(page);
+  expect(s[0].tool).toBe('rect');
+});
+
+test('a fast eraser drag whose pointer samples jump over a thin stroke still removes it', async ({ page, pinboard }) => {
+  // Given a 1px freehand running along y=400 from x=300 to x=900, drawn in two samples
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'p');
+  await page.mouse.move(300, 400);
+  await page.mouse.down();
+  await page.mouse.move(900, 400, { steps: 2 });
+  await page.mouse.up();
+  await strokesAre(page, 1);
+  await page.evaluate(() => { document.getElementById('app').__pinboard.store.tab.strokes[0].width = 1; });
+  await setTool(page, 'e');
+  // When the eraser is dragged from (250,400) to (950,400) in ONE jump — no sample lands on the stroke's interior
+  await drag(page, 250, 400, 950, 400, { steps: 1 });
+  // Then the freehand is gone
+  await strokesAre(page, 0);
+  expect((await strokes(page)).length).toBe(0);
+});
+
+test('an eraser drag that touches nothing adds no undo entry', async ({ page, pinboard }) => {
+  // Given one arrow, whose draw is the only history entry
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'a');
+  await drag(page, 220, 260, 1000, 560);
+  await strokesAre(page, 1);
+  // When the eraser sweeps empty board far from the arrow, then undo is pressed once
+  await setTool(page, 'e');
+  await drag(page, 100, 700, 200, 700);
+  await strokesAre(page, 1);
+  await page.keyboard.press('Control+z');
+  // Then undo reversed the DRAW, not the sweep: the arrow is gone
+  await strokesAre(page, 0);
+  expect((await strokes(page)).length).toBe(0);
+});
+
+test('one eraser drag across three strokes is undone by a single Ctrl+Z', async ({ page, pinboard }) => {
+  // Given three horizontal lines stacked at y=300, 400, 500
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'l');
+  await drag(page, 300, 300, 900, 300);
+  await drag(page, 300, 400, 900, 400);
+  await drag(page, 300, 500, 900, 500);
+  await strokesAre(page, 3);
+  // When the eraser is dragged down through all three, then undo is pressed once
+  await setTool(page, 'e');
+  await drag(page, 600, 250, 600, 550);
+  await strokesAre(page, 0);
+  await page.keyboard.press('Control+z');
+  // Then all three are back
+  await strokesAre(page, 3);
+  expect((await strokes(page)).map((s) => s.points[1])).toEqual([300, 400, 500]);
+});
+
+test('an eraser drag across an item leaves the item untouched', async ({ page, pinboard }) => {
+  // Given a note at (500,350)-(700,430) and a line drawn across it
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'note', x: 500, y: 350, w: 200, h: 80, rotation: 0, text: 'keep' }] }]);
+  await pinboard.openPage();
+  await setTool(page, 'l');
+  await drag(page, 450, 390, 750, 390);
+  await strokesAre(page, 1);
+  // When the eraser is dragged along the line, across the note
+  await setTool(page, 'e');
+  await drag(page, 450, 390, 750, 390);
+  // Then the line is gone and the note is still on the board and on screen
+  await strokesAre(page, 0);
+  const items = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.id));
+  expect(items).toEqual(['n1']);
+  await expect(page.locator('.item[data-id="n1"]')).toBeVisible();
+});
+
 // ---------- one undo stack for strokes and items ----------
 
 test('undo interleaves strokes and item moves in the order they happened', async ({ page, pinboard }) => {

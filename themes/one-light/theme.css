@@ -1,6 +1,6 @@
-/* theme name="One Light" mode=light tm=one-light */
-/* pinboard's default light look. Item content (code, markdown) uses the `one-light` TextMate theme
-   that ships with @shikijs/themes for its syntax colours — hence tm=one-light.
+/* theme name="One Light" mode=light */
+/* pinboard's default light look. Item content (code, markdown) takes its syntax colours from
+   the TextMate palette beside this file (palette.json, the one-light theme).
    Every theme must define the complete set below; the app never mixes variables across
    themes (build.mjs refuses to build an incomplete one).
 
