@@ -3,16 +3,23 @@ name = "pinboard-themes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The themes slice: the embedded theme set unioned with a themes/ folder in the project, listed per request, disk winning on an id collision."
+description = "The themes slice: the GET /themes listing over the embedded themes unioned with a themes/ folder in the project."
 
 [dependencies]
 pinboard-host = { workspace = true }
 pinboard-assets = { workspace = true }
 axum = { workspace = true }
-tokio = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+pinboard-static = { workspace = true }
+rstest = { workspace = true }
+tempfile = { workspace = true }
+http-body-util = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [lints]
 workspace = true

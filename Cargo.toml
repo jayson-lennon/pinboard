@@ -5,9 +5,9 @@ members = [
     "crates/pinboard-host",
     "crates/pinboard-assets",
     "crates/pinboard-static",
+    "crates/pinboard-themes",
     "crates/pinboard-board",
     "crates/pinboard-import",
-    "crates/pinboard-themes",
 ]
 
 [workspace.package]
@@ -19,9 +19,9 @@ license = "AGPL-3.0-or-later"
 pinboard-host = { path = "crates/pinboard-host" }
 pinboard-assets = { path = "crates/pinboard-assets" }
 pinboard-static = { path = "crates/pinboard-static" }
+pinboard-themes = { path = "crates/pinboard-themes" }
 pinboard-board = { path = "crates/pinboard-board" }
 pinboard-import = { path = "crates/pinboard-import" }
-pinboard-themes = { path = "crates/pinboard-themes" }
 
 axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1", features = ["full"] }

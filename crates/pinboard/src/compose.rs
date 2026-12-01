@@ -24,7 +24,8 @@ pub fn compose(project: Project) -> Router {
     // lookup, and — on the same path, `&job=1` — the capture jobs, which are a module of
     // this slice because they share the route and the media/ writer.
     pinboard_import::activate(&mut host);
-    // The themes slice: GET /themes and the themes/ tree, embedded ∪ disk.
+    // The themes slice: GET /themes over the embedded set unioned with <project>/themes/.
+    // Last, because it changes nothing another slice reads at activation.
     pinboard_themes::activate(&mut host);
     host.finish()
 }

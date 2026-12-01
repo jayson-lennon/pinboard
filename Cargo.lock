@@ -790,7 +790,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "http-body-util",
- "pinboard-assets",
  "regex",
  "rstest",
  "serde",
@@ -820,7 +819,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "thiserror",
  "tokio",
  "tower",
  "tracing",
@@ -841,7 +839,6 @@ dependencies = [
  "rstest",
  "serde_json",
  "tempfile",
- "thiserror",
  "tokio",
  "tokio-util",
  "tower",
@@ -853,11 +850,16 @@ name = "pinboard-themes"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http-body-util",
  "pinboard-assets",
  "pinboard-host",
+ "pinboard-static",
+ "rstest",
+ "serde",
  "serde_json",
- "thiserror",
+ "tempfile",
  "tokio",
+ "tower",
  "tracing",
 ]
 

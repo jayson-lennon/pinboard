@@ -39,6 +39,37 @@ pub fn find(path: &str) -> Option<Asset> {
     ASSETS.get(i).copied()
 }
 
+/// One embedded theme, as the `/themes` listing describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedTheme {
+    /// The theme folder's name, lower-cased.
+    pub id: String,
+    /// `themes/<id>/theme.css`.
+    pub css: String,
+    /// `themes/<id>/palette.json` when the folder holds one.
+    pub palette: Option<String>,
+}
+
+/// Every theme folder embedded under `themes/`: each `themes/<id>/theme.css` in the table is
+/// one theme, with its `palette.json` when the folder holds one. Derived from the table, so
+/// there is no second list to keep in step with the build. Sorted by id.
+pub fn themes() -> Vec<EmbeddedTheme> {
+    let mut themes: Vec<EmbeddedTheme> = ASSETS
+        .iter()
+        .filter(|a| a.path.starts_with("themes/") && a.path.ends_with("/theme.css"))
+        .map(|a| {
+            let id = a.path.trim_start_matches("themes/").trim_end_matches("/theme.css").to_lowercase();
+            EmbeddedTheme {
+                css: a.path.to_owned(),
+                palette: find(&format!("themes/{id}/palette.json")).map(|_| format!("themes/{id}/palette.json")),
+                id,
+            }
+        })
+        .collect();
+    themes.sort_by(|a, b| a.id.cmp(&b.id));
+    themes
+}
+
 #[cfg(test)]
 mod tests {
     // A test names the one thing it arranges; `expect` on that arrangement is the assertion
@@ -50,6 +81,34 @@ mod tests {
     #![allow(clippy::panic, reason = "a failed arrangement is a failed test")]
 
     use super::{ASSETS, content_type_for, find};
+
+    #[rstest::rstest]
+    fn every_embedded_theme_folder_is_listed_with_its_palette() {
+        // Given the embedded table.
+        // When listing its themes.
+        let themes = super::themes();
+
+        // Then each `themes/<id>/theme.css` is one entry, and the palette is named when present.
+        let folders: Vec<&str> = ASSETS.iter().map(|a| a.path).filter(|p| p.starts_with("themes/") && p.ends_with("/theme.css")).collect();
+        assert_eq!(themes.len(), folders.len());
+        for theme in &themes {
+            let has_palette = ASSETS.iter().any(|a| a.path == format!("themes/{}/palette.json", theme.id));
+            assert_eq!(theme.palette.is_some(), has_palette, "{}", theme.id);
+            assert_eq!(theme.css, format!("themes/{}/theme.css", theme.id));
+        }
+    }
+
+    #[rstest::rstest]
+    fn the_seven_shipped_themes_are_embedded() {
+        // Given the build output.
+        // When listing its themes.
+        let ids: Vec<String> = super::themes().into_iter().map(|t| t.id).collect();
+
+        // Then the seven in the repo's themes/ are all there.
+        for id in ["catppuccin-latte", "catppuccin-mocha", "github-dark", "github-light", "one-light", "sonokai"] {
+            assert!(ids.iter().any(|i| i == id), "{id} missing: {ids:?}");
+        }
+    }
 
     #[rstest::rstest]
     fn index_html_is_embedded() {
