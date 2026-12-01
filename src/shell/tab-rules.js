@@ -1,7 +1,7 @@
 // The shell's tab rules, pure: the arithmetic behind the tab rail's actions. Tabs (tabs.js)
 // owns the DOM; every index and name it computes comes from here so it is testable in Node.
 // Imports nothing but core.
-import { makeTab } from '../core/state.js';
+import { makeTab, DEFAULT_LIMIT_MIN, clampLimit } from '../core/state.js';
 
 // The index a new tab goes to: right after the current one.
 export const insertIndex = (board) => board.currentTab + 1;
@@ -41,4 +41,44 @@ export function uniqueTabName(board, base) {
   let n = 2;
   while (names.has(`${base} ${n}`)) n += 1;
   return `${base} ${n}`;
+}
+
+// ---------- tab timer ----------
+
+// The timer colour a tab bar shows, as a CSS data-timer value. Four discrete steps — the user
+// wants the stage decipherable at a glance from across the room, not a blend — keyed on the
+// fraction of the tab's limit that has elapsed: cyan under half, green to 80%, yellow to the
+// limit, red at and past it. Past the limit the stage stays red; the timer itself keeps
+// counting so the overrun still reads as time. A junk limit falls back to the default rather
+// than dividing by zero or NaN.
+export function timerColor(elapsedMs, limitMinutes) {
+  const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : DEFAULT_LIMIT_MIN;
+  const f = elapsedMs / (limit * 60_000);
+  if (f < 0.5) return 'cyan';
+  if (f < 0.8) return 'green';
+  if (f < 1) return 'yellow';
+  return 'red';
+}
+
+// Elapsed milliseconds as HH:MM:SS, always. The user chose the fixed-width form over M:SS so
+// the column of timers never shifts width as it runs. Hours are not capped: a tab left running
+// overnight shows its real count rather than wrapping.
+export function formatElapsed(elapsedMs) {
+  // Floor AFTER dividing: flooring milliseconds first and then dividing would leave the
+  // fractional second in (`999ms → 0.999 → "00:00:0.999"`).
+  const total = Math.max(0, Math.floor((Number.isFinite(elapsedMs) ? elapsedMs : 0) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
+}
+
+// The limit editor's input as a number of minutes, or null when it is not one. Whole or
+// decimal minutes only — no sign, no colon form, no units — and the result is clamped to the
+// model's range so a typo of 500 cannot produce an hour-plus beat. Null means "leave the limit
+// alone", which is what an empty or junk entry does.
+export function parseLimit(text) {
+  const s = String(text ?? '').trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  return clampLimit(Number(s));
 }

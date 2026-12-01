@@ -181,3 +181,164 @@ test('a tab dragged onto another is moved to that position', async ({ page, pinb
   // Then the order is C, A, B
   expect(await tabNames(page)).toEqual(['C', 'A', 'B']);
 });
+
+// ---------- the tab timer ----------
+// Elapsed time is view state, so a spec ARRANGES it through the test hook (the live Tabs
+// instance) and asserts only what is on screen or on disk. No wait is on a clock: every
+// assertion waits on the text or attribute it expects.
+
+// Set tab `i`'s elapsed time to `ms` and repaint its bar, without waiting for a tick. The
+// test hook lives on #app (app/main.js), not on window, and the shell's handles are nested
+// under it: __pinboard.shell.tabs is the live Tabs instance.
+const setElapsed = (page, i, ms) => page.evaluate(([i, ms]) => {
+  const tabs = document.getElementById('app').__pinboard.shell.tabs;
+  tabs.elapsed.set(tabs.host.store().board.tabs[i].id, ms);
+  tabs.paint(i);
+}, [i, ms]);
+
+const timerText = (page, i) => page.locator(`#rail .tab[data-index="${i}"] .tab-time`);
+
+test('the active tab\'s timer advances from zero', async ({ page, pinboard }) => {
+  // Given a board with one tab
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  // When the page has been open for a moment
+  // Then the active tab's timer reads one second — a wait on the text, not a sleep
+  await expect(timerText(page, 0)).toHaveText('00:00:01', { timeout: 5000 });
+  // And the timer sits under the title in a smaller font than it
+  const sizes = await page.evaluate(() => ({
+    title: parseFloat(getComputedStyle(document.querySelector('#rail .tab .tab-label')).fontSize),
+    time: parseFloat(getComputedStyle(document.querySelector('#rail .tab .tab-time')).fontSize),
+  }));
+  expect(sizes.time).toBeLessThan(sizes.title);
+});
+
+test('switching tabs pauses the tab left and resumes the one entered', async ({ page, pinboard }) => {
+  // Given two tabs, the first active with forty seconds arranged on its timer
+  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
+  await pinboard.openPage();
+  await setElapsed(page, 0, 40_000);
+  // When the second tab is selected
+  await page.keyboard.press('PageDown');
+  // Then the second tab's timer runs from zero and the first stays at exactly forty seconds
+  await expect(timerText(page, 1)).toHaveText('00:00:01', { timeout: 5000 });
+  await expect(timerText(page, 0)).toHaveText('00:00:40');
+  // And switching back resumes the first from forty rather than from zero
+  await page.keyboard.press('PageUp');
+  await expect(timerText(page, 0)).toHaveText('00:00:41', { timeout: 5000 });
+});
+
+test('the reset button zeroes its own tab without selecting it', async ({ page, pinboard }) => {
+  // Given two tabs, the first active, with time arranged on the second
+  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
+  await pinboard.openPage();
+  await setElapsed(page, 1, 65_000);
+  await expect(timerText(page, 1)).toHaveText('00:01:05');
+  // When the second tab's reset button is clicked
+  await page.click('#rail .tab[data-index="1"] .tab-reset');
+  // Then the second tab reads zero and the first tab is still the active one
+  await expect(timerText(page, 1)).toHaveText('00:00:00');
+  await expect(page.locator('#rail .tab[data-index="0"]')).toHaveClass(/active/);
+});
+
+test('shift-clicking any reset button zeroes every tab\'s timer', async ({ page, pinboard }) => {
+  // Given two tabs, the first active, with time arranged on both
+  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
+  await pinboard.openPage();
+  await setElapsed(page, 0, 30_000);
+  await setElapsed(page, 1, 65_000);
+  await expect(timerText(page, 1)).toHaveText('00:01:05');
+  // When the active tab's reset button is shift-clicked
+  await page.click('#rail .tab[data-index="0"] .tab-reset', { modifiers: ['Shift'] });
+  // Then both timers read zero
+  await expect(timerText(page, 1)).toHaveText('00:00:00');
+  await expect(timerText(page, 0)).toHaveText('00:00:00');
+});
+
+// Each stage against a one-minute limit, at the elapsed time that puts it there.
+const STAGES = [
+  ['under half the limit is cyan', 20_000, 'cyan'],
+  ['at half the limit is green', 40_000, 'green'],
+  ['at 80% of the limit is yellow', 50_000, 'yellow'],
+  ['at the limit is red', 60_000, 'red'],
+];
+
+for (const [what, ms, stage] of STAGES) {
+  test(`the active tab bar's timer colour ${what}`, async ({ page, pinboard }) => {
+    // Given a board with one tab under a one-minute limit
+    pinboard.seedBoard([{ name: 'A', limitMinutes: 1 }]);
+    await pinboard.openPage();
+    // When that much time is arranged on the tab
+    await setElapsed(page, 0, ms);
+    // Then the active bar carries that timer colour
+    await expect(page.locator('#rail .tab.active')).toHaveAttribute('data-timer', stage);
+  });
+}
+
+test('the timer colour belongs to the active tab bar alone', async ({ page, pinboard }) => {
+  // Given two tabs with time arranged on the inactive one
+  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
+  await pinboard.openPage();
+  await setElapsed(page, 1, 65_000);
+  // When the inactive bar is inspected
+  const attr = await page.locator('#rail .tab[data-index="1"]').getAttribute('data-timer');
+  // Then it carries no timer colour
+  expect(attr).toBeNull();
+});
+
+test('double-clicking the timer text sets the tab\'s time limit and saves it', async ({ page, pinboard }) => {
+  // Given a board with one tab at the default limit
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When the timer is double-clicked, three is typed, and Enter is pressed
+  await page.dblclick('#rail .tab[data-index="0"] .tab-time');
+  await page.locator('#rail .tab-limit').fill('3');
+  await page.keyboard.press('Enter');
+  await waitForSavedBoard(pinboard, before);
+  // Then the saved board carries a three-minute limit on the tab
+  expect((await pinboard.savedBoard()).tabs[0].limitMinutes).toBe(3);
+  // And the timer text is back in place
+  await expect(timerText(page, 0)).toBeVisible();
+});
+
+test('a junk limit entry is cancelled and nothing is saved', async ({ page, pinboard }) => {
+  // Given a board with one tab, with its saved form snapshotted after the boot save
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When the timer is double-clicked, junk is typed, and Enter is pressed
+  await page.dblclick('#rail .tab[data-index="0"] .tab-time');
+  await page.locator('#rail .tab-limit').fill('abc');
+  await page.keyboard.press('Enter');
+  // Then the timer text is back and the saved board is unchanged — no save was scheduled
+  await expect(timerText(page, 0)).toBeVisible();
+  expect(JSON.stringify(pinboard.savedBoard())).toBe(before);
+});
+
+test('a reload starts every tab\'s timer at zero', async ({ page, pinboard }) => {
+  // Given two tabs with thirty seconds arranged on both, the first active
+  pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
+  await pinboard.openPage();
+  await setElapsed(page, 0, 30_000);
+  await setElapsed(page, 1, 30_000);
+  // When the page is reloaded
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#rail .tab[data-index="1"] .tab-time');
+  // Then the inactive tab reads zero — elapsed time is not saved
+  await expect(timerText(page, 1)).toHaveText('00:00:00');
+});
+
+test('a timer tick never schedules a save', async ({ page, pinboard }) => {
+  // Given a board with one tab, with its saved form snapshotted AFTER the boot save has landed
+  // (the app's first save writes the normalised board; it is not the tick's doing)
+  pinboard.seedBoard([{ name: 'A' }]);
+  await pinboard.openPage();
+  await expect.poll(() => pinboard.savedBoard()?.railWidth, { timeout: 8000 }).toBe(200);
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When two ticks have passed — past the one-second save debounce
+  await expect(timerText(page, 0)).toHaveText('00:00:02', { timeout: 5000 });
+  // Then the saved board is byte-for-byte what it was
+  expect(JSON.stringify(pinboard.savedBoard())).toBe(before);
+});

@@ -65,6 +65,8 @@ export function seedBoard(dir, tabs, board = {}) {
     ...board,
     tabs: tabs.map((t, i) => ({
       id: `t${i + 1}`, name: t.name || `Tab ${i + 1}`, camera: t.camera || { x: 0, y: 0, scale: 1 },
+      // A seeded time limit is written only when given, exactly as the app writes it.
+      ...(t.limitMinutes != null ? { limitMinutes: t.limitMinutes } : {}),
       items: t.items || [], strokes: t.strokes || [],
     })),
   };

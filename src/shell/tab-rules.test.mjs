@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyBoard, makeTab } from '../core/state.js';
-import { insertIndex, nextTabName, insertTab, dropIndex, moveTab, uniqueTabName } from './tab-rules.js';
+import { insertIndex, nextTabName, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, formatElapsed, parseLimit } from './tab-rules.js';
 
 // A board whose tabs are named A, B, C in order, with `current` selected.
 const board = (current = 0) => {
@@ -122,3 +122,97 @@ test('a copied tab name skips taken numbers: "A (copy)" and "A (copy) 2" taken g
   // Then the copy is "A (copy) 3"
   assert.equal(uniqueTabName(builder, 'A (copy)'), 'A (copy) 3');
 });
+
+// ---------- tab timer ----------
+
+// The four stages against a 5-minute limit, each as a fraction of it. The cut-points are the
+// user's: cyan under half, green to 80%, yellow to the limit, red at and past it.
+const MIN = 60_000;
+const STAGES = [
+  ['zero elapsed is cyan', 0, 'cyan'],
+  ['just under half is cyan', 2.5 * MIN - 1, 'cyan'],
+  ['exactly half is green', 2.5 * MIN, 'green'],
+  ['just under 80% is green', 4 * MIN - 1, 'green'],
+  ['exactly 80% is yellow', 4 * MIN, 'yellow'],
+  ['just under the limit is yellow', 5 * MIN - 1, 'yellow'],
+  ['exactly the limit is red', 5 * MIN, 'red'],
+  ['one and a half times the limit is still red', 7.5 * MIN, 'red'],
+];
+
+for (const [what, ms, stage] of STAGES) {
+  test(`timerColor: ${what}`, () => {
+    // Given that much elapsed time against a 5-minute limit
+    // When the timer colour is asked for
+    const got = timerColor(ms, 5);
+    // Then it is the stage the cut-points give
+    assert.equal(got, stage);
+  });
+}
+
+test('timerColor uses the default limit when the limit is junk', () => {
+  // Given a NaN limit and an elapsed time that is just under half of the default 5 minutes
+  // When the timer colour is asked for
+  const got = timerColor(149_999, NaN);
+  // Then it reads as cyan, so a junk limit divides by 5 minutes and not by NaN
+  assert.equal(got, 'cyan');
+});
+
+test('timerColor treats a non-positive limit as the default', () => {
+  // Given a zero limit and an elapsed time that is exactly half of the default 5 minutes
+  // When the timer colour is asked for
+  const got = timerColor(150_000, 0);
+  // Then it reads as green, the stage for exactly half of 5 minutes
+  assert.equal(got, 'green');
+});
+
+test('timerColor keys the stage on the tab\'s own limit, not a shared one', () => {
+  // Given one minute elapsed against a 1-minute limit
+  // When the timer colour is asked for
+  const got = timerColor(60_000, 1);
+  // Then it is red, because the whole limit has run
+  assert.equal(got, 'red');
+});
+
+const CLOCK = [
+  ['zero is 00:00:00', 0, '00:00:00'],
+  ['under a second is 00:00:00', 999, '00:00:00'],
+  ['one second is 00:00:01', 1000, '00:00:01'],
+  ['twelve minutes thirty-four is 00:12:34', 754_000, '00:12:34'],
+  ['one hour two minutes ten is 01:02:10', 3_730_000, '01:02:10'],
+  ['a hundred hours is not capped', 360_000_000, '100:00:00'],
+  ['a negative elapsed is clamped to zero', -5, '00:00:00'],
+  ['a NaN elapsed is zero', NaN, '00:00:00'],
+];
+
+for (const [what, ms, want] of CLOCK) {
+  test(`formatElapsed: ${what}`, () => {
+    // Given that many elapsed milliseconds
+    // When they are formatted
+    const got = formatElapsed(ms);
+    // Then the text is the fixed-width HH:MM:SS form
+    assert.equal(got, want);
+  });
+}
+
+const LIMITS = [
+  ['a whole number is itself', '5', 5],
+  ['a decimal is kept', '7.5', 7.5],
+  ['surrounding space is ignored', ' 3 ', 3],
+  ['zero is clamped up to one minute', '0', 1],
+  ['ninety is clamped down to sixty', '90', 60],
+  ['an empty entry is null', '', null],
+  ['letters are null', 'abc', null],
+  ['a negative number is null', '-2', null],
+  ['a colon form is null', '1:30', null],
+  ['a unit suffix is null', '5min', null],
+];
+
+for (const [what, text, want] of LIMITS) {
+  test(`parseLimit: ${what}`, () => {
+    // Given that text from the limit editor
+    // When it is parsed
+    const got = parseLimit(text);
+    // Then it is the clamped number, or null for junk
+    assert.equal(got, want);
+  });
+}

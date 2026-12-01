@@ -1,9 +1,18 @@
 // The tab rail: the show's order. Tabs are renamed, dragged to reorder, and navigated with
 // keys; each tab restores its own camera. The shell owns every tab action (select, new,
 // duplicate, delete, reorder, rename) — nothing outside the shell edits board.tabs.
+//
+// Each tab bar also carries a timer: the title row over a timer row. The timer of the ACTIVE
+// tab is the only one that accumulates; switching tabs pauses the one left and resumes the one
+// entered at its accumulated time. Elapsed time is view state (never on the model, never
+// saved); a tab's time LIMIT is model state. The 1 Hz tick never rebuilds the rail — render()
+// runs on every 'change' and would destroy a mid-tick clock — so the tick paints one tab bar's
+// text and colour attribute in place.
 import { uid, clampRailWidth } from '../core/state.js';
 import { freshCopy } from '../items/index.js';
-import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName } from './tab-rules.js';
+import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, formatElapsed, parseLimit } from './tab-rules.js';
+
+const TICK_MS = 1000;
 
 export class Tabs {
   constructor(host) {
@@ -11,13 +20,20 @@ export class Tabs {
     this.rail = document.getElementById('rail');
     this.dropTarget = null;
     this.renaming = null; // the input element while a rename is open
+    // Timer state, keyed by tab id so a reorder never shuffles it. Never on the model.
+    this.elapsed = new Map();
+    this.lastTick = null;
+    this.tickTimer = null;
     const store = host.store();
-    store.on((kind) => { if (kind === 'tabs' || kind === 'change') this.render(); });
+    // 'tab' is included: remove() and duplicate's undo emit it BEFORE 'change', and the rail
+    // must rebuild with the right active bar on the first of the two.
+    store.on((kind) => { if (kind === 'tabs' || kind === 'change' || kind === 'tab') this.render(); });
     // A window that shrinks below twice the saved width re-clamps the model silently (no
     // emit: a resize storm must not schedule saves; the next change carries the new width).
     window.addEventListener('resize', () => this.applyRailGeometry());
     this.applyRailGeometry();
     this.render();
+    this.startClock();
   }
 
   // ---------- rail geometry (side + width) ----------
@@ -55,9 +71,10 @@ export class Tabs {
     this.select(i);
   }
 
-  // Deep-copy the current tab — same items (new ids), strokes (new ids), camera, and the
-  // name with " (copy)" — inserted right after itself and selected. Undoable. Ids are
-  // re-generated so undo/redo on one copy can never touch the other's arrays.
+  // Deep-copy the current tab — same items (new ids), strokes (new ids), camera, time limit,
+  // and the name with " (copy)" — inserted right after itself and selected. Undoable. Ids are
+  // re-generated so undo/redo on one copy can never touch the other's arrays; the copy's timer
+  // starts at zero because the elapsed map is keyed by the fresh id.
   duplicate() {
     const store = this.host.store();
     const b = store.board;
@@ -97,6 +114,59 @@ export class Tabs {
     this.host.emit('change');
   }
 
+  // ---------- timer ----------
+  // Elapsed milliseconds for tab `i`; zero until the tab has run. Keyed by id so a reorder
+  // keeps each tab's time with it.
+  elapsedOf(i) {
+    const t = this.host.store().board.tabs[i];
+    return (t && this.elapsed.get(t.id)) || 0;
+  }
+
+  // One interval for the whole rail. The delta is wall-clock (now - lastTick), not a fixed
+  // second: a background tab throttles setInterval, and a fixed increment would lose the time.
+  startClock() {
+    this.lastTick = performance.now();
+    this.tickTimer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  tick() {
+    const now = performance.now();
+    const i = this.host.store().board.currentTab;
+    const t = this.host.store().board.tabs[i];
+    if (t) this.elapsed.set(t.id, (this.elapsed.get(t.id) || 0) + (now - this.lastTick));
+    this.lastTick = now;
+    this.paint(i);
+  }
+
+  // Paint tab `i`'s timer text and, for the active bar only, the timer colour. This is the
+  // one DOM write outside render(), and it never emits on the store: a tick must not schedule
+  // a save or rebuild the rail.
+  paint(i) {
+    const b = this.host.store().board;
+    const t = b.tabs[i];
+    const el = this.rail.querySelector(`.tab[data-index="${i}"]`);
+    if (!t || !el) return;
+    const ms = this.elapsed.get(t.id) || 0;
+    const time = el.querySelector('.tab-time');
+    if (time) time.textContent = formatElapsed(ms);
+    if (i === b.currentTab) el.dataset.timer = timerColor(ms, t.limitMinutes);
+    else delete el.dataset.timer;
+  }
+
+  // Zero tab `i`'s timer. Not undoable and not emitted: a reset is a start-over gesture, not
+  // board content, and must not schedule a save.
+  reset(i) {
+    const t = this.host.store().board.tabs[i];
+    if (!t) return;
+    this.elapsed.set(t.id, 0);
+    this.paint(i);
+  }
+
+  resetAll() {
+    const tabs = this.host.store().board.tabs;
+    tabs.forEach((t, i) => { this.elapsed.set(t.id, 0); this.paint(i); });
+  }
+
   // ---------- render ----------
   render() {
     const b = this.host.store().board;
@@ -105,7 +175,13 @@ export class Tabs {
       const el = document.createElement('div');
       el.className = 'tab' + (i === b.currentTab ? ' active' : '');
       el.dataset.index = i;
+      const ms = this.elapsed.get(t.id) || 0;
+      if (i === b.currentTab) el.dataset.timer = timerColor(ms, t.limitMinutes);
       el.draggable = true;
+
+      // Row 1: the title, exactly as before.
+      const row = document.createElement('div');
+      row.className = 'tab-row';
       const label = document.createElement('span');
       label.className = 'tab-label';
       label.textContent = t.name;
@@ -120,7 +196,27 @@ export class Tabs {
       close.title = 'Delete tab';
       close.addEventListener('click', (e) => { e.stopPropagation(); this.remove(i); });
       label.addEventListener('dblclick', (e) => { e.stopPropagation(); this.startRename(el, i); });
-      el.append(num, label, close);
+      row.append(num, label, close);
+
+      // Row 2: the timer — a reset button, then the elapsed time. Double-click the time to set
+      // the tab's limit; shift-click reset to zero every tab's timer.
+      const timer = document.createElement('div');
+      timer.className = 'tab-row tab-row-time';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'tab-reset';
+      reset.textContent = '↺';
+      reset.title = 'Reset timer (Shift-click: reset every tab)';
+      reset.setAttribute('aria-label', 'Reset timer');
+      reset.addEventListener('click', (e) => { e.stopPropagation(); if (e.shiftKey) this.resetAll(); else this.reset(i); });
+      const time = document.createElement('span');
+      time.className = 'tab-time';
+      time.textContent = formatElapsed(ms);
+      time.title = 'Double-click to set the time limit (minutes)';
+      time.addEventListener('dblclick', (e) => { e.stopPropagation(); this.startLimitEdit(el, i); });
+      timer.append(reset, time);
+
+      el.append(row, timer);
       el.addEventListener('click', () => this.select(i));
       el.addEventListener('dragstart', (e) => this.onDragStart(e, i));
       el.addEventListener('dragover', (e) => this.onDragOver(e, i));
@@ -217,5 +313,44 @@ export class Tabs {
   renameCurrent() {
     const el = this.rail.querySelector(`.tab[data-index="${this.host.store().board.currentTab}"]`);
     if (el) this.startRename(el, this.host.store().board.currentTab);
+  }
+
+  // ---------- the time limit ----------
+  // Double-click the timer text to type a number of minutes in place, on the rename pattern:
+  // Enter or blur commits, Escape cancels, and the key events never reach the board's key rows
+  // while the input has focus. 'tabs' rebuilds the rail (text back in place) without scheduling
+  // a save; 'change' follows only when the limit actually moved, so junk types nothing.
+  startLimitEdit(el, i) {
+    const tab = this.host.store().board.tabs[i];
+    const time = el.querySelector('.tab-time');
+    if (!time) return;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tab-limit';
+    input.inputMode = 'decimal';
+    input.value = String(tab.limitMinutes);
+    time.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const parsed = commit ? parseLimit(input.value) : null;
+      if (parsed != null && parsed !== tab.limitMinutes) {
+        tab.limitMinutes = parsed;
+        this.host.emit('change');
+      }
+      this.host.emit('tabs');
+    };
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('keydown', (e) => {
+      const k = (e.code || e.key || '').toLowerCase().replace(/^key/, '');
+      if (k === 'enter') { e.preventDefault(); finish(true); }
+      if (k === 'escape') { e.preventDefault(); finish(false); }
+      e.stopPropagation();
+    });
+    input.addEventListener('keyup', (e) => e.stopPropagation());
+    input.addEventListener('keypress', (e) => e.stopPropagation());
   }
 }

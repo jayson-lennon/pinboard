@@ -6,6 +6,7 @@ import {
   normalizeHighlight, serialize, prettyJson, SCHEMA_VERSION, DEFAULT_THEME, DEFAULT_MODE, THEME_MODES, STROKE_TOOLS,
   MIN_SCALE, MAX_SCALE,
   DEFAULT_RAIL_WIDTH, MIN_RAIL_WIDTH, MAX_RAIL_WIDTH, clampRailWidth,
+  DEFAULT_LIMIT_MIN, MIN_LIMIT_MIN, MAX_LIMIT_MIN, clampLimit,
 } from './state.js';
 
 // ---------- shared fixtures ----------
@@ -376,6 +377,89 @@ test('the rail width survives a serialize → normalize round-trip', () => {
   assert.equal(back.railWidth, 333);
 });
 
+// ---------- the tab's time limit ----------
+
+test('a new tab gets the default time limit', () => {
+  // Given the default limit, five minutes
+  const expected = 5;
+
+  // When making a tab
+  const t = makeTab('A');
+
+  // Then its limit is the default
+  assert.equal(t.limitMinutes, DEFAULT_LIMIT_MIN);
+  assert.equal(DEFAULT_LIMIT_MIN, expected);
+});
+
+const LOADED_LIMITS = [
+  ['a missing limit loads the default', undefined, 5],
+  ['a whole number is kept', 8, 8],
+  ['a decimal is kept', 7.5, 7.5],
+  ['zero is clamped up to the minimum', 0, MIN_LIMIT_MIN],
+  ['a hundred is clamped down to the maximum', 100, MAX_LIMIT_MIN],
+  ['a numeric string is junk and loads the default', '7', 5],
+];
+
+for (const [what, raw, want] of LOADED_LIMITS) {
+  test(`normalize: ${what}`, () => {
+    // Given a board whose tab carries that limit value
+    const rawBoard = { tabs: [{ id: 't1', name: 'A', ...(raw === undefined ? {} : { limitMinutes: raw }) }] };
+
+    // When it is loaded
+    const got = normalize(rawBoard).tabs[0].limitMinutes;
+
+    // Then the tab's limit is the clamped value or the default
+    assert.equal(got, want);
+  });
+}
+
+for (const [what, raw, want] of [['a finite number is clamped to the range', 99, 60], ['a NaN falls back to the default', NaN, 5], ['a string falls back to the default', 'x', 5]]) {
+  test(`clampLimit: ${what}`, () => {
+    // Given that raw value
+    // When it is clamped
+    const got = clampLimit(raw);
+
+    // Then the result is the clamped number or the default
+    assert.equal(got, want);
+  });
+}
+
+test('serialize writes no limitMinutes key for a tab at the default, so an existing board stays byte-identical', () => {
+  // Given a board whose tab is at the default limit.
+  const b = emptyBoard();
+
+  // When writing it to disk.
+  const keys = Object.keys(JSON.parse(serialize(b)).tabs[0]);
+
+  // Then the tab has no limitMinutes key, exactly as before the field existed.
+  assert.deepEqual(keys, ['id', 'name', 'camera', 'items', 'strokes']);
+});
+
+test('serialize writes limitMinutes right after name for a tab off the default', () => {
+  // Given a board whose tab has a seven-minute limit.
+  const b = emptyBoard();
+  b.tabs[0].limitMinutes = 7;
+
+  // When writing it to disk.
+  const tab = JSON.parse(serialize(b)).tabs[0];
+
+  // Then the key is there with its value, directly after name.
+  assert.deepEqual(Object.keys(tab), ['id', 'name', 'limitMinutes', 'camera', 'items', 'strokes']);
+  assert.equal(tab.limitMinutes, 7);
+});
+
+test('the time limit survives a serialize → normalize round-trip', () => {
+  // Given a board with a non-default limit on its tab.
+  const b = emptyBoard();
+  b.tabs[0].limitMinutes = 7.5;
+
+  // When writing it to disk and loading it again.
+  const back = normalize(JSON.parse(serialize(b)));
+
+  // Then the limit is exactly what was written.
+  assert.equal(back.tabs[0].limitMinutes, 7.5);
+});
+
 // ---------- normalizeItem ----------
 
 test('normalizeItem returns null for an unregistered type', () => {
@@ -556,6 +640,7 @@ test('serialize → normalize round-trips a board with every field intact', () =
   b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
   b.tabs.push(makeTab('Second'));
+  b.tabs[0].limitMinutes = 7;
   b.currentTab = 1;
 
   // When writing it to disk and loading it again.

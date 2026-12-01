@@ -13,11 +13,17 @@
 #app[data-rail-side="right"] { --rail-left: auto; --rail-right: 0px; --rail-sign: 1; }
 
 
+/* ---------- the tab bar ----------
+   Two rows: the title over the timer. The active bar's BACKGROUND carries the timer colour
+   (a strong tint of the stage hue, set per data-timer below) and the ACCENT BAR — a short
+   thick bar on the canvas-facing edge, inset so it touches nothing — marks selection alone.
+   The canvas-facing edge follows data-rail-side, so its padding is set per side rather than
+   with padding-inline-*, which follows writing direction instead. */
 .tab {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
   padding: 6px 8px;
   border-radius: 7px;
   cursor: pointer;
@@ -25,9 +31,14 @@
   white-space: nowrap;
 }
 
+/* Room for the accent bar on the canvas-facing edge: 8px base + 3px gap + 6px bar + 3px gap. */
+#app[data-rail-side="left"]  .tab { padding-right: 20px; }
+#app[data-rail-side="right"] .tab { padding-left: 20px; }
+
 .tab:hover { background: var(--bg-panel-2); color: var(--fg); }
 
-.tab.active { background: var(--accent); color: var(--on-accent); }
+.tab-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tab-row-time { font-size: 11px; }
 
 .tab-num { font-size: 10px; opacity: 0.7; min-width: 14px; text-align: right; }
 
@@ -40,9 +51,48 @@
 
 .tab-close:hover { opacity: 1; background: var(--bg-panel-2); }
 
+/* The reset button and the elapsed time. The time is tabular so the digits never shift as
+   they run; it is not muted, it is simply smaller. */
+.tab-reset {
+  border: 0; background: transparent; color: inherit; opacity: 0.55;
+  font-size: 11px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 4px;
+  min-width: 14px; text-align: center;
+}
+
+.tab-reset:hover { opacity: 1; background: var(--bg-panel-2); }
+
+.tab-time { flex: 1; overflow: hidden; font-variant-numeric: tabular-nums; user-select: none; cursor: text; }
+
+/* The accent bar: selection only, in the theme accent. Inset 3px from the canvas-facing edge
+   and from top and bottom, so there is a gap on every side and it is flush with nothing. */
+.tab.active::before {
+  content: '';
+  position: absolute;
+  top: 3px; bottom: 3px;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+#app[data-rail-side="left"]  .tab.active::before { right: 3px; }
+#app[data-rail-side="right"] .tab.active::before { left: 3px; }
+
+/* The timer colour: the active bar's background, each stage mixed half-and-half into the
+   panel tone so it reads from across the room while the text stays in its normal tone. */
+.tab.active { color: var(--fg); }
+.tab.active[data-timer="cyan"]   { background: color-mix(in srgb, var(--timer-cyan)   50%, var(--bg-panel)); }
+.tab.active[data-timer="green"]  { background: color-mix(in srgb, var(--timer-green)  50%, var(--bg-panel)); }
+.tab.active[data-timer="yellow"] { background: color-mix(in srgb, var(--timer-yellow) 50%, var(--bg-panel)); }
+.tab.active[data-timer="red"]    { background: color-mix(in srgb, var(--timer-red)    50%, var(--bg-panel)); }
+
 .tab-rename {
   flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--accent); border-radius: 4px; padding: 1px 4px; outline: none;
+}
+
+/* The limit editor, in place of the time: same shape as the rename input, decimal keypad. */
+.tab-limit {
+  flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; outline: none; width: 4em;
 }
 
 .tab.drop-before { box-shadow: 0 -2px 0 0 var(--amber); }

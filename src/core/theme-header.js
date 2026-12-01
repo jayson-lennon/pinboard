@@ -13,12 +13,21 @@
 // parses each file the server lists at startup (so a dropped-in theme needs no rebuild), and
 // scripts/build.mjs uses the same parser to validate themes/ before copying it to build/.
 
-// The tokens every theme must define. A theme that misses one is not a theme — the app never
-// mixes variables across themes (plan invariant 10), so the set is all-or-nothing.
+// The tokens every SHIPPED theme must define — the build refuses an incomplete one. A theme
+// that misses one of the required core below is not a theme; the optional tail is enforced on
+// the themes that ship but forgiven on a theme an end user drops in (see OPTIONAL_THEME_VARS).
 export const THEME_VARS = [
   '--bg', '--bg-grid', '--bg-panel', '--bg-panel-2', '--fg', '--fg-dim', '--accent', '--amber',
   '--border', '--shadow', '--on-accent', '--on-amber', '--item-bg',
+  // The tab timer's four stages. Each theme tunes its own so the hue reads on its panel tone.
+  '--timer-cyan', '--timer-green', '--timer-yellow', '--timer-red',
 ];
+
+// The subset of THEME_VARS that a theme file may OMIT and still load. These were added after
+// themes shipped, and an end user's theme folder holds files written before they existed;
+// the :root block in core/base.css backstops every one of them, so a theme that omits them
+// is complete in effect. The build still demands them of the themes that ship with the app.
+export const OPTIONAL_THEME_VARS = ['--timer-cyan', '--timer-green', '--timer-yellow', '--timer-red'];
 
 // The values a theme's `mode=` header attribute may take. (Distinct from the toolbar's
 // 3-way toggle — src/themes.js MODES — which adds 'system'.)
@@ -59,10 +68,13 @@ export function themeVars(css) {
   return [...seen];
 }
 
-// Every THEME_VARS token that `css` fails to define. Empty array when the theme is complete.
-export function missingThemeVars(css) {
+// Every theme variable `css` fails to define. With `strict` (the build, over the themes that
+// ship) the set is THEME_VARS; otherwise the optional tail is forgiven, so a dropped-in theme
+// written before a variable existed still loads on its :root fallback. Empty when complete.
+export function missingThemeVars(css, { strict = false } = {}) {
   const have = new Set(themeVars(css));
-  return THEME_VARS.filter((v) => !have.has(v));
+  const required = strict ? THEME_VARS : THEME_VARS.filter((v) => !OPTIONAL_THEME_VARS.includes(v));
+  return required.filter((v) => !have.has(v));
 }
 
 // The id a theme file contributes: its basename without the .css extension.
