@@ -20,10 +20,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium';
 // The server binary, with the front-end build embedded. Built by `just build` (and so by
 // `just e2e`); the e2e tier serves what the source says, never a stale bundle.
-const BINARY = join(root, 'target', 'release', 'pinboard');
+const BINARY = join(root, 'target', 'debug', 'pinboard');
 
 if (!existsSync(BINARY)) {
-  console.error('e2e: target/release/pinboard is missing — run `just build` first (the e2e tier serves the embedded build).');
+  console.error('e2e: target/debug/pinboard is missing — run `just build` first (the e2e tier serves the embedded build).');
   process.exit(1);
 }
 

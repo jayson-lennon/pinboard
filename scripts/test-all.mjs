@@ -11,7 +11,7 @@ const root = new URL('..', import.meta.url).pathname;
 const LOG = new URL('../.test-output.log', import.meta.url).pathname;
 
 if (!existsSync(new URL('../build/index.html', import.meta.url))) {
-  console.error('test: target/release/pinboard is missing — run `just build` first (the e2e tier serves the binary).');
+  console.error('test: target/debug/pinboard is missing — run `just build` first (the e2e tier serves the binary).');
   process.exit(1);
 }
 

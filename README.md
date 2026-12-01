@@ -20,12 +20,12 @@ just serve ~/show 9000        # …on another port
 Then open **http://localhost:8765/** in a browser. Everything lives in that folder:
 `board.json`, and a `media/` folder holding every file you add (created on the first one).
 
-The binary alone, anywhere:
+The binary alone (a release build is `cargo build --release -p pinboard`):
 
 ```
-target/release/pinboard --port 9000     # or -p 9000, or just: pinboard 9000
-target/release/pinboard --dir ~/show    # or -d: serve a different project folder
-target/release/pinboard --help
+target/debug/pinboard --port 9000     # or -p 9000, or just: pinboard 9000
+target/debug/pinboard --dir ~/show    # or -d: serve a different project folder
+target/debug/pinboard --help
 ```
 
 If the port is taken, the server says so and suggests the next one.

@@ -10,22 +10,20 @@
 # deliberately no separate JS-build recipe — a `build/` on disk is a by-product, not an
 # artifact anything serves.
 
-[doc("Build the server binary in release mode. The JS bundle is built inside cargo and embedded, so the binary is the whole app.")]
+[doc("Build the server binary (debug). The JS bundle is built inside cargo and embedded, so the binary is the whole app.")]
 build:
-    cargo build --release -p pinboard
+    cargo build -p pinboard
 
 # ---- run ----
 
-# The one recipe a user needs. A project folder is any folder — empty is fine — and holds
-# only board.json and media/. The binary's path is resolved absolutely before the cd so it
-# can be run from any DIR.
+# A debug build, over any folder (empty is fine). The binary's path is resolved absolutely
+# before the cd so DIR can be anywhere.
 [doc("Build if needed, then serve DIR (default: the current folder) at http://localhost:PORT (default 8765).")]
 serve DIR="." PORT="8765": build
     #!/usr/bin/env bash
     set -euo pipefail
-    bin="{{ absolute_path('target/release/pinboard') }}"
+    bin="{{ absolute_path('target/debug/pinboard') }}"
     mkdir -p '{{DIR}}'
-    echo "pinboard: serving $(cd '{{DIR}}' && pwd) at http://localhost:{{PORT}}/"
     cd '{{DIR}}' && exec "$bin" {{PORT}}
 
 # ---- lint ----
