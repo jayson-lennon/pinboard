@@ -1,6 +1,6 @@
-/* theme name=Sonokai mode=dark tm=sonokai */
-/* pinboard's default dark look. Item content (code, markdown) uses the vendored Sonokai
-   TextMate theme (themes/sonokai-default.json) for its syntax colours — hence tm=sonokai.
+/* theme name=Sonokai mode=dark */
+/* pinboard's default dark look. Item content (code, markdown) takes its syntax colours from
+   the TextMate palette beside this file (palette.json, the Sonokai theme).
    Every theme must define the complete set below; the app never mixes variables across
    themes (build.mjs refuses to build an incomplete one). */
 

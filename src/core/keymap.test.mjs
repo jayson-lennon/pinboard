@@ -261,6 +261,21 @@ test('the palette offers at least four colours', () => {
   assert.equal(CONFIG.palette.length >= 4, true);
 });
 
+// White and black are not swatches: a white stroke vanishes on a light board's panels and the
+// dark theme's background is #1b1d22, so a swatch of either disappears on one mode. The custom
+// picker beside the swatches still reaches both.
+for (const [color, why] of [
+  ['#ffffff', 'white'],
+  ['#1b1d22', 'the dark theme background'],
+]) {
+  test(`the palette offers no ${why} swatch`, () => {
+    // Given the configured palette
+    // When it is searched for the colour
+    // Then it is absent
+    assert.equal(CONFIG.palette.includes(color), false);
+  });
+}
+
 test('the default colour is a six-digit hex string', () => {
   // Given the configured default colour
   // When it is matched against the hex form

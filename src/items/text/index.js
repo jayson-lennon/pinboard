@@ -6,7 +6,7 @@
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
 import { fetchText, placeholder } from '../common.js';
 import { isTextFile, langForPath, textExtensions } from '../lang.js';
-import { buildDoc, highlightDual, makeDocFrame, setDocMode, DEFAULT_PALETTE, paletteJson } from '../docframe.js';
+import { buildDoc, highlightDualSync, readyHighlighter, makeDocFrame, setDocMode, DEFAULT_PALETTE, paletteJson } from '../docframe.js';
 
 export const type = 'text';
 // Every code / JSON / config extension that has a grammar, plus plain .txt/.log/.text.
@@ -32,12 +32,15 @@ export async function mount(item, ctx) {
   if (!item.src) return { el: placeholder(item, 'Text'), destroy() {} };
   const text = await fetchText(item.src);
   if (text === null) return { el: placeholder(item, 'Text', 'Not a text file'), destroy() {} };
-  // The palette pair (which TextMate themes to colour for) comes from the board, which takes
-  // it from the installed theme files' tm= headers. Never chosen here.
+  // The palette pair (which TextMate palettes to colour for — two URLs, the installed light
+  // and dark themes' palette.json) comes from the board. Never chosen here. The pair the frame
+  // is built for is the one actually loaded: a palette that failed fell back to its mode's
+  // default, and the document's colours must follow that, not the url that was asked for.
   const pair = ctx?.board?.palette || DEFAULT_PALETTE;
-  const html = await highlightDual(text, langForPath(item.src), pair);
+  const loaded = await readyHighlighter(pair);
+  const html = highlightDualSync(text, langForPath(item.src), loaded);
   const mode = ctx?.board?.themeMode || 'dark';
-  const frame = makeDocFrame(buildDoc(html, { mode, pairJson: paletteJson(pair), kind: 'code' }));
+  const frame = makeDocFrame(buildDoc(html, { mode, pairJson: paletteJson(loaded), kind: 'code' }));
   return {
     el: frame,
     kind: 'text',

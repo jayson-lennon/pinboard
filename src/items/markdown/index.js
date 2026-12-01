@@ -60,21 +60,25 @@ function renderer(pair) {
 }
 const samePair = (a, b) => a?.light === b?.light && a?.dark === b?.dark;
 
-// markdown → HTML for the frame body. Exported for tests (no DOM).
-export async function renderMarkdown(src, pair = DEFAULT_PALETTE) {
-  await readyHighlighter(pair);
-  return renderer(pair).render(src || '');
+// markdown → HTML for the frame body. Exported for tests (no DOM). `opts.fetch` lets a test
+// serve the palettes; the browser path uses the global fetch.
+export async function renderMarkdown(src, pair = DEFAULT_PALETTE, opts = {}) {
+  const loaded = await readyHighlighter(pair, opts);
+  return renderer(loaded).render(src || '');
 }
 
 export async function mount(item, ctx) {
   if (!item.src) return { el: placeholder(item, 'Markdown'), destroy() {} };
   const text = await fetchText(item.src);
   if (text === null) return { el: placeholder(item, 'Markdown', 'Not a text file'), destroy() {} };
-  // The palette pair comes from the board (the installed theme files' tm= headers).
+  // The palette pair comes from the board (the installed light and dark themes' palette.json).
+  // The pair the frame is built for is the one actually loaded: a palette that failed fell
+  // back to its mode's default, and the document's colours must follow that, not the url asked for.
   const pair = ctx?.board?.palette || DEFAULT_PALETTE;
-  const body = await renderMarkdown(text, pair);
+  const loaded = await readyHighlighter(pair);
+  const body = await renderMarkdown(text, loaded);
   const mode = ctx?.board?.themeMode || 'dark';
-  const frame = makeDocFrame(buildDoc(body, { mode, pairJson: paletteJson(pair), kind: 'prose' }));
+  const frame = makeDocFrame(buildDoc(body, { mode, pairJson: paletteJson(loaded), kind: 'prose' }));
   return {
     el: frame,
     kind: 'markdown',

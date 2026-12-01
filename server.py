@@ -27,6 +27,9 @@ Endpoints:
   GET  /import?job=<id>      -> {"status": "running"} | {"status": "done", "path", "kind",
                                "type"} | {"status": "error", "error"} — a finished job is
                                answered once, then 404.
+  GET  /themes                -> {"themes": [{id, css, palette|null}]} — every theme in
+                               build/themes/: a folder holding theme.css (+ palette.json), or a
+                               loose .css file (no palette). Re-read per request.
   GET  /import?hash=<sha256> -> {"path": "media/..."} if a file with that hash is in
                                media/, else {"path": null} (200 either way; 400 for a bad hash).
 
@@ -194,9 +197,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._job_status(parsed)
             return self._hash_lookup(parsed)
         if path == "/themes":
-            # Theme discovery: the installed themes are whatever .css files are in
-            # build/themes/ right now, so dropping a new theme file in needs no rebuild.
-            # Returns the file names; the client reads each file's header for its metadata.
+            # Theme discovery: the installed themes are whatever is in build/themes/ right now
+            # — a folder holding theme.css, or a loose .css file — so dropping a new theme in
+            # needs no rebuild. Returns each theme's css path and, when it has one, its palette.
             return self._themes_listing()
         if path == "/board.json" and not os.path.isfile(BOARD):
             # No board yet (fresh project): answer "no content" rather than a 404 so the
@@ -289,14 +292,36 @@ class Handler(SimpleHTTPRequestHandler):
                     return  # client aborted the request (seek, navigation)
                 remaining -= len(chunk)
 
-    # ---- GET /themes: list the installed theme files (re-read on every request) ----
+    # ---- GET /themes: list the installed themes (re-read on every request) ----
+    # A theme is a folder in build/themes/ holding theme.css, plus palette.json (its TextMate
+    # palette) when it has one. A loose .css file in build/themes/ — the shape themes had before
+    # they were folders — is still a theme, with no palette. Each entry names the paths relative
+    # to build/themes/; the client reads each theme.css's header for its metadata and fetches
+    # the palette itself when a document needs it. A folder and a loose file that spell the same
+    # id (a pre-folder theme left beside the folder that replaced it) are ONE theme: the folder
+    # is listed, because it is the one that carries a palette.
     def _themes_listing(self):
         themes_dir = os.path.join(BUILD, "themes")
+        folders, loose = [], []
         try:
-            names = sorted(n for n in os.listdir(themes_dir) if n.endswith(".css") and os.path.isfile(os.path.join(themes_dir, n)))
+            names = sorted(os.listdir(themes_dir), key=str.lower)
         except OSError:
             names = []  # no themes/ folder: an empty list, so the client falls back cleanly
-        self._json(200, {"files": names})
+        for name in names:
+            path = os.path.join(themes_dir, name)
+            if os.path.isdir(path):
+                if not os.path.isfile(os.path.join(path, "theme.css")):
+                    continue
+                entry = {"id": name.lower(), "css": name + "/theme.css", "palette": None}
+                if os.path.isfile(os.path.join(path, "palette.json")):
+                    entry["palette"] = name + "/palette.json"
+                folders.append(entry)
+            elif name.lower().endswith(".css") and os.path.isfile(path):
+                loose.append({"id": name[:-4].lower(), "css": name, "palette": None})
+        taken = {e["id"] for e in folders}
+        entries = folders + [e for e in loose if e["id"] not in taken]
+        entries.sort(key=lambda e: e["id"])
+        self._json(200, {"themes": entries})
 
     # ---- POST /save: atomic write of board.json ----
     def _save(self):

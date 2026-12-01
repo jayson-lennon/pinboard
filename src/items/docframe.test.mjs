@@ -1,128 +1,99 @@
-// Unit tests for the doc frame builder: the palette registry (tm= resolution), the dual-theme
-// highlighter, the colours derived from a palette pair, and the sandboxed srcdoc. Nothing here
-// touches the DOM — makeDocFrame / setDocMode need one and are covered by the e2e tier.
+// Unit tests for the doc frame builder: palette loading (a theme folder's palette.json, fetched
+// by url), the dual-theme highlighter, the colours derived from a palette pair, and the sandboxed
+// srcdoc. Nothing here touches the DOM — makeDocFrame / setDocMode need one and are covered by the
+// e2e tier.
 //
 // The contract under test (docframe.js header): WHICH colours a document gets is decided by the
-// theme files' `tm=` declarations, never by light/dark mode. A frame is built for a PAIR of
+// theme folders' palette.json files, never by light/dark mode. A frame is built for a PAIR of
 // palettes and the mode only picks which half of that pair is shown.
+//
+// Palettes are fetched by url under build/; here a fetch that serves the shipped theme folders
+// from disk stands in for the server, so every test runs against the real palette files.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { normaliseTheme, themeColors, highlightDual, highlightDualSync, isKnownLang, readyHighlighter, buildDoc, docStyles, docColorVars, paletteJson, proseFromTm, mixHex, tmScopeColor, resolveTm, isTm, tmIds, DEFAULT_PALETTE, FALLBACK_TM } from './docframe.js';
+import { normaliseTheme, themeColors, highlightDual, highlightDualSync, isKnownLang, readyHighlighter, ensurePalette, buildDoc, docStyles, docColorVars, paletteJson, proseFromTm, mixHex, tmScopeColor, DEFAULT_PALETTE } from './docframe.js';
 
-// The vendored VS Code theme, as docframe.js imports it.
-const SONOKAI = '../../themes/sonokai-default.json';
-const sonokaiJson = () => JSON.parse(readFileSync(new URL(SONOKAI, import.meta.url), 'utf8'));
+// The url a shipped theme's palette is served at, and a fetch that serves the shipped folders.
+const url = (id) => `themes/${id}/palette.json`;
+const paletteFile = (id) => fileURLToPath(new URL(`../../themes/${id}/palette.json`, import.meta.url));
+const sonokaiJson = () => JSON.parse(readFileSync(paletteFile('sonokai'), 'utf8'));
+// A fetch over the shipped palette files: answers a palette's url with its file, 404s the rest,
+// and records every request so a test can prove what was and was not fetched.
+const fileFetch = (log = []) => async (u) => {
+  log.push(u);
+  const m = /^themes\/([a-z0-9-]+)\/palette\.json$/.exec(u);
+  if (!m || !existsSync(paletteFile(m[1]))) return { ok: false, status: 404 };
+  return { ok: true, json: async () => JSON.parse(readFileSync(paletteFile(m[1]), 'utf8')) };
+};
+// The options every call that may fetch a palette takes.
+const IO = (log) => ({ fetch: fileFetch(log) });
 
-const PAIR = { light: 'one-light', dark: 'sonokai' };        // the default pair
-const OTHER_DARK = { light: 'one-light', dark: 'monokai' };  // same light half, other dark half
-const OTHER_LIGHT = { light: 'catppuccin-latte', dark: 'sonokai' }; // other light half, same dark half
+const PAIR = { light: url('one-light'), dark: url('sonokai') };        // the default pair
+const OTHER_DARK = { light: url('one-light'), dark: url('github-dark') };  // same light half, other dark half
+const OTHER_LIGHT = { light: url('catppuccin-latte'), dark: url('sonokai') }; // other light half, same dark half
 const CODE = 'const a = 1;';
 
 // Run fn() with console.warn captured instead of printed. Returns { value, warned } and restores
 // the real console.warn even when fn throws.
-const captureWarn = (fn) => {
+const captureWarn = async (fn) => {
   const warned = [];
   const real = console.warn;
   console.warn = (m) => warned.push(String(m));
-  try { return { value: fn(), warned }; } finally { console.warn = real; }
+  try { return { value: await fn(), warned }; } finally { console.warn = real; }
 };
 
-// ---------- the palette registry: tmIds / isTm / resolveTm ----------
+// ---------- the default pair: DEFAULT_PALETTE ----------
 
-test('tmIds lists every published palette plus the vendored Sonokai', () => {
-  // Given the palette registry.
-  // When listing every id a tm= may legally name.
-  const ids = tmIds();
+test('the default pair is the two shipped default palettes, by url', () => {
+  // Given the module's DEFAULT_PALETTE.
+  // When comparing it to the palettes the default light and dark themes ship.
+  const want = { light: 'themes/one-light/palette.json', dark: 'themes/sonokai/palette.json' };
 
-  // Then it holds the whole @shikijs/themes catalogue and Sonokai alongside it.
-  assert.ok(ids.length >= 65, `registry exposes every published palette + sonokai (${ids.length})`);
-  assert.ok(ids.includes('sonokai'));
-  assert.ok(ids.includes('one-light'));
+  // Then it is exactly that — a frame built before any theme is read, and a theme without a
+  // palette, both take their colours from the themes the app ships.
+  assert.deepEqual(DEFAULT_PALETTE, want);
 });
 
-test('isTm accepts the bundled palette ids', () => {
-  // Given the palette registry.
-  // When asking about two ids that are bundled.
-  const known = ['monokai', 'sonokai'].map(isTm);
+test('the default pair is frozen, so nothing can re-point the fallback at runtime', () => {
+  // Given the module's DEFAULT_PALETTE.
 
-  // Then each is a theme.
-  assert.deepEqual(known, [true, true]);
-});
+  // When asking whether it is frozen.
+  const frozen = Object.isFrozen(DEFAULT_PALETTE);
 
-test('isTm is exact and case-sensitive: a misspelled or non-string id is not a theme', () => {
-  // Given the palette registry.
-  // When asking about an id with the wrong case, an id that is not bundled, and a non-string.
-  const unknown = ['Monokai', 'nope', null].map(isTm);
-
-  // Then none is a theme — lookup is exact and case-sensitive.
-  assert.deepEqual(unknown, [false, false, false]);
-});
-
-const HONOURED = [
-  ['monokai', 'dark', 'monokai', 'a bundled tm= is honoured as named'],
-  ['sonokai', 'light', 'sonokai', 'even "against" the mode — the file decides, not the mode'],
-];
-
-for (const [tm, mode, want] of HONOURED) {
-  test(`resolveTm honours a bundled tm=${tm} for a ${mode} theme file`, () => {
-    // Given a theme file in ${mode} mode whose header names tm=${tm}.
-    // When resolving its tm=.
-    const id = resolveTm(tm, mode);
-
-    // Then the named palette is used — ${why}.
-    assert.equal(id, want);
-  });
-}
-
-test('resolveTm falls back to the per-mode default for a tm= that is not bundled, and warns', () => {
-  // Given theme files whose tm= names nothing that is bundled, in each mode.
-  // When resolving them, with the warning captured rather than printed.
-  const { value: resolved, warned } = captureWarn(() => [resolveTm('no-such-theme', 'light'), resolveTm('no-such-theme', 'dark')]);
-
-  // Then each gets its own mode's fallback — the only time mode is consulted — and says so.
-  assert.equal(resolved[0], FALLBACK_TM.light);
-  assert.equal(resolved[1], FALLBACK_TM.dark);
-  assert.equal(warned.length, 2, 'each unknown tm= is reported, never silently recoloured');
-});
-
-test('resolveTm falls back silently for a theme file with no tm= at all', () => {
-  // Given a dark theme file whose header carries no tm=.
-  // When resolving it, with any warning captured.
-  const { value: id, warned } = captureWarn(() => resolveTm(undefined, 'dark'));
-
-  // Then it gets the dark fallback — no tm= is not an error, so nothing is reported.
-  assert.equal(id, FALLBACK_TM.dark, 'no tm= at all → fallback, no warning');
-  assert.deepEqual(warned, []);
-});
-
-test('the fallback pair is the pair a frame is built with before any theme file is read', () => {
-  // Given the module's two constants.
-  // When comparing them.
-  const same = DEFAULT_PALETTE.light === FALLBACK_TM.light && DEFAULT_PALETTE.dark === FALLBACK_TM.dark;
-
-  // Then DEFAULT_PALETTE equals FALLBACK_TM by construction — a theme-less app still has colours.
-  assert.equal(same, true);
-  assert.deepEqual(DEFAULT_PALETTE, { light: 'one-light', dark: 'sonokai' });
+  // Then it is — a theme with no palette must always fall back to a shipped palette, never to a
+  // value some other slice has quietly replaced.
+  assert.equal(frozen, true);
 });
 
 // ---------- normaliseTheme / themeColors ----------
 
-test('normaliseTheme renames the vendored theme to a lower-cased id and passes its token rules through untouched', () => {
-  // Given the vendored Sonokai file, which calls itself "Sonokai".
+test('normaliseTheme loads a palette under the name it is given and passes its token rules through untouched', () => {
+  // Given the shipped Sonokai palette file, which calls itself "Sonokai".
   const json = sonokaiJson();
 
-  // When normalising it for Shiki.
-  const t = normaliseTheme(json);
+  // When normalising it for Shiki under its folder's id.
+  const t = normaliseTheme(json, 'sonokai');
 
-  // Then it is the same theme under the id Shiki will find, and the file is never mutated.
+  // Then it is the same theme under the name Shiki will find, and the file is never mutated.
   assert.equal(t.name, 'sonokai');
   assert.equal(t.type, 'dark');
   assert.equal(t.tokenColors, json.tokenColors, 'token rules are passed through untouched');
-  assert.notEqual(t, json, 'a new object; the vendored file is never mutated');
+  assert.notEqual(t, json, 'a new object; the palette file is never mutated');
   assert.equal(json.name, 'Sonokai', 'original untouched');
+});
+
+test('normaliseTheme falls back to the palette\'s own name, lower-cased, when no name is given', () => {
+  // Given a palette JSON that names itself "Some Palette".
+  const json = { name: 'Some Palette', tokenColors: [] };
+
+  // When normalising it without a name.
+  const t = normaliseTheme(json);
+
+  // Then the name is the palette's own, lower-cased — never empty, which Shiki would reject.
+  assert.equal(t.name, 'some palette');
 });
 
 test('normaliseTheme adds no top-level settings key, which would collapse every token to the foreground', () => {
@@ -148,7 +119,7 @@ test('normaliseTheme returns null for anything that is not a theme', () => {
 
 test('themeColors reads the background and foreground from the global rule', () => {
   // Given the normalised Sonokai theme, whose first token rule has no scope.
-  const theme = normaliseTheme(sonokaiJson());
+  const theme = normaliseTheme(sonokaiJson(), 'sonokai');
 
   // When reading its default colours.
   const c = themeColors(theme);
@@ -181,7 +152,7 @@ test('themeColors reports no colours for a theme that has none', () => {
 
 test('isKnownLang accepts the curated grammars and their aliases, and nothing more', async () => {
   // Given a loaded highlighter and the language ids a dropped file may carry.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const known = ['javascript', 'js', 'mjs', 'cjs', 'typescript', 'ts', 'python', 'py', 'bash', 'sh', 'shell', 'rust', 'rs', 'json', 'yaml', 'yml', 'docker', 'dockerfile', 'make', 'makefile', 'html', 'Dockerfile'];
 
   // When asking which of them Shiki can highlight.
@@ -201,7 +172,7 @@ const UNKNOWN_LANGS = [
 for (const [lang, what] of UNKNOWN_LANGS) {
   test(`isKnownLang rejects ${what}`, async () => {
     // Given a loaded highlighter.
-    await readyHighlighter(DEFAULT_PALETTE);
+    await readyHighlighter(DEFAULT_PALETTE, IO());
 
     // When asking about the lang ${JSON.stringify(lang)}.
     const known = isKnownLang(lang);
@@ -216,7 +187,7 @@ for (const [lang, what] of UNKNOWN_LANGS) {
 test('highlightDual emits BOTH themes: light as inline color, dark as --shiki-dark', async () => {
   // Given a line of JavaScript and the default palette pair.
   // When highlighting it for both palettes.
-  const html = await highlightDual(CODE, 'javascript', DEFAULT_PALETTE);
+  const html = await highlightDual(CODE, 'javascript', DEFAULT_PALETTE, IO());
 
   // Then the one markup carries both halves, named after the palettes it was built for.
   assert.match(html, /^<pre class="shiki shiki-themes one-light sonokai"/);
@@ -228,31 +199,32 @@ test('highlightDual emits BOTH themes: light as inline color, dark as --shiki-da
 test('highlightDual colours a keyword with the scope colour the vendored theme gives it', async () => {
   // Given a line of JavaScript and the default palette pair.
   // When highlighting it for both palettes.
-  const html = await highlightDual(CODE, 'javascript', DEFAULT_PALETTE);
+  const html = await highlightDual(CODE, 'javascript', DEFAULT_PALETTE, IO());
 
   // Then `const` carries Sonokai's blue on the dark side — proof the vendored theme binds its scopes.
   assert.match(html, /--shiki-dark:#76CCE0/, '`const` is Sonokai blue');
 });
 
-test('the dark half of the pair decides the dark colours: a different tm= in the theme file changes them', async () => {
-  // Given the same code in the same "dark" slot, for two theme files that name different palettes.
-  const sonokai = await highlightDual(CODE, 'javascript', PAIR);
-  const monokai = await highlightDual(CODE, 'javascript', OTHER_DARK);
+test('the dark half of the pair decides the dark colours: a different theme folder\'s palette changes them', async () => {
+  // Given the same code in the same "dark" slot, for two dark theme folders with different palettes.
+  const sonokai = await highlightDual(CODE, 'javascript', PAIR, IO());
+  const github = await highlightDual(CODE, 'javascript', OTHER_DARK, IO());
+  const githubBg = themeColors(JSON.parse(readFileSync(paletteFile('github-dark'), 'utf8'))).bg;
 
   // When comparing the two renders.
-  const differs = sonokai !== monokai;
+  const differs = sonokai !== github;
 
-  // Then the dark colours follow the named palette, not the mode.
-  assert.equal(differs, true, 'a different tm= yields different markup');
-  assert.match(monokai, /shiki-themes one-light monokai"/, 'the named palette is the one used');
-  assert.match(monokai, /--shiki-dark-bg:#272822/, 'Monokai background, not Sonokai\'s');
-  assert.doesNotMatch(monokai, /--shiki-dark-bg:#2c2e34/, 'Sonokai\'s background is gone');
+  // Then the dark colours follow the folder's palette, not the mode.
+  assert.equal(differs, true, 'a different palette.json yields different markup');
+  assert.match(github, /shiki-themes one-light github-dark"/, 'the folder\'s palette is the one used');
+  assert.ok(github.includes(`--shiki-dark-bg:${githubBg}`), `GitHub Dark's background ${githubBg}, not Sonokai's`);
+  assert.doesNotMatch(github, /--shiki-dark-bg:#2c2e34/, 'Sonokai\'s background is gone');
 });
 
-test('the light half of the pair decides the light colours: a different tm= in the theme file changes them', async () => {
-  // Given the same code with the dark half held fixed, for two theme files that name different light palettes.
-  const oneLight = await highlightDual(CODE, 'javascript', PAIR);
-  const latte = await highlightDual(CODE, 'javascript', OTHER_LIGHT);
+test('the light half of the pair decides the light colours: a different theme folder\'s palette changes them', async () => {
+  // Given the same code with the dark half held fixed, for two light theme folders with different palettes.
+  const oneLight = await highlightDual(CODE, 'javascript', PAIR, IO());
+  const latte = await highlightDual(CODE, 'javascript', OTHER_LIGHT, IO());
 
   // When comparing the two renders.
   const differs = oneLight !== latte;
@@ -266,10 +238,10 @@ test('the light half of the pair decides the light colours: a different tm= in t
 test('highlightDual renders an unknown lang as plain text with its markup escaped', async () => {
   // Given source holding live HTML and a lang Shiki does not know.
   const langs = ['brainfuck', '', null, undefined];
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
 
   // When highlighting it for each such lang.
-  const htmls = await Promise.all(langs.map((lang) => highlightDual('<b> & "x"</b>', lang, DEFAULT_PALETTE)));
+  const htmls = await Promise.all(langs.map((lang) => highlightDual('<b> & "x"</b>', lang, DEFAULT_PALETTE, IO())));
 
   // Then nothing survives as a live tag — Shiki's own escaper turns the markup into entities.
   for (const [i, html] of htmls.entries()) {
@@ -281,10 +253,10 @@ test('highlightDual renders an unknown lang as plain text with its markup escape
 
 test('highlightDual emits no coloured token for empty input', async () => {
   // Given an empty source and a known lang.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
 
   // When highlighting it.
-  const html = await highlightDual('', 'python', DEFAULT_PALETTE);
+  const html = await highlightDual('', 'python', DEFAULT_PALETTE, IO());
 
   // Then there is no coloured span at all.
   assert.doesNotMatch(html, /<span style=/, 'empty input: no coloured tokens');
@@ -292,19 +264,19 @@ test('highlightDual emits no coloured token for empty input', async () => {
 
 test('highlightDualSync returns the same markup as highlightDual once the pair is loaded', async () => {
   // Given a pair that has been made ready.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
 
   // When highlighting the same code through the synchronous path.
   const sync = highlightDualSync(CODE, 'javascript', DEFAULT_PALETTE);
 
   // Then it is what the async path produced for that pair.
-  assert.equal(sync, await highlightDual(CODE, 'javascript', DEFAULT_PALETTE));
+  assert.equal(sync, await highlightDual(CODE, 'javascript', DEFAULT_PALETTE, IO()));
 });
 
 test('highlightDualSync throws when called before the highlighter is ready', async () => {
   // Given a fresh Node process, which imports the module but never readies the highlighter.
   const script = `const m = await import(${JSON.stringify(fileURLToPath(new URL('./docframe.js', import.meta.url)))});
-try { m.highlightDualSync('x', 'javascript', { light: 'one-light', dark: 'sonokai' }); process.exit(0); } catch (e) { process.stderr.write(e.message); process.exit(3); }`;
+try { m.highlightDualSync('x', 'javascript', { light: 'themes/one-light/palette.json', dark: 'themes/sonokai/palette.json' }); process.exit(0); } catch (e) { process.stderr.write(e.message); process.exit(3); }`;
 
   // When running it.
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
@@ -314,11 +286,117 @@ try { m.highlightDualSync('x', 'javascript', { light: 'one-light', dark: 'sonoka
   assert.match(r.stderr, /highlightDualSync before readyHighlighter\(\)/);
 });
 
+// ---------- the highlighter: ensurePalette ----------
+
+test('ensurePalette loads a palette by url, under the name of its theme folder', async () => {
+  // Given the url of a shipped palette whose JSON calls itself "Sonokai", and a fetch serving it.
+  const u = url('sonokai');
+
+  // When ensuring it is loaded.
+  const loaded = await ensurePalette(u, IO());
+
+  // Then it resolves to the url, and Shiki holds it under the FOLDER's name — so two themes
+  // whose palettes share a name cannot collide, and the pair stays a pair of urls.
+  assert.equal(loaded, u);
+  assert.equal(paletteJson({ light: null, dark: u }).dark?.name, 'sonokai');
+});
+
+test('ensurePalette resolves null and warns, naming the url, when the palette cannot be fetched', async () => {
+  // Given a url no server answers.
+  const log = [];
+
+  // When ensuring it is loaded, with console.warn captured.
+  const { value, warned } = await captureWarn(() => ensurePalette('themes/ghost/palette.json', IO(log)));
+
+  // Then it resolves null rather than throwing, and the warning names the url and the status.
+  assert.equal(value, null);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /palettes: themes\/ghost\/palette\.json could not be fetched \(404\)/);
+});
+
+test('ensurePalette resolves null and warns when the file is not a TextMate palette', async () => {
+  // Given a palette.json that parses but has no tokenColors array.
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ name: 'Junk', colors: {} }) });
+
+  // When ensuring it is loaded, with console.warn captured.
+  const { value, warned } = await captureWarn(() => ensurePalette('themes/junk/palette.json', { fetch: fetchImpl }));
+
+  // Then it resolves null, and the warning says what the file lacks.
+  assert.equal(value, null);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /themes\/junk\/palette\.json is not a TextMate palette/);
+});
+
+test('ensurePalette resolves null and warns when the file is not JSON at all', async () => {
+  // Given a palette.json that does not parse.
+  const fetchImpl = async () => ({ ok: true, json: async () => { throw new SyntaxError('Unexpected token < in JSON'); } });
+
+  // When ensuring it is loaded, with console.warn captured.
+  const { value, warned } = await captureWarn(() => ensurePalette('themes/junk/palette.json', { fetch: fetchImpl }));
+
+  // Then it resolves null, and the warning carries the parser's reason.
+  assert.equal(value, null);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /themes\/junk\/palette\.json could not be read — .*JSON/);
+});
+
+test('ensurePalette is cached: a palette already loaded is never fetched again', async () => {
+  // Given a log of every request, and a palette loaded twice through this fetch.
+  const log = [];
+  await ensurePalette(url('sonokai'), IO(log));
+  await ensurePalette(url('sonokai'), IO(log));
+
+  // When counting how often this fetch was asked for it.
+  const fetches = log.filter((u) => u === url('sonokai')).length;
+
+  // Then at most once — zero if an earlier test already loaded it, never a second time.
+  assert.ok(fetches <= 1, `fetched ${fetches} times`);
+});
+
+test(`readyHighlighter falls back to the mode's default palette for a half that fails, and resolves the pair actually loaded`, async () => {
+  // Given a pair whose dark half is a url nothing serves.
+  const pair = { light: url('one-light'), dark: 'themes/ghost/palette.json' };
+
+  // When readying the highlighter for it, with console.warn captured.
+  const { value, warned } = await captureWarn(() => readyHighlighter(pair, IO()));
+
+  // Then the dark half is the default dark palette instead, the light half is the one asked for,
+  // and the failure was warned once.
+  assert.deepEqual(value, { light: url('one-light'), dark: url('sonokai') });
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /themes\/ghost\/palette\.json/);
+});
+
+test('readyHighlighter keeps a good half and replaces only the failed one', async () => {
+  // Given a pair whose light half fails but whose dark half is a real palette.
+  const pair = { light: 'themes/ghost/palette.json', dark: url('github-dark') };
+
+  // When readying the highlighter for it, with console.warn captured.
+  const { value, warned } = await captureWarn(() => readyHighlighter(pair, IO()));
+
+  // Then only the light half was replaced — by the default light palette — and github-dark stayed.
+  assert.deepEqual(value, { light: url('one-light'), dark: url('github-dark') });
+  assert.equal(warned.length, 1);
+});
+
+test('highlightDualSync throws, naming the url, when a palette of the pair was never loaded', async () => {
+  // Given a pair whose dark palette was never ensured.
+  const pair = { light: url('one-light'), dark: 'themes/never/palette.json' };
+
+  // When the highlighter is ready for the light half alone and the pair is rendered synchronously.
+  await ensurePalette(url('one-light'), IO());
+  let threw = null;
+  try { highlightDualSync(CODE, 'javascript', pair); } catch (e) { threw = e.message; }
+
+  // Then it refuses rather than handing Shiki an unknown theme name, and the error names the url.
+  assert.match(threw, /palette not loaded \(themes\/never\/palette\.json\)/);
+});
+
 // ---------- colours derived from the palettes ----------
 
 test('proseFromTm derives the prose accents of a palette from that palette: heading, muted, code-bg', async () => {
   // Given the Sonokai palette, loaded.
-  await readyHighlighter(PAIR);
+  await readyHighlighter(PAIR, IO());
   const sonokai = paletteJson(PAIR).dark;
 
   // When deriving its prose accents.
@@ -332,7 +410,7 @@ test('proseFromTm derives the prose accents of a palette from that palette: head
 
 test('tmScopeColor returns the colour a palette gives a scope', () => {
   // Given the vendored Sonokai theme.
-  const theme = normaliseTheme(sonokaiJson());
+  const theme = normaliseTheme(sonokaiJson(), 'sonokai');
 
   // When looking up its comment scope.
   const color = tmScopeColor(theme, /comment/);
@@ -344,7 +422,7 @@ test('tmScopeColor returns the colour a palette gives a scope', () => {
 test('tmScopeColor returns null when the palette has no rule for the scope', () => {
   // Given the vendored Sonokai theme, and no theme at all.
   // When looking up a scope neither has a rule for.
-  const found = [tmScopeColor(normaliseTheme(sonokaiJson()), /no-such-scope/), tmScopeColor(null, /comment/)];
+  const found = [tmScopeColor(normaliseTheme(sonokaiJson(), 'sonokai'), /no-such-scope/), tmScopeColor(null, /comment/)];
 
   // Then there is no colour to use.
   assert.deepEqual(found, [null, null]);
@@ -379,8 +457,8 @@ test('mixHex returns null for input that is not a hex colour', () => {
 
 test('docColorVars derives every colour a frame carries from its palette pair — swap the pair, the variables change', async () => {
   // Given the default pair and a different one, both loaded.
-  await readyHighlighter(PAIR);
-  await readyHighlighter({ light: OTHER_LIGHT.light, dark: OTHER_DARK.dark });
+  await readyHighlighter(PAIR, IO());
+  await readyHighlighter({ light: OTHER_LIGHT.light, dark: OTHER_DARK.dark }, IO());
   const a = docColorVars(paletteJson(PAIR));
   const b = docColorVars(paletteJson({ light: OTHER_LIGHT.light, dark: OTHER_DARK.dark }));
 
@@ -390,14 +468,14 @@ test('docColorVars derives every colour a frame carries from its palette pair �
   // Then each pair yields its own colours — the background of each half is the palette's own.
   assert.equal(differs, true, 'a different pair yields different variables');
   assert.match(a, /--doc-bg-dark:#2c2e34;/);
-  assert.match(b, /--doc-bg-dark:#272822;/);
+  assert.match(b, /--doc-bg-dark:#24292e;/i, 'github-dark background for the dark half');
   assert.match(b, /--doc-bg-light:#eff1f5;/i, 'catppuccin-latte background for the light half');
 });
 
 test('docColorVars names all seven colours, for both halves, whichever pair is loaded', async () => {
   // Given the names the stylesheet remaps, and the variables of two different pairs.
-  await readyHighlighter(PAIR);
-  await readyHighlighter({ light: OTHER_LIGHT.light, dark: OTHER_DARK.dark });
+  await readyHighlighter(PAIR, IO());
+  await readyHighlighter({ light: OTHER_LIGHT.light, dark: OTHER_DARK.dark }, IO());
   const names = [...new Set([...docStyles({ prose: true }).matchAll(/--doc-([a-z-]+):var\(--doc-\1-(light|dark)\);/g)].map((m) => m[1]))].sort();
   const vars = [PAIR, { light: OTHER_LIGHT.light, dark: OTHER_DARK.dark }].map((p) => docColorVars(paletteJson(p)));
 
@@ -447,7 +525,7 @@ test('docStyles keeps each highlighted line as an inline-block, never a block, s
 
 test('buildDoc produces a sandbox-ready srcdoc carrying both palettes and the mode', async () => {
   // Given a rendered code block and the default pair, loaded.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
 
   // When building the frame for dark mode.
@@ -487,7 +565,7 @@ test('the mode remap applies to both the frame root and its body, for every colo
 
 test('buildDoc defaults to light mode when no mode is given', async () => {
   // Given a rendered code block and the default pair, loaded.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
 
   // When building the frame without a mode.
@@ -500,7 +578,7 @@ test('buildDoc defaults to light mode when no mode is given', async () => {
 
 test('buildDoc treats an unknown mode as light', async () => {
   // Given a rendered code block, the default pair, and a mode that is neither light nor dark.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
 
   // When building the frame for that mode.
@@ -512,7 +590,7 @@ test('buildDoc treats an unknown mode as light', async () => {
 
 test('buildDoc gives a prose frame the doc-prose body class and its stylesheet rules', async () => {
   // Given rendered markdown and the default pair, loaded.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
 
   // When building the frame as a prose frame.
@@ -525,7 +603,7 @@ test('buildDoc gives a prose frame the doc-prose body class and its stylesheet r
 
 test('buildDoc gives a code frame none of the prose rules', async () => {
   // Given a rendered code block and the default pair, loaded.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
 
   // When building the frame as a code frame.
@@ -537,7 +615,7 @@ test('buildDoc gives a code frame none of the prose rules', async () => {
 
 test('buildDoc embeds no script, whatever its kind', async () => {
   // Given a code body and a prose body, and the default pair, loaded.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
   const bodies = [['x', 'code'], ['<p>x</p>', 'prose']];
 
@@ -550,7 +628,7 @@ test('buildDoc embeds no script, whatever its kind', async () => {
 
 test('buildDoc leaves the body HTML in place, as given', async () => {
   // Given a rendered block of trusted markup and the default pair, loaded.
-  await readyHighlighter(DEFAULT_PALETTE);
+  await readyHighlighter(DEFAULT_PALETTE, IO());
   const pairJson = paletteJson(DEFAULT_PALETTE);
 
   // When building the frame around it.

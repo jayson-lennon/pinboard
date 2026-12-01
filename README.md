@@ -305,38 +305,51 @@ colours; a web page is rendered as its author wrote it.)
 
 ### Adding a theme
 
-A theme is one CSS file in the `themes/` folder — and that is all it is. Copy
-`themes/sonokai.css` (or any other theme), give it a unique file name, and edit the header
-comment and the colour variables:
+A theme is a **folder** in `themes/` with two files — and that is all it is:
+
+```
+themes/sepia/
+  theme.css      the header and the app's colour variables
+  palette.json   a TextMate theme: the colours inside text and markdown items
+```
+
+Copy `themes/sonokai/` (or any other theme), give the folder a unique name, and edit the two
+files. `theme.css` opens with a header comment and holds the colour variables:
 
 ```css
-/* theme name=Sepia mode=dark tm=sonokai */
+/* theme name=Sepia mode=dark */
 [data-theme="sepia"] {
   --bg: #2b2416;
   --bg-grid: #3a3122;
-  /* …every variable from themes/sonokai.css… */
+  /* …every variable from themes/sonokai/theme.css… */
 }
 ```
 
 `name=` is what the picker shows — quote it if it has spaces (`name="One Light"`), or
-the build refuses the file rather than shortening the label. `mode=` is `light` or `dark`. `tm=` names the
-**TextMate theme** used for every colour inside text and markdown items — code tokens, the
-panel's background and text, and a markdown document's links and accents. It may name any of
-the ~65 themes [Shiki](https://shiki.style/themes) publishes (`monokai`, `github-dark`,
-`catppuccin-latte`, `dracula`, `nord`, `one-light`, …) or `sonokai`. The shipped themes use
-`sonokai` for dark and `one-light` for light. A `tm=` that names nothing bundled falls back to
-a sensible default and says so in the browser console.
+the build refuses the file rather than shortening the label. `mode=` is `light` or `dark`.
+The selector's id must match the folder name, lower-cased.
 
-Nothing about a palette is tied to its mode: a dark theme may name a light palette and vice
-versa. Each palette is loaded only when a theme file asks for it, so a project with two themes
-never downloads the other sixty.
+`palette.json` is a **TextMate theme** — the format every VS Code theme ships as — and it
+colours every code token, the document's background and text, and a markdown document's links
+and accents. Take one from the [Shiki catalogue](https://shiki.style/themes) (its source
+links to each theme's JSON), from any VS Code extension's `themes/` folder, or write your
+own: the minimum is a `name`, `colors` with `editor.background` and `editor.foreground`,
+and a `tokenColors` array. Nothing about a palette is tied to its mode: a dark theme may
+carry a light palette and vice versa. Its palette is loaded only when a document needs it,
+so a project with two themes never fetches any other.
 
-Drop the file into `build/themes/` and reload the page: the server lists that folder
-and the app reads each file's header, so the new theme is in the picker at once — **no
+Drop the folder into `build/themes/` and reload the page: the server lists that folder
+and the app reads each theme's header, so the new theme is in the picker at once — **no
 rebuild needed**. (Developers put it in `themes/` so `npm run build` copies it; the
-build also checks it.) Every variable from `sonokai.css` must be defined; the build fails
-on a theme that misses one, and at runtime such a file is skipped with a warning in
-the browser console rather than breaking the app.
+build also checks it.) Every variable from `themes/sonokai/theme.css` must be defined, and
+`palette.json` must be a TextMate theme with a `tokenColors` array; the build fails
+on a theme that misses either, and at runtime such a theme's chrome is skipped or falls
+back to the default palette for its mode, with a warning in the browser console rather than
+breaking the app.
+
+A single loose `.css` file in `themes/` — the shape themes had before folders — is still a
+theme: it appears in the picker and its colours apply, and its documents use the default
+palette for its mode.
 
 ## Keyboard shortcuts
 
