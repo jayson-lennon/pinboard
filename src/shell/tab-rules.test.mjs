@@ -126,15 +126,14 @@ test('a copied tab name skips taken numbers: "A (copy)" and "A (copy) 2" taken g
 // ---------- tab timer ----------
 
 // The three stages against a 5-minute limit, each as a fraction of it. The cut-points are the
-// user's: green under half, yellow to 80%, red from there on — cyan was dropped.
+// user's: green under 70%, yellow to the limit, red at and past it.
 const MIN = 60_000;
 const STAGES = [
   ['zero elapsed is green', 0, 'green'],
-  ['just under half is green', 2.5 * MIN - 1, 'green'],
-  ['exactly half is yellow', 2.5 * MIN, 'yellow'],
-  ['just under 80% is yellow', 4 * MIN - 1, 'yellow'],
-  ['exactly 80% is red', 4 * MIN, 'red'],
-  ['at the limit is red', 5 * MIN, 'red'],
+  ['just under 70% is green', 3.5 * MIN - 1, 'green'],
+  ['exactly 70% is yellow', 3.5 * MIN, 'yellow'],
+  ['just under the limit is yellow', 5 * MIN - 1, 'yellow'],
+  ['exactly the limit is red', 5 * MIN, 'red'],
   ['one and a half times the limit is still red', 7.5 * MIN, 'red'],
 ];
 
@@ -149,18 +148,20 @@ for (const [what, ms, stage] of STAGES) {
 }
 
 test('timerColor uses the default limit when the limit is junk', () => {
-  // Given a NaN limit and an elapsed time that is just under half of the default 5 minutes
+  // Given a NaN limit and an elapsed time that is just under 70% of the default 5 minutes
   // When the timer colour is asked for
-  const got = timerColor(149_999, NaN);
+  const got = timerColor(209_999, NaN);
   // Then it reads as green, so a junk limit divides by 5 minutes and not by NaN
   assert.equal(got, 'green');
+  // And at 70% of the default it is yellow, so the cut really is on the default limit
+  assert.equal(timerColor(210_000, NaN), 'yellow');
 });
 
 test('timerColor treats a non-positive limit as the default', () => {
-  // Given a zero limit and an elapsed time that is exactly half of the default 5 minutes
+  // Given a zero limit and an elapsed time that is exactly 70% of the default 5 minutes
   // When the timer colour is asked for
-  const got = timerColor(150_000, 0);
-  // Then it reads as yellow, the stage for exactly half of 5 minutes
+  const got = timerColor(210_000, 0);
+  // Then it reads as yellow, the stage for exactly 70% of 5 minutes
   assert.equal(got, 'yellow');
 });
 
@@ -173,14 +174,16 @@ test('timerColor keys the stage on the tab\'s own limit, not a shared one', () =
 });
 
 test('timerColor reads a half-minute limit as thirty seconds', () => {
-  // Given twenty seconds elapsed against a half-minute limit — two thirds through, past the
-  // half-way cut and short of the 80% cut
+  // Given twenty seconds elapsed against a half-minute limit — two thirds through, short of
+  // the 70% cut
   // When the timer colour is asked for
   const got = timerColor(20_000, 0.5);
-  // Then it is yellow, so a decimal limit is a fraction of a minute and not zero
-  assert.equal(got, 'yellow');
-  // And twenty-five seconds, past the 80% cut, is red
-  assert.equal(timerColor(25_000, 0.5), 'red');
+  // Then it is green, so a decimal limit is a fraction of a minute and not zero
+  assert.equal(got, 'green');
+  // And twenty-two seconds, past the 70% cut of thirty, is yellow
+  assert.equal(timerColor(22_000, 0.5), 'yellow');
+  // And thirty seconds, the whole limit, is red
+  assert.equal(timerColor(30_000, 0.5), 'red');
 });
 
 const CLOCK = [

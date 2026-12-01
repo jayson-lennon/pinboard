@@ -263,9 +263,10 @@ test('shift-clicking any reset button zeroes every tab\'s timer', async ({ page,
 
 // Each stage against a one-minute limit, at the elapsed time that puts it there.
 const STAGES = [
-  ['under half the limit is green', 20_000, 'green'],
-  ['at half the limit is yellow', 40_000, 'yellow'],
-  ['at 80% of the limit is red', 50_000, 'red'],
+  ['under 70% of the limit is green', 20_000, 'green'],
+  ['at 70% of the limit is yellow', 42_000, 'yellow'],
+  ['just under the limit is still yellow', 59_000, 'yellow'],
+  ['at the limit is red', 60_000, 'red'],
 ];
 
 for (const [what, ms, stage] of STAGES) {
