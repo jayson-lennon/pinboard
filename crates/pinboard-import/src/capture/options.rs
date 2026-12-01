@@ -145,6 +145,28 @@ mod tests {
     use serde_json::json;
 
     use super::{default_capture, flag_value, kebab, load_capture_options, resolve_chromium};
+
+    #[rstest]
+    fn chromium_resolution_prefers_the_override_then_the_env_then_the_cli() {
+        // Given no override and no CHROME_PATH, resolving names no browser.
+        assert_eq!(resolve_chromium(None, None).expect("no browser"), None);
+
+        // Given CHROME_PATH set and no override, the env's browser is named.
+        assert_eq!(
+            resolve_chromium(None, Some("/some/chrome".into())).expect("env browser"),
+            Some("/some/chrome".into())
+        );
+
+        // Given an override that is a real file (this test binary) and CHROME_PATH set,
+        // the override wins over the env.
+        let executable = std::env::current_exe().expect("current exe");
+        let named = resolve_chromium(
+            Some(executable.to_string_lossy().into_owned()),
+            Some("/some/chrome".into()),
+        )
+        .expect("override");
+        assert_eq!(named, Some(executable.to_string_lossy().into_owned()));
+    }
     use pinboard_host::Project;
 
     /// Every key of `DEFAULT_CAPTURE` and the awkward shapes around it, checked against the

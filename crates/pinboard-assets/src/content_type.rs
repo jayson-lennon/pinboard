@@ -52,3 +52,33 @@ pub fn content_type_for(path: &str) -> String {
         base.to_owned()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        reason = "arranging a test fixture is the test's own claim"
+    )]
+
+    use rstest::rstest;
+
+    use super::content_type_for;
+
+    #[rstest]
+    #[case("x.mjs", "javascript")]
+    #[case("bundle.js", "javascript")]
+    #[case("styles.css", "text/css")]
+    #[case("data.json", "application/json")]
+    fn mjs_is_javascript(#[case] path: &str, #[case] expected: &str) {
+        // Given a path under the build output, or a media file.
+        // When the content type is looked up.
+        let got = content_type_for(path);
+
+        // Then .mjs is JavaScript, as the Python server sends it (its test asserts only
+        // that the type names javascript), and the text types carry the charset.
+        assert!(got.contains(expected), "{path}: {got}");
+        if expected.starts_with("text") || expected == "javascript" {
+            assert!(got.ends_with("; charset=utf-8"), "{path}: {got}");
+        }
+    }
+}

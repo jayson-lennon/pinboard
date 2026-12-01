@@ -151,7 +151,7 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
     if path.is_empty() {
         return error(StatusCode::BAD_REQUEST, "missing path", None);
     }
-    let full = expand_user(path);
+    let full = expand_user(path, std::env::var("HOME").ok().as_deref());
     if !full.is_absolute() {
         return error(StatusCode::BAD_REQUEST, "path must be absolute", None);
     }
@@ -174,10 +174,12 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
     }
 }
 
-/// `os.path.expanduser` for a leading `~`: `$HOME` replaces it. No `~user` lookup — the
-/// Python's did one, but no pinboard user pastes another account's home.
-fn expand_user(path: &str) -> std::path::PathBuf {
-    let home = std::env::var("HOME").ok();
+/// `os.path.expanduser` for a leading `~`: the home directory replaces it. No `~user`
+/// lookup — the Python's did one, but no pinboard user pastes another account's home. The
+/// home is a parameter so the expansion is pure and testable without touching the process
+/// environment (`std::env::set_var` is `unsafe` on edition 2024, and this crate forbids
+/// `unsafe`).
+fn expand_user(path: &str, home: Option<&str>) -> std::path::PathBuf {
     match (path.strip_prefix("~/"), path == "~") {
         (Some(rest), _) => home.map_or_else(
             || path.into(),
@@ -268,4 +270,34 @@ pub fn url_filename(url: &str, ctype: &str, exts: Option<&dyn Fn(&str) -> &'stat
 /// `os.path.splitext(seg)[1]` non-empty: a dot after the first character.
 fn has_extension(seg: &str) -> bool {
     seg.rfind('.').is_some_and(|i| i > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        reason = "arranging a test fixture is the test's own claim"
+    )]
+
+    use rstest::rstest;
+
+    use super::expand_user;
+
+    #[rstest]
+    #[case("~/tilde-file.txt", Some("/home/u"), "/home/u/tilde-file.txt")]
+    #[case("~", Some("/home/u"), "/home/u")]
+    #[case("/abs/file.txt", Some("/home/u"), "/abs/file.txt")]
+    #[case("~/tilde-file.txt", None, "~/tilde-file.txt")]
+    fn import_path_expands_a_leading_tilde(
+        #[case] path: &str,
+        #[case] home: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        // Given a pasted path and a HOME.
+        // When expanding it.
+        let full = expand_user(path, home);
+
+        // Then a leading ~ is the home directory; anything else is itself.
+        assert_eq!(full, std::path::PathBuf::from(expected));
+    }
 }
