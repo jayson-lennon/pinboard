@@ -709,11 +709,13 @@ class ImportJobTest(unittest.TestCase):
         with open(os.path.join(self.tmp, rel), "rb") as f:
             return f.read()
 
-    def start(self, url, name=None):
+    def start(self, url, name=None, scripts=False):
         """Start a job and return its id."""
         path = "/import?url=" + urllib.parse.quote(url) + "&job=1"
         if name:
             path += "&name=" + urllib.parse.quote(name)
+        if scripts:
+            path += "&scripts=1"
         status, body = self.post(path)
         self.assertEqual(status, 200, body)
         return json.loads(body)["job"]
@@ -748,7 +750,7 @@ class ImportJobTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         url, opts, executable = self.calls[0]
         self.assertEqual(url, self.url("/page"))
-        self.assertEqual(opts["blockScripts"], False)
+        self.assertEqual(opts["blockScripts"], True, "scripts are blocked by default: a snapshot, not a live app")
         self.assertEqual(opts["insertMetaCSP"], True)
         self.assertEqual(opts["loadDeferredContent"], True)
         self.assertEqual(executable, None)
@@ -951,16 +953,42 @@ class ImportJobTest(unittest.TestCase):
 
     def test_an_options_file_overrides_one_key_and_keeps_the_rest(self):
         with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
-            f.write('{"blockScripts": true}')
+            f.write('{"blockScripts": false}')
         opts, exe = self.server_mod.load_capture_options(self.tmp)
-        self.assertTrue(opts["blockScripts"])
+        self.assertFalse(opts["blockScripts"])
         self.assertEqual({k: v for k, v in opts.items() if k != "blockScripts"},
                          {k: v for k, v in self.server_mod.DEFAULT_CAPTURE.items() if k != "blockScripts"})
         self.assertIsNone(exe)
         # And the job uses it.
         job = self.start(self.url("/page"))
         self.wait(job)
-        self.assertTrue(self.calls[0][1]["blockScripts"])
+        self.assertFalse(self.calls[0][1]["blockScripts"])
+
+    def test_scripts_1_keeps_the_pages_scripts_for_that_job_only(self):
+        # Given the default (scripts blocked)
+        # When a job is started with scripts=1
+        job = self.start(self.url("/page"), scripts=True)
+        reply = self.wait(job)
+        # Then the runner was asked to keep scripts, and every other option is the default
+        self.assertEqual(reply["status"], "done")
+        opts = self.calls[0][1]
+        self.assertFalse(opts["blockScripts"])
+        self.assertEqual({k: v for k, v in opts.items() if k != "blockScripts"},
+                         {k: v for k, v in self.server_mod.DEFAULT_CAPTURE.items() if k != "blockScripts"})
+        # And the next job without the flag is back to blocked — the file's default is untouched
+        job = self.start(self.url("/page"))
+        self.wait(job)
+        self.assertTrue(self.calls[1][1]["blockScripts"])
+        # And the console line says which
+        self.assertIn("scripts kept", self.console())
+        self.assertIn("scripts blocked", self.console())
+
+    def test_scripts_1_wins_over_an_options_file_that_blocks_them(self):
+        with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:
+            f.write('{"blockScripts": true}')
+        job = self.start(self.url("/page"), scripts=True)
+        self.wait(job)
+        self.assertFalse(self.calls[0][1]["blockScripts"])
 
     def test_a_malformed_options_file_keeps_the_defaults(self):
         with open(os.path.join(self.tmp, "singlefile.json"), "w") as f:

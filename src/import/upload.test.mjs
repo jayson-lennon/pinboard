@@ -88,3 +88,15 @@ test('a first capture sends no name, so the server picks the file name', async (
   // Then the POST carries no name
   assert.equal(calls.find((c) => c.method === 'POST').url.includes('name='), false);
 });
+
+test('importByJob asks for scripts when told to', async () => {
+  // Given a job that finishes at once
+  const calls = [];
+  const fetch = async (q) => { calls.push(q); return { ok: true, status: 200, json: async () => (calls.length === 1 ? { job: 'j' } : { status: 'done', path: 'media/p.html', kind: 'page', type: 'text/html' }) }; };
+  // When a capture is started with scripts, and one without
+  await importByJob('https://e/p', { scripts: true, deps: { fetch } });
+  await importByJob('https://e/p', { deps: { fetch } });
+  // Then only the first start carries the flag
+  assert.match(calls[0], /&scripts=1$/);
+  assert.doesNotMatch(calls[2], /scripts/);
+});

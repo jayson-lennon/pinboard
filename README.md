@@ -79,7 +79,7 @@ Anything else on the clipboard is left alone.
 | Image (png, jpg, gif, webp, svg…) | The picture. |
 | Video (mp4, webm, mov…) | The clip, ready to be marked (see below). |
 | HTML file | The page, **live** — scripts run. Use a "SingleFile" capture of a web page, or any self-contained HTML file. |
-| Web address (pasted) | The link card at once (🌐 and the URL, with a spinner while it is fetched), then the captured page **live** — or the downloaded file. If the fetch fails the card stays: double-click it (or hold `Alt`) and click to open the address in a new browser tab. |
+| Web address (pasted) | The link card at once (🌐 and the URL, with a spinner while it is fetched), then the captured page — a snapshot, scripts removed — or the downloaded file. If the fetch fails the card stays: double-click it (or hold `Alt`) and click to open the address in a new browser tab. |
 | Markdown (`.md`, `.markdown`) | The rendered document — headings, lists, tables, links, fenced code — read-only. Links open in a new browser tab. |
 | Text (`.txt`) | The text in a monospaced font, wrapped. Plain: no colours. |
 | **Note** (`T`, or the **Note** button) | Editable text that lives in `board.json` — no file. See [Notes](#notes). |
@@ -162,9 +162,12 @@ run by pinboard's server instead.
   is downloaded as-is. The card then becomes the item — a live HTML item, or the file's item
   type — in the same place, at its top-left corner, and the board does not move. A capture
   takes a few seconds.
-- **What the capture keeps.** Scripts (the page stays live), lazy-loaded images, fonts. Frames
-  are removed, as are videos and audio. The saved page carries a Content-Security-Policy meta
-  tag, so it makes no further requests to the internet when it is shown.
+- **What the capture keeps.** The page as it stood when captured — lazy-loaded images, fonts
+  — with its scripts removed, so what you see is a faithful snapshot that nothing can re-run
+  or un-render on camera. (The scripts do run in the headless browser while the page loads;
+  that is how a page is rendered. Only the saved file has none.) Frames are removed, as are
+  videos and audio. The saved page carries a Content-Security-Policy meta tag, so it makes no
+  further requests to the internet when it is shown.
 - **When the page counts as loaded.** The headless browser waits for the network to go almost
   idle (at most two connections open for half a second), then 100 ms, and gives up waiting
   after 30 s — capturing whatever is there, as the SingleFile CLI does. SingleFile's own
@@ -173,10 +176,13 @@ run by pinboard's server instead.
 - **A failed capture** (the site refuses a headless browser, the page is too large, nothing
   answers) leaves the link card and shows one toast: *Could not capture <host>*. The server's
   console carries the reason.
-- **Download again.** Every item that came from an address remembers it. Double-click the item
-  (or hold `Alt`) to show its name chip, and a ↻ button beside the pushpin fetches the page
-  again over the same file — every item using that file updates. A plain HTML file you dropped
-  has no address and so no button.
+- **Download again, and scripts.** Every item that came from an address remembers it.
+  Double-click the item (or hold `Alt`) and a small bar appears at the item's **top-right**
+  (the name chip is at the top-left): a ↻ button that fetches the page again over the same
+  file — every item using that file updates — and a `scripts` checkbox. Tick the box and press
+  ↻ to capture the page *with* its scripts (for a page whose content only appears through
+  JavaScript); the tick stays on the item, saved with the board. A plain HTML file you dropped
+  has no address and so no bar. While a capture runs the bar shows a spinner at its right.
 - **Undo.** Pasting an address is one undo step: undo removes the item whether or the capture
   finished; the file stays in `media/`, like any removed item's file.
 - **Options.** A `singlefile.json` in the project folder overrides any SingleFile option by key

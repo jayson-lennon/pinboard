@@ -21,6 +21,9 @@ Endpoints:
                                a file (image, PDF, video, audio) is downloaded as bytes.
                                Optional &name=<file> writes that exact media/ name, so a
                                re-download overwrites the file every item already references.
+                               Optional &scripts=1 keeps the page's scripts in the capture;
+                               by default they are blocked and stripped (a faithful snapshot
+                               that cannot un-render itself when shown).
   GET  /import?job=<id>      -> {"status": "running"} | {"status": "done", "path", "kind",
                                "type"} | {"status": "error", "error"} — a finished job is
                                answered once, then 404.
@@ -98,7 +101,7 @@ DEFAULT_CAPTURE = {
     "removeUnusedStyles": True,
     "removeUnusedFonts": True,
     "removeFrames": True,
-    "blockScripts": False,
+    "blockScripts": True,
     "blockVideos": True,
     "blockAudios": True,
     "compressHTML": True,
@@ -423,10 +426,12 @@ class Handler(SimpleHTTPRequestHandler):
         if not url.lower().startswith(("http://", "https://")):
             return self._json(400, {"error": "unsupported scheme"})
         name = unquote((qs.get("name") or [""])[0]) or None
+        # scripts=1: the item asked for the page's scripts to be kept, over the default.
+        scripts = (qs.get("scripts") or [""])[0] == "1"
         job_id = secrets.token_hex(8)
         with JOBS_LOCK:
             JOBS[job_id] = {"status": "running"}
-        threading.Thread(target=run_job, args=(job_id, url, name), daemon=True).start()
+        threading.Thread(target=run_job, args=(job_id, url, name, scripts), daemon=True).start()
         _joblog(job_id, "start %s%s" % (url, ("  (overwriting %s)" % name) if name else ""))
         self._json(200, {"job": job_id})
 
@@ -571,7 +576,7 @@ def _human_size(n):
         n /= 1024.0
 
 
-def run_job(job_id, url, name=None):
+def run_job(job_id, url, name=None, scripts=False):
     """The thread body of a capture job: decide what the URL is, fetch it accordingly, and
     record the outcome under JOBS[job_id]. Every failure is one line on the console and an
     error status for the client; nothing here raises to the thread."""
@@ -580,9 +585,12 @@ def run_job(job_id, url, name=None):
         kind, ctype = probe(url)
         _joblog(job_id, "probing %s: %s" % (url, "page (%s)" % ctype if kind == "page" else "file (%s)" % ctype))
         opts, configured = load_capture_options(PROJECT)
+        if scripts:
+            # The item's own choice for this one capture; the options file stays the base.
+            opts["blockScripts"] = False
         executable = resolve_chromium(configured)
         if kind == "page":
-            _joblog(job_id, "running single-file (Chromium: %s)" % (executable or "the CLI's own search"))
+            _joblog(job_id, "running single-file (Chromium: %s, scripts %s)" % (executable or "the CLI's own search", "kept" if not opts["blockScripts"] else "blocked"))
             html = CAPTURE(url, opts, executable)
             if not isinstance(html, str) or not html.strip():
                 raise RuntimeError("empty capture")

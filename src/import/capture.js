@@ -32,7 +32,7 @@ export async function startCapture(item, url, { job, create, emit, toast, warn, 
   item.capturing = true;
   emit();
   try {
-    const r = await job(url, { name: fileOf(item) });
+    const r = await job(url, { name: fileOf(item), scripts: item.scripts === true });
     const to = r.kind === 'page' ? 'html' : typeFor(r.type)?.type;
     if (!to) throw new Error(`unsupported type ${r.type || '(none)'}`);
     let size;

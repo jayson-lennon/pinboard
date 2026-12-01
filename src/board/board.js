@@ -160,7 +160,8 @@ export class Board {
     const shield = document.createElement('div');
     shield.className = 'item-shield';
     const chip = this.makeFilenameChip(item);
-    w.append(content, shield, chip);
+    const bar = this.makeCaptureBar(item);
+    w.append(content, shield, chip, bar);
     w.addEventListener('pointerdown', (e) => this.onItemPointerDown(e, item));
     w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
     w.addEventListener('pointerenter', (e) => this.onItemEnter(e, item));
@@ -193,32 +194,54 @@ export class Board {
     // form 16px from the symbol font, and every candidate font draws it.
     pin.textContent = '\u{1F4CC}\u{FE0E}';
     pin.setAttribute('aria-label', 'Pin the file name');
-    // The re-download button, beside the pin: shown only for an item whose type offers the
-    // capture control and that remembers a web address (styleFilenameChip decides). It hands
-    // the item to the import slice through the host's `capture` cell — the board never names
-    // what a re-download does. Built once, like the pin; hidden until it applies.
-    // The spinner, in the pin's slot while the item's capture runs (CSS swaps them).
-    const spin = document.createElement('span');
-    spin.className = 'item-capture-spin';
-    spin.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('span');
+    name.className = 'item-filename-name';
+    box.append(pin, name);
+    chip.append(box);
+    for (const type of ['pointerdown', 'dblclick']) {
+      pin.addEventListener(type, (e) => e.stopPropagation());
+    }
+    pin.addEventListener('click', (e) => { e.stopPropagation(); this.togglePin(item); });
+    return chip;
+  }
+
+  // The capture bar: the row above the item at its TOP-RIGHT, a sibling of the filename
+  // chip (which sits top-left), shown for an item that came from a web address. It holds the
+  // re-download button, the `scripts` checkbox for the next capture, and — rightmost — the
+  // spinner while a capture runs. Built once per wrapper; styleCaptureControls decides what
+  // it shows. Its controls swallow the press for the same reason the pushpin does: a drag
+  // or a toggle of INTERACT must not start from them.
+  makeCaptureBar(item) {
+    const bar = document.createElement('div');
+    bar.className = 'item-capture-bar';
     const redo = document.createElement('button');
     redo.type = 'button';
     redo.className = 'item-redo';
     redo.textContent = '\u{21BB}\u{FE0E}';   // clockwise arrow, monochrome (see the pin)
     redo.setAttribute('aria-label', 'Download again from the web address');
-    redo.hidden = true;
     redo.title = 'Download again';
-    const name = document.createElement('span');
-    name.className = 'item-filename-name';
-    box.append(pin, spin, redo, name);
-    chip.append(box);
-    for (const type of ['pointerdown', 'dblclick']) {
-      pin.addEventListener(type, (e) => e.stopPropagation());
-      redo.addEventListener(type, (e) => e.stopPropagation());
+    const scripts = document.createElement('label');
+    scripts.className = 'item-scripts';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'item-scripts-box';
+    box.title = 'Keep the page\'s scripts in the capture (otherwise they are blocked and stripped)';
+    const text = document.createElement('span');
+    text.className = 'item-scripts-text';
+    text.textContent = 'scripts';
+    scripts.append(box, text);
+    const spin = document.createElement('span');
+    spin.className = 'item-capture-spin';
+    spin.setAttribute('aria-hidden', 'true');
+    bar.append(redo, scripts, spin);
+    for (const el of [redo, box]) {
+      for (const type of ['pointerdown', 'dblclick']) el.addEventListener(type, (e) => e.stopPropagation());
     }
-    pin.addEventListener('click', (e) => { e.stopPropagation(); this.togglePin(item); });
+    scripts.addEventListener('pointerdown', (e) => e.stopPropagation());
+    scripts.addEventListener('dblclick', (e) => e.stopPropagation());
     redo.addEventListener('click', (e) => { e.stopPropagation(); this.host.cell('capture')?.(item); });
-    return chip;
+    box.addEventListener('change', () => this.setScripts(item, box.checked));
+    return bar;
   }
 
   async mountView(item, w) {
@@ -379,11 +402,25 @@ export class Board {
   // spinner is visible on a link — and the re-download button on an item that remembers its
   // address. Both are the type's predicates over the item; the board only applies them.
   styleCaptureControls(w, item) {
-    const chip = w.querySelector('.item-filename');
     const { spinner, redo } = captureControls(item);
     w.classList.toggle('capturing', spinner);
-    const btn = chip?.querySelector('.item-redo');
-    if (btn) btn.hidden = !redo;
+    // The bar shows while a capture runs (for its spinner) and on an item with an address
+    // (for its button and checkbox); a dropped file with no address has neither.
+    const bar = w.querySelector('.item-capture-bar');
+    if (!bar) return;
+    bar.hidden = !(redo || spinner);
+    const box = bar.querySelector('.item-scripts-box');
+    if (box) {
+      box.checked = item.scripts === true;
+      box.disabled = spinner;
+    }
+  }
+
+  // Tick or untick the item's `scripts` box: a setting for its next capture, kept on the
+  // item and saved with the board. Not an undo step — it changes nothing on the board.
+  setScripts(item, on) {
+    if (on) item.scripts = true; else delete item.scripts;
+    this.host.emit('change');
   }
 
   // Pin or unpin one item's filename chip. The pin is a model field, so this is a normal

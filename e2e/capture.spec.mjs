@@ -16,10 +16,14 @@ test.skip(!CLI || !BROWSER, `single-file (${CLI || 'missing'}) and Chromium (${B
 const openPage = async (pinboard) => { pinboard.seedBoard([{ name: 'T' }]); await pinboard.openPage(); };
 const joinSelector = (id) => `.item[data-id="${id}"]`;
 const wrapper = (page, id) => page.locator(joinSelector(id));
-const firstItem = (page) => page.evaluate(() => { const [i] = document.getElementById('app').__pinboard.store.tab.items; return i ? { id: i.id, type: i.type, src: i.src, url: i.url } : null; });
+const firstItem = (page) => page.evaluate(() => { const [i] = document.getElementById('app').__pinboard.store.tab.items; return i ? { id: i.id, type: i.type, src: i.src, url: i.url, scripts: i.scripts } : null; });
 const camera = (page) => page.evaluate(() => { const c = document.getElementById('app').__pinboard.host.cell('camera'); return { x: c.x, y: c.y, scale: c.scale }; });
 const corner = (page, id) => page.evaluate((i) => { const el = document.querySelector(`.item[data-id="${i}"]`); return el.style.transform; }, id);
 const mediaFiles = (pinboard) => { try { return readdirSync(join(pinboard.root, 'media')).filter((n) => !n.startsWith('.')); } catch { return []; } };
+
+// Whether a saved page carries a script that does anything. With scripts blocked the core
+// empties each <script> rather than removing the node, so the test is for a body, not a tag.
+const hasScriptBody = (html) => /<script[^>]*>[^<]+<\/script>/.test(html) || /<script[^>]*\ssrc=/.test(html);
 
 // Wait until the item has become the given type (its wrapper carries the type class).
 const becameType = (page, id, type) => page.waitForFunction(([i, t]) => document.querySelector(`.item[data-id="${i}"]`)?.classList.contains(`item-${t}`), [id, type], { timeout: 60000 });
@@ -34,13 +38,17 @@ test('pasting a page URL places a link at once with a spinner, then the same ite
   await pasteClipboard(page, { text: pinboard.baseUrl + 'fixtures/page/index.html' });
   await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 5000 });
   const [id] = await page.evaluate(() => [...document.querySelectorAll('.item')].map((e) => e.dataset.id));
-  // Then at once there is a link item marked as capturing, with the spinner showing in its chip
+  // Then at once there is a link item marked as capturing, with the spinner showing in its
+  // capture bar at the top-right
   const w = wrapper(page, id);
   await expect(w).toHaveClass(/item-link/);
   await expect(w).toHaveClass(/capturing/);
-  await expect(w.locator('.item-capture-spin')).toBeVisible();
+  await expect(w.locator('.item-capture-bar .item-capture-spin')).toBeVisible();
   const cornerBefore = await corner(page, id);
-  // And when the capture lands, the same item is an html item whose frame shows the page
+  // And when the capture lands, the same item is an html item showing the page as it stood
+  // when captured. Its scripts ran in the headless browser while it loaded (that is how a
+  // page is captured), so the DOM is the post-script one — but none of them is in the file,
+  // so nothing re-runs on display
   await becameType(page, id, 'html');
   await expect(w).not.toHaveClass(/capturing/);
   const frame = w.locator('iframe.item-html');
@@ -57,7 +65,10 @@ test('pasting a page URL places a link at once with a spinner, then the same ite
   expect(it.src.startsWith('media/')).toBe(true);
   expect(it.src.endsWith('.html')).toBe(true);
   expect(it.url).toBe(pinboard.baseUrl + 'fixtures/page/index.html');
-  expect(readFileSync(join(pinboard.root, it.src), 'utf8')).toContain('Capture fixture page');
+  // And the saved file is a snapshot: the page's text, and no script in it
+  const saved = readFileSync(join(pinboard.root, it.src), 'utf8');
+  expect(saved).toContain('Capture fixture page');
+  expect(hasScriptBody(saved)).toBe(false);
 });
 
 // A captured page, saved, and the page left open: the arrangement three tests share.
@@ -97,6 +108,86 @@ test('undo after a capture removes the item in one entry and redo brings back th
   await expect(wrapper(page, id)).toHaveClass(/item-html/);
   expect((await firstItem(page)).type).toBe('html');
 });
+
+// ---------- the capture bar ----------
+
+test('the capture bar sits at the item\'s top-right, above its box, on the chip\'s row', async ({ page, pinboard }) => {
+  // Given a captured page in INTERACT (so the chip and the bar both show)
+  const id = await capturedPage(page, pinboard);
+  await enterInteract(page, id);
+  const w = wrapper(page, id);
+  // When the three boxes are measured
+  const item = await w.boundingBox();
+  const bar = await w.locator('.item-capture-bar').boundingBox();
+  const chip = await w.locator('.item-filename').boundingBox();
+  // Then the bar is flush with the item's right edge, entirely above its top edge
+  expect(Math.abs(bar.x + bar.width - (item.x + item.width))).toBeLessThanOrEqual(1);
+  expect(bar.y + bar.height).toBeLessThanOrEqual(item.y + 1);
+  // And on the same row as the chip, to its right, not overlapping it
+  expect(Math.abs((bar.y + bar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(6);
+  expect(bar.x).toBeGreaterThanOrEqual(chip.x + chip.width);
+  // And the chip holds only the pin and the name — the refresh control is in the bar
+  await expect(w.locator('.item-filename .item-redo')).toHaveCount(0);
+  await expect(w.locator('.item-capture-bar .item-redo')).toBeVisible();
+  // And the bar holds, left to right: the refresh button, the scripts checkbox, the spinner slot
+  const order = await w.locator('.item-capture-bar').evaluate((el) => [...el.children].map((c) => c.className));
+  expect(order).toEqual(['item-redo', 'item-scripts', 'item-capture-spin']);
+});
+
+test('the scripts box is unticked by default, and ticking it then refreshing captures the page with its scripts', async ({ page, pinboard }) => {
+  // Given a captured page in INTERACT, saved without scripts
+  const id = await capturedPage(page, pinboard);
+  await enterInteract(page, id);
+  const w = wrapper(page, id);
+  const box = w.locator('.item-scripts-box');
+  await expect(box).not.toBeChecked();
+  const { src } = await firstItem(page);
+  expect(hasScriptBody(readFileSync(join(pinboard.root, src), 'utf8'))).toBe(false);
+  // When the box is ticked and the refresh button pressed
+  await box.check();
+  await expect(box).toBeChecked();
+  const file = join(pinboard.root, src);
+  const mtimeBefore = statSync(file).mtimeMs;
+  await w.locator('.item-redo').click();
+  // Then the capture runs (spinner in the bar, rightmost) and the same file now holds the script
+  await expect(w).toHaveClass(/capturing/, { timeout: 5000 });
+  const spin = await w.locator('.item-capture-spin').boundingBox();
+  const scriptsBox = await w.locator('.item-scripts').boundingBox();
+  const redoBox = await w.locator('.item-redo').boundingBox();
+  expect(spin.x).toBeGreaterThanOrEqual(scriptsBox.x + scriptsBox.width);
+  expect(scriptsBox.x).toBeGreaterThanOrEqual(redoBox.x + redoBox.width);
+  await expect(w).not.toHaveClass(/capturing/, { timeout: 60000 });
+  await expect.poll(() => statSync(file).mtimeMs > mtimeBefore).toBe(true);
+  expect(hasScriptBody(readFileSync(file, 'utf8'))).toBe(true);
+  // And the tick is the item's, saved with the board, so a reload keeps it
+  expect((await firstItem(page)).scripts).toBe(true);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('.item').length === 1, null, { timeout: 10000 });
+  expect(pinboard.savedBoard().tabs[0].items[0].scripts).toBe(true);
+});
+
+test('a dropped html file has no capture bar: nothing to refresh', async ({ page, pinboard }) => {
+  // Given a plain html file dropped on the board
+  await openPage(pinboard);
+  const { dropFiles } = await import('./fixture.mjs');
+  await dropFiles(page, [{ name: 'widget.html', mimeType: 'text/html', buffer: readFileSync(new URL('../test/fixtures/widget.html', import.meta.url)) }]);
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 5000 });
+  const [id] = await page.evaluate(() => [...document.querySelectorAll('.item')].map((e) => e.dataset.id));
+  // When the item is put in INTERACT (the chip shows)
+  await enterInteract(page, id);
+  await wrapper(page, id).locator('.item-filename').waitFor({ state: 'visible' });
+  // Then its chip shows, and the bar stays hidden — the file has no address
+  await expect(wrapper(page, id).locator('.item-filename')).toBeVisible();
+  await expect(wrapper(page, id).locator('.item-capture-bar')).toBeHidden();
+});
+
+// Enter INTERACT for one item by double-clicking 60,50 into its box (the centre of a 960×640
+// item can be below the viewport, where a click reaches nothing).
+async function enterInteract(page, id) {
+  const bb = await wrapper(page, id).boundingBox();
+  await page.mouse.dblclick(bb.x + 60, bb.y + 50);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+}
 
 // ---------- the re-download button ----------
 

@@ -104,6 +104,11 @@ export const CAPTURE_FIELDS = {
   normalize: (it) => (typeof it?.url === 'string' && it.url ? { url: it.url } : {}),
   // Written only when set, so a board saved before the field existed stays byte-identical.
   serialize: (it) => (it.url ? { url: it.url } : {}),
+  // The item's own choice to keep the page's scripts in its capture. Absent means blocked,
+  // the default, so only a ticked box is written. A setting, not content: ticking it is not
+  // an undo step.
+  normalizeScripts: (it) => (it?.scripts === true ? { scripts: true } : {}),
+  serializeScripts: (it) => (it.scripts === true ? { scripts: true } : {}),
   // A duplicate has no running capture of its own: the job belongs to the original.
   copy: (item) => { const c = { ...item }; delete c.capturing; return c; },
 };
@@ -115,14 +120,14 @@ export function withCaptureFields(own = {}) {
   const ownSerialize = own.serialize || (() => ({}));
   const ownCopy = own.copy || ((item) => item);
   return {
-    normalize: (it, hl) => ({ ...ownNormalize(it, hl), ...CAPTURE_FIELDS.normalize(it) }),
-    serialize: (it) => ({ ...ownSerialize(it), ...CAPTURE_FIELDS.serialize(it) }),
+    normalize: (it, hl) => ({ ...ownNormalize(it, hl), ...CAPTURE_FIELDS.normalize(it), ...CAPTURE_FIELDS.normalizeScripts(it) }),
+    serialize: (it) => ({ ...ownSerialize(it), ...CAPTURE_FIELDS.serialize(it), ...CAPTURE_FIELDS.serializeScripts(it) }),
     copy: (item) => CAPTURE_FIELDS.copy(ownCopy(item)),
   };
 }
 
-// What a type offers in the filename chip row, declared on the contract so the board never
-// names a type: the capture control — a spinner while the item's capture runs, and a
-// re-download button on an item that remembers its address. Each is a predicate over the
-// item; the board applies the class and shows the button.
+// What a type offers in the capture bar (the row above the item, at its top-right), declared
+// on the contract so the board never names a type: a spinner while the item's capture runs,
+// and — on an item that remembers its address — a re-download button and the `scripts`
+// checkbox for it. Each is a predicate over the item; the board applies them.
 export const CAPTURE_CHIP = { capture: { spinner: (it) => it.capturing === true, redo: (it) => !!it.url } };

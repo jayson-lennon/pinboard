@@ -132,3 +132,14 @@ test('convertInPlace is a no-op for an unknown type', () => {
   // Then nothing changed
   assert.deepEqual(it, before);
 });
+
+test('convertInPlace keeps the capture fields the two types share', () => {
+  // Given a link that remembers its address and has its scripts box ticked
+  const it = normalizeItem({ type: 'link', src: 'https://e/p', url: 'https://e/p', scripts: true, x: 0, y: 0, w: 300, h: 60, rotation: 0 });
+  // When it is converted into an html item
+  convertInPlace(it, 'html', 'media/p.html', { w: 960, h: 640 });
+  // Then both fields are still there: they are the capture's, not the link type's own
+  assert.equal(it.type, 'html');
+  assert.equal(it.url, 'https://e/p');
+  assert.equal(it.scripts, true);
+});

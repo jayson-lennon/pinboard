@@ -131,7 +131,7 @@ test('a re-download names the item file so the server overwrites it', async () =
   // When the capture runs
   await startCapture(it, 'https://example.com/page', deps);
   // Then the job was asked to write that exact file
-  assert.deepEqual(log.jobArgs, [{ url: 'https://example.com/page', opts: { name: 'Page.html' } }]);
+  assert.deepEqual(log.jobArgs, [{ url: 'https://example.com/page', opts: { name: 'Page.html', scripts: false } }]);
   // And the item is unchanged in shape
   assert.equal(it.src, 'media/Page.html');
   assert.equal(it.type, 'html');
@@ -143,7 +143,7 @@ test('a first capture names no file, so the server picks the name', async () => 
   // When the capture runs
   await startCapture(link(), 'https://example.com/page', deps);
   // Then the job was asked with no name
-  assert.deepEqual(log.jobArgs[0].opts, { name: undefined });
+  assert.deepEqual(log.jobArgs[0].opts, { name: undefined, scripts: false });
 });
 
 test('a create that fails still converts, at the type default size', async () => {
@@ -174,4 +174,27 @@ test('fileOf is the media/ file name, and nothing for a URL src', () => {
   assert.equal(fileOf({ src: 'media/Page.html' }), 'Page.html');
   assert.equal(fileOf({ src: 'https://example.com/page' }), undefined);
   assert.equal(fileOf({ src: '' }), undefined);
+});
+
+test('a ticked scripts box is sent with the capture and survives the conversion', async () => {
+  // Given a link whose scripts box was ticked before its capture
+  const it = link();
+  it.scripts = true;
+  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  // When the capture runs
+  await startCapture(it, 'https://example.com/page', deps);
+  // Then the job was asked to keep scripts, and the html item still carries the tick
+  assert.equal(log.jobArgs[0].opts.scripts, true);
+  assert.equal(it.type, 'html');
+  assert.equal(it.scripts, true);
+});
+
+test('an unticked scripts box sends no flag', async () => {
+  // Given a link with the box unticked (the default: no field at all)
+  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  // When the capture runs
+  await startCapture(link(), 'https://example.com/page', deps);
+  // Then the job is told scripts: false, and nothing is written to the item
+  assert.equal(log.jobArgs[0].opts.scripts, false);
+  assert.equal('scripts' in link(), false);
 });

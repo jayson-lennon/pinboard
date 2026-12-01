@@ -68,3 +68,13 @@ test('an item being re-downloaded spins and hides the button', () => {
   // Then the spinner shows in place of the button
   assert.deepEqual(captureControls(it), { spinner: true, redo: false });
 });
+
+test('the scripts choice does not change what the rule shows', () => {
+  // Given a captured page with the scripts box ticked, and one without
+  const ticked = item('html', { src: 'media/p.html', url: 'https://e/p', scripts: true });
+  const plain = item('html', { src: 'media/p.html', url: 'https://e/p' });
+  // When the rule is applied to each
+  // Then both offer the bar's controls identically — the tick is the checkbox's own state,
+  // read from the item by the board, not a matter of what to show
+  assert.deepEqual(captureControls(ticked), captureControls(plain));
+});

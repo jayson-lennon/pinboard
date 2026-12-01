@@ -52,11 +52,12 @@ export const POLL_MS = 1000;
 // server's reason when the job fails, and with the HTTP status when the start is refused.
 //
 // `deps` is { fetch, setTimeout } so the unit tests drive the poll without a clock.
-export async function importByJob(url, { name, deps = {} } = {}) {
+export async function importByJob(url, { name, scripts, deps = {} } = {}) {
   const f = deps.fetch || fetch;
   const wait = deps.setTimeout || ((ms) => new Promise((r) => setTimeout(r, ms)));
   let q = `import?url=${encodeURIComponent(url)}&job=1`;
   if (name) q += `&name=${encodeURIComponent(name)}`;
+  if (scripts) q += '&scripts=1';
   const r = await f(q, { method: 'POST' });
   if (!r.ok) throw new Error(`import failed (${r.status})`);
   const { job } = await r.json();

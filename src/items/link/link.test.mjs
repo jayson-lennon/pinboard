@@ -212,6 +212,23 @@ test('a link serialises its url only when it has one', () => {
   assert.deepEqual(link.serialize({}), {});
 });
 
+test('a link normalised with scripts true keeps it, and anything else is dropped', () => {
+  // Given records with the box ticked, unticked, and junk
+  // When each is normalised
+  // Then only a literal true survives: absent is the default, blocked, and never written
+  assert.deepEqual(link.normalize({ scripts: true }), { scripts: true });
+  assert.deepEqual(link.normalize({ scripts: false }), {});
+  assert.deepEqual(link.normalize({ scripts: 'yes' }), {});
+});
+
+test('a link serialises scripts only when ticked', () => {
+  // Given a link with the box ticked and one without
+  // When each is serialised
+  // Then the field appears only when set
+  assert.deepEqual(link.serialize({ scripts: true }), { scripts: true });
+  assert.deepEqual(link.serialize({ scripts: false }), {});
+});
+
 test('a duplicated link is not marked as capturing', () => {
   // Given a link whose capture is running
   // When it is copied
@@ -220,4 +237,6 @@ test('a duplicated link is not marked as capturing', () => {
   assert.equal(c.capturing, undefined);
   assert.equal(c.url, 'https://example.com');
   assert.equal(c.id, 'a');
+  // And the scripts choice is a setting of the item, carried to the copy
+  assert.equal(link.copy({ scripts: true }).scripts, true);
 });
