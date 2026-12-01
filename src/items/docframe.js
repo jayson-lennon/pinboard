@@ -213,7 +213,8 @@ export function docColorVars(pairJson) {
 // `--shiki-dark` custom property (plus `--shiki-dark-bg` on the <pre>); [data-mode="dark"]
 // overrides the inline light values — the one place !important is warranted, since an
 // attribute selector cannot beat an inline style otherwise.
-// `prose` adds the markdown stylesheet; colours arrive as --doc-* variables on <body>.
+// `prose` adds the markdown stylesheet; colours arrive as --doc-* variables on <body>, so the
+// [data-mode] remap that picks one half of the pair applies to the root AND body — see base.
 export function docStyles({ prose = false } = {}) {
   const shiki = `
 .shiki { margin: 0; padding: 12px 14px; min-height: 100%; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; tab-size: 4; }
@@ -227,9 +228,11 @@ export function docStyles({ prose = false } = {}) {
   const base = `
 html, body { margin: 0; min-height: 100%; }
 body { background: var(--doc-bg); color: var(--doc-fg); overflow: auto; -webkit-text-size-adjust: 100%; }
-/* the frame carries both palettes (docColorVars); the mode picks one */
-[data-mode="light"] {${MODE_REMAP('light')}}
-[data-mode="dark"]  {${MODE_REMAP('dark')}}
+/* the frame carries both palettes (docColorVars) as inline variables on <body>; the remap
+   must therefore sit on body as well as the root — a rule on the root alone resolves the
+   variables to nothing, which left prose black on a dark board */
+[data-mode="light"], [data-mode="light"] body {${MODE_REMAP('light')}}
+[data-mode="dark"], [data-mode="dark"] body {${MODE_REMAP('dark')}}
 pre { white-space: pre; overflow: visible; }`;
   const wrap = `
 .doc-code pre { white-space: pre-wrap; word-break: break-word; }`;

@@ -229,6 +229,53 @@ test('document items follow the mode: a code item is light under a light app', a
   expect(r + g + b).toBeGreaterThan(600);
 });
 
+// The prose colours of a markdown frame come from --doc-* variables the stylesheet remaps by
+// [data-mode]. A remap that resolves to nothing leaves every prose element black — invisible
+// on a dark board — so these read the computed ink against the computed paper, in both modes.
+const rgb = (s) => (s.match(/\d+/g) || []).map(Number);
+const sum = (s) => rgb(s).reduce((a, v) => a + v, 0);
+const proseInk = (page) => inFrame(page, 0, (d) => getComputedStyle(d.querySelector('.doc-prose p')).color);
+const prosePaper = (page) => inFrame(page, 0, (d) => getComputedStyle(d.body).backgroundColor);
+// The palette is lazy-loaded: the body is transparent until its --doc-* variables resolve.
+const waitProsePainted = (page) => page.waitForFunction(() => { const d = document.querySelector('.item iframe')?.contentDocument; return d && getComputedStyle(d.body).backgroundColor !== 'rgba(0, 0, 0, 0)'; }, null, { timeout: 8000 });
+
+test('a markdown item on a dark board shows light prose on dark paper, never black', async ({ page, pinboard }) => {
+  // Given a markdown item on a dark board
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await dropAndWait(page, [NOTES], 1);
+  await waitProsePainted(page);
+  // When the computed prose ink and paper are read
+  const ink = await proseInk(page);
+  const paper = await prosePaper(page);
+  // Then the ink is lighter than the paper, and is not the black a failed remap falls back to
+  expect(ink).not.toBe('rgb(0, 0, 0)');
+  expect(sum(ink)).toBeGreaterThan(sum(paper));
+  // And the heading follows the same foreground as the paragraph
+  const h1 = await inFrame(page, 0, (d) => getComputedStyle(d.querySelector('h1')).color);
+  expect(h1).toBe(ink);
+});
+
+test('switching a dark board to light flips a markdown item\'s prose to dark ink on light paper, in place', async ({ page, pinboard }) => {
+  // Given a markdown item on a dark board, its prose ink read
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await dropAndWait(page, [NOTES], 1);
+  await waitProsePainted(page);
+  const darkInk = await proseInk(page);
+  // When the toggle is cycled to light mode (dark → system → light)
+  await clickModeTo(page, 'light');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  await page.waitForFunction((was) => { const d = document.querySelector('.item iframe')?.contentDocument; const p = d?.querySelector('.doc-prose p'); return p && getComputedStyle(p).color !== was; }, darkInk, { timeout: 8000 });
+  // Then the prose is dark ink on light paper
+  const lightInk = await proseInk(page);
+  const lightPaper = await prosePaper(page);
+  expect(sum(lightInk)).toBeLessThan(sum(lightPaper));
+  // And it is the same frame, never reloaded: still one item, still the same document
+  await expect(itemFrames(page)).toHaveCount(1);
+  expect(await inFrame(page, 0, (d) => d.querySelector('h1')?.textContent)).toBe('Release notes');
+});
+
 test('the light mode and the items survive a reload', async ({ page, pinboard }) => {
   // Given a light board with two document items
   pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
