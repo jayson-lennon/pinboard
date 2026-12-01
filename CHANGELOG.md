@@ -12,3 +12,4 @@
 - Add filename chip to imported items.
 - Add text notes
 - Add smooth zooming
+- PDFs now follow the board's theme: dark paper and ink on a dark board, with photos dimmed instead of inverted.
