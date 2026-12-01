@@ -285,6 +285,11 @@ Everything saves automatically, about a second after each change and whenever yo
 switch tabs or leave the page. There is no save button. The board is a single
 `board.json` file in the project folder; back up the folder and you have everything.
 
+If the server stops answering, a heartbeat raises a full-screen **Server offline.
+Restart pinboard server** overlay that blocks every key and click, so you cannot keep
+working on a board whose saves are failing. It lifts by itself the moment the server is
+back, and saves the board at that instant.
+
 ## Themes
 
 At the right end of the toolbar are two controls:

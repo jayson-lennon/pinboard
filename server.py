@@ -201,6 +201,15 @@ class Handler(SimpleHTTPRequestHandler):
             # — a folder holding theme.css, or a loose .css file — so dropping a new theme in
             # needs no rebuild. Returns each theme's css path and, when it has one, its palette.
             return self._themes_listing()
+        if path == "/ping":
+            # Liveness probe for the front end's heartbeat. No body, no disk, no cache: the
+            # only way this can fail is the server not being there to answer it. Before the
+            # static fallthrough so a project file named "ping" can never shadow it.
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if path == "/board.json" and not os.path.isfile(BOARD):
             # No board yet (fresh project): answer "no content" rather than a 404 so the
             # browser console stays clean on first load. The client starts empty.

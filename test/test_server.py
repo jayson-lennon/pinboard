@@ -200,6 +200,18 @@ class ServerTest(unittest.TestCase):
         self.post("/save", b'{"n": 1}')
         self.assertEqual(self.get("/board.json")[0], 200)   # once saved, it's a normal file
 
+    def test_ping_is_204_with_no_body(self):
+        status, headers, body = self.get("/ping")
+        self.assertEqual(status, 204, "the heartbeat's probe is answered 'alive, nothing to say'")
+        self.assertEqual(body, b"")
+        self.assertEqual(headers["Cache-Control"], "no-store", "a cached answer would hide a dead server")
+
+    def test_ping_answers_head_like_get(self):
+        req = urllib.request.Request(self.url("/ping"), method="HEAD")
+        with urllib.request.urlopen(req) as r:
+            self.assertEqual(r.status, 204)
+            self.assertEqual(r.read(), b"", "a HEAD never carries the body do_GET did not write")
+
     def test_missing_file_404(self):
         self.assertEqual(self.get("/media/nope.bin")[0], 404)
         self.assertEqual(self.get("/build/missing.js")[0], 404)
