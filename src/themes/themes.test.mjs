@@ -445,7 +445,7 @@ test('themes/ ships no index.json manifest', () => {
 
 // A fake fetch serving a virtual build/ out of a plain object keyed by app-root-relative url
 // ("themes/sepia/theme.css", "themes/sepia/palette.json", "themes/legacy.css"). The listing is
-// derived from the keys the way server.py derives it from the folder: a key ending in
+// derived from the keys the way the server derives it from the folder: a key ending in
 // /theme.css is a theme folder (with a palette when palette.json sits beside it), a bare
 // themes/*.css is a loose file. `listing` overrides the derived listing when a test needs the
 // server to disagree with the files (an entry it cannot serve, a malformed entry).
@@ -557,7 +557,7 @@ test('discover() takes a loose theme\'s id from its file name', async () => {
 
 test('discover() keeps the FIRST of two entries that spell one id, warns naming the other, and never shadows a palette by sort order', async () => {
   // Given a listing where a theme folder and a loose file both claim "sepia" — the folder
-  // (with its palette) listed first, as server.py lists it.
+  // (with its palette) listed first, as the server lists it.
   const files = { 'themes/sepia/theme.css': GOOD('Sepia'), 'themes/sepia/palette.json': PAL('Sepia'), 'themes/sepia.css': GOOD('Sepia') };
   const listing = [{ id: 'sepia', css: 'sepia/theme.css', palette: 'sepia/palette.json' }, { id: 'sepia', css: 'sepia.css', palette: null }];
 
@@ -646,7 +646,7 @@ const listingServer = (extra, log) => async (url) => {
 };
 
 test('discover() ignores a non-theme file in the folder', async () => {
-  // Given build/themes/ holding one theme folder and a readme.txt beside it — which server.py
+  // Given themes/ holding one theme folder and a readme.txt beside it — which the server
   // never lists — so the listing carries only the theme.
   const files = { 'themes/dark/theme.css': GOOD('Dark'), 'themes/readme.txt': 'not a theme' };
 

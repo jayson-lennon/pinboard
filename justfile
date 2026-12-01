@@ -77,15 +77,6 @@ e2e-one SPEC GREP="":
     scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
     echo '==> e2e-one green'
 
-# ---- test: python (the reference server, stdlib unittest) ----
-#
-# server.py stays in tree as the reference the Rust port is checked against until the port
-# is confirmed; this tier keeps its tests honest. It is NOT how the server is run — that
-# is `just serve`.
-[doc("The Python reference server's test tier: server.py and its CLI, via unittest discover. Not the way to run the server — see `just serve`.")]
-python-test:
-    python3 -m unittest discover -s test -p "test_*.py"
-
 # ---- test: everything, once ----
 
 # One suite run: every tier, full output captured to .test-output.log with a summary and

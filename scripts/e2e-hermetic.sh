@@ -7,7 +7,7 @@
 # proxy are all bypassed by that probe; the DnsOverHttpsMode policy that would stop it is read
 # only from a root-owned /etc path). A network namespace with no route is the one wall the
 # browser cannot argue with: the connect() is attempted and fails at the kernel. Everything
-# the tier needs — Playwright's browser, the per-worker server.py, the capture browser and
+# the tier needs — Playwright's browser, the per-worker pinboard binary, the capture browser and
 # the page it captures — talks over 127.0.0.1, which the namespace keeps; so the whole tier
 # goes inside, not the capture browser alone.
 #

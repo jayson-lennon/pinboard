@@ -30,10 +30,6 @@ target/debug/pinboard --help
 
 If the port is taken, the server says so and suggests the next one.
 
-> `server.py` is the previous server, kept in tree as the reference the Rust port is
-> checked against until the port is confirmed. It serves the same routes from a `build/`
-> folder on disk (`npm run build`, then `python3 server.py`); the binary needs neither.
-
 To capture web pages from pasted addresses (below), two more things must be on the machine:
 the [SingleFile CLI](https://github.com/gildas-lormeau/single-file-cli) (`npm install -g single-file-cli`,
 or `npx single-file` once so it is on the `PATH` as `single-file`) and a Chromium-based browser
