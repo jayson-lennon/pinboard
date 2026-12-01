@@ -1,9 +1,49 @@
-//! The static slice. Placeholder: routes land with the slice's port.
+//! The static slice: everything a GET or HEAD answers that is not another slice's route.
+//!
+//! A port of `server.py`'s `do_GET` and `_serve_file`. The lookup order is the Python's,
+//! with the embedded table standing where `build/` stood:
+//!
+//! 1. `/` is the embedded `index.html`.
+//! 2. `/ping` is a bodiless 204 �� before the fallthrough, so a project file named `ping`
+//!    can never shadow it.
+//! 3. `/board.json` with no board yet is a 204, so the browser console stays clean on a
+//!    fresh project; once saved it is an ordinary project file.
+//! 4. A project file at the path wins — `media/…`, `board.json`, or anything a user dropped
+//!    in the root. This is what let a user override one asset, and it still does.
+//! 5. Else an embedded asset. Else 404.
+//!
+//! `_serve_file` is reproduced whole: `Accept-Ranges`, `Cache-Control: no-cache`, the
+//! charset-carrying `Content-Type`, the one accepted `Range` form with its two different
+//! 416 answers, and 64 KiB chunks. A project file carries `Last-Modified` from its mtime;
+//! an embedded asset has no mtime and carries none (logged as a divergence).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use pinboard_host::SliceHost;
+mod serve;
 
-/// Mount the slice's routes. Placeholder until the slice's port.
-pub fn activate(_host: &mut SliceHost) {}
+use std::sync::Arc;
+
+use axum::routing::get;
+use pinboard_host::{Project, SliceHost};
+
+/// The slice's handler state: the project, shared by reference.
+#[derive(Clone)]
+pub struct StaticState {
+    project: Arc<Project>,
+}
+
+/// Mount the static routes. The slice owns `/`, `/ping`, and the catch-all every path no
+/// other slice claimed falls to. A HEAD shares the GET's resolution through its own route.
+pub fn activate(host: &mut SliceHost) {
+    let state = StaticState {
+        project: Arc::clone(host.project()),
+    };
+    host.mount(
+        axum::Router::new()
+            .route("/", get(serve::root).head(serve::root_head))
+            .route("/ping", get(serve::ping).head(serve::ping))
+            .route("/{*path}", get(serve::fallback).head(serve::fallback_head))
+            .with_state(state),
+    );
+}

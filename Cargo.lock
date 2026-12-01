@@ -811,11 +811,18 @@ name = "pinboard-static"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http-body-util",
+ "httpdate",
  "pinboard-assets",
  "pinboard-host",
+ "reqwest",
+ "rstest",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
+ "tower",
  "tracing",
 ]
 

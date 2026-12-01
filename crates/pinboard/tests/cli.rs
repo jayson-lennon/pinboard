@@ -279,7 +279,7 @@ fn an_empty_dir_serves_the_app() {
     // Then / answers 200 with the embedded index.html, and board.json answers 204.
     let response = reqwest::blocking::get(running.url("/")).expect("GET /");
     assert_eq!(response.status(), StatusCode::OK);
-    let board = reqwest::blocking::get(running.url("board.json")).expect("GET board.json");
+    let board = reqwest::blocking::get(running.url("/board.json")).expect("GET board.json");
     assert_eq!(board.status(), StatusCode::NO_CONTENT);
 }
 
