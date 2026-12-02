@@ -1,10 +1,10 @@
 // Unit tests for the board's pure transform geometry: snapshot, proportional resize,
-// rotation, the interact-modifier check, the cascade offset for centre-placed items, the
-// content bounds a recenter aims at, and the import-size reset.
+// rotation, the interact-modifier check, the item under a board point, the cascade offset for
+// centre-placed items, the content bounds a recenter aims at, and the import-size reset.
 // No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds, resetSize } from './geometry.js';
+import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, itemAt, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds, resetSize } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -572,4 +572,54 @@ test('resetSize returns null when the item has no import size', () => {
   const r = resetSize(it);
   // Then there is nothing to apply
   assert.equal(r, null);
+});
+
+// ---------- itemAt ----------
+
+test('itemAt resolves a point inside an unrotated item to that item', () => {
+  // Given an unrotated item
+  const it = { id: 'a', x: 100, y: 100, w: 200, h: 150, rotation: 0 };
+  // When a point inside its box is tested
+  const hit = itemAt([it], { x: 150, y: 150 });
+  // Then the item is returned
+  assert.equal(hit, it);
+});
+
+test('itemAt resolves a point outside every item to null', () => {
+  // Given an unrotated item
+  const it = { id: 'a', x: 100, y: 100, w: 200, h: 150, rotation: 0 };
+  // When a point above and left of it is tested
+  const hit = itemAt([it], { x: 50, y: 50 });
+  // Then nothing is hit
+  assert.equal(hit, null);
+});
+
+test('itemAt honours rotation about the item centre', () => {
+  // Given a wide item turned 90 degrees: its centre is (300,150) and its footprint is
+  // now x in [250,350], y in [-50,350] — tall and narrow
+  const it = { id: 'a', x: 100, y: 100, w: 400, h: 100, rotation: 90 };
+  // When a point inside the rotated footprint but below the unrotated box is tested
+  const hit = itemAt([it], { x: 300, y: 300 });
+  // Then the item is returned
+  assert.equal(hit, it);
+  // And a point inside the unrotated box but outside the rotated footprint misses
+  assert.equal(itemAt([it], { x: 450, y: 150 }), null);
+});
+
+test('itemAt picks the topmost of two overlapping items', () => {
+  // Given two items painted in array order, overlapping
+  const under = { id: 'u', x: 100, y: 100, w: 200, h: 200, rotation: 0 };
+  const over = { id: 'o', x: 200, y: 200, w: 200, h: 200, rotation: 0 };
+  // When a point in the overlap is tested
+  const hit = itemAt([under, over], { x: 250, y: 250 });
+  // Then the later item, which paints on top, wins
+  assert.equal(hit, over);
+});
+
+test('itemAt resolves null for an empty board', () => {
+  // Given no items
+  // When any point is tested
+  const hit = itemAt([], { x: 10, y: 10 });
+  // Then nothing is hit
+  assert.equal(hit, null);
 });

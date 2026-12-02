@@ -68,8 +68,16 @@ export const test = base.extend({
       await use({
       root: project.dir,
       baseUrl: project.baseUrl,
-      // Write the starting board. Call BEFORE openPage(). Returns the board written.
-      seedBoard: (tabs, board) => seedBoard(project.dir, tabs, board),
+      // Write the starting board. Call BEFORE openPage(). Returns the board written. The
+      // directory is recreated if a worker-scoped teardown landed between two of this
+      // worker's tests (seen once in 351); the flag it returns makes openPage restart the
+      // server, whose working directory the old one was. Stays synchronous: 206 callers do
+      // not await it, and the restart belongs to the one verb that is always awaited.
+      seedBoard: (tabs, board) => {
+        const full = seedBoard(project.dir, tabs, board);
+        if (full.revived) project.revived = true;
+        return full;
+      },
       // The board.json the app last saved.
       savedBoard: () => readBoard(project.dir),
       // Write a theme into the live project's themes/ (listed on the next load): a folder
@@ -78,6 +86,9 @@ export const test = base.extend({
       // Navigate and wait until the app has booted (the test hook exists and the rail is up).
       // `query` is an optional URL query string (e.g. '?debugHandles') for a boot-time flag.
       openPage: async ({ query = '' } = {}) => {
+        // A recreated project directory means the running server's cwd is a dir that no
+        // longer exists: restart it on the same port so /save lands in the new one.
+        if (project.revived) { project.revived = false; await project.restart(); }
         await page.goto(project.baseUrl + query, { waitUntil: 'load' });
         await page.waitForFunction(() => document.getElementById('app')?.__pinboard && document.querySelectorAll('#rail .tab').length > 0, null, { timeout: 10000 });
       },

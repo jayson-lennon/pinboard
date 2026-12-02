@@ -164,3 +164,20 @@ export function rotation(start, from, to, shiftKey) {
 export function modifierHeld(e, modifier) {
   return (modifier === 'alt' && e.altKey) || (modifier === 'ctrl' && e.ctrlKey) || (modifier === 'shift' && e.shiftKey) || (modifier === 'meta' && e.metaKey);
 }
+
+// The topmost item whose (possibly rotated) box contains a board-space point, or null.
+// Items are painted in array order (the board sets zIndex = index + 1), so the LAST match
+// wins. Rotation is about the item's centre: the point is un-rotated into the item's own
+// frame and compared against the unrotated box. Only the content box is tested — the chip
+// and control bar sit above it and are covered by the wrapper's own pointerenter instead.
+export function itemAt(items, point) {
+  let hit = null;
+  for (const it of items) {
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    const a = -(it.rotation || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const dx = point.x - cx, dy = point.y - cy;
+    const lx = dx * c - dy * s, ly = dx * s + dy * c;
+    if (Math.abs(lx) <= it.w / 2 && Math.abs(ly) <= it.h / 2) hit = it;
+  }
+  return hit;
+}

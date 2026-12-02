@@ -1288,3 +1288,235 @@ test('the resize grip paints over the rotation zone where they overlap, not unde
   expect(withZone.uniform).toBe(true);
   expect(without).toEqual(withZone);
 });
+
+// ---------- Alt-hold: every item's command bar; the item under the pointer interacted ----------
+
+// Two PDFs, dropped so they overlap on their right/left edges: each PDF's colour button
+// applies to every PDF, so both have a command bar to show. A drop point is the item's
+// TOP-LEFT corner; a PDF is 612×792 and the 200px tab rail owns x ≥ 1080 of the 1280px
+// viewport, so A at (40,80) spans x 40–652 and B at (460,80) spans x 460–1072. Their
+// centres are each inside one item only; EMPTY (20,400) is clear of both. The later drop, B,
+// paints on top where they overlap, which itemAt resolves deterministically.
+async function dropTwoWithBars(page, pinboard) {
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [PDF], { x: 40, y: 80 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
+  await dropFiles(page, [PDF], { x: 460, y: 80 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 2, null, { timeout: 10000 });
+  // The viewer boots asynchronously inside its frame; a click or wheel before it has lands
+  // on a blank frame. Wait on the viewer's own readiness, never a clock (same condition as
+  // pdf.spec's viewersReady).
+  await page.waitForFunction(() => {
+    const frames = [...document.querySelectorAll('iframe.item-pdf-frame')];
+    return frames.length === 2 && frames.every((f) => {
+      const a = f.contentWindow?.PDFViewerApplication;
+      return a?.pdfViewer?.pagesCount > 0 && !!a?.pdfViewer?.getPageView(0)?.canvas;
+    });
+  }, null, { timeout: 20000 });
+  const [a, b] = await items(page);
+  return { a, b, boxA: await box(page, a.id), boxB: await box(page, b.id) };
+}
+
+// Empty board for the two-PDF layout above: x < 40 is left of both items.
+const EMPTY = { x: 20, y: 400 };
+const wrapper = (page, id) => page.locator('.item[data-id="' + id + '"]');
+const barVisible = (page, id) => wrapper(page, id).locator('.item-control-bar').isVisible();
+
+test('holding Alt over empty board shows every item\'s command bar and outlines nothing', async ({ page, pinboard }) => {
+  // Given two PDFs with a bar each, nothing interacted, the pointer on empty board
+  const { a, b } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await expect(page.locator('#item-layer')).not.toHaveClass(/modifier-held/);
+  // When Alt is held
+  await page.keyboard.down('Alt');
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  // Then both command bars are visible
+  await expect.poll(() => barVisible(page, a.id)).toBe(true);
+  await expect.poll(() => barVisible(page, b.id)).toBe(true);
+  // And no item is in INTERACT: the amber outline is the interact mode's signal, not the hold's
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
+});
+
+test('with Alt held, moving onto an item outlines it amber while every bar stays shown', async ({ page, pinboard }) => {
+  // Given Alt held over empty board
+  const { a, b, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await page.keyboard.down('Alt');
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  // When the pointer moves onto the first item
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  // Then it is in INTERACT and outlined amber
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  const outline = await wrapper(page, a.id).locator('.item-content').evaluate((el) => getComputedStyle(el).outlineColor);
+  const amber = await page.evaluate(() => { const p = document.createElement('div'); p.style.outlineColor = 'var(--amber)'; document.body.append(p); const c = getComputedStyle(p).outlineColor; p.remove(); return c; });
+  expect(outline).toBe(amber);
+  // And the other item is not interacted, and both command bars are visible
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+  await expect.poll(() => barVisible(page, a.id)).toBe(true);
+  await expect.poll(() => barVisible(page, b.id)).toBe(true);
+});
+
+test('with Alt held, moving from one item to the next hands the outline over while every bar stays shown', async ({ page, pinboard }) => {
+  // Given Alt held with the first item under the pointer
+  const { a, b, boxA, boxB } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+  // When the pointer moves onto the second item
+  await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2);
+  // Then the first leaves INTERACT and the second enters it
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  // And both command bars are still visible
+  await expect.poll(() => barVisible(page, a.id)).toBe(true);
+  await expect.poll(() => barVisible(page, b.id)).toBe(true);
+});
+
+test('pressing Alt with the pointer already resting on an item outlines it without a pointer move', async ({ page, pinboard }) => {
+  // Given the pointer resting on an item from before, Alt not held
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  // When Alt is pressed and the pointer does not move
+  await page.keyboard.down('Alt');
+  // Then the item is in INTERACT at once — no nudge needed
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
+});
+
+test('releasing Alt clears every command bar and the outline at once', async ({ page, pinboard }) => {
+  // Given Alt held with an item outlined and both bars shown
+  const { a, b, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect.poll(() => barVisible(page, b.id)).toBe(true);
+  // When Alt is released, the pointer left where it is
+  await page.keyboard.up('Alt');
+  // Then no bar is visible and nothing is outlined
+  await expect(page.locator('#item-layer')).not.toHaveClass(/modifier-held/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  await expect.poll(() => barVisible(page, a.id)).toBe(false);
+  await expect.poll(() => barVisible(page, b.id)).toBe(false);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
+});
+
+test('a persistently interacted item keeps its command bar whatever Alt does, while the others follow Alt', async ({ page, pinboard }) => {
+  // Given the first item double-clicked into INTERACT, the second not
+  const { a, b, boxA, boxB } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.dblclick(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await expect.poll(() => barVisible(page, a.id)).toBe(true);
+  await expect.poll(() => barVisible(page, b.id)).toBe(false);
+  // When Alt is held and released with the pointer on the second item
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2);
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect.poll(() => barVisible(page, a.id)).toBe(true);
+  await expect.poll(() => barVisible(page, b.id)).toBe(true);
+  await page.keyboard.up('Alt');
+  // Then the first keeps its bar and its outline — persistent INTERACT is independent of Alt
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect.poll(() => barVisible(page, a.id)).toBe(true);
+  // And the second loses both
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+  await expect.poll(() => barVisible(page, b.id)).toBe(false);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
+});
+
+test('with Alt held over empty board the page mode stays board, and becomes interact once the pointer is over an item', async ({ page, pinboard }) => {
+  // Given Alt held over empty board, with the mode reading board
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await page.keyboard.down('Alt');
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
+  // When the pointer moves onto an item
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  // Then the mode reads interact
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
+  // And the item is in INTERACT
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+});
+
+test('with an item outlined by Alt, releasing Alt returns the page mode to board', async ({ page, pinboard }) => {
+  // Given Alt held with an item under the pointer, the mode reading interact
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
+  // When Alt is released, the pointer left where it is
+  await page.keyboard.up('Alt');
+  // Then the mode is board again
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
+});
+
+// ---------- Alt-hold into an iframe: focus moving into the board's own iframe is not a blur ----------
+
+test('with Alt held, clicking into a PDF keeps it in INTERACT and the bars shown, so a second click lands in the content', async ({ page, pinboard }) => {
+  // Given Alt held with a PDF under the pointer, outlined
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  // When the PDF is clicked — focus moves into its iframe, which blurs the parent window
+  await page.mouse.down(); await page.mouse.up();
+  // Then the item is still in INTERACT and every bar is still shown: focus moving into one
+  // of the board's own iframes is not the user leaving, and Alt is still down
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
+  // And the element under the pointer is the iframe, not the shield, so the next click
+  // reaches the content without a second press
+  const hit = await page.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y); return { shield: !!el?.classList?.contains('item-shield'), frame: !!el?.classList?.contains('item-pdf-frame') }; }, { x: boxA.x + boxA.width / 2, y: boxA.y + boxA.height / 2 });
+  expect(hit.shield).toBe(false);
+  expect(hit.frame).toBe(true);
+});
+
+test('with Alt held over a PDF, the wheel pages the PDF and leaves the board zoom alone', async ({ page, pinboard }) => {
+  // Given Alt held with a PDF under the pointer, clicked once so its viewer has focus
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  const before = await camera(page);
+  // When the wheel is turned over the PDF
+  await page.mouse.wheel(0, 600);
+  // Then the viewer advanced a page and the camera did not move
+  await expect.poll(() => page.evaluate((id) => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).page, a.id)).toBe(2);
+  expect(await camera(page)).toEqual(before);
+});
+
+// ---------- the INTERACT outline is drawn where it can be seen ----------
+
+test('an unselected PDF held under Alt shows the amber outline outside its edge, not tucked under the iframe', async ({ page, pinboard }) => {
+  // Given a PDF that is NOT selected (an empty-board click clears the drop's selection)
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.click(EMPTY.x, EMPTY.y);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/selected/);
+  // When Alt is held over it
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/selected/);
+  // Then the outline is amber, 2px, and at offset 0 — drawn on the edge, outside the opaque
+  // iframe. A negative offset would paint it beneath the viewer, where no test reading
+  // only the colour could tell.
+  const style = await wrapper(page, a.id).locator('.item-content').evaluate((el) => { const s = getComputedStyle(el); return { color: s.outlineColor, width: s.outlineWidth, offset: s.outlineOffset, style: s.outlineStyle }; });
+  const amber = await page.evaluate(() => { const p = document.createElement('div'); p.style.outlineColor = 'var(--amber)'; document.body.append(p); const c = getComputedStyle(p).outlineColor; p.remove(); return c; });
+  expect(style.color).toBe(amber);
+  expect(style.style).toBe('solid');
+  expect(style.width).toBe('2px');
+  expect(style.offset).toBe('0px');
+  await page.keyboard.up('Alt');
+});
