@@ -1,5 +1,5 @@
 // The shell slice's key rows, as pure data: tab keys, rename, hide-for-recording, the
-// shortcuts popup. Imports nothing, so app/bindings.js can read it from Node for the README check.
+// shortcuts popup. Imports nothing, so app/bindings.js can read it from Node for the integrity tests.
 export const KEY_ROWS = [
   { slice: 'shell', keys: ['n'], when: 'always', desc: 'New tab (inserted after the current tab)' },
   { slice: 'shell', keys: ['ctrl+shift+d'], when: 'always', desc: 'Duplicate the current tab (items, strokes and camera; inserted after it)' },

@@ -201,16 +201,6 @@ test('the PDF type binds exactly ctrl+pageup and ctrl+pagedown, both in the item
   assert.deepEqual(scopes, ['items', 'items']);
 });
 
-test('the PDF page keys carry their README descriptions', () => {
-  // Given the pdf contract's key rows.
-  const [prev, next] = pdf.keys;
-
-  // When reading their descriptions.
-  // Then they match the README table (check_keybinds enforces this).
-  assert.equal(prev.desc, 'Previous page of the selected PDF');
-  assert.equal(next.desc, 'Next page of the selected PDF');
-});
-
 test('ctrl+pagedown asks the board to show the next page of the selected PDF', () => {
   // Given a selected PDF on page 2 and a recording ctx.
   const calls = [];

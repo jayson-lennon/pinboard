@@ -1,5 +1,5 @@
 // The board slice's key rows, as pure data: the item verbs. Imports nothing, so
-// app/bindings.js can read it from Node for the README check. (The item TYPES add their
+// app/bindings.js can read it from Node for the integrity tests. (The item TYPES add their
 // own rows through the registry at activate time — see index.js.)
 export const KEY_ROWS = [
   { slice: 'board', keys: ['delete', 'backspace'], when: 'items', desc: 'Delete the selected item(s)' },

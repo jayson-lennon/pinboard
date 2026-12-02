@@ -90,7 +90,7 @@ test('while the popup is open, Shift+Delete does not remove a tab', async ({ pag
   expect(await tabCount(page)).toBe(2);
 });
 
-test('the popup lists every bound key, spelled the way the README spells it', async ({ page, pinboard }) => {
+test('the popup lists every bound key, spelled the way the keymap spells it', async ({ page, pinboard }) => {
   // Given the popup open
   pinboard.seedBoard([{ name: 'Tab 1' }]);
   await pinboard.openPage();
@@ -98,7 +98,7 @@ test('the popup lists every bound key, spelled the way the README spells it', as
   // When the keycaps on screen are collected and compared with the assembled rows
   const shown = await page.evaluate(() => [...document.querySelectorAll('.help-key')].map((k) => k.textContent).sort());
   // The expected list is the arrangement (read through the test hook on #app), spelled with
-  // the same rules the README generator uses; the keycaps on screen are the assertion.
+  // the same rules the popup's prettyKey uses; the keycaps on screen are the assertion.
   const expected = await page.evaluate(() => {
     const rows = document.getElementById('app').__pinboard.host.rows();
     const pretty = (k) => k.split('+').map((p) => ({ arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', pageup: 'Page Up', pagedown: 'Page Down' }[p] || (p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)))).join('+');

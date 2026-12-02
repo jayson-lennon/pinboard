@@ -56,7 +56,7 @@ There is no rule about _where_ a slice's files go, because the tree does not fol
 
 ### Keys Are Data
 
-Each slice declares its rows in its own `keys.js` as pure data: `{ keys, desc, when, run }`, with `when` being `'always'` or `'items'` (the latter runs only while something is selected). `src/app/bindings.js` assembles every slice's rows into one `BINDINGS` array, which is what `scripts/check_keybinds.mjs` reads and what README's keybind table must agree with exactly. The same assembled rows build the shortcuts popup (`src/shell/help.js`), so a `desc` is user-facing twice — in README and in the popup. Key names are lowercase, modifiers alphabetical (`ctrl+shift+z`). Never bind a key inline in a handler; add a row. A row's `run` is a pure function over the model, which is why it is unit-testable without a browser.
+Each slice declares its rows in its own `keys.js` as pure data: `{ keys, desc, when, run }`, with `when` being `'always'` or `'items'` (the latter runs only while something is selected). `src/app/bindings.js` assembles every slice's rows into one `BINDINGS` array, which is what the binding-integrity tests (`src/app/bindings.test.mjs`) validate. The same assembled rows build the shortcuts popup (`src/shell/help.js`), which is the one place a keybind is documented: nothing is checked against README. Key names are lowercase, modifiers alphabetical (`ctrl+shift+z`). Never bind a key inline in a handler; add a row. A row's `run` is a pure function over the model, which is why it is unit-testable without a browser.
 
 ### A View Never Throws for a Bad File
 
@@ -87,7 +87,6 @@ Important:
 
 - **Unit** — `node --test --test-randomize` over every `*.test.mjs` under `src/`, beside the module it tests, inside its slice. The run prints its seed; pin it with `node --test --test-randomize --test-random-seed=<n>`. No DOM, no build, about a second.
 - **E2E** — `@playwright/test` under `e2e/`, several workers, shuffled, no retries, no trace, no screenshots — nothing reads them, so they are cost without a gate. Every test gets its own browser context over a **project per worker**: a scratch folder holding only the fixtures, its own `board.json`, its own `media/`, and `singlefile.json`, served by its own `pinboard` binary on a free port — the app is embedded, so nothing is copied per worker. The isolation is structural, not a rule anyone has to remember. The whole tier runs inside a loopback-only network namespace (`scripts/e2e-hermetic.sh`, wrapped by every recipe that starts Playwright): no test can reach the live network, by construction rather than by discipline.
-- **Keybinds** — `scripts/check_keybinds.mjs`: README's table must agree exactly with the assembled bindings.
 - **Rust** — `cargo test --workspace`: the Rust server's own tests, every one an `#[rstest]` under the global `RSTEST_TIMEOUT` (`.cargo/config.toml`), so no runner hangs.
 
 ### The E2E Harness
@@ -129,8 +128,7 @@ When implementing features, locate each concern by convention rather than hardco
 **Adding a keybind to an existing slice:**
 
 1. **Add a row** to the slice's `keys.js`: `{ keys, desc, when, run }`, keys lowercase, modifiers alphabetical.
-2. **Paste the table** — `node scripts/check_keybinds.mjs --print-table` into README. `just check` fails until they agree.
-3. **Check the shortcuts popup** (`src/shell/help.js`, opened with `?`). It is built from the assembled rows, so the new key appears in it with no edit; what it needs from you is that the row reads well there: the `desc` is printed verbatim as the explanation a user sees, so write it as a phrase for them, not a table cell. If the row belongs to a **new slice or item type**, add it to `SECTION_ORDER` and `SECTION_TITLE` in that file, or it is appended last under a title made from its slice name. A **mouse gesture** is not a key row and is not picked up: add it to `MOUSE_GESTURES` there and to README's sentence of the same name.
+2. **Check the shortcuts popup** (`src/shell/help.js`, opened with `?`). It is built from the assembled rows, so the new key appears in it with no edit; what it needs from you is that the row reads well there: the `desc` is printed verbatim as the explanation a user sees, so write it as a phrase for them, not a table cell. If the row belongs to a **new slice or item type**, add it to `SECTION_ORDER` and `SECTION_TITLE` in that file, or it is appended last under a title made from its slice name. A **mouse gesture** is not a key row and is not picked up: add it to `MOUSE_GESTURES` there.
 
 **Adding a style rule:**
 

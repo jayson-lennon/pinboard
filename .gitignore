@@ -11,3 +11,4 @@ board.json.*
 .visual/
 .scratch/
 /target/
+*.tgz

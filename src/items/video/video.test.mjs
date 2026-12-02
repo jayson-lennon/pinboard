@@ -241,21 +241,6 @@ test('the video type binds exactly home, end and shift+home, all in the items sc
   assert.deepEqual(scopes, ['items', 'items', 'items']);
 });
 
-test('the video mark keys carry their README descriptions', () => {
-  // Given the video contract's key rows.
-  const [home, end, clear] = video.keys;
-
-  // When reading their descriptions.
-  const descs = [home.desc, end.desc, clear.desc];
-
-  // Then they match the README table (check_keybinds enforces this).
-  assert.deepEqual(descs, [
-    'Set the video start mark to the current playhead',
-    'Set the video end mark to the current playhead',
-    'Clear the video start/end marks',
-  ]);
-});
-
 // ---------- key actions (a plain fake ctx: { selectedItem(), view(id), emit(), toast() }) ----------
 
 // A fake board ctx plus a recording fake view. Nothing here touches the DOM: the key actions
