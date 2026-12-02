@@ -20,7 +20,7 @@ import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-g
 import { normalizeItem } from '../core/state.js';
 import { mountView as mountItem, isFileSrc, types as registeredTypes, byName } from '../items/index.js';
 import * as ops from './items.js';
-import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize } from './geometry.js';
+import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize, itemAt } from './geometry.js';
 import { handlesFor, isRotate } from './handles.js';
 import { controlBarState } from './chip.js';
 
@@ -38,6 +38,8 @@ export class Board {
     this.selected = new Set();  // item ids
     this.interacted = null;     // item id with persistent interact (double-click)
     this.hoverInteract = null;  // item id while modifier held over it
+    this.modifierHeld = false;  // the interact modifier is down: every item shows its command bar
+    this.pointerBoard = null;   // last pointer position in BOARD space, so Alt-down can hit-test without a move
     this.spotlight = false;     // screen state, like INTERACT: never written to the store
     this.tool = 'select';
     this.modifier = CONFIG.interactModifier;
@@ -74,6 +76,7 @@ export class Board {
       this.camera = new Camera(this.store.tab.camera);
       this.setSpotlight(false);
       this.selected.clear(); this.interacted = null; this.hoverInteract = null;
+      this.modifierHeld = false; this.pointerBoard = null; this.layer.classList.remove('modifier-held');
       this.teardown(); this.render(); this.applyCamera();
       this.host.setMode('BOARD');
       return;
@@ -502,14 +505,18 @@ export class Board {
     this.styleControlBar(w, item);
   }
 
-  // Refresh the item control bar from the model: whether it is shown at all (the chip rule,
-  // chip.js), and what each of its controls reads. Run on every render, so undo, a modifier
-  // hold, a duplicate and a click on the bar itself all come out right with no extra wiring
-  // — the model is the only source. Each control is found by data-ctl, so the board never
-  // knows which one it is painting.
+  // Refresh the item control bar from the model: whether its type has anything to show at
+  // all (the `unused` rule, chip.js), whether a status is capturing, and what each of its
+  // controls reads. Whether it is SHOWN is not decided here — the stylesheet's rule over
+  // the modifier-held / interacted / pinned / capturing classes owns that, so a modifier
+  // hold lights every bar with no per-item pass. Run on every render, so undo, a duplicate
+  // and a click on the bar itself all come out right with no extra wiring — the model is
+  // the only source. Each control is found by data-ctl, so the board never knows which one
+  // it is painting.
   styleControlBar(w, item) {
-    const state = controlBarState(item, { interact: this.isInteract(item) });
-    w.classList.toggle('controlbar-visible', state.visible);
+    const state = controlBarState(item);
+    // Both flags land on the WRAPPER, where the stylesheet's visibility selectors read them.
+    w.classList.toggle('controlbar-unused', state.unused);
     w.classList.toggle('capturing', state.capturing);
     const bar = w.querySelector('.item-control-bar');
     if (!bar) return;
@@ -712,11 +719,10 @@ export class Board {
     const on = this.isInteract(item);
     w.classList.toggle('interact', on);
     this.views.get(item.id)?.setInteract?.(on);
-    // The control bar's visibility is a function of this same state, but it is COMPUTED
-    // (the chip rule) rather than read off a class — so it must be recomputed here, the
-    // one place interact changes without a render (the modifier hold), or an Alt-held item
-    // would show its chip and not its bar.
-    w.classList.toggle('controlbar-visible', controlBarState(item, { interact: on }).visible);
+    // The command bar's visibility is NOT set here: it is one stylesheet rule over three
+    // independent conditions (the modifier held board-wide, this item interacted, this item
+    // pinned, a status capturing), so an Alt transition lights every bar with no per-item
+    // recomputation. See board.css, the `.item-filename` and `.item-control-bar` rules.
     if (on) this.positionControlBar(w, item);
     // Alt-hold (hoverInteract) must unlock the SAME ancestor chain as persistent
     // INTERACT: Blink will not let a span re-enable selection under a
@@ -726,11 +732,73 @@ export class Board {
     document.documentElement.dataset.interact = any ? '1' : '0';
   }
 
+  // The single writer of the board-wide flag. The flag drives one class on the item layer,
+  // which the stylesheet reads to show every item's command bar at once; it also decides
+  // whether the item under the pointer is in INTERACT, so a change re-resolves that.
+  setModifierHeld(held) {
+    held = !!held;
+    if (held === this.modifierHeld) return;
+    this.modifierHeld = held;
+    this.layer.classList.toggle('modifier-held', held);
+    this.resolveHoverInteract();
+  }
+
+  // The single writer of hoverInteract. The rule lives in resolveHoverInteract; this only
+  // lands a value and tells the views. It is also the one place the Alt path touches the
+  // page mode: INTERACT while anything is outlined, BOARD when nothing is — except that an
+  // active drawing tool owns the mode and must not be clobbered (the draw slice recomputes
+  // it from the persistent `interacted` cell on a tool switch, which is left untouched).
+  setHoverInteract(id) {
+    id = id ?? null;
+    if (id === this.hoverInteract) return;
+    const prev = this.hoverInteract && this.itemById(this.hoverInteract);
+    const wasAny = !!this.interacted || !!this.hoverInteract;
+    this.hoverInteract = id;
+    if (prev) this.updateInteractClass(prev);
+    if (id) this.updateInteractClass(this.itemById(id));
+    const nowAny = !!this.interacted || !!this.hoverInteract;
+    if (wasAny !== nowAny && this.host.mode !== 'DRAW') this.host.setMode(nowAny ? 'INTERACT' : 'BOARD');
+  }
+
+  // The one rule: the item under the pointer is in INTERACT while the modifier is held,
+  // and nothing is otherwise. Persistent INTERACT (double-click) is a separate field and
+  // is never written here. The hit-test is what makes Alt-down with a still pointer work
+  // (no pointerenter fires for a pointer that never moved) and what keeps the outline on
+  // the item now under the pointer after a pan or zoom.
+  resolveHoverInteract() {
+    const want = this.modifierHeld && this.pointerBoard ? itemAt(this.store.tab.items, this.pointerBoard) : null;
+    this.setHoverInteract(want?.id ?? null);
+  }
+
+  // Alt released while another window had focus never delivers its keyup, so the window
+  // blur clears the board-wide state rather than leaving every bar stuck on.
+  clearModifier() {
+    this.pointerBoard = null;
+    this.setModifierHeld(false);
+    this.resolveHoverInteract();
+  }
+
+  // The pointer's board position, recorded from every pointer event the board already
+  // receives. Registered before the drag listeners in bind(), because onPointerMove returns
+  // early when nothing is being dragged and this must run always.
+  onPointerTrack(e) {
+    this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+    this.resolveHoverInteract();
+  }
+
   onItemEnter(e, item) {
-    if (this.held(e)) { this.hoverInteract = item.id; this.updateInteractClass(item); }
+    this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+    this.setModifierHeld(this.held(e));
+    // The browser already hit-tested this enter, and the chip's hover reach is part of this
+    // wrapper, so the event is authoritative about WHICH item — the box hit-test below the
+    // chip would miss it. (Holding Alt and moving up into the chip must keep the pushpin
+    // clickable; see text.spec.)
+    this.setHoverInteract(this.modifierHeld ? item.id : null);
   }
   onItemLeave(item) {
-    if (this.hoverInteract === item.id) { this.hoverInteract = null; this.updateInteractClass(item); }
+    // Resolve from the tracked pointer: into empty board → null; into another item → that
+    // item's own enter sets it. Doing nothing would leave a stale outline behind.
+    if (this.hoverInteract === item.id) this.resolveHoverInteract();
   }
   onItemDblClick(e, item) {
     e.preventDefault();
@@ -747,17 +815,10 @@ export class Board {
   }
 
   // Called on every keydown/keyup so Alt-hold is tracked even when the pointer has not moved.
+  // The flag change re-resolves the hover from the tracked pointer position, which is what
+  // puts the outline on the item under a still pointer the instant Alt goes down.
   syncModifier(e) {
-    const held = this.held(e);
-    const under = this.layer.querySelector(':hover .item, .item:hover');
-    const id = under?.dataset.id;
-    const want = held && id ? id : null;
-    if (want !== this.hoverInteract) {
-      const prev = this.hoverInteract && this.itemById(this.hoverInteract);
-      this.hoverInteract = want;
-      if (prev) this.updateInteractClass(prev);
-      if (want) this.updateInteractClass(this.itemById(want));
-    }
+    this.setModifierHeld(this.held(e));
   }
 
   // ---------- selection ----------
@@ -787,10 +848,20 @@ export class Board {
     // In interact mode (persistent, or modifier held over this item) the content gets
     // real events — but the shield is still above the content, so route by toggling CSS
     // pointer-events (see styles: .item.interact .item-shield { pointer-events: none }).
-    // Here: if this item is interacted and the modifier is NOT held, do nothing.
+    // Here: this item is persistently interacted and the modifier is not held → the
+    // content owns the press, nothing for the board to do.
     if (this.interacted === item.id && !this.held(e)) return;
-    // Alt+click (modifier held) while NOT interacted: drop the shield for this item.
-    if (this.held(e) && !this.interacted) { this.hoverInteract = item.id; this.updateInteractClass(item); return; }
+    // Modifier held: the press belongs to the item's content. Resolve the hover first so
+    // the item under the pointer carries .interact (shield down) even if no pointermove
+    // has landed since Alt went down. There is deliberately no "unless something else is
+    // persistently interacted" guard: a persistent INTERACT on one item does not stop a
+    // second item under the pointer from being interacted too.
+    if (this.held(e)) {
+      this.setModifierHeld(true);
+      this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+      this.resolveHoverInteract();
+      return;
+    }
     e.stopPropagation();
     const id = item.id;
     if (!this.selected.has(id)) { this.selected = new Set([id]); this.setInteracted(null); this.render(); }
@@ -902,6 +973,11 @@ export class Board {
 
   // ---------- pointer: board (pan / middle-drag / empty click) ----------
   bind() {
+    // Pointer tracking first: it must see every event, while the drag listener below
+    // returns early when nothing is being dragged.
+    this.dom.addEventListener('pointermove', (e) => this.onPointerTrack(e));
+    this.dom.addEventListener('pointerdown', (e) => this.onPointerTrack(e));
+    this.dom.addEventListener('pointerleave', () => { this.pointerBoard = null; this.resolveHoverInteract(); });
     this.dom.addEventListener('pointerdown', (e) => this.onBoardDown(e));
     this.dom.addEventListener('pointermove', (e) => this.onPointerMove(e));
     this.dom.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -1066,6 +1142,10 @@ export class Board {
     if (scaleChanged || toolbar) {
       if (!this._handlesRaf) this._handlesRaf = requestAnimationFrame(() => { this._handlesRaf = 0; this.renderSelection(); });
     }
+    // The camera moved under a pointer that may not have moved, so the item now under it
+    // can be a different one: keep the Alt outline on the right item. A no-op unless the
+    // modifier is held (resolveHoverInteract early-returns on an unchanged null).
+    this.resolveHoverInteract();
   }
 
   persistCamera() {
