@@ -1,7 +1,7 @@
-// The binding table's integrity, against the ASSEMBLED rows (app/bindings.js). Each test is
+// The binding table's integrity, against the ASSEMBLED bindings (app/bindings.js). Each test is
 // one rule from AGENTS.md's invariants: well-formed keys, no double binds, every key
 // reachable from a real KeyboardEvent, Space/Enter/Tab never bound, browser chords left
-// alone. These tests are what make a new key row safe to add in any slice.
+// alone. These tests are what make a new key binding safe to add in any slice.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BINDINGS } from './bindings.js';
@@ -23,15 +23,15 @@ const everyKey = () => BINDINGS.flatMap((b) => b.keys.map((k) => ({ k, desc: b.d
 
 test('every binding has a description', () => {
   // Given the assembled table
-  // When each row is read
-  // Then every row carries a description longer than three characters
+  // When each binding is read
+  // Then every binding carries a description longer than three characters
   for (const b of BINDINGS) assert.ok(b.desc && b.desc.length > 3, `binding ${b.keys} needs a description`);
 });
 
 test('every binding is in a known scope', () => {
   // Given the assembled table and the registry's type list
   const typeNames = types().map((t) => t.type);
-  // When each row's scope is read
+  // When each binding's scope is read
   // Then it is canvas, always, selected, or a registered item type's name
   for (const b of BINDINGS) {
     assert.ok(isScope(b.when), `malformed scope on ${b.keys}: ${b.when}`);
@@ -58,15 +58,15 @@ test('no key is bound twice in the same scope', () => {
   }
 });
 
-test('a key that fires under a type scope is bound by at most one row there', () => {
+test('a key that fires under a type scope is bound by at most one binding there', () => {
   // Given the assembled table and every registered type's scope
   // When each type scope is resolved the way a key press is
-  // Then every key bound in it resolves to exactly one row
-  const rows = BINDINGS;
-  for (const t of types()) for (const b of rows) {
+  // Then every key bound in it resolves to exactly one binding
+  const bindings = BINDINGS;
+  for (const t of types()) for (const b of bindings) {
     if (!b.keys.length) continue;
     for (const k of b.keys) {
-      const hits = rows.filter((r) => r.keys.includes(k) && scopeMatches(r.when, t.type));
+      const hits = bindings.filter((r) => r.keys.includes(k) && scopeMatches(r.when, t.type));
       assert.ok(hits.length <= 1, `key ${k} fires ${hits.length} times in the ${t.type} scope`);
     }
   }
@@ -145,18 +145,18 @@ test('a selected-scoped key still fires while an item is interacted', () => {
 test('the video mark keys are found only in the video scope', () => {
   // Given the assembled table
   // When "home" is looked up in the canvas, selected, and video scopes
-  // Then only the video scope finds a row, and it is the video's
+  // Then only the video scope finds a binding, and it is the video's
   assert.equal(lookup(BINDINGS, 'home', 'canvas'), null);
   assert.equal(lookup(BINDINGS, 'home', 'selected'), null);
-  const row = lookup(BINDINGS, 'home', 'video');
-  assert.equal(row?.slice, 'video');
-  assert.equal(row?.when, 'video');
+  const binding = lookup(BINDINGS, 'home', 'video');
+  assert.equal(binding?.slice, 'video');
+  assert.equal(binding?.when, 'video');
 });
 
 test('the PDF page keys are found only in the pdf scope', () => {
   // Given the assembled table
   // When "ctrl+pagedown" is looked up with nothing interacted and with a PDF interacted
-  // Then nothing is found on the canvas and the pdf's row is found in its scope
+  // Then nothing is found on the canvas and the pdf's binding is found in its scope
   assert.equal(lookup(BINDINGS, 'ctrl+pagedown', 'canvas'), null);
   assert.equal(lookup(BINDINGS, 'ctrl+pagedown', 'pdf')?.when, 'pdf');
 });
@@ -179,8 +179,8 @@ test('an unbound key is not found', () => {
 test('the shortcuts popup is bound to Shift+/ (the ? key) in the always scope, by the shell', () => {
   // Given the assembled table
   // When "shift+/" is looked up in the canvas scope
-  // Then the row is the shell's and is always in scope
-  const row = lookup(BINDINGS, 'shift+/', 'canvas');
-  assert.equal(row?.slice, 'shell');
-  assert.equal(row?.when, 'always');
+  // Then the binding is the shell's and is always in scope
+  const binding = lookup(BINDINGS, 'shift+/', 'canvas');
+  assert.equal(binding?.slice, 'shell');
+  assert.equal(binding?.when, 'always');
 });

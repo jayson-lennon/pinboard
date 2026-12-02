@@ -1,12 +1,12 @@
 // The composition root. This is the one file that reads index.html, builds the host, loads
-// the board, runs the boot list, and binds app's own key rows (undo, redo). It names no
+// the board, runs the boot list, and binds app's own key bindings (undo, redo). It names no
 // tool, no item type, no theme mode, and holds no handler for either: those belong to the
 // slices, which contribute them through host.
 import { Store, normalize } from '../core/state.js';
 import { activeScope, eventToKey, isTextInput, lookup } from '../core/keymap.js';
 import { Host } from './host.js';
 import { activateAll } from './bootstrap.js';
-import { APP_ROWS } from './bindings.js';
+import { APP_BINDINGS } from './bindings.js';
 
 const app = document.getElementById('app');
 
@@ -21,13 +21,13 @@ async function main() {
   const host = new Host(store);
   const handles = await activateAll(host);
 
-  // ---------- app's own rows: undo / redo (one stack for strokes and items) ----------
+  // ---------- app's own bindings: undo / redo (one stack for strokes and items) ----------
   const undo = () => { if (store.history.undo()) host.emit('change'); };
   const redo = () => { if (store.history.redo()) host.emit('change'); };
   const APP_RUN = { 'ctrl+z': undo, 'ctrl+shift+z': redo, 'ctrl+y': redo };
-  host.attachRows(APP_ROWS.map((r) => ({ ...r, run: APP_RUN[r.keys[0]] })));
+  host.attachBindings(APP_BINDINGS.map((r) => ({ ...r, run: APP_RUN[r.keys[0]] })));
 
-  // ---------- key dispatch: one lookup over every slice's rows ----------
+  // ---------- key dispatch: one lookup over every slice's bindings ----------
   // The active scope is decided by core's rule from two published facts: the interacted
   // item's type (the board's 'interacted' cell) and whether anything is selected (the
   // 'selection' cell, which app owns because it reads the board's selection directly).
@@ -43,14 +43,14 @@ async function main() {
     const key = eventToKey(e);
     if (!key) return;
     // While the shortcuts popup is open it is modal: only the two chords that close it reach
-    // the rows, and every other key is swallowed with preventDefault so neither a slice nor
+    // the bindings, and every other key is swallowed with preventDefault so neither a slice nor
     // the browser acts on it (a stray Delete must not remove a tab while the user reads help).
     // The cell exposes a getter — like 'selection' — because the state changes at runtime.
     if (host.cell('helpOpen')?.get()) {
       const closes = key === 'shift+/' || key === 'escape';
-      const row = closes ? host.rows().find((r) => r.keys.includes(key) && r.when === 'always') : null;
+      const binding = closes ? host.bindings().find((r) => r.keys.includes(key) && r.when === 'always') : null;
       e.preventDefault();
-      if (row?.run) row.run(e);
+      if (binding?.run) binding.run(e);
       return;
     }
     const scope = activeScope(host.cell('interacted')?.type() ?? null, !!host.cell('selection').size());
@@ -58,11 +58,11 @@ async function main() {
     // the plain "arrowdown" binding and the handler reads e.shiftKey. Only when the
     // shift-chord itself is not a binding (shift+delete / shift+home are real bindings).
     const plain = key.startsWith('shift+') ? key.slice(6) : key;
-    const rows = host.rows();
-    const useKey = lookup(rows, key, scope) ? key : (lookup(rows, plain, scope) ? plain : null);
+    const bindings = host.bindings();
+    const useKey = lookup(bindings, key, scope) ? key : (lookup(bindings, plain, scope) ? plain : null);
     if (!useKey) return;
-    const row = lookup(rows, useKey, scope);
-    if (row?.run) { e.preventDefault(); row.run(e); }
+    const binding = lookup(bindings, useKey, scope);
+    if (binding?.run) { e.preventDefault(); binding.run(e); }
   };
   document.addEventListener('keydown', onKeydown);
 

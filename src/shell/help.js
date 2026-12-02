@@ -1,36 +1,36 @@
 // The shortcuts popup: every keybind the app has, grouped by section, opened with ? and
-// closed with Escape, ? or a click outside. It is built from the assembled key rows at open
-// time (host.rows()), so a row added by any slice appears here without touching this file.
+// closed with Escape, ? or a click outside. It is built from the assembled key bindings at open
+// time (host.bindings()), so a binding added by any slice appears here without touching this file.
 //
 // The grouping is pure (sections) and unit-tested; the DOM half (Help) is screen-only.
 import { prettyKey } from '../core/keymap.js';
 
-// The order the popup shows the slice sections in, and what each row's `slice` tag is called
-// on screen. These hold the `always` rows (and any `canvas` row): keys that fire whatever is
+// The order the popup shows the slice sections in, and what each binding's `slice` tag is called
+// on screen. These hold the `always` bindings (and any `canvas` binding): keys that fire whatever is
 // interacted. A slice not listed here (a future slice) is appended after these, titled by name.
 const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'import'];
 const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', import: 'Add' };
 
-// Type names, titled. A type whose rows are all type-scoped gets its own section, titled
+// Type names, titled. A type whose bindings are all type-scoped gets its own section, titled
 // from this table (or its capitalised name). Scope drives the grouping; the type name
 // is the section key.
 const TYPE_TITLE = { pdf: 'PDF', video: 'Video', audio: 'Audio' };
 
-// Pure. Group assembled rows ({ slice, keys, when, desc }) into display order:
-// [{ title, rows: [{ keys, desc, items }] }]). Grouping is by SCOPE:
-//   - an `always`/`canvas` row goes under its slice's section (as before);
-//   - a `selected` row goes under "Selected items" (it fires whenever anything is selected,
+// Pure. Group assembled bindings ({ slice, keys, when, desc }) into display order:
+// [{ title, bindings: [{ keys, desc, items }] }]). Grouping is by SCOPE:
+//   - an `always`/`canvas` binding goes under its slice's section (as before);
+//   - a `selected` binding goes under "Selected items" (it fires whenever anything is selected,
 //     whatever is interacted);
-//   - a type-scoped row goes under that type's section.
-// Empty sections are dropped; a section keeps its rows in the order they were attached;
-// `items` marks a row that only acts with a selection (kept for the Selected items section).
-export function sections(rows) {
+//   - a type-scoped binding goes under that type's section.
+// Empty sections are dropped; a section keeps its bindings in the order they were attached;
+// `items` marks a binding that only acts with a selection (kept for the Selected items section).
+export function sections(bindings) {
   const byKey = new Map();
   const push = (key, r, items) => {
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push({ keys: r.keys, desc: r.desc, items });
   };
-  for (const r of rows) {
+  for (const r of bindings) {
     if (r.when === 'selected') push('\u0000selected', r, true);
     else if (r.when === 'always' || r.when === 'canvas') push(r.slice, r, false);
     else push(r.when, r, false);           // a type name
@@ -38,15 +38,15 @@ export function sections(rows) {
   const slices = [...SECTION_ORDER.filter((s) => byKey.has(s)), ...[...byKey.keys()].filter((s) => !SECTION_ORDER.includes(s) && s !== '\u0000selected' && !TYPE_TITLE[s] && !(s === 'canvas'))];
   const types = [...byKey.keys()].filter((s) => !slices.includes(s) && s !== '\u0000selected');
   const title = (s) => SECTION_TITLE[s] ?? TYPE_TITLE[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
-  const out = slices.map((s) => ({ title: title(s), rows: byKey.get(s) }));
+  const out = slices.map((s) => ({ title: title(s), bindings: byKey.get(s) }));
   // "Selected items" sits after the slice sections and before the type sections: the
   // manipulation verbs read as board-level, the type keys as per-item.
-  if (byKey.has('\u0000selected')) out.push({ title: 'Selected items', rows: byKey.get('\u0000selected') });
-  out.push(...types.map((s) => ({ title: title(s), rows: byKey.get(s) })));
+  if (byKey.has('\u0000selected')) out.push({ title: 'Selected items', bindings: byKey.get('\u0000selected') });
+  out.push(...types.map((s) => ({ title: title(s), bindings: byKey.get(s) })));
   return out;
 }
 
-// Pure. The one line of mouse gestures that are not key rows, shown under the key table so
+// Pure. The one line of mouse gestures that are not key bindings, shown under the key table so
 // the popup is the complete reference.
 export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · double-click an item = interact · hold Alt = show every item\'s command bar, and the item under the pointer is interacted while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation.';
 
@@ -72,9 +72,9 @@ export function render(grouped) {
     h.className = 'help-section';
     h.textContent = s.title;
     panel.appendChild(h);
-    for (const r of s.rows) {
-      const row = document.createElement('div');
-      row.className = 'help-row';
+    for (const r of s.bindings) {
+      const binding = document.createElement('div');
+      binding.className = 'help-binding';
       const keys = document.createElement('span');
       keys.className = 'help-keys';
       r.keys.forEach((k, i) => {
@@ -87,15 +87,15 @@ export function render(grouped) {
       const desc = document.createElement('span');
       desc.className = 'help-desc';
       desc.textContent = r.desc;
-      row.appendChild(keys);
-      row.appendChild(desc);
+      binding.appendChild(keys);
+      binding.appendChild(desc);
       if (r.items) {
         const note = document.createElement('span');
         note.className = 'help-note';
         note.textContent = 'with an item selected';
-        row.appendChild(note);
+        binding.appendChild(note);
       }
-      panel.appendChild(row);
+      panel.appendChild(binding);
     }
   }
 
@@ -121,8 +121,8 @@ export class Help {
 
   show() {
     if (this.open) return;
-    // Rebuilt on every open so a row attached since the last open is listed.
-    this.el = render(sections(this.host.rows()));
+    // Rebuilt on every open so a binding attached since the last open is listed.
+    this.el = render(sections(this.host.bindings()));
     this.el.addEventListener('click', (e) => { if (e.target === this.el) this.close(); });
     this.app.appendChild(this.el);
     this.open = true;

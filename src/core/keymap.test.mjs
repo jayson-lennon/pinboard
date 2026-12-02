@@ -1,6 +1,6 @@
 // Unit tests for the pure key-name resolver and the key config. Nothing here reads the
 // binding table: core is below every slice, and the table is assembled by app from the
-// slices' rows. The binding-integrity tests live in src/app/bindings.test.mjs.
+// slices' bindings. The binding-integrity tests live in src/app/bindings.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG, MOD_LABEL } from './keys.js';
@@ -248,18 +248,18 @@ test('a selected-scoped key is found while an item is interacted', () => {
   assert.equal(lookup(TABLE, 'delete', 'video').when, 'selected');
 });
 
-test('the same key in two type scopes resolves to the row of the active scope', () => {
+test('the same key in two type scopes resolves to the binding of the active scope', () => {
   // Given home bound in the video scope and in the audio scope
   // When it is looked up in each
-  // Then each finds its own row
+  // Then each finds its own binding
   assert.equal(lookup(TABLE, 'home', 'video').when, 'video');
   assert.equal(lookup(TABLE, 'home', 'audio').when, 'audio');
 });
 
 test('a type-scoped key is not found on the canvas or in the selected scope', () => {
-  // Given home bound only as a video and an audio row
+  // Given home bound only as a video and an audio binding
   // When it is looked up with nothing interacted
-  // Then no row is found, so no run ever executes
+  // Then no binding is found, so no run ever executes
   assert.equal(lookup(TABLE, 'home', 'canvas'), null);
   assert.equal(lookup(TABLE, 'home', 'selected'), null);
 });
@@ -267,7 +267,7 @@ test('a type-scoped key is not found on the canvas or in the selected scope', ()
 test('a type-scoped key is not found while another type is interacted', () => {
   // Given home bound in the video scope
   // When it is looked up while an audio item is interacted
-  // Then only the audio row is found
+  // Then only the audio binding is found
   assert.equal(lookup(TABLE, 'home', 'pdf'), null);
 });
 

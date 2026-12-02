@@ -6,7 +6,7 @@
 //
 // What a slice can contribute, and nothing else:
 //   registerCell(key, value) / cell(key)   private storage: written by its owner, read by others
-//   attachRows(rows)                       keybinds as data ({ slice, keys, desc, when, run })
+//   attachBindings(bindings)                       keybinds as data ({ slice, keys, desc, when, run })
 //   registerSlot(name, mount)              a toolbar slot the shell renders; mount(toolbarEl)
 //   setMode(mode, tool) / onMode(fn)       BOARD | INTERACT | DRAW, with the active tool
 //   setSpotlight(on) / onSpotlight(fn)     the board dims all but the selected item; the draw
@@ -24,7 +24,7 @@ export class Host {
   constructor(store) {
     this._store = store;
     this._cells = new Map();
-    this._rows = [];
+    this._bindings = [];
     this._slots = new Map();      // name -> mount(toolbarEl)
     this._modeListeners = new Set();
     this._spotlightListeners = new Set();
@@ -49,20 +49,20 @@ export class Host {
 
   // ---------- keybinds as data ----------
   // A key is bound once per scope: `home` may be the video's and the audio's, never two
-  // rows that fire under the SAME active scope. 'always' fires under every scope and
+  // bindings that fire under the SAME active scope. 'always' fires under every scope and
   // 'selected' under every scope with a selection, so those two must be unique per key
-  // across the whole table; a type-scoped row clashes only with another row that would fire
-  // under that type — an 'always' row, a 'selected' row, or the same type.
-  attachRows(rows) {
-    for (const r of rows) {
+  // across the whole table; a type-scoped binding clashes only with another binding that would fire
+  // under that type — an 'always' binding, a 'selected' binding, or the same type.
+  attachBindings(bindings) {
+    for (const r of bindings) {
       for (const k of r.keys) {
-        const clash = this._rows.find((x) => x.keys.includes(k) && (r.when === 'always' || r.when === 'selected' || x.when === 'always' || x.when === 'selected' || x.when === r.when));
+        const clash = this._bindings.find((x) => x.keys.includes(k) && (r.when === 'always' || r.when === 'selected' || x.when === 'always' || x.when === 'selected' || x.when === r.when));
         if (clash) throw new Error(`host: "${k}" (${r.when}) is bound by both "${clash.slice}" (${clash.when}) and "${r.slice}"`);
       }
     }
-    this._rows.push(...rows);
+    this._bindings.push(...bindings);
   }
-  rows() { return this._rows; }
+  bindings() { return this._bindings; }
 
   // ---------- toolbar slots ----------
   registerSlot(name, mount) { this._slots.set(name, mount); }

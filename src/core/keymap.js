@@ -66,7 +66,7 @@ export function isTextInput(target) {
 }
 
 // ---------- scopes ----------
-// A row's `when` names the scope it fires in. Four kinds of value:
+// A binding's `when` names the scope it fires in. Four kinds of value:
 //   'canvas'          fires only while NO item is interacted — the bare board
 //   'always'          fires in every scope (app-wide chords: undo, ?, tabs, tools)
 //   'selected'        fires whenever the selection is non-empty, whatever is interacted
@@ -79,7 +79,7 @@ export function isTextInput(target) {
 // while nothing of that type is interacted — there is nothing to toast about.
 export const SCOPES = Object.freeze(['canvas', 'always', 'selected']);
 
-// Is this a scope value a row may declare? One of the three fixed names, or any other
+// Is this a scope value a binding may declare? One of the three fixed names, or any other
 // lowercase word — an item type name. The registry is not consulted here (core knows no
 // types by name); app's binding tests check that a type scope is a registered type.
 export function isScope(v) {
@@ -94,9 +94,9 @@ export function activeScope(interactedType, hasSelection) {
   return interactedType || (hasSelection ? 'selected' : 'canvas');
 }
 
-// Does a row with scope `when` fire under `scope`? 'always' fires under every scope; a
-// 'selected' row fires whenever anything is selected, so it is active under 'selected' and
-// under any type scope (an interacted item is always also selected); every other row only
+// Does a binding with scope `when` fire under `scope`? 'always' fires under every scope; a
+// 'selected' binding fires whenever anything is selected, so it is active under 'selected' and
+// under any type scope (an interacted item is always also selected); every other binding only
 // under its own scope.
 export function scopeMatches(when, scope) {
   if (when === 'always') return true;

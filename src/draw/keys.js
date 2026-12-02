@@ -1,6 +1,6 @@
-// The draw slice's key rows, as pure data. This is the single source for the binding
-// integrity tests (app/bindings.js reads it from Node) AND for the rows index.js attaches at activate time,
-// which binds each row's run to the live DrawLayer. Imports only from this slice.
+// The draw slice's key bindings, as pure data. This is the single source for the binding
+// integrity tests (app/bindings.js reads it from Node) AND for the bindings index.js attaches at activate time,
+// which binds each binding's run to the live DrawLayer. Imports only from this slice.
 import { TOOLS } from './tools.js';
 
 const KEY_DESC = {
@@ -13,8 +13,8 @@ const KEY_DESC = {
   e: 'Eraser tool (click or drag across strokes to delete them)',
 };
 
-// Every tool's key row: { keys, desc, when }. No run callback.
+// Every tool's key binding: { keys, desc, when }. No run callback.
 export const KEY_ROWS = TOOLS.map((t) => ({ slice: 'draw', keys: [t.key], when: 'always', desc: KEY_DESC[t.key] }));
 
-// The same rows bound to a tool-switch function.
-export const bindRows = (setTool) => KEY_ROWS.map((r) => ({ ...r, run: () => setTool(TOOLS.find((t) => t.key === r.keys[0]).name) }));
+// The same bindings bound to a tool-switch function.
+export const bindBindings = (setTool) => KEY_ROWS.map((r) => ({ ...r, run: () => setTool(TOOLS.find((t) => t.key === r.keys[0]).name) }));
