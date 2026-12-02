@@ -24,6 +24,12 @@ Press `?` (or `Shift+/`) for the shortcuts popup.
 
 ## Installation
 
+### cargo-binstall (recommended)
+
+```sh
+cargo binstall --git https://github.com/jayson-lennon/pinboard --locked pinboard
+```
+
 ### Build from source
 
 #### Requirements
