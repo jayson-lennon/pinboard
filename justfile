@@ -41,9 +41,9 @@ lint:
 
 # ---- test: unit (Node, no browser; ~800 tests in about a second) ----
 
-[doc("The unit tier: every *.test.mjs under src/, randomized order (the seed is printed).")]
+[doc("The unit tier: every *.test.mjs under src/ and scripts/, randomized order (the seed is printed).")]
 unit:
-    node --test --test-randomize "src/**/*.test.mjs"
+    node --test --test-randomize "src/**/*.test.mjs" "scripts/**/*.test.mjs"
 
 [doc("Only the unit tests whose file path or name matches FILTER (a node --test filter).")]
 unit-one FILTER:
@@ -58,11 +58,24 @@ unit-one FILTER:
 # only loopback, so the tier cannot reach the live network. The browser flags the harness
 # sets for the capture browser are not enough on their own (Chromium's DNS-over-HTTPS probe
 # bypasses them); the namespace is the wall, and the flags keep its attempts few.
+#
+# Every Playwright run is preceded by `just e2e-clean`: a worker killed before its teardown
+# (Ctrl-C, a crash) leaves its scratch project and server behind, and the sweep — scoped to
+# THIS worktree's scratch root — is what keeps them from piling up in the temp dir.
+
+# Remove this worktree's leftover e2e scratch projects and kill their stray servers. Scoped
+# by the worktree's name, so two checkouts never touch each other's live projects. Runs
+# before every e2e recipe; safe to run by hand.
+[doc("Remove this worktree's leftover e2e scratch projects and kill their stray servers. Runs before every e2e recipe.")]
+e2e-clean:
+    node scripts/e2e-scratch.mjs --clean
+
 [doc("Build, then run the e2e tier: Playwright, several workers, shuffled (the seed is printed).")]
 e2e:
     #!/usr/bin/env bash
     set -euo pipefail
     just build
+    just e2e-clean
     scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list
     echo '==> e2e green'
 
@@ -71,6 +84,7 @@ e2e-one SPEC GREP="":
     #!/usr/bin/env bash
     set -euo pipefail
     just build
+    just e2e-clean
     grep_args=()
     if [[ -n '{{GREP}}' ]]; then grep_args=(--grep '{{GREP}}'); fi
     scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
