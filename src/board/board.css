@@ -267,19 +267,22 @@
 .item-pin:hover { background: var(--bg-panel-2); color: var(--fg); }
 .item-pin[aria-pressed="true"] { color: var(--amber); }
 
-/* The capture bar: the filename chip's mirror at the item's top-RIGHT. Exactly the chip's
-   two-part shape — an outer hover reach that is shown only in INTERACT or while pinned, and
-   the panel box inside it — with `right` where the chip has `left`, so the two share a row
-   and a height. The bar exists only on an item that came from a web address, so it has no
-   no-file case; and it is shown while the item's capture runs whatever the mode, so the
-   spinner is visible on a link the moment it is pasted. */
-.item-capture-bar {
+/* The item control bar: the filename chip's mirror at the item's top-RIGHT. Exactly the
+   chip's two-part shape — an outer hover reach and the panel box inside it — with `right`
+   where the chip has `left`, so the two share a row and a height. It is a GENERIC surface:
+   the board draws whatever the item's type declares, and whether it is shown is one rule,
+   computed in the board and written here as a single wrapper class — shown while the item
+   is interacted, or while the type reports a status worth showing (a capture's spinner).
+   The pin is NOT among the terms: the pin keeps the file NAME shown, never the controls. */
+.item-control-bar {
   position: absolute; right: 0; bottom: 100%;
   /* The chip's z, for the chip's reason: above the selection overlay (z 3), whose NE
      rotation zone's reach extends up under this bar — the spinner and the bar's buttons
      must win the click, not the zone. (At z 3 the two were equals and DOM order let the
      zone sit on the spinner of a freshly pasted, selected link.) */
   z-index: 4;
+  /* Hidden means display:none, never opacity: the bar holds buttons, and an invisible
+     button would still take a click meant for the board. */
   display: none; align-items: center; gap: 4px;
   max-width: 100%;
   /* The reach hugs the item's top edge and extends down to it, exactly as the chip's does,
@@ -287,17 +290,9 @@
   margin: 0; padding: 0 0 6px 0;
   pointer-events: auto;
 }
-.item.interact .item-capture-bar,
-.item.pinned .item-capture-bar,
-.item.capturing .item-capture-bar { display: flex; }
-/* An item with no address has nothing to offer, and this must win over the three rules
-   above in every state: each is a three-class selector, so each gets its own here. */
-.item-capture-bar.unused,
-.item.interact .item-capture-bar.unused,
-.item.pinned .item-capture-bar.unused,
-.item.capturing .item-capture-bar.unused { display: none; }
+.item.controlbar-visible .item-control-bar { display: flex; }
 
-.item-capture-bar-box {
+.item-control-bar-box {
   display: flex; align-items: center; gap: 4px;
   min-width: 0;
   padding: 2px 3px 2px 8px;
@@ -307,9 +302,12 @@
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-/* The re-download button: the pin's twin, in the bar. Same box, same glyph font and line,
-   same dim-until-hovered. */
-.item-redo {
+/* Every control the board draws: the pin's twin. Same 16px slot, same glyph font and line,
+   same dim-until-hovered, so the bar's height is the chip's whatever it holds. A button
+   (an action or a cycle) is the 16px square itself; a checkbox label and the spinner span
+   size themselves below. A control that does not apply right now is hidden in place. */
+.item-ctl[hidden] { display: none; }
+button.item-ctl {
   flex: none;
   width: 16px; height: 16px; padding: 0;
   border: 0; border-radius: 3px;
@@ -317,45 +315,46 @@
   font: 11px/16px "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", var(--font); text-align: center;
   cursor: pointer;
 }
-.item-redo:hover { background: var(--bg-panel-2); color: var(--fg); }
+button.item-ctl:hover { background: var(--bg-panel-2); color: var(--fg); }
+button.item-ctl:disabled { cursor: default; opacity: 0.5; background: none; color: var(--fg-dim); }
 
-/* The scripts checkbox: a 16px slot like the pin's, so the bar's height is the chip's. The
+/* A checkbox control: a 16px slot like the pin's, so the bar's height is the chip's. The
    box itself is 12px, centred in the slot; the label is the click target for it. */
-.item-scripts {
+label.item-ctl {
   display: flex; align-items: center; gap: 3px;
   height: 16px;
   cursor: pointer; user-select: none;
   color: var(--fg-dim);
 }
-.item-scripts:hover { color: var(--fg); }
-.item-scripts-box {
+label.item-ctl:hover { color: var(--fg); }
+.item-ctl-box {
   flex: none;
   margin: 0; width: 12px; height: 12px;
   accent-color: var(--accent);
   cursor: pointer;
 }
-.item-scripts-box:disabled { cursor: default; opacity: 0.5; }
-.item-scripts:has(.item-scripts-box:disabled) { color: var(--fg-dim); cursor: default; }
-.item-scripts-text { line-height: 16px; }
+.item-ctl-box:disabled { cursor: default; opacity: 0.5; }
+label.item-ctl:has(.item-ctl-box:disabled) { color: var(--fg-dim); cursor: default; }
+.item-ctl-text { line-height: 16px; }
 
-/* The spinner, rightmost in the bar, only while capturing. */
+/* The spinner, a status control, only while capturing. */
 /* A sweep, not a ring: a full accent disc masked by a conic gradient that fades to nothing
    over the turn, so what the eye sees is a bright head with a tapering tail going round —
    no dim track to compete with it. (A two-colour border ring at this size reads as a static
    circle that twitches.) The mask keeps the element's box a plain 14px square, so the bar's
    height is unchanged. */
-.item-capture-spin {
+.item-ctl-capture {
   flex: none; display: none;
   width: 14px; height: 14px; margin: 0 1px;
   border-radius: 50%;
   background: var(--accent);
   -webkit-mask: conic-gradient(#000 0deg, transparent 300deg);
   mask: conic-gradient(#000 0deg, transparent 300deg);
-  animation: item-capture-spin 0.7s linear infinite;
+  animation: item-ctl-spin 0.7s linear infinite;
 }
-.item.capturing .item-capture-spin { display: inline-block; }
-@keyframes item-capture-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .item-capture-spin { animation-duration: 2s; } }
+.item.capturing .item-ctl-capture { display: inline-block; }
+@keyframes item-ctl-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .item-ctl-capture { animation-duration: 2s; } }
 
 /* selection frame + handles (uniform across item types) */
 /* A selected item paints above every other item. Wrappers are positioned siblings with no

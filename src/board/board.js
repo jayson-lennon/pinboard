@@ -18,11 +18,11 @@ import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
 import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-glide.js';
 import { normalizeItem } from '../core/state.js';
-import { mountView as mountItem, isFileSrc, types as registeredTypes } from '../items/index.js';
+import { mountView as mountItem, isFileSrc, types as registeredTypes, byName } from '../items/index.js';
 import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize } from './geometry.js';
 import { handlesFor, isRotate } from './handles.js';
-import { captureControls } from './chip.js';
+import { controlBarState } from './chip.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -81,7 +81,7 @@ export class Board {
     if (kind === 'change') this.render();
     // A pan or zoom moves the item's right edge on screen, so the capture bar — anchored
     // there, and kept inside the viewport — follows the camera without a full render.
-    if (kind === 'camera') this.positionCaptureBars();
+    if (kind === 'camera') this.positionControlBars();
   }
 
   // Keep every capture bar on screen. The bar hangs from the item's top-right corner, which
@@ -90,10 +90,10 @@ export class Board {
   // top-left — the corner items are placed by — stayed in view. So the bar's right edge is
   // clamped to the viewport's, expressed as the wrapper-local `right` it needs. Board
   // units throughout: the wrapper is scaled by the camera.
-  positionCaptureBars() {
+  positionControlBars() {
     for (const item of this.store.tab.items) {
       const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
-      if (w) this.positionCaptureBar(w, item);
+      if (w) this.positionControlBar(w, item);
     }
   }
 
@@ -132,7 +132,16 @@ export class Board {
         if (item && w) this.mountView(item, w);
       }
     }
-    for (const v of this.views.values()) v.setMode?.(m, themeId);
+    // Each view is told the mode IT resolves to, not the board's: a type may let an item
+    // override the board (a PDF's own colour choice), and the type resolves it (resolveMode).
+    for (const [id, v] of this.views) v.setMode?.(this.resolvedMode(this.itemById(id)), themeId);
+  }
+
+  // The mode an item's view is shown in: the type's own resolution of the item's choice over
+  // the board's mode when the type has one, else the board's. Asked through the registry, so
+  // the board never names a type.
+  resolvedMode(item) {
+    return byName(item?.type)?.resolveMode?.(item.color, this.themeMode) ?? this.themeMode;
   }
 
   // ---------- rendering ----------
@@ -186,6 +195,9 @@ export class Board {
     // item's) must survive the swap.
     for (const t of registeredTypes()) w.classList.remove(`item-${t.type}`);
     w.classList.add(`item-${item.type}`);
+    // The control bar is the type's declaration made visible, so a new type means new
+    // controls: a link that became a page swaps its lone spinner for the capture trio.
+    this.rebuildControlBar(w.querySelector('.item-control-bar'), item);
     this.mountView(item, w);
   }
 
@@ -198,7 +210,8 @@ export class Board {
     const shield = document.createElement('div');
     shield.className = 'item-shield';
     const chip = this.makeFilenameChip(item);
-    const bar = this.makeCaptureBar(item);
+    const bar = this.makeControlBar();
+    this.rebuildControlBar(bar, item);
     w.append(content, shield, chip, bar);
     w.addEventListener('pointerdown', (e) => this.onItemPointerDown(e, item));
     w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
@@ -243,46 +256,71 @@ export class Board {
     return chip;
   }
 
-  // The capture bar: the row above the item at its TOP-RIGHT, a sibling of the filename
-  // chip (which sits top-left), shown for an item that came from a web address. It holds the
-  // re-download button, the `scripts` checkbox for the next capture, and — rightmost — the
-  // spinner while a capture runs. Built once per wrapper; styleCaptureControls decides what
-  // it shows. Its controls swallow the press for the same reason the pushpin does: a drag
-  // or a toggle of INTERACT must not start from them.
-  makeCaptureBar(item) {
+  // The item control bar: the row above the item at its TOP-RIGHT, a sibling of the filename
+  // chip (which sits top-left). It is a GENERIC surface — the board owns the shell and draws
+  // whatever the item's type declares (`controls` on its contract), so it never names a type
+  // and never builds a type's DOM. Built once per wrapper; the chip rule (chip.js) decides
+  // whether it is shown and styleControlBar refreshes what it shows. Its controls swallow the
+  // press for the same reason the pushpin does: a drag or a toggle of INTERACT must not start
+  // from them.
+  makeControlBar() {
     const bar = document.createElement('div');
-    bar.className = 'item-capture-bar unused';
+    bar.className = 'item-control-bar';
     const box = document.createElement('div');
-    box.className = 'item-capture-bar-box';
-    const redo = document.createElement('button');
-    redo.type = 'button';
-    redo.className = 'item-redo';
-    redo.textContent = '\u{21BB}\u{FE0E}';   // clockwise arrow, monochrome (see the pin)
-    redo.setAttribute('aria-label', 'Download again from the web address');
-    redo.title = 'Download again';
-    const scripts = document.createElement('label');
-    scripts.className = 'item-scripts';
-    const tick = document.createElement('input');
-    tick.type = 'checkbox';
-    tick.className = 'item-scripts-box';
-    tick.title = 'Keep the page\'s scripts in the capture (otherwise they are blocked and stripped)';
-    const text = document.createElement('span');
-    text.className = 'item-scripts-text';
-    text.textContent = 'scripts';
-    scripts.append(tick, text);
-    const spin = document.createElement('span');
-    spin.className = 'item-capture-spin';
-    spin.setAttribute('aria-hidden', 'true');
-    box.append(redo, scripts, spin);
+    box.className = 'item-control-bar-box';
     bar.append(box);
-    for (const el of [redo, scripts, spin]) {
-      for (const type of ['pointerdown', 'dblclick']) el.addEventListener(type, (e) => e.stopPropagation());
-    }
-    scripts.addEventListener('pointerdown', (e) => e.stopPropagation());
-    scripts.addEventListener('dblclick', (e) => e.stopPropagation());
-    redo.addEventListener('click', (e) => { e.stopPropagation(); this.host.cell('capture')?.(item); });
-    tick.addEventListener('change', () => this.setScripts(item, tick.checked));
     return bar;
+  }
+
+  // Fill the bar's box with one flat element per declared control, in declaration order, each
+  // tagged data-ctl so styleControlBar can find it again without knowing what it is. Called
+  // at wrapper build and again when an item changes type under its wrapper (a link that
+  // becomes a captured page or a PDF): the declaration is the type's, so it is the type's to
+  // re-declare. `bar` is passed in because the item's wrapper may not be in the DOM yet.
+  rebuildControlBar(bar, item) {
+    const box = bar.querySelector('.item-control-bar-box');
+    box.innerHTML = '';
+    for (const c of byName(item.type)?.controls || []) {
+      const el = this.makeControl(c, item);
+      if (el) box.appendChild(el);
+    }
+  }
+
+  // One control, by its declared kind. A kind the board does not know draws nothing, so a
+  // type can never break the board by declaring something new.
+  makeControl(c, item) {
+    let el;
+    if (c.kind === 'action' || c.kind === 'cycle') {
+      el = document.createElement('button');
+      el.type = 'button';
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (c.kind === 'action') this.host.cell(c.verb)?.(item);
+        else this.cycleColor(item, c);
+      });
+    } else if (c.kind === 'checkbox') {
+      el = document.createElement('label');
+      const tick = document.createElement('input');
+      tick.type = 'checkbox';
+      tick.className = 'item-ctl-box';
+      tick.addEventListener('change', () => this.setSetting(item, c.field, tick.checked ? true : undefined));
+      const text = document.createElement('span');
+      text.className = 'item-ctl-text';
+      text.textContent = typeof c.label === 'function' ? c.label(item) : c.label;
+      el.append(tick, text);
+      for (const t of ['pointerdown', 'dblclick', 'click']) tick.addEventListener(t, (e) => e.stopPropagation());
+    } else if (c.kind === 'status') {
+      el = document.createElement('span');
+      el.setAttribute('aria-hidden', 'true');
+    } else {
+      return null;
+    }
+    el.dataset.ctl = c.id;
+    el.className = `item-ctl item-ctl-${c.id}`;
+    // A press on a control must never start a board drag, and a double-click on one must
+    // never toggle INTERACT — the same reason the pushpin swallows them.
+    for (const t of ['pointerdown', 'dblclick']) el.addEventListener(t, (e) => e.stopPropagation());
+    return el;
   }
 
   async mountView(item, w) {
@@ -421,13 +459,13 @@ export class Board {
     // The chip is refreshed here, on every render, so undo/redo and a duplicate come out
     // right with no separate wiring: the model is the only source of its text and state.
     this.styleFilenameChip(w, item);
-    this.positionCaptureBar(w, item);
+    this.positionControlBar(w, item);
   }
 
   // The board x at the right edge of the board's USABLE area: the viewport minus the tab
   // rail, which floats over one edge. Both the rail's side and width are board state, so
   // this reads no DOM: the shell keeps --rail-w on #app in step with the same field.
-  captureBarRight(item) {
+  controlBarRight(item) {
     const s = this.camera.scale;
     const board = this.store.board;
     const railW = board.railSide === 'right' ? (board.railWidth || 0) : 0;
@@ -435,9 +473,9 @@ export class Board {
     return Math.max(0, item.x + item.w - usableRight);
   }
 
-  positionCaptureBar(w, item) {
-    const bar = w.querySelector('.item-capture-bar');
-    if (bar) bar.style.right = `${this.captureBarRight(item)}px`;
+  positionControlBar(w, item) {
+    const bar = w.querySelector('.item-control-bar');
+    if (bar) bar.style.right = `${this.controlBarRight(item)}px`;
   }
 
   // The file's name, without its folder: the chip shows `lib.rs`, never `media/lib.rs`.
@@ -461,33 +499,68 @@ export class Board {
     w.classList.toggle('pinned', pinned);
     pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
     pin.title = pinned ? 'Unpin the file name' : 'Keep the file name shown after leaving interact';
-    this.styleCaptureControls(w, item);
+    this.styleControlBar(w, item);
   }
 
-  // The capture controls a type declares for its chip row (chipControls.capture): a spinner
-  // while the item's capture runs — the chip shows for it even with no file yet, so the
-  // spinner is visible on a link — and the re-download button on an item that remembers its
-  // address. Both are the type's predicates over the item; the board only applies them.
-  styleCaptureControls(w, item) {
-    const { spinner, redo } = captureControls(item);
-    w.classList.toggle('capturing', spinner);
-    // The bar's visibility is CSS's, on the wrapper's own state (interact, pinned,
-    // capturing) — the same rules as the chip. The model only says whether the bar has
-    // anything to offer: an item with no address never shows it (`.unused`).
-    const bar = w.querySelector('.item-capture-bar');
-    if (bar) bar.classList.toggle('unused', !redo && !spinner);
-    const box = bar?.querySelector('.item-scripts-box');
-    if (box) {
-      box.checked = item.scripts === true;
-      box.disabled = spinner;
+  // Refresh the item control bar from the model: whether it is shown at all (the chip rule,
+  // chip.js), and what each of its controls reads. Run on every render, so undo, a modifier
+  // hold, a duplicate and a click on the bar itself all come out right with no extra wiring
+  // — the model is the only source. Each control is found by data-ctl, so the board never
+  // knows which one it is painting.
+  styleControlBar(w, item) {
+    const state = controlBarState(item, { interact: this.isInteract(item) });
+    w.classList.toggle('controlbar-visible', state.visible);
+    w.classList.toggle('capturing', state.capturing);
+    const bar = w.querySelector('.item-control-bar');
+    if (!bar) return;
+    bar.classList.toggle('unused', state.unused);
+    for (const c of byName(item.type)?.controls || []) {
+      const el = bar.querySelector(`[data-ctl="${c.id}"]`);
+      if (!el) continue;
+      // A control that does not apply right now (the redo button while capturing) is hidden
+      // in place; the bar's own display is the rule's, above.
+      el.hidden = c.when ? !c.when(item) : false;
+      const text = (v) => (typeof v === 'function' ? v(item) : v);
+      if (c.kind === 'checkbox') {
+        const tick = el.querySelector('input');
+        if (tick) { tick.checked = item[c.field] === true; tick.disabled = !!c.disabled?.(item); }
+        el.title = text(c.title);
+      } else if (c.kind === 'cycle') {
+        el.textContent = c.glyphs[item[c.field]] ?? c.glyphs[c.values[0]];
+        el.setAttribute('aria-label', text(c.label));
+        el.title = text(c.title);
+      } else if (c.kind === 'action') {
+        el.textContent = c.glyph;
+        el.setAttribute('aria-label', text(c.label));
+        el.title = text(c.title);
+        el.disabled = !!c.disabled?.(item);
+      }
     }
+    this.positionControlBar(w, item);
   }
 
-  // Tick or untick the item's `scripts` box: a setting for its next capture, kept on the
-  // item and saved with the board. Not an undo step — it changes nothing on the board.
-  setScripts(item, on) {
-    if (on) item.scripts = true; else delete item.scripts;
+  // Write one of an item's settings from a control bar checkbox: a choice about the item,
+  // kept on it and saved with the board, but NOT an undo step — it changes nothing on the
+  // board, and the checkbox is its own instant reverse. An unticked box deletes the field,
+  // so a board whose settings are all default stays byte-identical to one saved before the
+  // field existed.
+  setSetting(item, field, value) {
+    if (value === undefined || value === false) delete item[field]; else item[field] = value;
     this.host.emit('change');
+  }
+
+  // Advance a cycled setting (a PDF's colour) one step through the control's declared
+  // values. Like a checkbox it is a setting, not an undo step. Unlike a checkbox its default
+  // is a VALUE, not an absent key — 'inherit' stays on the model and is simply never
+  // written — so the field is assigned, never deleted. The view is told the new resolved
+  // mode first (it repaints in place, or ignores a repeat), then the bar re-renders so the
+  // glyph and tooltip read the new choice.
+  cycleColor(item, c) {
+    const i = c.values.indexOf(item[c.field]);
+    item[c.field] = c.values[(Math.max(0, i) + 1) % c.values.length];
+    this.host.emit('change');
+    this.views.get(item.id)?.setMode?.(this.resolvedMode(item));
+    this.render();
   }
 
   // Pin or unpin one item's filename chip. The pin is a model field, so this is a normal
@@ -639,6 +712,12 @@ export class Board {
     const on = this.isInteract(item);
     w.classList.toggle('interact', on);
     this.views.get(item.id)?.setInteract?.(on);
+    // The control bar's visibility is a function of this same state, but it is COMPUTED
+    // (the chip rule) rather than read off a class — so it must be recomputed here, the
+    // one place interact changes without a render (the modifier hold), or an Alt-held item
+    // would show its chip and not its bar.
+    w.classList.toggle('controlbar-visible', controlBarState(item, { interact: on }).visible);
+    if (on) this.positionControlBar(w, item);
     // Alt-hold (hoverInteract) must unlock the SAME ancestor chain as persistent
     // INTERACT: Blink will not let a span re-enable selection under a
     // user-select:none body, and the chain is keyed on html[data-interact]. Without

@@ -2,7 +2,7 @@
 // The iframe is always shielded by the board (shield is a sibling the board adds).
 //
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
-import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CHIP } from '../common.js';
+import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 
 export const type = 'html';
 export const extensions = ['html', 'htm'];
@@ -16,7 +16,7 @@ const fields = withCaptureFields();
 export const normalize = fields.normalize;
 export const serialize = fields.serialize;
 export const copy = fields.copy;
-export const chipControls = CAPTURE_CHIP;
+export const controls = CAPTURE_CONTROLS;
 
 export const initialSize = () => ({ w: 960, h: 640 });
 

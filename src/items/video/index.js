@@ -4,7 +4,7 @@
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
 // The Home / End keys are this type's: they set the marks from the playhead of the SELECTED
 // video. import/ never sizes a video from the file; the default is fixed.
-import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CHIP } from '../common.js';
+import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 
 export const type = 'video';
 export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv'];
@@ -25,7 +25,7 @@ const fields = withCaptureFields({ normalize: normalizeOwn, serialize: (it) => (
 export const normalize = fields.normalize;
 export const serialize = fields.serialize;
 export const copy = fields.copy;
-export const chipControls = CAPTURE_CHIP;;
+export const controls = CAPTURE_CONTROLS;
 
 export const initialSize = () => ({ w: 640, h: 360 });
 
