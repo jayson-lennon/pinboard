@@ -118,7 +118,10 @@ export async function mount(item, ctx = {}) {
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
   // It is built before the functions it calls are declared: they are hoisted, and the toolbar
   // only invokes them from a click long after this mount has returned.
-  const tb = mountAudioToolbar({ get: () => item, audio, play, pause, mark: markFromPlayhead, clearMarks, replay });
+  // The toolbar's one play button: pause if playing, else play. The icon follows the
+  // element's own play/pause events (which re-sync the toolbar), never the click.
+  function toggle() { if (audio.paused) play(); else pause(); }
+  const tb = mountAudioToolbar({ get: () => item, audio, play, pause, toggle, mark: markFromPlayhead, clearMarks, replay });
 
   // ---------- marks: every path funnels here, one history entry per gesture ----------
   // `start`/`end` are the item's persisted marks. A zero-length range is "no end".

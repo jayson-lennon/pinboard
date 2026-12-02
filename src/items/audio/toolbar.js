@@ -47,7 +47,7 @@ export function mountAudioToolbar(api) {
   const group = document.createElement('span');
   group.className = 'audio-tb-group';
 
-  const play = btn('\u25B6', 'audio-tb-btn audio-tb-play', 'Play', () => api.play());
+  const play = btn('\u25B6', 'audio-tb-btn audio-tb-play', 'Play', () => api.toggle());
   const time = document.createElement('span');
   time.className = 'audio-tb-time';
   time.setAttribute('aria-live', 'off');

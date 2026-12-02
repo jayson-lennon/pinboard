@@ -194,6 +194,19 @@ test('play is range-blind: it plays from a scrubbed position even with a range s
   await page.evaluate(() => document.querySelector('audio.item-audio-media').pause());
 });
 
+test('the play button toggles: a second press pauses', async ({ page, pinboard }) => {
+  // Given an interacted audio item, playing, with the button reading Pause
+  await dropInteractedClip(page, pinboard);
+  await toolbar(page).locator('.audio-tb-btn[title="Play"]').click();
+  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+  await expect(toolbar(page).locator('.audio-tb-play')).toHaveAttribute('title', 'Pause');
+  // When the same button is pressed again
+  await toolbar(page).locator('.audio-tb-play').click();
+  // Then it is paused and the button reads Play again
+  await expect.poll(async () => (await audioEl(page)).paused).toBe(true);
+  await expect(toolbar(page).locator('.audio-tb-play')).toHaveAttribute('title', 'Play');
+});
+
 test('replay seeks to the start mark and plays', async ({ page, pinboard }) => {
   // Given an interacted audio item with a start mark at 1s and the playhead at 1.8
   await dropInteractedClip(page, pinboard);
