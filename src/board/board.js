@@ -772,7 +772,16 @@ export class Board {
 
   // Alt released while another window had focus never delivers its keyup, so the window
   // blur clears the board-wide state rather than leaving every bar stuck on.
+  //
+  // But `blur` on the window also fires when focus merely moves INTO one of the board's own
+  // iframes (a PDF, an html item): the parent window blurs, the iframe's document focuses,
+  // and `document.hasFocus()` stays true. That is not the user leaving — Alt is still down
+  // and the pointer is still on the item — so clearing there would drop the outline, hide
+  // every bar and put the shield back over the very iframe that was just clicked (which
+  // then also stole the wheel: the shield zooms the board). Only a real loss of focus
+  // (another window, the devtools, the address bar) clears the hold.
   clearModifier() {
+    if (document.hasFocus()) return;
     this.pointerBoard = null;
     this.setModifierHeld(false);
     this.resolveHoverInteract();

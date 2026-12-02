@@ -1304,6 +1304,16 @@ async function dropTwoWithBars(page, pinboard) {
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 1, null, { timeout: 10000 });
   await dropFiles(page, [PDF], { x: 460, y: 80 });
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.length === 2, null, { timeout: 10000 });
+  // The viewer boots asynchronously inside its frame; a click or wheel before it has lands
+  // on a blank frame. Wait on the viewer's own readiness, never a clock (same condition as
+  // pdf.spec's viewersReady).
+  await page.waitForFunction(() => {
+    const frames = [...document.querySelectorAll('iframe.item-pdf-frame')];
+    return frames.length === 2 && frames.every((f) => {
+      const a = f.contentWindow?.PDFViewerApplication;
+      return a?.pdfViewer?.pagesCount > 0 && !!a?.pdfViewer?.getPageView(0)?.canvas;
+    });
+  }, null, { timeout: 20000 });
   const [a, b] = await items(page);
   return { a, b, boxA: await box(page, a.id), boxB: await box(page, b.id) };
 }
@@ -1447,4 +1457,42 @@ test('with an item outlined by Alt, releasing Alt returns the page mode to board
   await page.keyboard.up('Alt');
   // Then the mode is board again
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
+});
+
+// ---------- Alt-hold into an iframe: focus moving into the board's own iframe is not a blur ----------
+
+test('with Alt held, clicking into a PDF keeps it in INTERACT and the bars shown, so a second click lands in the content', async ({ page, pinboard }) => {
+  // Given Alt held with a PDF under the pointer, outlined
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  // When the PDF is clicked — focus moves into its iframe, which blurs the parent window
+  await page.mouse.down(); await page.mouse.up();
+  // Then the item is still in INTERACT and every bar is still shown: focus moving into one
+  // of the board's own iframes is not the user leaving, and Alt is still down
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
+  // And the element under the pointer is the iframe, not the shield, so the next click
+  // reaches the content without a second press
+  const hit = await page.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y); return { shield: !!el?.classList?.contains('item-shield'), frame: !!el?.classList?.contains('item-pdf-frame') }; }, { x: boxA.x + boxA.width / 2, y: boxA.y + boxA.height / 2 });
+  expect(hit.shield).toBe(false);
+  expect(hit.frame).toBe(true);
+});
+
+test('with Alt held over a PDF, the wheel pages the PDF and leaves the board zoom alone', async ({ page, pinboard }) => {
+  // Given Alt held with a PDF under the pointer, clicked once so its viewer has focus
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  const before = await camera(page);
+  // When the wheel is turned over the PDF
+  await page.mouse.wheel(0, 600);
+  // Then the viewer advanced a page and the camera did not move
+  await expect.poll(() => page.evaluate((id) => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).page, a.id)).toBe(2);
+  expect(await camera(page)).toEqual(before);
 });
