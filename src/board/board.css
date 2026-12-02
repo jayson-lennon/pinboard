@@ -197,7 +197,13 @@
   clip-path: polygon(0 32px, 32px 32px, 32px 0, 100% 0, 100% 100%, 0 100%);
 }
 
-.item.interact .item-content { outline: 2px solid var(--amber); outline-offset: -2px; }
+/* The INTERACT outline. Drawn OUTSIDE the content box (offset 0): the content holds an
+   opaque iframe (a PDF, an html page), and a negative offset tucks the outline inside the
+   box, beneath that iframe, where it can never be seen. An item interacted by the modifier
+   alone is usually not selected, so this rule is the only thing painting its outline — it
+   must be the one that shows. The selected+interact rule below keeps the same offset and
+   only recolours the selection outline. */
+.item.interact .item-content { outline: 2px solid var(--amber); outline-offset: 0; }
 
 .item.interact { cursor: default; }
 

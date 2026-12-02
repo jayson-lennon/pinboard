@@ -1496,3 +1496,27 @@ test('with Alt held over a PDF, the wheel pages the PDF and leaves the board zoo
   await expect.poll(() => page.evaluate((id) => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).page, a.id)).toBe(2);
   expect(await camera(page)).toEqual(before);
 });
+
+// ---------- the INTERACT outline is drawn where it can be seen ----------
+
+test('an unselected PDF held under Alt shows the amber outline outside its edge, not tucked under the iframe', async ({ page, pinboard }) => {
+  // Given a PDF that is NOT selected (an empty-board click clears the drop's selection)
+  const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.click(EMPTY.x, EMPTY.y);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/selected/);
+  // When Alt is held over it
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/selected/);
+  // Then the outline is amber, 2px, and at offset 0 — drawn on the edge, outside the opaque
+  // iframe. A negative offset would paint it beneath the viewer, where no test reading
+  // only the colour could tell.
+  const style = await wrapper(page, a.id).locator('.item-content').evaluate((el) => { const s = getComputedStyle(el); return { color: s.outlineColor, width: s.outlineWidth, offset: s.outlineOffset, style: s.outlineStyle }; });
+  const amber = await page.evaluate(() => { const p = document.createElement('div'); p.style.outlineColor = 'var(--amber)'; document.body.append(p); const c = getComputedStyle(p).outlineColor; p.remove(); return c; });
+  expect(style.color).toBe(amber);
+  expect(style.style).toBe('solid');
+  expect(style.width).toBe('2px');
+  expect(style.offset).toBe('0px');
+  await page.keyboard.up('Alt');
+});
