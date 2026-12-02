@@ -1,7 +1,9 @@
 // Audio item. A wavesurfer.js waveform over a hidden <audio> element, with ONE region that
 // IS the item's start/end marks (drag its handles to set them). Play is range-blind: it plays
-// from the playhead wherever a scrub or a stop left it. Replay seeks to the start mark and
-// plays; when an end mark is set and replay reaches it, playback STOPS without rewinding.
+// from the playhead wherever a scrub or a stop left it. The jump button only moves the
+// playhead to the start mark — it never starts or stops playback. A jump while playing keeps
+// the end-stop armed: when an end mark is set and playback reaches it, it STOPS without
+// rewinding.
 //
 // Every interactive surface — seek, scrub, the region's handles, the toolbar, the mark keys —
 // is live only while the item is interacted; otherwise the waveform is a still picture.
@@ -111,7 +113,10 @@ export async function mount(item, ctx = {}) {
   let failed = false;
   let interact = false;
   let applying = false;
-  let mode = 'idle';            // idle | playing | replaying
+  let mode = 'idle';            // idle | playing
+  // The end-stop watch: true only after a jump while playing, so plain play stays
+  // range-blind. Cleared the moment playback stops for any reason.
+  let stopArmed = false;
   let stopTimer = null;
   let colors = themeColors();
 
@@ -121,7 +126,7 @@ export async function mount(item, ctx = {}) {
   // The toolbar's one play button: pause if playing, else play. The icon follows the
   // element's own play/pause events (which re-sync the toolbar), never the click.
   function toggle() { if (audio.paused) play(); else pause(); }
-  const tb = mountAudioToolbar({ get: () => item, audio, play, pause, toggle, mark: markFromPlayhead, clearMarks, replay });
+  const tb = mountAudioToolbar({ get: () => item, audio, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart });
 
   // ---------- marks: every path funnels here, one history entry per gesture ----------
   // `start`/`end` are the item's persisted marks. A zero-length range is "no end".
@@ -167,7 +172,7 @@ export async function mount(item, ctx = {}) {
     }
   }
 
-  // ---------- playback: play is range-blind; replay honours the marks ----------
+  // ---------- playback: play is range-blind; only a jump arms the end-stop ----------
   function seekTo(t) {
     if (ws && ready) ws.setTime(t); else { try { audio.currentTime = t; } catch { /* not ready */ } }
   }
@@ -175,15 +180,16 @@ export async function mount(item, ctx = {}) {
     mode = 'playing';
     const p = (ws && ready ? ws.play() : audio.play());
     p?.catch(() => { /* autoplay blocked: stays paused */ });
-    armStop();
+    // Plain play is range-blind: it never arms the end-stop (only a jump while playing does).
     tb.sync();
   }
-  function replay() {
-    mode = 'replaying';
+  // Jump the playhead to the start mark. It is a SEEK and nothing else: it never starts or
+  // stops playback. While playing, the end-stop stays armed — a jump is a scrub by another
+  // name, and a scrub during play keeps the "stop at the end mark" watch. While paused, the
+  // playhead simply lands on the mark.
+  function jumpToStart() {
     seekTo(item.start ?? 0);
-    const p = (ws && ready ? ws.play() : audio.play());
-    p?.catch(() => { /* autoplay blocked */ });
-    armStop();
+    if (!audio.paused) armStop();
     tb.sync();
   }
   function pause() {
@@ -191,10 +197,11 @@ export async function mount(item, ctx = {}) {
     mode = 'idle';
     tb.sync();
   }
-  // Stop at the end mark during REPLAY only, without rewinding. timeupdate fires at ~4 Hz,
-  // so poll while it matters, exactly as the video does.
+  // Stop at the end mark while the watch is armed, without rewinding. The watch is armed
+  // ONLY by a jump while playing — plain play is range-blind (it plays through the end mark
+  // from wherever the playhead is). timeupdate fires at ~4 Hz, so poll while it matters.
   function checkEnd() {
-    if (mode !== 'replaying' || item.end == null) return;
+    if (!stopArmed || item.end == null) return;
     const t = audio.currentTime;
     if (t >= item.end - 0.02) {
       if (ws && ready) ws.pause(); else audio.pause();
@@ -204,12 +211,13 @@ export async function mount(item, ctx = {}) {
   }
   function tick() {
     checkEnd();
-    if (mode === 'replaying' && item.end != null) stopTimer = requestAnimationFrame(tick);
+    if (stopArmed && item.end != null) stopTimer = requestAnimationFrame(tick);
     else stopTimer = null;
   }
   function armStop() {
     if (stopTimer) cancelAnimationFrame(stopTimer);
     stopTimer = null;
+    stopArmed = true;
     if (item.end != null) stopTimer = requestAnimationFrame(tick);
   }
 
@@ -252,9 +260,9 @@ export async function mount(item, ctx = {}) {
   });
 
   audio.addEventListener('timeupdate', drawBar);
-  audio.addEventListener('play', () => { if (mode === 'idle') mode = 'playing'; armStop(); tb.sync(); });
-  audio.addEventListener('pause', () => { mode = 'idle'; tb.sync(); });
-  audio.addEventListener('ended', () => { mode = 'idle'; tb.sync(); });
+  audio.addEventListener('play', () => { if (mode === 'idle') mode = 'playing'; tb.sync(); });
+  audio.addEventListener('pause', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
+  audio.addEventListener('ended', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
   audio.addEventListener('loadedmetadata', drawBar);
 
   // ---------- wavesurfer ----------

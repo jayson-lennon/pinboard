@@ -207,35 +207,42 @@ test('the play button toggles: a second press pauses', async ({ page, pinboard }
   await expect(toolbar(page).locator('.audio-tb-play')).toHaveAttribute('title', 'Play');
 });
 
-test('replay seeks to the start mark and plays', async ({ page, pinboard }) => {
-  // Given an interacted audio item with a start mark at 1s and the playhead at 1.8
+test('jump-to-start while paused moves the playhead to the start mark and stays paused', async ({ page, pinboard }) => {
+  // Given an interacted, paused audio item with a start mark at 1s and the playhead at 1.8
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.5);
   await page.keyboard.press('Home');
   await scrubTo(page, 0.9);
-  // When replay is pressed
-  await toolbar(page).locator('.audio-tb-btn[title="Replay from the start mark"]').click();
-  // Then it is playing from the start mark
-  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+  // When the jump button is pressed
+  await toolbar(page).locator('.audio-tb-btn[title="Jump to the start mark"]').click();
+  // Then the playhead is on the start mark and nothing is playing — a jump is a seek only
+  await expect.poll(async () => (await audioEl(page)).t, { timeout: 4000 }).toBeCloseTo(1.0, 1);
   const a = await audioEl(page);
-  expect(a.t).toBeGreaterThanOrEqual(0.95);
-  expect(a.t).toBeLessThan(1.3);
-  await page.evaluate(() => document.querySelector('audio.item-audio-media').pause());
+  expect(a.paused).toBe(true);
 });
 
-test('replay with an end mark stops at the end and does not rewind', async ({ page, pinboard }) => {
-  // Given an interacted audio item with a range 0.5..1.0
+test('jump-to-start while playing keeps playing and still stops at the end mark', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 0.5..1.0, playing from past the range
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.25);
   await page.keyboard.press('Home');
   await scrubTo(page, 0.5);
   await page.keyboard.press('End');
-  // When replay is pressed and the playhead is moved to just before the end mark
-  await toolbar(page).locator('.audio-tb-btn[title="Replay from the start mark"]').click();
+  await scrubTo(page, 0.9);
+  await toolbar(page).locator('.audio-tb-play').click();
   await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+  // When the jump button is pressed
+  await toolbar(page).locator('.audio-tb-btn[title="Jump to the start mark"]').click();
+  // Then it is still playing, from the start mark — the jump did not change the play state
+  await expect.poll(async () => (await audioEl(page)).t, { timeout: 4000 }).toBeGreaterThanOrEqual(0.45);
+  const mid = await audioEl(page);
+  expect(mid.paused).toBe(false);
+  expect(mid.t).toBeLessThan(0.7);
+  // And the end-stop is still armed: run the playhead to just before the end mark and it
+  // stops there — not rewound
   await page.evaluate(() => { document.querySelector('audio.item-audio-media').currentTime = 0.99; });
   await waitPaused(page);
-  // Then it stopped AT the end mark — not rewound to the start mark
+  // And it stopped AT the end mark — not rewound — the jump kept the end-stop armed
   const a = await audioEl(page);
   expect(a.paused).toBe(true);
   expect(a.t).toBeGreaterThanOrEqual(0.9);
