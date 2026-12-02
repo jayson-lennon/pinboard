@@ -140,10 +140,17 @@
    "region", "region-handle-left"/"-right"). Their colour comes from the theme through the view
    (the region's `color` option); the handles are tinted here so they read as the marks. The
    item's shield still covers everything while it is not interacted. */
-/* The shadow boundary keeps outer stylesheets out of wavesurfer's tree except through the
-   `::part` pseudo-element, which is what the parts exist for. */
-.item-audio-wrap::part(region-handle-left),
-.item-audio-wrap::part(region-handle-right) { border-color: var(--accent); }
+/* wavesurfer renders inside an open shadow root and paints the range's fill and its handles'
+   borders INLINE from the region's `color` option, at region init. The shadow boundary lets
+   outer stylesheets in only through ::part, and the parts exist for exactly this: the range
+   reads as a translucent tint of the theme's foreground (the waveform shows through it) while
+   the handles read as the accent-coloured grips. !important beats the inline paint; var()
+   makes both follow a theme change live, with no re-apply from the view. The host is
+   wavesurfer's own container div, which the view tags part="wave" on ready: ::part must name
+   the shadow host. */
+.item-audio-wrap [part="wave"]::part(region) { background-color: var(--audio-region) !important; }
+.item-audio-wrap [part="wave"]::part(region-handle-left),
+.item-audio-wrap [part="wave"]::part(region-handle-right) { border-color: var(--accent) !important; }
 
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 

@@ -73,14 +73,34 @@ export function handleMarkKey(e, view, report) {
 // The colours the waveform draws with, read from the active theme's CSS variables. Read at
 // mount and again on every theme change; nothing here is hard-coded. Returns resolved strings
 // because wavesurfer paints with canvas, which cannot read a var().
+// The range's fill: the theme's foreground at low alpha, so the waveform shows through it and
+// the playhead (the accent) is the one line the eye finds. Any CSS colour the theme writes is
+// resolved through a 1x1 canvas — the browser's own parser — and re-emitted as rgba(); a value
+// it cannot resolve falls back to a neutral tint rather than throwing.
+function tint(fg, alpha) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillStyle = fg;
+    g.fillRect(0, 0, 1, 1);
+    const [r, g_, b] = g.getImageData(0, 0, 1, 1).data;
+    return `rgba(${r}, ${g_}, ${b}, ${alpha})`;
+  } catch {
+    return `rgba(128, 128, 128, ${alpha})`;
+  }
+}
 function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
+  const accent = v('--accent', '#e6a23c');
   return {
     wave: v('--fg-dim', 'rgba(255,255,255,0.45)'),
-    progress: v('--accent', '#e6a23c'),
-    cursor: v('--accent', '#e6a23c'),
-    region: v('--accent', '#e6a23c'),
+    progress: accent,
+    cursor: accent,
+    region: tint(v('--fg', '#808080'), 0.2),
+    handle: accent,
   };
 }
 
@@ -119,6 +139,8 @@ export async function mount(item, ctx = {}) {
   let stopArmed = false;
   let stopTimer = null;
   let colors = themeColors();
+  // The range's fill is painted by board.css through this variable (see the theme handler).
+  wrap.style.setProperty('--audio-region', colors.region);
 
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
   // It is built before the functions it calls are declared: they are hoisted, and the toolbar
@@ -293,6 +315,9 @@ export async function mount(item, ctx = {}) {
     ws.on('ready', () => {
       ready = true;
       if (ws.getDuration() === 0) { fail(); return; }
+      // Tag wavesurfer's shadow host (an anonymous div it appends under the wrap) so board.css
+      // can reach the region through ::part — the only way across the shadow boundary.
+      ws.getWrapper()?.getRootNode?.()?.host?.setAttribute('part', 'wave');
       applyMarks();
       applyInteract();
       drawBar();
@@ -346,7 +371,10 @@ export async function mount(item, ctx = {}) {
   const offTheme = onTheme ? onTheme(() => {
     colors = themeColors();
     if (ws && ready) ws.setOptions({ waveColor: colors.wave, progressColor: colors.progress, cursorColor: colors.cursor });
-    if (region) region.element.style.background = colors.region;
+    // The range body and handles are coloured by board.css through var(--audio-region) and
+    // var(--accent) — !important over wavesurfer's inline paint — so a theme change only
+    // has to refresh this one variable on the wrap; the handles follow var(--accent) live.
+    wrap.style.setProperty('--audio-region', colors.region);
   }) : null;
 
   applyInteract();

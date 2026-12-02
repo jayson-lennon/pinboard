@@ -110,6 +110,43 @@ test('a merely selected audio item shows no toolbar', async ({ page, pinboard })
   await expect(toolbar(page)).toHaveCount(0);
 });
 
+test('the range is a translucent tint distinct from the playhead', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 0.5..1.0
+  await dropInteractedClip(page, pinboard);
+  await scrubTo(page, 0.25);
+  await page.keyboard.press('Home');
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('End');
+  // When the painted colours are read off the screen
+  const c = await page.evaluate(() => {
+    // wavesurfer renders inside a shadow root; the view tags its host part="wave".
+    const sr = document.querySelector('.item-audio-wrap [part="wave"]').shadowRoot;
+    const body = sr.querySelector('[part~="region"]');
+    const l = sr.querySelector('[part~="region-handle-left"]');
+    const cursor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    return {
+      region: getComputedStyle(body).backgroundColor,
+      handle: getComputedStyle(l).borderLeftColor,
+      accent: cursor,
+    };
+  });
+  // Then the range body is translucent (the waveform shows through), and the playhead's accent
+  // colour is not what the body is painted in — the handles, though, are the accent
+  const m = /rgba?\(([^)]+)\)/.exec(c.region);
+  expect(m, 'region background is a colour').not.toBeNull();
+  const parts = m[1].split(',').map((x) => parseFloat(x));
+  expect(parts.length === 4 ? parts[3] : 1).toBeLessThan(0.5);
+  expect(c.region).not.toBe(c.accent);
+  expect(c.handle).toBe(rgbOf(c.accent));
+});
+
+function rgbOf(css) {
+  const m = /#([0-9a-f]{6})/i.exec(css.trim());
+  if (!m) return css.trim();
+  const n = parseInt(m[1], 16);
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
 test('Home on a merely selected audio item does nothing', async ({ page, pinboard }) => {
   // Given a selected (not interacted) audio item with the playhead at 1s
   const id = await dropClip(page, pinboard);
