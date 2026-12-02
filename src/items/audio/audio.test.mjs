@@ -4,8 +4,6 @@
 // covers it. Every test is one behaviour; nothing here shares state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import * as audio from './index.js';
 
 const F = (name, type = '') => ({ name, type });

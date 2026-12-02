@@ -953,12 +953,29 @@ export class Board {
     // nothing inside it already holds focus — keys are then addressed to the item and the
     // board's per-item listener forwards them to the view. A later click into the item's
     // content (a note's textarea, a player) moves focus to that content.
+    this.rehomeModifierListeners(null);
     if (next) {
       const view = this.views.get(next.id);
       const w = this.wrapperFor(next);
       if (view?.focus) view.focus();
       else if (w && !w.contains(document.activeElement)) w.focus({ preventScroll: true });
+      this.rehomeModifierListeners(view?.keyDocument?.() ?? null);
     }
+  }
+
+  // Alt-hold is tracked from keydown/keyup on the parent document — but once a frame holds
+  // the keyboard (a focused PDF or html item), its key events land in the FRAME's document
+  // and never reach the parent. While such an item is interacted, the same two listeners
+  // also live on the frame's document, so Alt-up over the board still clears the hold.
+  // `doc` is the frame's document, or null to drop them.
+  rehomeModifierListeners(doc) {
+    for (const [d, fn] of this.modifierDocs ?? []) d.removeEventListener('keydown', fn), d.removeEventListener('keyup', fn);
+    this.modifierDocs = [];
+    if (!doc) return;
+    const fn = (e) => this.syncModifier(e);
+    doc.addEventListener('keydown', fn);
+    doc.addEventListener('keyup', fn);
+    this.modifierDocs.push([doc, fn]);
   }
 
   onHandleDown(e, item, handle) {

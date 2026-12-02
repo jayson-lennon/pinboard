@@ -182,6 +182,8 @@ export function mount(item, ctx = {}) {
     // binds its own page keys — is what should receive them. The bridge writes the page it
     // lands on back to the model.
     focus() { frame.focus({ preventScroll: true }); },
+    // Keys land in the frame's document; the board listens there for the modifier key too.
+    keyDocument() { return frame.contentDocument ?? null; },
     // The board calls this on every theme change with the item's RESOLVED mode (the board
     // asks this type's resolveMode, so a forced colour is already applied). A repeat of the
     // mode the view already shows is dropped here, in the view — never in the bridge, whose

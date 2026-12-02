@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG, MOD_LABEL } from './keys.js';
-import { SCOPES, activeScope, eventToKey, isScope, lookup, prettyKey, scopeMatches } from './keymap.js';
+import { SCOPES, activeScope, eventToKey, isTextInput, lookup, prettyKey, scopeMatches } from './keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -249,14 +249,52 @@ test('the scope vocabulary is exactly always and selected', () => {
   assert.deepEqual([...SCOPES], ['always', 'selected']);
 });
 
-test('isScope accepts the two board scopes and nothing else', () => {
+test('SCOPES holds exactly the two board scopes', () => {
   // Given the exported scope list
-  // When each candidate is tested
-  // Then the two names pass and a type name or canvas does not
-  assert.equal(isScope('always'), true);
-  assert.equal(isScope('selected'), true);
-  assert.equal(isScope('canvas'), false);
-  assert.equal(isScope('video'), false);
+  // When it is read
+  // Then it is always and selected, and no type name or canvas is in it
+  assert.deepEqual([...SCOPES], ['always', 'selected']);
+});
+
+// ---------- isTextInput ----------
+// The DOM's own rule for "the user is typing": a key or paste addressed to a field is the
+// field's. It is not about item types — the tab-rename field is not an item.
+
+test('a textarea is a text input', () => {
+  // Given a textarea target
+  // When it is tested
+  // Then it is a text input
+  assert.equal(isTextInput({ tagName: 'TEXTAREA' }), true);
+});
+
+test('an input is a text input', () => {
+  // Given an input target
+  // When it is tested
+  // Then it is a text input
+  assert.equal(isTextInput({ tagName: 'INPUT' }), true);
+});
+
+test('a contentEditable element is a text input', () => {
+  // Given a contentEditable target
+  // When it is tested
+  // Then it is a text input
+  assert.equal(isTextInput({ tagName: 'DIV', isContentEditable: true }), true);
+});
+
+test('a plain element is not a text input', () => {
+  // Given a div with no contentEditable
+  // When it is tested
+  // Then it is not a text input
+  assert.equal(isTextInput({ tagName: 'DIV' }), false);
+});
+
+test('a null or non-element target is not a text input', () => {
+  // Given null, a string and the window
+  // When each is tested
+  // Then none is a text input
+  assert.equal(isTextInput(null), false);
+  assert.equal(isTextInput('x'), false);
+  assert.equal(isTextInput({}), false);
 });
 
 // ---------- scopeMatches ----------

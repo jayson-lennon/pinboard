@@ -56,7 +56,7 @@ There is no rule about _where_ a slice's files go, because the tree does not fol
 
 ### Keys Are Data
 
-A key press is handled in the **capture phase on `document`**. The listener's first question, after the offline and help gates, is whether an item is interacted. If one is, the app returns and the event continues down to the item, which decides what its keys do; if none is, the app finds the key's binding, runs it, and stops the event, so nothing downstream also acts on a key the board has taken. There is no text-input special case and no per-type scope: an interacted item owns the keyboard, and `Delete` in a note deletes a character because the note is interacted and the app never looked at the key.
+A key press is handled in the **capture phase on `document`**. The listener's first question, after the offline and help gates, is whether the key is addressed to a text field — the DOM's target decides (`isTextInput`), so the tab-rename field keeps its own keys. Then: if an item is interacted, the app returns and the event continues down to the item, which decides what its keys do; if none is, the app finds the key's binding, runs it, and stops the event, so nothing downstream also acts on a key the board has taken. There is no per-type scope: an interacted item owns the keyboard, and `Delete` in a note deletes a character because the note is interacted and the app never looked at the key.
 
 Each slice declares the **board's** key bindings in its own `keys.js` as pure data: `{ keys, desc, when, run }`. `when` is the binding's scope and is one of two values:
 

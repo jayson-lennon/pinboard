@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { BINDINGS } from './bindings.js';
 import { Host } from './host.js';
 import { Store } from '../core/state.js';
-import { SCOPES, activeScope, eventToKey, isScope, lookup } from '../core/keymap.js';
+import { SCOPES, activeScope, eventToKey, lookup } from '../core/keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,

@@ -294,6 +294,9 @@ test('the waveform takes its colours from the theme and follows a theme change',
   await page.keyboard.press('Home');
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
   const regionBg = () => page.evaluate(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return getComputedStyle(host.shadowRoot.querySelector('[part~="region"]')).backgroundColor; });
+  // The region is drawn once the waveform has decoded — under load that is after the mark is
+  // in the model — so wait on the element, never on a clock.
+  await page.waitForFunction(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return !!host?.shadowRoot?.querySelector('[part~="region"]'); }, null, { timeout: 8000 });
   const before = await regionBg();
   // When the mode is flipped to light
   await page.click('.mode-btn');

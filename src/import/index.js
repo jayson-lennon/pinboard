@@ -21,6 +21,7 @@ import { normalizeItem } from '../core/state.js';
 import { upload, importByPath, importByUrl, importByJob } from './upload.js';
 import { startCapture } from './capture.js';
 import { classify } from './clipboard.js';
+import { isTextInput } from '../core/keymap.js';
 import { bindBindings } from './keys.js';
 
 // An item record for each file that imported OK. A file no type wants, or that failed to
@@ -104,9 +105,10 @@ export function activate(host) {
   // download then fails is still suppressed; the toast says why, and nothing is added.
   async function onPaste(e) {
     const cd = e.clipboardData;
-    // A paste while an item is interacted belongs to that item (a note's textarea, a
-    // viewer): the same rule as keys — the item owns input while it is interacted.
-    if (!cd || host.cell('interacted')?.get()) return;
+    // A paste addressed to a text field belongs to that field — an interacted item's (a
+    // note's textarea, a viewer), or any other input the user is typing in (the tab-rename
+    // field), which is not an item at all. The target decides, not the interact state.
+    if (!cd || isTextInput(e.target) || host.cell('interacted')?.get()) return;
     const form = classify([...cd.types], (t) => cd.getData(t), [...(cd.files || [])]);
     if (!form) return;
 

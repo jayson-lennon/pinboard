@@ -181,8 +181,10 @@ test('with the laser on a click inside an HTML item still reaches the item', asy
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const box = await dropOne(page, pinboard, HTML, { x: 300, y: 150 });
-  await interactAt(page, box);
+  // The laser is turned on BEFORE interact: an interacted item owns the keyboard, so a
+  // board key pressed after would never reach the board.
   await page.keyboard.press('k');
+  await interactAt(page, box);
   // When the button inside the item is clicked
   const frame = page.frames().find((f) => f.url().includes('clickme.html'));
   await frame.locator('#b').click();
@@ -195,8 +197,10 @@ test('with the laser on typing inside an HTML item still reaches the item', asyn
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const box = await dropOne(page, pinboard, HTML, { x: 300, y: 150 });
-  await interactAt(page, box);
+  // The laser is turned on BEFORE interact: an interacted item owns the keyboard, so a
+  // board key pressed after would never reach the board.
   await page.keyboard.press('k');
+  await interactAt(page, box);
   // When the input inside the item is typed into
   const frame = page.frames().find((f) => f.url().includes('clickme.html'));
   await frame.locator('#i').click();
@@ -212,8 +216,10 @@ test('inside an interacted HTML item the trail follows the pointer exactly', asy
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const box = await dropOne(page, pinboard, HTML, { x: 300, y: 150 });
-  await interactAt(page, box);
+  // The laser is turned on BEFORE interact: an interacted item owns the keyboard, so a
+  // board key pressed after would never reach the board.
   await page.keyboard.press('k');
+  await interactAt(page, box);
   // When the pointer sweeps inside the item
   const pts = [[box.x + 200, box.y + 220], [box.x + 300, box.y + 300], [box.x + 400, box.y + 350]];
   await moveThrough(page, pts);
@@ -230,8 +236,10 @@ test('inside an interacted text item the trail follows the pointer exactly', asy
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const box = await dropOne(page, pinboard, TXT, { x: 300, y: 150 });
-  await interactAt(page, box);
+  // The laser is turned on BEFORE interact: an interacted item owns the keyboard, so a
+  // board key pressed after would never reach the board.
   await page.keyboard.press('k');
+  await interactAt(page, box);
   // When the pointer sweeps inside the item
   const pts = [[box.x + 100, box.y + 150], [box.x + 250, box.y + 260], [box.x + 400, box.y + 330]];
   await moveThrough(page, pts);
@@ -248,8 +256,10 @@ test('inside an interacted PDF item the trail follows the pointer exactly and th
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const box = await dropOne(page, pinboard, PDF, { x: 300, y: 120 });
-  await interactAt(page, box);
+  // The laser is turned on BEFORE interact: an interacted item owns the keyboard, so a
+  // board key pressed after would never reach the board.
   await page.keyboard.press('k');
+  await interactAt(page, box);
   // When the pointer sweeps inside the viewer
   const pts = [[box.x + 80, box.y + 120], [box.x + 200, box.y + 250], [box.x + 350, box.y + 400]];
   await moveThrough(page, pts);

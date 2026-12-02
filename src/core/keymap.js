@@ -58,6 +58,15 @@ export function eventToKey(e) {
   return [...mod, name].join('+');
 }
 
+// True when a key or paste event is addressed to a text field: the user is typing, and the
+// event belongs to the field. This is the DOM's own notion (what holds focus), not a special
+// case about item types — the tab-rename field is not an item and still must keep its keys.
+export function isTextInput(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable === true;
+}
+
 // ---------- scopes ----------
 // The key table is about the BOARD. An item that is interacted owns the keyboard outright —
 // the app's capture-phase listener lets every key through to it and consults no binding —
@@ -67,10 +76,6 @@ export function eventToKey(e) {
 //               spotlight — the verbs that act on items as positioned things)
 //   'always'    fires whatever is selected (undo/redo, ?, tabs, tools, theme)
 export const SCOPES = Object.freeze(['always', 'selected']);
-
-export function isScope(v) {
-  return SCOPES.includes(v);
-}
 
 // The scope a key press is resolved against, with nothing interacted: 'selected' while
 // anything is selected, else 'always'. Pure: the rule lives here, the selection is read by

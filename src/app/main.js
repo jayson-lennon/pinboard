@@ -3,7 +3,7 @@
 // tool, no item type, no theme mode, and holds no handler for either: those belong to the
 // slices, which contribute them through host.
 import { Store, normalize } from '../core/state.js';
-import { activeScope, eventToKey, lookup } from '../core/keymap.js';
+import { activeScope, eventToKey, isTextInput, lookup } from '../core/keymap.js';
 import { Host } from './host.js';
 import { activateAll } from './bootstrap.js';
 import { APP_BINDINGS } from './bindings.js';
@@ -55,6 +55,11 @@ async function main() {
       if (binding?.run) binding.run(e);
       return;
     }
+    // A key addressed to a text field is the field's — an interacted item's (a note's
+    // textarea), or any other input the user is typing in (the tab-rename field). The DOM
+    // target decides, before any binding is consulted: this listener is in the capture
+    // phase, so without this it would run the board's keys over the user's typing.
+    if (isTextInput(e.target)) return;
     // An interacted item owns the keyboard. Let the event through untouched.
     if (host.cell('interacted')?.get()) return;
     // Nothing is interacted: these are the board's keys. 'selected' bindings need a selection;

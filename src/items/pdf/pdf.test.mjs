@@ -3,12 +3,9 @@
 // covered by e2e/pdf.spec.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { normalizeHighlight } from '../../core/state.js';
 import * as pdf from './index.js';
 import { pageKeyDelta } from './viewer.js';
-import { themeFor, ZOTERO_DARK } from './viewer.js';
 
 const F = (name, type = '') => ({ name, type });
 
