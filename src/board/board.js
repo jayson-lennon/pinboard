@@ -336,6 +336,12 @@ export class Board {
       onFit: (it, fit) => this.applyFit(it, fit),
       // Leave INTERACT for one item while keeping it selected (a note's Escape key).
       exitInteract: (it) => this.exitInteract(it),
+      // A view that changes its own item's fields from a gesture (an audio item's range
+      // drag) records ONE history entry and emits ONE change through these, rather than
+      // reaching into the store or the host — the board is the only edge to either.
+      pushHistory: (entry) => this.store.history.push(entry),
+      emitChange: () => this.host.emit('change'),
+      onTheme: (cb) => this.host.onTheme(cb),
     });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
@@ -591,12 +597,23 @@ export class Board {
   // order, so appending in that order is the layering: rotation zones under, grips over.
   // Each node carries data-handle (its name, what the drag carries) and data-kind (rotate /
   // resize), which is all the stylesheet needs — nothing here names a colour or a shape.
+  // Every mini toolbar class the board sweeps. A view's toolbar is built by its type, so the
+  // board learns the class from the element it is handed; this list is only the sweep.
+  static TOOLBARS = '.note-toolbar, .audio-toolbar';
+
   renderSelection() {
     this.layer.querySelectorAll('.item-handles').forEach((n) => n.remove());
-    // The mini toolbar lives outside the item layer, so the sweep above never reaches it. Take
-    // it down first and let mountToolbar put the selected item's own back: that way a toolbar
-    // never outlives the selection that asked for it, whatever is selected next.
-    this.floating.querySelector('.note-toolbar')?.remove();
+    // The mini toolbars live outside the item layer, so the sweep above never reaches them.
+    // Take them down first and let mountToolbar put back the one that is asked for: that way
+    // a toolbar never outlives the state that asked for it, whatever changes next.
+    this.floating.querySelectorAll(Board.TOOLBARS).forEach((n) => n.remove());
+    // The toolbar's owner is decided independently of the handles: a view declares
+    // `toolbarWhen` — 'select' (a note's: the single selected item) or 'interact' (an audio's:
+    // the interacted item, persistently or by the modifier held over it). Nothing selected
+    // returns early below, but an interacted item is always also selected.
+    const toolbarItem = this.toolbarOwner();
+    const toolbarView = toolbarItem ? this.views.get(toolbarItem.id) : null;
+    if (toolbarItem && toolbarView?.toolbar) this.mountToolbar(toolbarItem, toolbarView);
     if (this.selected.size !== 1) return;
     const item = this.itemById([...this.selected][0]);
     if (!item) return;
@@ -631,15 +648,21 @@ export class Board {
       g.appendChild(grip);
       h.appendChild(g);
     }
-    // A view may offer a mini toolbar for the selected item (a note's formatting). Built once
-    // per mount; it is shown only while this item is the one selected. It lives in #floating
-    // — the chrome band, above strokes — and is placed in screen coordinates (placeToolbar).
-    if (view?.toolbar) {
-      w.appendChild(h);
-      this.mountToolbar(item, view);
-      return;
-    }
     w.appendChild(h);
+  }
+
+  // The ONE item a mini toolbar is shown for right now, or null. A view declares when its
+  // toolbar applies: 'interact' (the interacted item) or 'select' (the single selected item,
+  // the default). A view with no toolbar never owns one.
+  toolbarOwner() {
+    for (const id of [this.interacted, this.hoverInteract]) {
+      if (!id) continue;
+      const it = this.itemById(id);
+      if (it && this.views.get(it.id)?.toolbarWhen === 'interact') return it;
+    }
+    if (this.selected.size !== 1) return null;
+    const it = this.itemById([...this.selected][0]);
+    return it && this.views.get(it.id)?.toolbar && this.views.get(it.id)?.toolbarWhen !== 'interact' ? it : null;
   }
 
   // The selected item's mini toolbar, mounted in #floating (a top-level layer, so strokes
@@ -668,12 +691,25 @@ export class Board {
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([ux, uy]) => cam.toScreen(cx + (ux * item.w / 2) * c - (uy * item.h / 2) * s, cy + (ux * item.w / 2) * s + (uy * item.h / 2) * c));
     let top = corners[0];
     for (const p of corners) if (p.y < top.y) top = p;
+    let bottom = corners[0];
+    for (const p of corners) if (p.y > bottom.y) bottom = p;
     const gap = 6;
     const width = el.offsetWidth, height = el.offsetHeight;
     const left = Math.max(8, Math.min(top.x, window.innerWidth - width - 8));
     const chromeBottom = document.getElementById('toolbar')?.getBoundingClientRect().bottom ?? 0;
-    const below = top.y - height - gap < chromeBottom + 4;
-    const y = below ? Math.max(...corners.map((p) => p.y)) + gap : top.y - height - gap;
+    // A view may declare `toolbarEdge: 'bottom'` (an audio player's controls belong
+    // underneath): anchor below the item's bottom edge, flipping above when the window ends.
+    // Otherwise, as ever: above the top edge, flipping below when the app's toolbar is there.
+    const edge = this.views.get(item.id)?.toolbarEdge;
+    let below, y;
+    if (edge === 'bottom') {
+      below = true;
+      y = bottom.y + gap;
+      if (y + height > window.innerHeight - 4) { below = false; y = top.y - height - gap; }
+    } else {
+      below = top.y - height - gap < chromeBottom + 4;
+      y = below ? bottom.y + gap : top.y - height - gap;
+    }
     el.style.left = `${left}px`;
     el.style.top = `${y}px`;
     el.classList.toggle('below', below);
@@ -1145,7 +1181,7 @@ export class Board {
     // fires this per frame, so the rebuild is coalesced to one per animation frame.
     const scaleChanged = this._lastScale !== this.camera.scale;
     this._lastScale = this.camera.scale;
-    const toolbar = this.floating.querySelector('.note-toolbar');
+    const toolbar = this.floating.querySelector(Board.TOOLBARS);
     // A pan moves the note on screen, so the toolbar must follow even at a fixed scale; a
     // zoom changes the handle sizes too. Either way, coalesce to one update per frame.
     if (scaleChanged || toolbar) {

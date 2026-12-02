@@ -117,6 +117,31 @@
 
 .item-video-replay.playing { display: none; }
 
+/* The audio item: a wavesurfer.js waveform fills the box; the <audio> element is hidden and
+   is the one playback path (wavesurfer is handed it). The bar is the FALLBACK for a file the
+   browser cannot decode for peaks: hidden until the view adds .on, and its playhead line is
+   positioned by the view. Interaction (seek, scrub, the region's handles) is live only while
+   the item is interacted — the shield covers a non-interacted item like every other. */
+.item-audio-wrap { position: absolute; inset: 0; background: var(--bg-panel-2); }
+.item-audio-media { display: none; }
+.item-audio-bar {
+  position: absolute; inset: 0; display: none; cursor: default;
+}
+.item-audio-bar.on { display: block; }
+.item-audio-bar.live { cursor: ew-resize; }
+.item-audio-bar-head {
+  position: absolute; top: 0; bottom: 0; width: 2px; left: 0;
+  background: var(--accent); pointer-events: none;
+}
+/* The region and its two handles are wavesurfer's own elements inside the wrapper (parts
+   "region", "region-handle-left"/"-right"). Their colour comes from the theme through the view
+   (the region's `color` option); the handles are tinted here so they read as the marks. The
+   item's shield still covers everything while it is not interacted. */
+/* The shadow boundary keeps outer stylesheets out of wavesurfer's tree except through the
+   `::part` pseudo-element, which is what the parts exist for. */
+.item-audio-wrap::part(region-handle-left),
+.item-audio-wrap::part(region-handle-right) { border-color: var(--accent); }
+
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 
 /* Link item: a globe, then the URL as a link. The shield covers it in BOARD mode like any
@@ -698,6 +723,50 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 }
 
 #floating .note-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+
+/* The audio item's mini toolbar: shown only while the audio item is INTERACTED (the note's is
+   shown while selected), and placed BELOW the item — a player's controls belong underneath.
+   Mounted in #floating like the note's, for the same reason: chrome above strokes. */
+#floating .audio-toolbar {
+  position: fixed;
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px var(--shadow);
+  color: var(--fg);
+  font: 12px var(--font);
+  white-space: nowrap;
+  cursor: default;
+  pointer-events: auto;
+}
+
+#floating .audio-tb-group { display: inline-flex; align-items: center; gap: 2px; }
+
+#floating .audio-tb-btn {
+  height: 22px; min-width: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel-2);
+  color: var(--fg);
+  font: 12px var(--font);
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+#floating .audio-tb-btn:hover { background: var(--border); }
+
+#floating .audio-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+#floating .audio-tb-btn.disabled { opacity: 0.4; pointer-events: none; }
+
+#floating .audio-tb-time {
+  min-width: 11ch; text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+  padding: 0 4px;
+}
 
 #floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
 #floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
