@@ -3,6 +3,9 @@
 ## (development)
 
 - Add dark/light mode toggle to PDFs
+- Holding ALT now shows the command bar on every item at once; the item under the pointer is outlined for interaction immediately, with no need to move the mouse first
+- Clicking into a PDF or web page while holding ALT keeps it in interaction mode, so the scroll wheel reaches the item instead of zooming the board
+- Fix the interaction outline being hidden on unselected PDFs and web pages
 
 ## 2026-12-01 v0.2.0
 
