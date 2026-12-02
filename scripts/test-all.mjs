@@ -16,12 +16,14 @@ if (!existsSync(new URL('../build/index.html', import.meta.url))) {
 }
 
 // The e2e tier runs inside scripts/e2e-hermetic.sh (a loopback-only network namespace) for
-// the same reason `just e2e` does: the capture browser phones home otherwise. The Rust tier
+// the same reason `just e2e` does: the capture browser phones home otherwise. It is preceded
+// by the scratch sweep (`just e2e-clean`'s command) OUTSIDE the namespace — it reads /tmp and
+// signals processes on the host, which the namespace has no business hiding. The Rust tier
 // runs `cargo test` on the tree `just build` already built; cargo's fingerprinting makes the
 // second build a no-op, so no bundle is rebuilt here.
 const TIERS = [
-  ['unit', 'node --test --test-randomize "src/**/*.test.mjs"'],
-  ['e2e', 'scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
+  ['unit', 'node --test --test-randomize "src/**/*.test.mjs" "scripts/**/*.test.mjs"'],
+  ['e2e', 'node scripts/e2e-scratch.mjs --clean && scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
   ['rust', 'cargo test --workspace --no-fail-fast'],
 ];
 

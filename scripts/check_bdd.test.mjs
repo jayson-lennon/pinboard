@@ -1,7 +1,7 @@
 // check_bdd.mjs's own tests. It is the gate for every other test file, so its parser is
 // held to the same standard: parentheses inside strings, template literals, regex literals
-// and comments must not unbalance a test() body. Run by `npm run test:arch` (the lint role),
-// beside the checker itself.
+// and comments must not unbalance a test() body. Runs under the `unit` recipe with every
+// other *.test.mjs under scripts/, beside the checker itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkTestSource } from './check_bdd.mjs';

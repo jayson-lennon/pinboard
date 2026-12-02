@@ -5,12 +5,18 @@
 // the fixtures — there is no build/ to copy. A test arranges its own state through
 // seedBoard() before the page loads — nothing it does is visible to another test, and
 // nothing is shared.
+//
+// A worker's project lives under this worktree's scratch root (<tmpdir>/pinboard-e2e/<slug>/
+// run-*; scripts/e2e-scratch.mjs derives it), never loose in the temp dir. The worker removes
+// it on a normal exit; a worker that is killed cannot, so `just e2e-clean` — run first by every
+// recipe that starts Playwright — removes this worktree's leftover run-* dirs and kills their
+// stray servers, which it recognises by the `-d <project>` the server is launched with below.
 import { spawn } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, waitFor } from '../scripts/net.mjs';
+import { makeRunDir, scratchRoot } from '../scripts/e2e-scratch.mjs';
 
 // The fixture reaches these through the harness and never through scripts/ itself, so the
 // harness is the one import a spec's environment has.
@@ -48,9 +54,10 @@ const CAPTURE_BROWSER_ARGS = [
 ];
 
 // A project directory: an empty media/ and the fixtures. The app itself is in the binary.
-// The caller owns its lifetime.
+// The caller owns its lifetime. Under this worktree's scratch root, so a killed worker's
+// leftovers are one `just e2e-clean` away.
 export function makeProject() {
-  const dir = mkdtempSync(join(tmpdir(), 'pinboard-e2e-'));
+  const dir = makeRunDir(scratchRoot(root));
   // The fixtures, served at /fixtures/<name> so a test can fetch one to build a File.
   cpSync(join(root, 'test/fixtures'), join(dir, 'fixtures'), { recursive: true });
   mkdirSync(join(dir, 'media'), { recursive: true });
@@ -65,10 +72,12 @@ export function removeProject(dir) {
 
 // Start the server binary over `dir` (its working directory is the project). With `port`,
 // bind THAT port (a test restarting a killed server on the same address so the open page's
-// heartbeat reaches it); otherwise a free one. Resolves { baseUrl, stop }.
+// heartbeat reaches it); otherwise a free one. The project is passed as `-d` as well as being
+// the cwd: the two agree, and the flag is what `just e2e-clean` matches a stray server by.
+// Resolves { baseUrl, stop }.
 export async function startServer(dir, port = null) {
   port = port ?? await freePort();
-  const proc = spawn(BINARY, [String(port)], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(BINARY, ['-d', dir, String(port)], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });

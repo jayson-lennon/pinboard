@@ -9,7 +9,7 @@
     "build": "node scripts/build.mjs",
     "lint": "eslint src/ scripts/ e2e/ && node scripts/check_architecture.mjs && node scripts/check_bdd.mjs",
     "test": "node scripts/test-all.mjs",
-    "test:unit": "node --test --test-randomize \"src/**/*.test.mjs\"",
+    "test:unit": "node --test --test-randomize \"src/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
     "test:e2e": "npx playwright test --config e2e/playwright.config.mjs --shuffle",
     "test:arch": "node scripts/check_architecture.mjs && node scripts/check_bdd.mjs && node scripts/check_bdd.test.mjs"
   },

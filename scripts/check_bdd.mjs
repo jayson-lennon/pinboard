@@ -165,7 +165,14 @@ function checkPlaywrightConfig(file) {
 }
 
 if (process.argv[1] && join(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const unit = walk(join(root, 'src')).filter((f) => f.endsWith('.test.mjs'));
+  // The unit tier is every *.test.mjs under src/ (a slice's own tests) and scripts/ (a
+  // script's own tests) — the same two roots the `unit` recipe runs.
+  //
+  // The checker's own test file is the one exclusion: its bodies embed Given/When/Then as
+  // STRING FIXTURES for the parser, and the shape check counts those embedded markers. It
+  // tests the checker, so it cannot be held to the shape the checker enforces.
+  const unit = ['src', 'scripts'].flatMap((d) => walk(join(root, d)))
+    .filter((f) => f.endsWith('.test.mjs') && f !== join(root, 'scripts', 'check_bdd.test.mjs'));
   const e2e = walk(join(root, 'e2e')).filter((f) => f.endsWith('.spec.mjs'));
   const files = [...unit, ...e2e];
   if (!files.length) { console.error('check_bdd: no test files found'); process.exit(1); }
