@@ -5,7 +5,7 @@
 //
 // The contract half (type, extensions, mime, initialSize, normalize, serialize) is pure and
 // safe to import in Node. `mount` is the only export that touches the DOM.
-import { loadImage, mediaUrl, placeholder, withCaptureFields, CAPTURE_CHIP } from '../common.js';
+import { loadImage, mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 
 export const type = 'image';
 export const extensions = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp'];
@@ -19,7 +19,7 @@ const fields = withCaptureFields();
 export const normalize = fields.normalize;
 export const serialize = fields.serialize;
 export const copy = fields.copy;
-export const chipControls = CAPTURE_CHIP;
+export const controls = CAPTURE_CONTROLS;
 
 // Initial size for a dropped image: fit inside a 640×480 box.
 export function initialSize(naturalWidth, naturalHeight) {

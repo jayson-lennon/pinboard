@@ -4,7 +4,7 @@
 // capture target is local and nothing touches the network.
 //
 // Skipped whole, as a skip and never a failure, when the CLI or a browser is not installed.
-import { test, expect, pasteClipboard } from './fixture.mjs';
+import { test, expect, pasteClipboard, holdAltOver, releaseAlt } from './fixture.mjs';
 import { existsSync, readdirSync, statSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -43,14 +43,14 @@ test('pasting a page URL places a link at once with a spinner, then the same ite
   const w = wrapper(page, id);
   await expect(w).toHaveClass(/item-link/);
   await expect(w).toHaveClass(/capturing/);
-  await expect(w.locator('.item-capture-bar .item-capture-spin')).toBeVisible();
+  await expect(w.locator('.item-control-bar .item-ctl-capture')).toBeVisible();
   const cornerBefore = await corner(page, id);
   // And the bar is ON TOP at that moment — a hit at the spinner's centre lands in the bar,
   // not on the board beneath. (A visibility check alone passes for a bar clipped by its
   // own wrapper: it has a box and is not hidden, it simply cannot be reached or seen.)
-  const hitInBar = await w.locator('.item-capture-spin').evaluate((el) => {
+  const hitInBar = await w.locator('.item-ctl-capture').evaluate((el) => {
     const r = el.getBoundingClientRect();
-    return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.item-capture-bar');
+    return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.item-control-bar');
   });
   expect(hitInBar).toBe(true);
   // And when the capture lands, the same item is an html item showing the page as it stood
@@ -126,7 +126,7 @@ test('the capture bar sits at the item\'s top-right, above its box, on the chip\
   const w = wrapper(page, id);
   // When the three boxes are measured
   const item = await w.boundingBox();
-  const bar = await w.locator('.item-capture-bar').boundingBox();
+  const bar = await w.locator('.item-control-bar').boundingBox();
   const chip = await w.locator('.item-filename').boundingBox();
   // Then the bar is flush with the item's right edge — or, when the item runs past the
   // usable area (this 960-wide item at the centre does), with that edge, clear of the rail;
@@ -140,16 +140,16 @@ test('the capture bar sits at the item\'s top-right, above its box, on the chip\
   expect(Math.abs((bar.y + bar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(6);
   expect(bar.x).toBeGreaterThanOrEqual(chip.x + chip.width);
   // And the chip holds only the pin and the name — the refresh control is in the bar
-  await expect(w.locator('.item-filename .item-redo')).toHaveCount(0);
-  await expect(w.locator('.item-capture-bar .item-redo')).toBeVisible();
+  await expect(w.locator('.item-filename .item-ctl-redo')).toHaveCount(0);
+  await expect(w.locator('.item-control-bar .item-ctl-redo')).toBeVisible();
   // And the bar holds, left to right: the refresh button, the scripts checkbox, the spinner slot
-  const order = await w.locator('.item-capture-bar-box').evaluate((el) => [...el.children].map((c) => c.className));
-  expect(order).toEqual(['item-redo', 'item-scripts', 'item-capture-spin']);
+  const order = await w.locator('.item-control-bar-box').evaluate((el) => [...el.children].map((c) => c.dataset.ctl));
+  expect(order).toEqual(['redo', 'scripts', 'capture']);
   // And the bar is the chip's twin: its panel box the chip's box in size, and its button the pin
-  const barBox = await w.locator('.item-capture-bar-box').boundingBox();
+  const barBox = await w.locator('.item-control-bar-box').boundingBox();
   const chipBox = await w.locator('.item-filename-box').boundingBox();
   const pin = await w.locator('.item-pin').boundingBox();
-  const redo = await w.locator('.item-redo').boundingBox();
+  const redo = await w.locator('.item-ctl-redo').boundingBox();
   expect(Math.abs(barBox.height - chipBox.height)).toBeLessThanOrEqual(1);
   expect(Math.abs(barBox.y - chipBox.y)).toBeLessThanOrEqual(1);
   expect(redo.height).toBe(pin.height);
@@ -161,12 +161,12 @@ test('the capture bar is hidden in BOARD mode and appears with the chip in INTER
   const id = await capturedPage(page, pinboard);
   const w = wrapper(page, id);
   await expect(w.locator('.item-filename')).toBeHidden();
-  await expect(w.locator('.item-capture-bar')).toBeHidden();
+  await expect(w.locator('.item-control-bar')).toBeHidden();
   // When the item is put in INTERACT
   await enterInteract(page, id);
   // Then both show together
   await expect(w.locator('.item-filename')).toBeVisible();
-  await expect(w.locator('.item-capture-bar')).toBeVisible();
+  await expect(w.locator('.item-control-bar')).toBeVisible();
 });
 
 test('the capture bar hides with the chip when INTERACT is left', async ({ page, pinboard }) => {
@@ -174,13 +174,39 @@ test('the capture bar hides with the chip when INTERACT is left', async ({ page,
   const id = await capturedPage(page, pinboard);
   await enterInteract(page, id);
   const w = wrapper(page, id);
-  await expect(w.locator('.item-capture-bar')).toBeVisible();
+  await expect(w.locator('.item-control-bar')).toBeVisible();
   // When empty board is clicked
   await page.mouse.click(10, 400);
   await page.waitForFunction(() => document.documentElement.dataset.interact !== '1', null, { timeout: 5000 });
   // Then both are hidden again
   await expect(w.locator('.item-filename')).toBeHidden();
-  await expect(w.locator('.item-capture-bar')).toBeHidden();
+  await expect(w.locator('.item-control-bar')).toBeHidden();
+});
+
+test('a pinned captured page keeps its file name shown but not its controls', async ({ page, pinboard }) => {
+  // Given a captured page in BOARD mode whose file name is pinned
+  const id = await capturedPage(page, pinboard);
+  const w = wrapper(page, id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).pinned = true; document.getElementById('app').__pinboard.board.render(); }, id);
+  // When nothing else is done to it
+  // Then the chip stays on screen and the bar does not: the pin keeps the name, never the controls
+  await expect(w.locator('.item-filename')).toBeVisible();
+  await expect(w.locator('.item-control-bar')).toBeHidden();
+});
+
+test('a pinned captured page shows its controls again while the modifier is held over it', async ({ page, pinboard }) => {
+  // Given a pinned captured page in BOARD mode, the pointer off it (the paste left it there)
+  const id = await capturedPage(page, pinboard);
+  const w = wrapper(page, id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id).pinned = true; document.getElementById('app').__pinboard.board.render(); }, id);
+  await expect(w.locator('.item-control-bar')).toBeHidden();
+  // When the interact modifier is held and the pointer is brought onto the item
+  await page.mouse.move(5, 400);
+  await holdAltOver(page, id);
+  // Then the bar appears, like any interacted item's
+  await expect(w.locator('.item-control-bar')).toBeVisible();
+  await releaseAlt(page);
+  await expect(w.locator('.item-control-bar')).toBeHidden();
 });
 
 test('the scripts box is unticked by default, and ticking it then refreshing captures the page with its scripts', async ({ page, pinboard }) => {
@@ -188,7 +214,7 @@ test('the scripts box is unticked by default, and ticking it then refreshing cap
   const id = await capturedPage(page, pinboard);
   await enterInteract(page, id);
   const w = wrapper(page, id);
-  const box = w.locator('.item-scripts-box');
+  const box = w.locator('.item-ctl-box');
   await expect(box).not.toBeChecked();
   const { src } = await firstItem(page);
   expect(hasScriptBody(readFileSync(join(pinboard.root, src), 'utf8'))).toBe(false);
@@ -197,12 +223,12 @@ test('the scripts box is unticked by default, and ticking it then refreshing cap
   await expect(box).toBeChecked();
   const file = join(pinboard.root, src);
   const mtimeBefore = statSync(file).mtimeMs;
-  await w.locator('.item-redo').click();
+  await w.locator('.item-ctl-redo').click();
   // Then the capture runs (spinner in the bar, rightmost) and the same file now holds the script
   await expect(w).toHaveClass(/capturing/, { timeout: 5000 });
-  const spin = await w.locator('.item-capture-spin').boundingBox();
-  const scriptsBox = await w.locator('.item-scripts').boundingBox();
-  const redoBox = await w.locator('.item-redo').boundingBox();
+  const spin = await w.locator('.item-ctl-capture').boundingBox();
+  const scriptsBox = await w.locator('.item-ctl-scripts').boundingBox();
+  const redoBox = await w.locator('.item-ctl-redo').boundingBox();
   expect(spin.x).toBeGreaterThanOrEqual(scriptsBox.x + scriptsBox.width);
   expect(scriptsBox.x).toBeGreaterThanOrEqual(redoBox.x + redoBox.width);
   await expect(w).not.toHaveClass(/capturing/, { timeout: 60000 });
@@ -222,8 +248,8 @@ test('the page on screen changes to the re-downloaded one with no browser reload
   await ping.click();
   await expect(ping).toHaveText('ping');
   // When the scripts box is ticked and the page is fetched again over the same file
-  await wrapper(page, id).locator('.item-scripts-box').check();
-  await wrapper(page, id).locator('.item-redo').click();
+  await wrapper(page, id).locator('.item-ctl-box').check();
+  await wrapper(page, id).locator('.item-ctl-redo').click();
   await expect(wrapper(page, id)).toHaveClass(/capturing/, { timeout: 5000 });
   await expect(wrapper(page, id)).not.toHaveClass(/capturing/, { timeout: 60000 });
   // Then the frame on screen is the re-downloaded page, scripts and all — the button now
@@ -251,7 +277,7 @@ test('the re-download button on a captured page fetches it again over the same f
   const bb = await wrapper(page, id).boundingBox();
   await page.mouse.dblclick(bb.x + 60, bb.y + 50);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  const btn = wrapper(page, id).locator('.item-redo');
+  const btn = wrapper(page, id).locator('.item-ctl-redo');
   await expect(btn).toBeVisible();
   const file = join(pinboard.root, cap.src);
   const mtimeBefore = statSync(file).mtimeMs;

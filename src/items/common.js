@@ -127,8 +127,36 @@ export function withCaptureFields(own = {}) {
   };
 }
 
-// What a type offers in the capture bar (the row above the item, at its top-right), declared
-// on the contract so the board never names a type: a spinner while the item's capture runs,
-// and — on an item that remembers its address — a re-download button and the `scripts`
-// checkbox for it. Each is a predicate over the item; the board applies them.
-export const CAPTURE_CHIP = { capture: { spinner: (it) => it.capturing === true, redo: (it) => !!it.url } };
+// The three values a PDF's colour choice takes. `inherit` means "whatever the board's theme
+// mode is"; `light` and `dark` force that mode for the one PDF. The order is the cycle's:
+// the toolbar's mode button goes light → dark → system, so from inherit one click gives the
+// light page (the fix for an image-heavy PDF on a dark board), the next dark, the next back.
+export const COLORS = Object.freeze(['inherit', 'light', 'dark']);
+
+// ---------- the item control bar ----------
+// The row above an item at its top-right is a generic surface: the board draws it, and what
+// it holds is declared HERE, on the type's contract, as data — so the board never names a
+// type and never builds a type's DOM. A control is one of four kinds, each a plain object:
+//
+//   action   { verb, glyph, label, title, when }   a 16px glyph button; `verb` names a host
+//                                                   cell the board calls with the item
+//   checkbox { field, label, title, when, disabled } a checkbox over an item field; absent
+//                                                   means unticked (the field is deleted)
+//   status   { id, when }                           the spinner: shown by its `when` alone
+//   cycle    { field, values, glyphs, label, title } a glyph button that advances `field`
+//                                                   one step through `values`
+//
+// `when(it)` (optional) says whether the control applies to this item at all — a re-download
+// needs an address. `label`/`title` are strings or functions of the item. Everything here is
+// pure: predicates and strings, no DOM.
+
+// What a type that can be captured from a web address offers: a spinner while its capture
+// runs, and — on an item that remembers its address — a re-download button and the
+// `scripts` checkbox for the next capture. While a capture runs both controls stay in
+// place but are disabled: the bar keeps its shape through the spin, and the user's scripts
+// choice stays readable rather than vanishing and reappearing.
+export const CAPTURE_CONTROLS = Object.freeze([
+  { kind: 'action', id: 'redo', verb: 'capture', glyph: '\u{21BB}\u{FE0E}', label: 'Download again from the web address', title: 'Download again', when: (it) => !!it.url, disabled: (it) => it.capturing === true },
+  { kind: 'checkbox', id: 'scripts', field: 'scripts', label: 'scripts', title: 'Keep the page\'s scripts in the capture (otherwise they are blocked and stripped)', when: (it) => !!it.url, disabled: (it) => it.capturing === true },
+  { kind: 'status', id: 'capture', when: (it) => it.capturing === true },
+]);

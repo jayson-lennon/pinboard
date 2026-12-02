@@ -1,15 +1,26 @@
-// The rule for an item's chip-row capture controls, apart from the DOM so the unit tier can
-// prove it: what to show is the TYPE's declaration applied to the item — the board never
-// decides it, and never names a type. Returns { spinner, redo }: whether the capture spinner
-// is shown and whether the re-download button is. A type with no capture control shows
-// neither, whatever the item carries.
+// The rule for an item's control bar (the row at its top-right), apart from the DOM so the
+// unit tier can prove it. What the bar holds is the TYPE's declaration (`controls` on its
+// contract); whether it is shown is decided here and never by a type:
+//
+//   nothing applies to this item          → unused (never drawn)
+//   a status control is showing           → visible, whatever the mode — a capture in
+//                                           flight must be seen the moment it starts
+//   otherwise                             → visible only while the item is interacted
+//                                           (double-click, or the interact modifier held
+//                                           over it)
+//
+// The pin is deliberately not a term. The pin keeps the file NAME shown after INTERACT; the
+// controls stay on demand, so a pinned item during a recording shows its chip and nothing
+// else. The board passes `interact` in, so the rule is a pure function of the item and one
+// fact, and never reads the DOM.
 import { byName } from '../items/index.js';
 
-export function captureControls(item) {
-  const ctl = item && byName(item.type)?.chipControls?.capture;
-  if (!ctl) return { spinner: false, redo: false };
-  return {
-    spinner: !!item.capturing && !!ctl.spinner(item),
-    redo: !item.capturing && !!ctl.redo(item),
-  };
+export function controlBarState(item, { interact = false } = {}) {
+  const controls = item && byName(item.type)?.controls;
+  const shown = (controls || []).filter((c) => (c.when ? c.when(item) : true));
+  if (!shown.length) return { visible: false, unused: true, capturing: false };
+  // The one thing that shows the bar outside INTERACT: a status the type is reporting.
+  const capturing = shown.some((c) => c.kind === 'status');
+  if (capturing) return { visible: true, unused: false, capturing: true };
+  return { visible: !!interact, unused: false, capturing: false };
 }

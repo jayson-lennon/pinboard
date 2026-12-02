@@ -2,6 +2,10 @@
 
 ## (development)
 
+- Add dark/light mode toggle to PDFs
+
+## 2026-12-01 v0.2.0
+
 - Image attachments now scale instead of tile.
 - Drawings now move in realtime with the camera.
 - Add "spotlight" feature that dims everything except the selected item.

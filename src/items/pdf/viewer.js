@@ -54,9 +54,13 @@ export function connectViewer(frame, item, ctx) {
   const onBus = (bus, type, fn) => { bus.on(type, fn); listeners.push(() => bus.off(type, fn)); };
 
   // ---------- theme ----------
-  // The board's mode at mount; the board keeps it current through setMode below. The board's
-  // own default is 'dark', so an unmounted board (a bare mount in a test) renders dark too.
-  let current = themeFor(ctx.board?.themeMode);
+  // The mode at mount, and the board keeps it current through setMode below. The mount
+  // resolves it (modeAtMount) from the item's own colour choice over the board's mode, so a
+  // PDF that forces a mode is painted that way from its very first frame — there is no
+  // later "apply the item" step that would show as a flash of the board's colour first. The
+  // fallback is the board's mode for a bare mount in a test; the board's own default is
+  // 'dark', so an unmounted board renders dark too.
+  let current = themeFor(ctx.modeAtMount?.() ?? ctx.board?.themeMode);
 
   // Push `current` into the running viewer. Three things, in the order the viewer needs them:
   //   1. window.theme — the fork's Blender reads it at the start of EVERY page paint, so the

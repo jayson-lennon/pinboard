@@ -3,8 +3,9 @@
 // viewer (vendor/pdfjs), which no unit test can.
 //
 // Every test arranges its own PDF from scratch. Nothing is shared between tests.
-import { test, expect } from './fixture.mjs';
-import { readFileSync } from 'node:fs';
+import { test, expect, holdAltOver, releaseAlt } from './fixture.mjs';
+import { readFileSync, cpSync } from 'node:fs';
+import { join } from 'node:path';
 
 const PDF = { name: 'three-pages-text.pdf', mimeType: 'application/pdf', buffer: readFileSync(new URL('../test/fixtures/three-pages-text.pdf', import.meta.url)) };
 
@@ -20,14 +21,18 @@ const viewersReady = () => {
   });
 };
 
-// Drop a PDF at (120, 60) and wait until its viewer has rendered page 1. Resolves the item's id.
-async function dropPdf(page, pinboard) {
+// Drop a PDF at (120, 60) by default and wait until its viewer has rendered page 1. Resolves
+// the item's id. The toggle specs drop LOWER (see dropPdfForBar): the control bar hangs above
+// the item's top edge, and an item at the default spot puts its bar under the toolbar.
+async function dropPdf(page, pinboard, at = { x: 120, y: 60 }) {
   const { dropFiles } = await import('./fixture.mjs');
-  await dropFiles(page, [PDF], { x: 120, y: 60 });
+  await dropFiles(page, [PDF], at);
   await page.waitForSelector('iframe.item-pdf-frame', { timeout: 15000 });
   await page.waitForFunction(viewersReady, null, { timeout: 20000 });
   return page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf')?.id);
 }
+// A drop whose item's control bar clears the toolbar at the top of the viewport.
+const dropPdfForBar = (page, pinboard) => dropPdf(page, pinboard, { x: 300, y: 240 });
 
 // The viewer frame of the nth PDF item on the board (default: the first).
 const viewerFrame = (page, n = 0) => page.frames().filter((f) => f.url().includes('viewer.html'))[n];
@@ -457,4 +462,210 @@ test('the very first paint of a PDF on a dark board is already dark, with no rep
   }, null, { timeout: 10000 });
   const same = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.getPageView(0).canvas.dataset.probe === '1');
   expect(same).toBe(true);
+});
+
+// ---------- the colour button: a PDF's own light/dark choice ----------
+
+// The PDF's colour button in its item control bar (shown while the item is interacted).
+const colorButton = (page, id) => page.locator(`.item[data-id="${id}"] .item-ctl-color`);
+// The saved colour of the first PDF on the board, as board.json holds it (undefined = no key).
+const savedColor = (pinboard) => pinboard.savedBoard()?.tabs[0].items.find((i) => i.type === 'pdf')?.color;
+const viewerScheme = (page) => viewerFrame(page).evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+
+// Hold the modifier over the PDF and click its colour button once, then release. Resolves
+// once the page has repainted to the mode asked for ('light' | 'dark').
+async function clickColor(page, id, to) {
+  await holdAltOver(page, id);
+  await colorButton(page, id).click();
+  await releaseAlt(page);
+  await (to === 'light' ? waitForLightPage(page) : waitForDarkPage(page));
+}
+
+test('a PDF in BOARD mode shows no colour button', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board, not interacted
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  // When nothing is done to it
+  // Then the bar is not on screen — chrome stays out of a recorded frame
+  await expect(colorButton(page, id)).toBeHidden();
+  await expect(page.locator(`.item[data-id="${id}"] .item-control-bar`)).toBeHidden();
+});
+
+test('the colour button appears while the modifier is held over a PDF, reading "follows the board"', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  // When the interact modifier is held over it
+  await holdAltOver(page, id);
+  // Then the bar shows, its first control is the colour button, and it reads as inherit
+  await expect(colorButton(page, id)).toBeVisible();
+  await expect(colorButton(page, id)).toHaveAttribute('aria-label', 'PDF colour: follows the board');
+  await expect(colorButton(page, id)).toHaveAttribute('title', 'PDF colour: follows the board (click for light)');
+  const order = await page.locator(`.item[data-id="${id}"] .item-control-bar-box`).evaluate((el) => [...el.children].map((c) => c.dataset.ctl));
+  expect(order[0]).toBe('color');
+  // And it goes away again with the modifier
+  await releaseAlt(page);
+  await expect(colorButton(page, id)).toBeHidden();
+});
+
+test('the colour button is shown in INTERACT, at the item\'s top-right beside the chip', async ({ page, pinboard }) => {
+  // Given a PDF
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  // When it is put in INTERACT
+  await interactFirst(page);
+  // Then the button is visible and sits above the item, on the right
+  await expect(colorButton(page, id)).toBeVisible();
+  const item = await page.locator(`.item[data-id="${id}"]`).boundingBox();
+  const bar = await page.locator(`.item[data-id="${id}"] .item-control-bar`).boundingBox();
+  expect(bar.y + bar.height).toBeLessThanOrEqual(item.y + 1);
+  expect(Math.abs(bar.x + bar.width - (item.x + item.width))).toBeLessThanOrEqual(1);
+});
+
+test('one click on the colour button turns a dark-board PDF light, in place, without reloading it', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board, its page painted with Zotero's dark paper
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  expect(isDark(await pageMean(page))).toBe(true);
+  const frame = viewerFrame(page);
+  let navigations = 0;
+  frame.on('framenavigated', () => { navigations += 1; });
+  // When the colour button is clicked once, from inherit
+  await clickColor(page, id, 'light');
+  // Then the page is the stock white page, the viewer's chrome is light, and the same frame
+  // is still showing — nothing was reloaded
+  expect(isLight(await pageMean(page))).toBe(true);
+  expect(await viewerScheme(page)).toBe('light');
+  expect(navigations).toBe(0);
+  await expect(colorButton(page, id)).toHaveAttribute('aria-label', 'PDF colour: light');
+});
+
+test('the colour button cycles inherit → light → dark → inherit', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  // When the button is clicked three times
+  await clickColor(page, id, 'light');
+  await clickColor(page, id, 'dark');
+  // Then after two clicks it reads dark, and the page is dark again (now by its own choice)
+  expect(isDark(await pageMean(page))).toBe(true);
+  await expect(colorButton(page, id)).toHaveAttribute('aria-label', 'PDF colour: dark');
+  await holdAltOver(page, id);
+  await colorButton(page, id).click();
+  await releaseAlt(page);
+  // And after the third it reads inherit again — the board's mode, which is dark, so the
+  // page does not change; only the button does
+  await expect(colorButton(page, id)).toHaveAttribute('aria-label', 'PDF colour: follows the board');
+});
+
+test('a PDF forced light stays light when the board\'s theme is switched, without repainting', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board, forced light by its button
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  await clickColor(page, id, 'light');
+  const frame = viewerFrame(page);
+  let navigations = 0;
+  frame.on('framenavigated', () => { navigations += 1; });
+  // Tag the canvas so a repaint (which drops and recreates it) would be visible
+  await frame.evaluate(() => { window.PDFViewerApplication.pdfViewer.getPageView(0).canvas.dataset.probe = '1'; });
+  // When the board is switched to light (which the PDF already is) — dark → system → light
+  await modeButton(page).click();
+  await modeButton(page).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme !== 'sonokai', null, { timeout: 10000 });
+  // Then the page is still light, the frame never navigated, and the canvas was never
+  // recreated — a mode the view already shows is not pushed into it again
+  expect(isLight(await pageMean(page))).toBe(true);
+  expect(navigations).toBe(0);
+  const same = await frame.evaluate(() => window.PDFViewerApplication.pdfViewer.getPageView(0).canvas.dataset.probe === '1');
+  expect(same).toBe(true);
+});
+
+test('a PDF forced dark stays dark when the board is switched to light', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board, forced dark by its button (two clicks)
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  await clickColor(page, id, 'light');
+  await clickColor(page, id, 'dark');
+  // When the board is switched to light
+  await modeButton(page).click();
+  await modeButton(page).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme !== 'sonokai', null, { timeout: 10000 });
+  // Then the page stays Zotero's dark paper — the item's choice wins over the board's
+  const mean = await pageMean(page);
+  expect(isDark(mean)).toBe(true);
+});
+
+test('an inherit PDF saves no colour key', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board whose drop has been saved
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdfForBar(page, pinboard);
+  await expect.poll(() => pinboard.savedBoard()?.tabs[0].items.find((i) => i.type === 'pdf')?.type, { timeout: 8000 }).toBe('pdf');
+  // When the saved board is read
+  // Then the PDF has no colour key on disk — inherit is the absent default
+  expect(savedColor(pinboard)).toBeUndefined();
+});
+
+test('a colour choice is saved to board.json', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  // When the button is clicked once, to light
+  await clickColor(page, id, 'light');
+  // Then the choice lands on disk
+  await expect.poll(() => savedColor(pinboard), { timeout: 8000 }).toBe('light');
+});
+
+test('a colour choice comes back after a reload, painted from the first frame', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board, forced light and saved
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  await clickColor(page, id, 'light');
+  await expect.poll(() => savedColor(pinboard), { timeout: 8000 }).toBe('light');
+  // When the page is reloaded and the viewer has painted page 1
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('iframe.item-pdf-frame', { timeout: 10000 });
+  await waitForLightPage(page);
+  // Then the page is light on a dark board, with no click
+  expect(isLight(await pageMean(page))).toBe(true);
+  expect(await viewerScheme(page)).toBe('light');
+});
+
+test('the colour button is not an undo step', async ({ page, pinboard }) => {
+  // Given a PDF on a dark board, dropped (the drop itself is the one history entry)
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const id = await dropPdfForBar(page, pinboard);
+  const before = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.stack.map((e) => e.label));
+  // When the button is clicked once, to light
+  await clickColor(page, id, 'light');
+  // Then no entry was pushed: the stack is exactly what the drop left, and the PDF is light
+  const after = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.stack.map((e) => e.label));
+  expect(after).toEqual(before);
+  expect(isLight(await pageMean(page))).toBe(true);
+});
+
+test('a PDF with a web address shows its colour button then its re-download button in one bar', async ({ page, pinboard }) => {
+  // Given a seeded PDF that remembers an address, its file in the project's media/
+  cpSync(new URL('../test/fixtures/three-pages-text.pdf', import.meta.url), join(pinboard.root, 'media', 'three-pages-text.pdf'));
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'it_pdf1', type: 'pdf', src: 'media/three-pages-text.pdf', x: 200, y: 200, w: 612, h: 792, rotation: 0, page: 1, url: 'https://example.com/x.pdf' }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('iframe.item-pdf-frame', { timeout: 10000 });
+  // When the modifier is held over it
+  await holdAltOver(page, 'it_pdf1');
+  // Then the bar holds, left to right: the colour button, the re-download, the scripts box, the spinner slot
+  const order = await page.locator('.item[data-id="it_pdf1"] .item-control-bar-box').evaluate((el) => [...el.children].map((c) => c.dataset.ctl));
+  expect(order).toEqual(['color', 'redo', 'scripts', 'capture']);
+  await expect(colorButton(page, 'it_pdf1')).toBeVisible();
+  await expect(page.locator('.item[data-id="it_pdf1"] .item-ctl-redo')).toBeVisible();
+  await releaseAlt(page);
 });

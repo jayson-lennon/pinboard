@@ -11,6 +11,9 @@ import { themeFor, ZOTERO_DARK } from './viewer.js';
 
 const F = (name, type = '') => ({ name, type });
 
+// The on-disk key order the byte-identity fixtures pin: a PDF's own fields in this order.
+const OWN_KEYS = ['page', 'highlights', 'color'];
+
 // ---------- the contract ----------
 
 test('the PDF type is named "pdf"', () => {
@@ -122,15 +125,143 @@ test('normalize keeps a well-formed highlight and drops a malformed one', () => 
   assert.equal(out.highlights[0].id, 'hl_1');
 });
 
-test('normalize emits the type fields in the on-disk order: page, then highlights', () => {
+test('normalize emits the type fields in the on-disk order: page, highlights, then colour', () => {
   // Given a normalised PDF item.
   const out = pdf.normalize({ type: 'pdf', page: 3 }, normalizeHighlight);
 
   // When reading its keys.
   const keys = Object.keys(out);
 
-  // Then page precedes highlights — the byte-identity test pins this order.
-  assert.deepEqual(keys, ['page', 'highlights']);
+  // Then page, then highlights, then color — the byte-identity test pins this order, and
+  // the colour came last so a board saved before it existed keeps its shape.
+  assert.deepEqual(keys, OWN_KEYS);
+});
+
+// ---------- the colour choice ----------
+
+const JUNK_COLORS = ['sepia', 'Light', '', 7, null, undefined, {}, ['light']];
+
+test('normalize defaults a PDF with no colour choice to inherit', () => {
+  // Given a PDF item with no color field.
+  const raw = { type: 'pdf' };
+
+  // When normalising.
+  const out = pdf.normalize(raw, normalizeHighlight);
+
+  // Then it follows the board.
+  assert.equal(out.color, 'inherit');
+});
+
+for (const c of ['light', 'dark']) {
+  test(`normalize keeps a PDF's own ${c} choice`, () => {
+    // Given a PDF item whose colour is forced.
+    const raw = { type: 'pdf', color: c };
+
+    // When normalising.
+    const out = pdf.normalize(raw, normalizeHighlight);
+
+    // Then the choice is kept verbatim.
+    assert.equal(out.color, c);
+  });
+}
+
+for (const c of JUNK_COLORS) {
+  test(`normalize repairs a junk colour choice (${JSON.stringify(c) ?? String(c)}) to inherit`, () => {
+    // Given a PDF item whose colour field is not one of the three words.
+    const raw = { type: 'pdf', color: c };
+
+    // When normalising.
+    const out = pdf.normalize(raw, normalizeHighlight);
+
+    // Then it loads as inherit, so the viewer is never handed a mode it does not know.
+    assert.equal(out.color, 'inherit');
+  });
+}
+
+test('serialize writes no color key for an inherit PDF, so an existing board stays byte-identical', () => {
+  // Given a PDF item that follows the board.
+  const item = { page: 1, highlights: [], color: 'inherit' };
+
+  // When serialising its own fields.
+  const out = pdf.serialize(item);
+
+  // Then no color key is written.
+  assert.deepEqual(out, { page: 1 });
+});
+
+for (const c of ['light', 'dark']) {
+  test(`serialize writes a ${c} choice after page and highlights`, () => {
+    // Given a PDF item on page 2 with one highlight and a forced colour.
+    const hl = { id: 'hl_1', pageIndex: 1, quadPoints: [1, 2, 3, 4, 5, 6, 7, 8], rect: [1, 2, 3, 4], rotation: 0, outlines: [[1, 2, 3, 4]], color: [1, 2, 3], opacity: 0.5, thickness: 1, deleted: false };
+    const item = { page: 2, highlights: [hl], color: c };
+
+    // When serialising.
+    const out = pdf.serialize(item);
+
+    // Then the key is written, and it comes last of the type's own fields.
+    assert.equal(out.color, c);
+    assert.deepEqual(Object.keys(out), ['page', 'highlights', 'color']);
+  });
+}
+
+test('serialize writes no color key for an item whose colour is missing or junk', () => {
+  // Given items whose colour the model would never hold.
+  const items = [{ page: 1 }, { page: 1, color: 'sepia' }];
+
+  // When serialising each.
+  const outs = items.map((it) => pdf.serialize(it));
+
+  // Then neither grows a key.
+  assert.deepEqual(outs, [{ page: 1 }, { page: 1 }]);
+});
+
+test('the colour cycle steps inherit → light → dark → inherit', () => {
+  // Given the three choices in cycle order.
+  const order = ['inherit', 'light', 'dark', 'inherit'];
+
+  // When each is stepped once.
+  const stepped = order.map((c) => pdf.nextColor(c));
+
+  // Then each lands on the next, and the last wraps to the first: from inherit one click
+  // gives the light page.
+  assert.deepEqual(stepped, ['light', 'dark', 'inherit', 'light']);
+});
+
+test('the colour cycle steps an unknown value to light, as it would inherit', () => {
+  // Given a value the model never holds.
+  // When stepping it.
+  const next = pdf.nextColor('sepia');
+
+  // Then it reads as inherit.
+  assert.equal(next, 'light');
+});
+
+// ---------- the resolved mode: the item's choice over the board's ----------
+
+const MODE_CASES = [
+  ['inherit', 'light', 'light'], ['inherit', 'dark', 'dark'],
+  ['light', 'light', 'light'], ['light', 'dark', 'light'],
+  ['dark', 'light', 'dark'], ['dark', 'dark', 'dark'],
+];
+
+for (const [item, board, want] of MODE_CASES) {
+  test(`a ${item} PDF on a ${board} board is painted ${want}`, () => {
+    // Given a PDF's colour choice and the board's resolved mode.
+    // When the mode is resolved.
+    const mode = pdf.resolveMode(item, board);
+
+    // Then a forced choice wins, and inherit takes the board's.
+    assert.equal(mode, want);
+  });
+}
+
+test('an inherit PDF on a board whose mode is unknown is painted dark, as the board itself resolves', () => {
+  // Given an inherit PDF and no usable board mode.
+  // When the mode is resolved.
+  const mode = pdf.resolveMode('inherit', undefined);
+
+  // Then it is dark, the board's own default.
+  assert.equal(mode, 'dark');
 });
 
 test('serialize writes page and omits highlights when there are none', () => {
