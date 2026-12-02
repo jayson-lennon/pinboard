@@ -5,24 +5,45 @@
 // The grouping is pure (sections) and unit-tested; the DOM half (Help) is screen-only.
 import { prettyKey } from '../core/keymap.js';
 
-// The order the popup shows sections in, and what each row's `slice` tag is called on screen.
-// Slices not listed here (a future item type) are appended after these, titled by name.
-const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'import', 'pdf', 'video'];
-const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', import: 'Add', pdf: 'PDF', video: 'Video' };
+// The order the popup shows the slice sections in, and what each row's `slice` tag is called
+// on screen. These hold the `always` rows (and any `canvas` row): keys that fire whatever is
+// interacted. A slice not listed here (a future slice) is appended after these, titled by name.
+const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'import'];
+const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', import: 'Add' };
+
+// Type names, titled. A type whose rows are all type-scoped gets its own section, titled
+// from this table (or its capitalised name). Scope drives the grouping; the type name
+// is the section key.
+const TYPE_TITLE = { pdf: 'PDF', video: 'Video', audio: 'Audio' };
 
 // Pure. Group assembled rows ({ slice, keys, when, desc }) into display order:
-// [{ title, rows: [{ keys, desc, items }] }]. Empty sections are dropped; a section keeps
-// its rows in the order they were attached; `items` marks a row that only acts with a selection.
+// [{ title, rows: [{ keys, desc, items }] }]). Grouping is by SCOPE:
+//   - an `always`/`canvas` row goes under its slice's section (as before);
+//   - a `selected` row goes under "Selected items" (it fires whenever anything is selected,
+//     whatever is interacted);
+//   - a type-scoped row goes under that type's section.
+// Empty sections are dropped; a section keeps its rows in the order they were attached;
+// `items` marks a row that only acts with a selection (kept for the Selected items section).
 export function sections(rows) {
-  const bySlice = new Map();
+  const byKey = new Map();
+  const push = (key, r, items) => {
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push({ keys: r.keys, desc: r.desc, items });
+  };
   for (const r of rows) {
-    if (!bySlice.has(r.slice)) bySlice.set(r.slice, []);
-    bySlice.get(r.slice).push({ keys: r.keys, desc: r.desc, items: r.when === 'items' });
+    if (r.when === 'selected') push('\u0000selected', r, true);
+    else if (r.when === 'always' || r.when === 'canvas') push(r.slice, r, false);
+    else push(r.when, r, false);           // a type name
   }
-  const known = SECTION_ORDER.filter((s) => bySlice.has(s));
-  const extra = [...bySlice.keys()].filter((s) => !SECTION_ORDER.includes(s));
-  const title = (s) => SECTION_TITLE[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
-  return [...known, ...extra].map((s) => ({ title: title(s), rows: bySlice.get(s) }));
+  const slices = [...SECTION_ORDER.filter((s) => byKey.has(s)), ...[...byKey.keys()].filter((s) => !SECTION_ORDER.includes(s) && s !== '\u0000selected' && !TYPE_TITLE[s] && !(s === 'canvas'))];
+  const types = [...byKey.keys()].filter((s) => !slices.includes(s) && s !== '\u0000selected');
+  const title = (s) => SECTION_TITLE[s] ?? TYPE_TITLE[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
+  const out = slices.map((s) => ({ title: title(s), rows: byKey.get(s) }));
+  // "Selected items" sits after the slice sections and before the type sections: the
+  // manipulation verbs read as board-level, the type keys as per-item.
+  if (byKey.has('\u0000selected')) out.push({ title: 'Selected items', rows: byKey.get('\u0000selected') });
+  out.push(...types.map((s) => ({ title: title(s), rows: byKey.get(s) })));
+  return out;
 }
 
 // Pure. The one line of mouse gestures that are not key rows, shown under the key table so

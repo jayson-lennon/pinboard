@@ -3,7 +3,7 @@
 // tool, no item type, no theme mode, and holds no handler for either: those belong to the
 // slices, which contribute them through host.
 import { Store, normalize } from '../core/state.js';
-import { eventToKey, isTextInput, lookup } from '../core/keymap.js';
+import { activeScope, eventToKey, isTextInput, lookup } from '../core/keymap.js';
 import { Host } from './host.js';
 import { activateAll } from './bootstrap.js';
 import { APP_ROWS } from './bindings.js';
@@ -28,7 +28,10 @@ async function main() {
   host.attachRows(APP_ROWS.map((r) => ({ ...r, run: APP_RUN[r.keys[0]] })));
 
   // ---------- key dispatch: one lookup over every slice's rows ----------
-  // The scope is 'items' while something is selected (the board publishes that).
+  // The active scope is decided by core's rule from two published facts: the interacted
+  // item's type (the board's 'interacted' cell) and whether anything is selected (the
+  // 'selection' cell, which app owns because it reads the board's selection directly).
+  // Keys are mapped by canvas when nothing is interacted and by item when something is.
   host.registerCell('selection', { size: () => handles.board.selected.size });
   const onKeydown = (e) => {
     // While the server is offline the overlay is modal with NO escape: every key is swallowed
@@ -50,7 +53,7 @@ async function main() {
       if (row?.run) row.run(e);
       return;
     }
-    const scope = host.cell('selection').size() ? 'items' : 'always';
+    const scope = activeScope(host.cell('interacted')?.type() ?? null, !!host.cell('selection').size());
     // Shift is a constraint modifier (nudge 10px, etc.): "shift+arrowdown" falls back to
     // the plain "arrowdown" binding and the handler reads e.shiftKey. Only when the
     // shift-chord itself is not a binding (shift+delete / shift+home are real bindings).

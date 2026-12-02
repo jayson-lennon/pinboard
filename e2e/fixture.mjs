@@ -122,6 +122,13 @@ export async function selectItem(page, id) {
   await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/selected/);
 }
 
+// Interact an item persistently by double-clicking its shield. Asserts the amber outline
+// landed: an interacted item is the one a type-scoped key (a video's Home) acts on.
+export async function interactItem(page, id) {
+  await page.locator('.item[data-id="' + id + '"]').dblclick({ force: true });
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/interact/);
+}
+
 // Hold Alt over an item (the interact modifier) without clicking.
 export async function holdAltOver(page, id) {
   await page.keyboard.down('Alt');

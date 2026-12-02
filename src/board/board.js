@@ -1169,11 +1169,22 @@ export class Board {
   keyContext() {
     return {
       selectedItem: () => this.selectedItem(),
+      // The item whose content owns the keys right now: the persistently interacted one, or
+      // the one the interact modifier is held over. A type's content keys act on THIS, never
+      // on the selection — the scope they fire under is this item's type.
+      interactedItem: () => (this.interacted ? this.itemById(this.interacted) : null) || (this.hoverInteract ? this.itemById(this.hoverInteract) : null),
       view: (id) => this.views.get(id),
       goToPage: (item, p) => this.goToPage(item, p),
       emit: () => this.host.emit('change'),
       toast: (t) => this.host.toast(t),
     };
+  }
+
+  // The type name of the item that owns the keys right now, or null when none is
+  // interacted. Published as the 'interacted' cell; app resolves every key press against it.
+  interactedType() {
+    const it = this.keyContext().interactedItem();
+    return it ? it.type : null;
   }
 
   // Show page p of the selected item, for a type whose view pages (a PDF). Records one

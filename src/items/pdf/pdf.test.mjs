@@ -319,7 +319,7 @@ test('initialSize is a function (it needs pdf.js in the browser; e2e covers it)'
 
 // ---------- key rows ----------
 
-test('the PDF type binds exactly ctrl+pageup and ctrl+pagedown, both in the items scope', () => {
+test('the PDF type binds exactly ctrl+pageup and ctrl+pagedown, both in the pdf scope', () => {
   // Given the pdf contract's key rows.
   const rows = pdf.keys;
 
@@ -327,15 +327,15 @@ test('the PDF type binds exactly ctrl+pageup and ctrl+pagedown, both in the item
   const keys = rows.map((r) => r.keys[0]);
   const scopes = rows.map((r) => r.when);
 
-  // Then they are the two page keys, both scoped to items.
+  // Then they are the two page keys, both scoped to pdf — they fire only while a PDF is interacted.
   assert.deepEqual(keys, ['ctrl+pageup', 'ctrl+pagedown']);
-  assert.deepEqual(scopes, ['items', 'items']);
+  assert.deepEqual(scopes, ['pdf', 'pdf']);
 });
 
-test('ctrl+pagedown asks the board to show the next page of the selected PDF', () => {
-  // Given a selected PDF on page 2 and a recording ctx.
+test('ctrl+pagedown asks the board to show the next page of the interacted PDF', () => {
+  // Given an interacted PDF on page 2 and a recording ctx.
   const calls = [];
-  const ctx = { selectedItem: () => ({ id: 'it_1', type: 'pdf', page: 2 }), goToPage: (it, p) => calls.push(['goToPage', it.id, p]) };
+  const ctx = { interactedItem: () => ({ id: 'it_1', type: 'pdf', page: 2 }), goToPage: (it, p) => calls.push(['goToPage', it.id, p]) };
 
   // When running the ctrl+pagedown action.
   pdf.keys[1].run(ctx);
@@ -344,10 +344,10 @@ test('ctrl+pagedown asks the board to show the next page of the selected PDF', (
   assert.deepEqual(calls, [['goToPage', 'it_1', 3]]);
 });
 
-test('ctrl+pageup asks the board to show the previous page of the selected PDF', () => {
-  // Given a selected PDF on page 2 and a recording ctx.
+test('ctrl+pageup asks the board to show the previous page of the interacted PDF', () => {
+  // Given an interacted PDF on page 2 and a recording ctx.
   const calls = [];
-  const ctx = { selectedItem: () => ({ id: 'it_1', type: 'pdf', page: 2 }), goToPage: (it, p) => calls.push(['goToPage', it.id, p]) };
+  const ctx = { interactedItem: () => ({ id: 'it_1', type: 'pdf', page: 2 }), goToPage: (it, p) => calls.push(['goToPage', it.id, p]) };
 
   // When running the ctrl+pageup action.
   pdf.keys[0].run(ctx);
@@ -356,10 +356,10 @@ test('ctrl+pageup asks the board to show the previous page of the selected PDF',
   assert.deepEqual(calls, [['goToPage', 'it_1', 1]]);
 });
 
-test('a PDF page key does nothing when the selected item is not a PDF', () => {
-  // Given a selected video and a recording ctx.
+test('a PDF page key does nothing when the interacted item is not a PDF', () => {
+  // Given an interacted video (the video scope would own the key; the run is still total) and a recording ctx.
   const calls = [];
-  const ctx = { selectedItem: () => ({ id: 'it_1', type: 'video' }), goToPage: () => calls.push('called') };
+  const ctx = { interactedItem: () => ({ id: 'it_1', type: 'video' }), goToPage: () => calls.push('called') };
 
   // When running the ctrl+pagedown action.
   pdf.keys[1].run(ctx);
@@ -368,10 +368,10 @@ test('a PDF page key does nothing when the selected item is not a PDF', () => {
   assert.deepEqual(calls, []);
 });
 
-test('a PDF page key does nothing when nothing is selected', () => {
-  // Given no selection.
+test('a PDF page key does nothing when nothing is interacted', () => {
+  // Given nothing interacted (the key would never reach this row; the run is still total).
   const calls = [];
-  const ctx = { selectedItem: () => null, goToPage: () => calls.push('called') };
+  const ctx = { interactedItem: () => null, goToPage: () => calls.push('called') };
 
   // When running the ctrl+pageup action.
   pdf.keys[0].run(ctx);

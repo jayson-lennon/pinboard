@@ -36,8 +36,11 @@ export function activate(host) {
   // The draw slice owns the tools. It publishes the active tool through the 'tool' cell and
   // the board follows it: a non-select tool clears the selection (draw on top of items).
   // The board in turn publishes 'interacted' so the draw slice can compute the mode a tool
-  // switch lands in (INTERACT survives a return to the select tool).
-  host.registerCell('interacted', { get: () => board.interacted });
+  // switch lands in (INTERACT survives a return to the select tool). The same cell carries
+  // `type()`: the interacted item's type name (or null), which app resolves every key press
+  // against (core's activeScope) — a type's content keys fire only while an item of that
+  // type is interacted.
+  host.registerCell('interacted', { get: () => board.interacted, type: () => board.interactedType() });
   // The spotlight (dim all but the selected item). Screen state: published through the host,
   // never the store, so toggling it marks nothing dirty and schedules no save.
   host.registerCell('spotlight', { get: () => board.spotlight });

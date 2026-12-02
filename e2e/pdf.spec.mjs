@@ -272,8 +272,24 @@ test("the item's page follows the viewer when it scrolls to another page", async
   expect(modelPage).toBe(viewerPage);
 });
 
-test('Ctrl+PageDown on a selected PDF advances the model page and the viewer together', async ({ page, pinboard }) => {
-  // Given a selected PDF item on page 1, in BOARD mode
+test('Ctrl+PageDown on an interacted PDF advances the model page and the viewer together', async ({ page, pinboard }) => {
+  // Given an interacted PDF item on page 1
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  await interactFirst(page);
+  // When Ctrl+PageDown is pressed (the page keys are scoped to pdf: they fire only while a PDF is interacted)
+  await page.keyboard.press('Control+PageDown');
+  // Then the model is on page 2 and so is the viewer
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page === 2, null, { timeout: 5000 });
+  const modelPage = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page);
+  const viewerPage = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.currentPageNumber);
+  expect(modelPage).toBe(2);
+  expect(viewerPage).toBe(2);
+});
+
+test('Ctrl+PageDown on a merely selected PDF does nothing', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) PDF item on page 1, in BOARD mode
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const id = await dropPdf(page, pinboard);
@@ -282,12 +298,9 @@ test('Ctrl+PageDown on a selected PDF advances the model page and the viewer tog
   await selectItem(page, id);
   // When Ctrl+PageDown is pressed
   await page.keyboard.press('Control+PageDown');
-  await page.waitForTimeout(500);
-  // Then the model is on page 2 and so is the viewer
+  // Then the model is still on page 1
   const modelPage = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page);
-  const viewerPage = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.currentPageNumber);
-  expect(modelPage).toBe(2);
-  expect(viewerPage).toBe(2);
+  expect(modelPage).toBe(1);
 });
 
 // ---------- dark mode: the page follows the board's theme mode ----------

@@ -39,25 +39,27 @@ export const defaults = () => ({ start: 0, end: null });
 // Key actions. `ctx` is `{ selectedItem(), view(id) }` — the board's selection and the
 // mounted view, so the action never reaches into the board itself.
 export const keys = [
-  { keys: ['home'], when: 'items', desc: 'Set the video start mark to the current playhead', run: (ctx) => mark(ctx, 'start') },
-  { keys: ['end'], when: 'items', desc: 'Set the video end mark to the current playhead', run: (ctx) => mark(ctx, 'end') },
-  { keys: ['shift+home'], when: 'items', desc: 'Clear the video start/end marks', run: (ctx) => clearMarks(ctx) },
+  { keys: ['home'], when: 'video', desc: 'Set the video start mark to the current playhead', run: (ctx) => mark(ctx, 'start') },
+  { keys: ['end'], when: 'video', desc: 'Set the video end mark to the current playhead', run: (ctx) => mark(ctx, 'end') },
+  { keys: ['shift+home'], when: 'video', desc: 'Clear the video start/end marks', run: (ctx) => clearMarks(ctx) },
 ];
 
-function selectedVideo(ctx) {
-  const it = ctx.selectedItem();
+// The rows are scoped `video`: they fire only while a video is interacted, and act on it.
+// Nothing interacted means the key was never resolved to this row — there is no toast path.
+function interactedVideo(ctx) {
+  const it = ctx.interactedItem();
   if (!it || it.type !== type) return null;
   return ctx.view(it.id);
 }
 function mark(ctx, which) {
-  const v = selectedVideo(ctx);
-  if (!v) { ctx.toast('Select a video item first'); return; }
+  const v = interactedVideo(ctx);
+  if (!v) return;
   const t = v.mark(which);
   ctx.emit('change');
   ctx.toast(`${which} mark: ${t.toFixed(2)}s`);
 }
 function clearMarks(ctx) {
-  const v = selectedVideo(ctx);
+  const v = interactedVideo(ctx);
   if (v) { v.clearMarks(); ctx.emit('change'); }
 }
 

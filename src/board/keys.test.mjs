@@ -6,14 +6,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { KEY_ROWS, bindRows } from './keys.js';
 
-test('the board binds S in the items scope to spotlight the selection', () => {
+test('the board binds S in the selected scope to spotlight the selection', () => {
   // Given the board's key rows
   // When the row keyed "s" is looked up
   const row = KEY_ROWS.find((r) => r.keys.length === 1 && r.keys[0] === 's');
   // Then it exists, runs only while something is selected, and names the spotlight
   assert.ok(row, 'the board has no "s" row');
   assert.equal(row.slice, 'board');
-  assert.equal(row.when, 'items');
+  assert.equal(row.when, 'selected');
   assert.match(row.desc, /spotlight/i);
 });
 

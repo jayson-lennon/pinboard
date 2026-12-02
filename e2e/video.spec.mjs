@@ -27,6 +27,20 @@ async function dropVideo(page, pinboard) {
   return id;
 }
 
+// Drop a video and INTERACT it (double-click): the mark keys are scoped to the video type
+// and fire only while a video is interacted, so every mark test starts here.
+async function dropInteractedVideo(page, pinboard) {
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [VIDEO], { x: 200, y: 150 });
+  await page.waitForSelector('video', { timeout: 10000 });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  const id = (await model(page)).id;
+  await interactItem(page, id);
+  return id;
+}
+
 // Start playback and wait until the element is actually playing. The play() promise is NOT
 // awaited: it settles only when the media thread has buffered enough to start, which under a
 // loaded machine can stall for a long time — and the fact under test is "it plays", not "the
@@ -69,9 +83,9 @@ test('scrubbing the playhead does not touch the marks', async ({ page, pinboard 
 // The mark keys' model effect (start/end set, cleared, the scope gate with nothing selected)
 // is unit-tested in src/items/video/video.test.mjs and src/core/keymap.test.mjs. This is the one
 // e2e proof that the key reaches the verb: the screen says so.
-test('Home on a selected video shows a toast naming the new start mark', async ({ page, pinboard }) => {
-  // Given a selected video with the playhead at 2s
-  await dropVideo(page, pinboard);
+test('Home on an interacted video shows a toast naming the new start mark', async ({ page, pinboard }) => {
+  // Given an interacted video with the playhead at 2s
+  await dropInteractedVideo(page, pinboard);
   await seek(page, 2);
   // When Home is pressed
   await page.keyboard.press('Home');
@@ -79,9 +93,24 @@ test('Home on a selected video shows a toast naming the new start mark', async (
   expect(await toast(page, /^start mark:/)).toBe('start mark: 2.00s');
 });
 
-test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
-  // Given a video with marks 2..4, playing from the start mark
+test('Home on a merely selected video does nothing — no mark, no toast', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) video with the playhead at 2s
   await dropVideo(page, pinboard);
+  await seek(page, 2);
+  const { selectItem } = await import('./fixture.mjs');
+  await selectItem(page, (await model(page)).id);
+  // When Home is pressed
+  await page.keyboard.press('Home');
+  // Then the start mark is untouched and nothing was said
+  const m = await model(page);
+  expect(m.start).toBe(0);
+  const said = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).filter((t) => /mark/.test(t)));
+  expect(said).toEqual([]);
+});
+
+test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, playing from the start mark
+  await dropInteractedVideo(page, pinboard);
   await seek(page, 2);
   await page.keyboard.press('Home');
   await seek(page, 4);
@@ -131,8 +160,8 @@ test('the video shows a replay button while paused', async ({ page, pinboard }) 
 });
 
 test('clicking replay seeks to the start mark and plays', async ({ page, pinboard }) => {
-  // Given a video with a start mark at 3, paused
-  await dropVideo(page, pinboard);
+  // Given an interacted video with a start mark at 3, paused
+  await dropInteractedVideo(page, pinboard);
   await seek(page, 3);
   await page.keyboard.press('Home');
   // When the replay button is clicked
@@ -248,8 +277,8 @@ test('dragging just outside a corner rotates the item', async ({ page, pinboard 
 });
 
 test('video marks persist across a reload', async ({ page, pinboard }) => {
-  // Given a video with marks 2..4
-  await dropVideo(page, pinboard);
+  // Given an interacted video with marks 2..4
+  await dropInteractedVideo(page, pinboard);
   const beforeSave = JSON.stringify(pinboard.savedBoard());
   await seek(page, 2);
   await page.keyboard.press('Home');

@@ -228,7 +228,7 @@ test('serialize writes start 0 and end null for a video with no marks', () => {
 
 // ---------- key rows ----------
 
-test('the video type binds exactly home, end and shift+home, all in the items scope', () => {
+test('the video type binds exactly home, end and shift+home, all in the video scope', () => {
   // Given the video contract's key rows.
   const rows = video.keys;
 
@@ -236,12 +236,12 @@ test('the video type binds exactly home, end and shift+home, all in the items sc
   const keys = rows.map((r) => r.keys[0]);
   const scopes = rows.map((r) => r.when);
 
-  // Then there are exactly three rows, in this order, each bound to one key in the items scope.
+  // Then there are exactly three rows, in this order, each bound to one key in the video scope.
   assert.deepEqual(keys, ['home', 'end', 'shift+home']);
-  assert.deepEqual(scopes, ['items', 'items', 'items']);
+  assert.deepEqual(scopes, ['video', 'video', 'video']);
 });
 
-// ---------- key actions (a plain fake ctx: { selectedItem(), view(id), emit(), toast() }) ----------
+// ---------- key actions (a plain fake ctx: { interactedItem(), view(id), emit(), toast() }) ----------
 
 // A fake board ctx plus a recording fake view. Nothing here touches the DOM: the key actions
 // only need `mark()` to answer with a playhead time, and record what the board is asked to do.
@@ -252,7 +252,7 @@ const fakeCtx = (item, playhead) => {
     clearMarks() { calls.push(['clearMarks']); },
   };
   const ctx = {
-    selectedItem: () => item,
+    interactedItem: () => item,
     view: (id) => { calls.push(['view', id]); return view; },
     emit: (evt) => calls.push(['emit', evt]),
     toast: (msg) => calls.push(['toast', msg]),
@@ -260,8 +260,8 @@ const fakeCtx = (item, playhead) => {
   return { ctx, calls };
 };
 
-test('home sets the START mark of the selected video from the playhead', () => {
-  // Given a selected video whose playhead is at 12.345s, and a recording ctx.
+test('home sets the START mark of the interacted video from the playhead', () => {
+  // Given an interacted video whose playhead is at 12.345s, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
 
   // When running the home action.
@@ -273,7 +273,7 @@ test('home sets the START mark of the selected video from the playhead', () => {
 });
 
 test('home announces the new start mark time, rounded to two decimals', () => {
-  // Given a selected video whose playhead is at 12.345s, and a recording ctx.
+  // Given an interacted video whose playhead is at 12.345s, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
 
   // When running the home action.
@@ -284,7 +284,7 @@ test('home announces the new start mark time, rounded to two decimals', () => {
 });
 
 test('home emits a change so the board saves the new start mark', () => {
-  // Given a selected video at any playhead, and a recording ctx.
+  // Given an interacted video at any playhead, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
 
   // When running the home action.
@@ -294,8 +294,8 @@ test('home emits a change so the board saves the new start mark', () => {
   assert.deepEqual(calls.filter((c) => c[0] === 'emit'), [['emit', 'change']]);
 });
 
-test('end sets the END mark of the selected video from the playhead', () => {
-  // Given a selected video whose playhead is at 30s, and a recording ctx.
+test('end sets the END mark of the interacted video from the playhead', () => {
+  // Given an interacted video whose playhead is at 30s, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
 
   // When running the end action.
@@ -305,8 +305,8 @@ test('end sets the END mark of the selected video from the playhead', () => {
   assert.deepEqual(calls.filter((c) => c[0] !== 'view'), [['mark', 'end'], ['emit', 'change'], ['toast', 'end mark: 30.00s']]);
 });
 
-test('shift+home clears both marks of the selected video', () => {
-  // Given a selected video, and a recording ctx.
+test('shift+home clears both marks of the interacted video', () => {
+  // Given an interacted video, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
 
   // When running the shift+home action.
@@ -317,7 +317,7 @@ test('shift+home clears both marks of the selected video', () => {
 });
 
 test('shift+home emits a change so the board saves the cleared marks', () => {
-  // Given a selected video, and a recording ctx.
+  // Given an interacted video, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
 
   // When running the shift+home action.
@@ -328,7 +328,7 @@ test('shift+home emits a change so the board saves the cleared marks', () => {
 });
 
 test('shift+home toasts nothing — clearing is silent', () => {
-  // Given a selected video, and a recording ctx.
+  // Given an interacted video, and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
 
   // When running the shift+home action.
@@ -338,46 +338,25 @@ test('shift+home toasts nothing — clearing is silent', () => {
   assert.deepEqual(calls.filter((c) => c[0] === 'toast'), []);
 });
 
-test('home with nothing selected tells the user to select a video first', () => {
-  // Given no selection, and a recording ctx.
+test('home with nothing interacted does nothing — no toast, no emit, no view', () => {
+  // Given nothing interacted (the key would never reach this row; the run is still total), and a recording ctx.
   const { ctx, calls } = fakeCtx(null, 12.345);
 
   // When running the home action.
   video.keys[0].run(ctx);
 
-  // Then the toast says so.
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), [['toast', 'Select a video item first']]);
+  // Then nothing at all happens.
+  assert.deepEqual(calls, []);
 });
 
-test('home with nothing selected does not emit a change', () => {
-  // Given no selection, and a recording ctx.
-  const { ctx, calls } = fakeCtx(null, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then nothing is emitted — there is nothing to save.
-  assert.deepEqual(calls.filter((c) => c[0] === 'emit'), []);
-});
-
-test('home when the selected item is not a video tells the user to select a video first', () => {
-  // Given a selected PDF, and a recording ctx.
+test('home when the interacted item is not a video does nothing', () => {
+  // Given an interacted PDF (the pdf scope would own the key; the run is still total), and a recording ctx.
   const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'pdf' }, 12.345);
 
   // When running the home action.
   video.keys[0].run(ctx);
 
-  // Then the toast says so.
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), [['toast', 'Select a video item first']]);
+  // Then nothing at all happens — no toast, no emit, no view.
+  assert.deepEqual(calls, []);
 });
 
-test('home when the selected item is not a video never asks a view to set a mark', () => {
-  // Given a selected PDF, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'pdf' }, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then no view is looked up and no mark is set.
-  assert.deepEqual(calls.filter((c) => c[0] === 'view' || c[0] === 'mark'), []);
-});

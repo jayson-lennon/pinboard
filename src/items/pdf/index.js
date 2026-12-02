@@ -26,8 +26,8 @@ import { pageSize as pdfPageSize } from './size.js';
 export const type = 'pdf';
 export const extensions = ['pdf'];
 export const keys = [
-  { keys: ['ctrl+pageup'], when: 'items', desc: 'Previous page of the selected PDF', run: (ctx) => goTo(ctx, -1) },
-  { keys: ['ctrl+pagedown'], when: 'items', desc: 'Next page of the selected PDF', run: (ctx) => goTo(ctx, 1) },
+  { keys: ['ctrl+pageup'], when: 'pdf', desc: 'Previous page of the interacted PDF', run: (ctx) => goTo(ctx, -1) },
+  { keys: ['ctrl+pagedown'], when: 'pdf', desc: 'Next page of the interacted PDF', run: (ctx) => goTo(ctx, 1) },
 ];
 
 export const mime = (file) => file?.type === 'application/pdf';
@@ -129,7 +129,8 @@ export const defaults = () => ({ page: 1, highlights: [] });
 export const create = (src) => initialSize(src);
 
 function goTo(ctx, delta) {
-  const it = ctx.selectedItem();
+  // The row is scoped `pdf`, so it fires only while a PDF is interacted; act on that one.
+  const it = ctx.interactedItem();
   if (!it || it.type !== type) return;
   ctx.goToPage(it, (it.page ?? 1) + delta);
 }

@@ -48,11 +48,16 @@ export class Host {
   cell(key) { return this._cells.get(key); }
 
   // ---------- keybinds as data ----------
+  // A key is bound once per scope: `home` may be the video's and the audio's, never two
+  // rows that fire under the SAME active scope. 'always' fires under every scope and
+  // 'selected' under every scope with a selection, so those two must be unique per key
+  // across the whole table; a type-scoped row clashes only with another row that would fire
+  // under that type — an 'always' row, a 'selected' row, or the same type.
   attachRows(rows) {
     for (const r of rows) {
       for (const k of r.keys) {
-        const clash = this._rows.find((x) => x.keys.includes(k) && x.when === r.when);
-        if (clash) throw new Error(`host: "${k}" (${r.when}) is bound by both "${clash.slice}" and "${r.slice}"`);
+        const clash = this._rows.find((x) => x.keys.includes(k) && (r.when === 'always' || r.when === 'selected' || x.when === 'always' || x.when === 'selected' || x.when === r.when));
+        if (clash) throw new Error(`host: "${k}" (${r.when}) is bound by both "${clash.slice}" (${clash.when}) and "${r.slice}"`);
       }
     }
     this._rows.push(...rows);

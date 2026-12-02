@@ -6,13 +6,13 @@ import { sections, MOUSE_GESTURES } from './help.js';
 
 const row = (slice, keys, when = 'always', desc = `${slice} ${keys}`) => ({ slice, keys, when, desc });
 
-test('rows are grouped by slice into titled sections in display order, empty ones dropped', () => {
-  // Given rows from app, pdf and shell, in an order that is not the display order
-  const rows = [row('pdf', ['ctrl+pagedown'], 'items'), row('app', ['ctrl+z']), row('shell', ['n'])];
+test('always rows are grouped by slice into titled sections in display order, empty ones dropped', () => {
+  // Given rows from app, shell and draw
+  const rows = [row('draw', ['v']), row('app', ['ctrl+z']), row('shell', ['n'])];
   // When they are grouped
   const out = sections(rows);
-  // Then the sections are General, Tabs, PDF in that order, and no other section appears
-  assert.deepEqual(out.map((s) => s.title), ['General', 'Tabs', 'PDF']);
+  // Then the sections are General, Tabs, Draw tools in that order, and no other section appears
+  assert.deepEqual(out.map((s) => s.title), ['General', 'Tabs', 'Draw tools']);
 });
 
 test('a section keeps its rows in the order they were attached', () => {
@@ -24,23 +24,53 @@ test('a section keeps its rows in the order they were attached', () => {
   assert.deepEqual(out[0].rows.map((r) => r.keys), [['n'], ['h']]);
 });
 
-test('a row whose scope is "items" carries the selection marker and an always row does not', () => {
-  // Given a board delete row (items scope) and a draw v row (always)
-  const rows = [row('board', ['delete'], 'items'), row('draw', ['v'])];
+test('selected rows go under one "Selected items" section after the slice sections', () => {
+  // Given the board's manipulation rows and an always row
+  const rows = [row('board', ['delete'], 'selected'), row('board', ['t'], 'always'), row('shell', ['n'])];
   // When they are grouped
   const out = sections(rows);
-  // Then the delete row is marked and the v row is not
-  assert.equal(out.find((s) => s.title === 'Items').rows[0].items, true);
-  assert.equal(out.find((s) => s.title === 'Draw tools').rows[0].items, false);
+  // Then the board's t sits under Items, Delete sits under Selected items, and Selected items comes last
+  assert.deepEqual(out.map((s) => s.title), ['Tabs', 'Items', 'Selected items']);
+  assert.deepEqual(out.find((s) => s.title === 'Selected items').rows.map((r) => r.keys), [['delete']]);
+  assert.equal(out.find((s) => s.title === 'Selected items').rows[0].items, true);
 });
 
-test('a slice with no known title is appended last, titled by its capitalised name', () => {
-  // Given rows from pdf and a type the popup has never heard of
-  const rows = [row('html', ['x']), row('pdf', ['home'], 'items')];
+test('type-scoped rows get one section per type, titled by the type, after Selected items', () => {
+  // Given the pdf's and the video's rows in attach order, plus a board selected row
+  const rows = [row('pdf', ['ctrl+pagedown'], 'pdf'), row('video', ['home'], 'video'), row('board', ['delete'], 'selected')];
   // When they are grouped
   const out = sections(rows);
-  // Then PDF comes first and Html is the final section
-  assert.deepEqual(out.map((s) => s.title), ['PDF', 'Html']);
+  // Then Selected items comes first, then the type sections in attach order — each holding only its own rows
+  assert.deepEqual(out.map((s) => s.title), ['Selected items', 'PDF', 'Video']);
+  assert.deepEqual(out.find((s) => s.title === 'Video').rows.map((r) => r.keys), [['home']]);
+});
+
+test('two types binding the same key each list it under their own section', () => {
+  // Given home bound by video and by audio
+  const rows = [row('video', ['home'], 'video'), row('audio', ['home'], 'audio')];
+  // When they are grouped
+  const out = sections(rows);
+  // Then Video and Audio each list Home once
+  assert.deepEqual(out.map((s) => s.title), ['Video', 'Audio']);
+  for (const s of out) assert.deepEqual(s.rows.map((r) => r.keys), [['home']]);
+});
+
+test('a type the popup has never heard of is appended, titled by its capitalised name', () => {
+  // Given a row scoped to an unknown type
+  const rows = [row('html', ['x'], 'html')];
+  // When they are grouped
+  const out = sections(rows);
+  // Then it is the final section, titled Html
+  assert.deepEqual(out.map((s) => s.title), ['Html']);
+});
+
+test('a type row is not marked as a selection row', () => {
+  // Given a type-scoped row
+  const rows = [row('video', ['home'], 'video')];
+  // When it is grouped
+  const out = sections(rows);
+  // Then it carries no selection marker — its section title says when it fires
+  assert.equal(out[0].rows[0].items, false);
 });
 
 test('a section entry carries the row\'s keys and description untouched', () => {
