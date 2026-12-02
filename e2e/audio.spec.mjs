@@ -2,7 +2,7 @@
 // interact and sits BELOW the item; the range is the marks and every path into it is one undo
 // entry; play is range-blind while replay honours the marks and stops without rewinding.
 // Every test drops its own clip.
-import { test, expect, dropFiles, interactItem, selectItem } from './fixture.mjs';
+import { test, expect, dropFiles, interactItem, selectItem, holdAltOver, releaseAlt } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 // The fixture: a 2 s, 16-bit mono 8 kHz PCM WAV — a 440 Hz sine at ~70% for the first second,
@@ -146,6 +146,38 @@ function rgbOf(css) {
   const n = parseInt(m[1], 16);
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
 }
+
+test('a merely selected audio item shows no mini toolbar', async ({ page, pinboard }) => {
+  // Given a board holding one audio item
+  const id = await dropClip(page, pinboard);
+  // When it is single-clicked (selected, shield still up)
+  await selectItem(page, id);
+  // Then there is no toolbar — selection is for positioning and deletion, never for chrome
+  await expect(toolbar(page)).toHaveCount(0);
+});
+
+test('holding Alt over an audio item shows its mini toolbar', async ({ page, pinboard }) => {
+  // Given a board holding one audio item
+  const id = await dropClip(page, pinboard);
+  // When Alt is held and the pointer moves over it
+  await holdAltOver(page, id);
+  // Then the toolbar is up — INTERACT is INTERACT, however it was entered
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/\binteract\b/);
+  await expect(toolbar(page)).toHaveCount(1);
+  await releaseAlt(page);
+});
+
+test('releasing Alt over an audio item hides its mini toolbar', async ({ page, pinboard }) => {
+  // Given an audio item in INTERACT under a held Alt, its toolbar up
+  const id = await dropClip(page, pinboard);
+  await holdAltOver(page, id);
+  await expect(toolbar(page)).toHaveCount(1);
+  // When Alt is released
+  await releaseAlt(page);
+  // Then the toolbar is gone with the hover — the item was INTERACT, not sticky
+  await expect(toolbar(page)).toHaveCount(0);
+  await expect(page.locator('.item[data-id="' + id + '"]')).not.toHaveClass(/\binteract\b/);
+});
 
 test('Home on a merely selected audio item does nothing', async ({ page, pinboard }) => {
   // Given a selected (not interacted) audio item with the playhead at 1s

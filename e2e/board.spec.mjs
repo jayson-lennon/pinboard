@@ -1431,6 +1431,24 @@ test('a persistently interacted item keeps its command bar whatever Alt does, wh
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
 });
 
+test('a second double-click moves the sticky interact: at most one item is ever sticky', async ({ page, pinboard }) => {
+  // Given the first item double-clicked into INTERACT (sticky), the second not
+  const { a, b, boxA, boxB } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.dblclick(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  // When the second item is double-clicked, the pointer then parked on empty board
+  await page.mouse.dblclick(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  // Then the second is sticky and the first is not interacted at all — one sticky, never two
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  // And Alt released changes nothing about it: the sticky survives the modifier
+  await page.keyboard.down('Alt');
+  await page.keyboard.up('Alt');
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+});
+
 test('with Alt held over empty board the page mode stays board, and becomes interact once the pointer is over an item', async ({ page, pinboard }) => {
   // Given Alt held over empty board, with the mode reading board
   const { a, boxA } = await dropTwoWithBars(page, pinboard);
