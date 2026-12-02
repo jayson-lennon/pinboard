@@ -39,6 +39,7 @@ export function mountAudioToolbar(api) {
     b.title = title;
     b.setAttribute('aria-label', title);
     b.textContent = label;
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // a press never moves focus off the item
     b.addEventListener('click', (e) => { e.preventDefault(); onClick(); });
     return b;
   };

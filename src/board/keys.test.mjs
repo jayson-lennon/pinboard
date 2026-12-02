@@ -4,12 +4,12 @@
 // src/app/bindings.test.mjs and cover these bindings once they are assembled.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { KEY_ROWS, bindBindings } from './keys.js';
+import { KEY_BINDINGS, bindBindings } from './keys.js';
 
 test('the board binds S in the selected scope to spotlight the selection', () => {
   // Given the board's key bindings
   // When the binding keyed "s" is looked up
-  const binding = KEY_ROWS.find((r) => r.keys.length === 1 && r.keys[0] === 's');
+  const binding = KEY_BINDINGS.find((r) => r.keys.length === 1 && r.keys[0] === 's');
   // Then it exists, runs only while something is selected, and names the spotlight
   assert.ok(binding, 'the board has no "s" binding');
   assert.equal(binding.slice, 'board');
@@ -31,7 +31,7 @@ test('binding the bindings wires the s action to the s binding', () => {
 test('the board binds 0 in the always scope to recenter the view', () => {
   // Given the board's key bindings
   // When the binding keyed "0" is looked up
-  const binding = KEY_ROWS.find((r) => r.keys.length === 1 && r.keys[0] === '0');
+  const binding = KEY_BINDINGS.find((r) => r.keys.length === 1 && r.keys[0] === '0');
   // Then it exists, runs with or without a selection, and names recentering
   assert.ok(binding, 'the board has no "0" binding');
   assert.equal(binding.slice, 'board');

@@ -58,54 +58,35 @@ export function eventToKey(e) {
   return [...mod, name].join('+');
 }
 
-// True when the event target is a text-entry field and keystrokes must pass through.
-export function isTextInput(target) {
-  if (!target || typeof target !== 'object') return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable === true;
-}
-
 // ---------- scopes ----------
-// A binding's `when` names the scope it fires in. Four kinds of value:
-//   'canvas'          fires only while NO item is interacted — the bare board
-//   'always'          fires in every scope (app-wide chords: undo, ?, tabs, tools)
-//   'selected'        fires whenever the selection is non-empty, whatever is interacted
-//                     (the board's manipulation verbs: delete, nudge, reorder, spotlight)
-//   <item type name>  fires only while an item of that type is interacted — a type's
-//                     content keys (a video's marks, a PDF's pages). Two types may bind the
-//                     same key because each lives in its own scope.
-// Selection is the meta-level state (positioning, deletion); interact is the content state.
-// A key is resolved against the ONE active scope, so a type's key never reaches a handler
-// while nothing of that type is interacted — there is nothing to toast about.
-export const SCOPES = Object.freeze(['canvas', 'always', 'selected']);
+// The key table is about the BOARD. An item that is interacted owns the keyboard outright —
+// the app's capture-phase listener lets every key through to it and consults no binding —
+// so the table never names an item type and never needs a scope per type. What is left is
+// the one question the board asks with nothing interacted: is anything selected?
+//   'selected'  fires while the selection is non-empty (delete, duplicate, nudge, reorder,
+//               spotlight — the verbs that act on items as positioned things)
+//   'always'    fires whatever is selected (undo/redo, ?, tabs, tools, theme)
+export const SCOPES = Object.freeze(['always', 'selected']);
 
-// Is this a scope value a binding may declare? One of the three fixed names, or any other
-// lowercase word — an item type name. The registry is not consulted here (core knows no
-// types by name); app's binding tests check that a type scope is a registered type.
 export function isScope(v) {
-  return typeof v === 'string' && /^[a-z][a-z0-9]*$/.test(v);
+  return SCOPES.includes(v);
 }
 
-// The scope a key press is resolved against. `interactedType` is the type name of the
-// interacted item (persistently or by the interact modifier held over it) or null;
-// `hasSelection` is whether anything is selected. Pure: the rule lives here, the sources
-// are read by the caller.
-export function activeScope(interactedType, hasSelection) {
-  return interactedType || (hasSelection ? 'selected' : 'canvas');
+// The scope a key press is resolved against, with nothing interacted: 'selected' while
+// anything is selected, else 'always'. Pure: the rule lives here, the selection is read by
+// the caller.
+export function activeScope(hasSelection) {
+  return hasSelection ? 'selected' : 'always';
 }
 
-// Does a binding with scope `when` fire under `scope`? 'always' fires under every scope; a
-// 'selected' binding fires whenever anything is selected, so it is active under 'selected' and
-// under any type scope (an interacted item is always also selected); every other binding only
-// under its own scope.
+// Does a binding with scope `when` fire under `scope`? 'always' fires under both; a
+// 'selected' binding only while something is selected.
 export function scopeMatches(when, scope) {
-  if (when === 'always') return true;
-  if (when === 'selected') return scope === 'selected' || !SCOPES.includes(scope);
-  return when === scope;
+  return when === 'always' || when === scope;
 }
 
-// Find the binding entry whose keys include `key` and whose scope matches `scope`.
-export function lookup(bindings, key, scope = 'canvas') {
+// Find the binding whose keys include `key` and whose scope matches `scope`.
+export function lookup(bindings, key, scope = 'always') {
   if (!key) return null;
   return bindings.find((b) => b.keys.includes(key) && scopeMatches(b.when, scope)) || null;
 }

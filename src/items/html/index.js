@@ -38,6 +38,9 @@ export function mount(item) {
     el: frame,
     kind: 'html',
     setInteract(on) { frame.tabIndex = on ? 0 : -1; },
+    // Keys land inside the frame: an interacted html item owns the keyboard, and the page
+    // in the frame is what should receive it.
+    focus() { frame.focus({ preventScroll: true }); },
     // The same file, fetched again: a re-download overwrote it in media/ and the frame would
     // otherwise keep showing the page it loaded. Navigating to the same URL re-reads it (the
     // server answers media/ with no-cache, so the browser revalidates rather than reuse).

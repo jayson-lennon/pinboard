@@ -1,6 +1,6 @@
 // The shell slice's key bindings, as pure data: tab keys, rename, hide-for-recording, the
 // shortcuts popup. Imports nothing, so app/bindings.js can read it from Node for the integrity tests.
-export const KEY_ROWS = [
+export const KEY_BINDINGS = [
   { slice: 'shell', keys: ['n'], when: 'always', desc: 'New tab (inserted after the current tab)' },
   { slice: 'shell', keys: ['ctrl+shift+d'], when: 'always', desc: 'Duplicate the current tab (items, strokes and camera; inserted after it)' },
   { slice: 'shell', keys: ['f2'], when: 'always', desc: 'Rename the current tab' },
@@ -14,4 +14,4 @@ export const KEY_ROWS = [
 ];
 
 // The bindings bound to a live shell. `actions` maps each binding's key to its run.
-export const bindBindings = (actions) => KEY_ROWS.map((r) => ({ ...r, run: actions[r.keys[0]] }));
+export const bindBindings = (actions) => KEY_BINDINGS.map((r) => ({ ...r, run: actions[r.keys[0]] }));

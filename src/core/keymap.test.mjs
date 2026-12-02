@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG, MOD_LABEL } from './keys.js';
-import { activeScope, eventToKey, isTextInput, lookup, prettyKey, scopeMatches } from './keymap.js';
+import { SCOPES, activeScope, eventToKey, isScope, lookup, prettyKey, scopeMatches } from './keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -166,176 +166,115 @@ test('Space resolves to "space" so the unbound check can assert on it', () => {
   assert.equal(eventToKey(ev(' ', 'Space')), 'space');
 });
 
-// ---------- isTextInput ----------
-
-test('an INPUT element is a text input', () => {
-  // Given an INPUT element
-  // When it is checked
-  // Then it is a text input
-  assert.equal(isTextInput({ tagName: 'INPUT' }), true);
-});
-
-test('a TEXTAREA element is a text input', () => {
-  // Given a TEXTAREA element
-  // When it is checked
-  // Then it is a text input
-  assert.equal(isTextInput({ tagName: 'TEXTAREA' }), true);
-});
-
-test('a contentEditable element is a text input', () => {
-  // Given a contentEditable DIV
-  // When it is checked
-  // Then it is a text input
-  assert.equal(isTextInput({ tagName: 'DIV', isContentEditable: true }), true);
-});
-
-test('a plain DIV is not a text input', () => {
-  // Given a DIV that is not editable
-  // When it is checked
-  // Then it is not a text input
-  assert.equal(isTextInput({ tagName: 'DIV' }), false);
-});
-
-test('no element is not a text input', () => {
-  // Given null
-  // When it is checked
-  // Then it is not a text input
-  assert.equal(isTextInput(null), false);
-});
-
 // ---------- lookup (against a local table: core never reads app's) ----------
+// The table is about the board. There is no type scope and no canvas scope: an interacted
+// item owns the keyboard and the app never consults the table for it.
 
 const TABLE = [
   { keys: ['v'], when: 'always', desc: 'Select tool' },
   { keys: ['delete'], when: 'selected', desc: 'Delete item' },
-  { keys: ['home'], when: 'video', desc: 'Video start mark' },
-  { keys: ['home'], when: 'audio', desc: 'Audio start mark' },
-  { keys: ['escape'], when: 'canvas', desc: 'Canvas only' },
 ];
 
-test('an always-scoped key is found in the canvas scope', () => {
-  // Given a key bound in the always scope
-  // When it is looked up with no scope given
+test('an always binding is found with nothing selected', () => {
+  // Given a table with an always binding
+  // When looking it up under the always scope
   // Then it is found
-  assert.equal(lookup(TABLE, 'v').desc, 'Select tool');
+  assert.equal(lookup(TABLE, 'v', 'always').desc, 'Select tool');
 });
 
-test('an always-scoped key is found while a video is interacted', () => {
-  // Given a key bound in the always scope
-  // When it is looked up in the video scope
-  // Then it is found
-  assert.equal(lookup(TABLE, 'v', 'video').desc, 'Select tool');
+test('an always binding is found with something selected', () => {
+  // Given a table with an always binding
+  // When looking it up under the selected scope
+  // Then it is found too
+  assert.equal(lookup(TABLE, 'v', 'selected').desc, 'Select tool');
 });
 
-test('a selected-scoped key is not found on the canvas with nothing selected', () => {
-  // Given a key bound in the selected scope
-  // When it is looked up in the canvas scope
-  // Then it is not found
-  assert.equal(lookup(TABLE, 'delete', 'canvas'), null);
+test('a selected binding is not found with nothing selected', () => {
+  // Given a table with a selected binding
+  // When looking it up under the always scope
+  // Then nothing is found
+  assert.equal(lookup(TABLE, 'delete', 'always'), null);
 });
 
-test('a selected-scoped key is found in the selected scope', () => {
-  // Given a key bound in the selected scope
-  // When it is looked up in the selected scope
+test('a selected binding is found with something selected', () => {
+  // Given a table with a selected binding
+  // When looking it up under the selected scope
   // Then it is found
   assert.equal(lookup(TABLE, 'delete', 'selected').when, 'selected');
 });
 
-test('a selected-scoped key is found while an item is interacted', () => {
-  // Given a key bound in the selected scope
-  // When it is looked up while a video is interacted
-  // Then it is found — an interacted item is also selected, and Delete must still delete it
-  assert.equal(lookup(TABLE, 'delete', 'video').when, 'selected');
+test('an unbound key is found in no scope', () => {
+  // Given a table without the key
+  // When looking up the key under each scope
+  // Then nothing is found
+  assert.equal(lookup(TABLE, 'nope', 'always'), null);
+  assert.equal(lookup(TABLE, 'nope', 'selected'), null);
 });
 
-test('the same key in two type scopes resolves to the binding of the active scope', () => {
-  // Given home bound in the video scope and in the audio scope
-  // When it is looked up in each
-  // Then each finds its own binding
-  assert.equal(lookup(TABLE, 'home', 'video').when, 'video');
-  assert.equal(lookup(TABLE, 'home', 'audio').when, 'audio');
-});
-
-test('a type-scoped key is not found on the canvas or in the selected scope', () => {
-  // Given home bound only as a video and an audio binding
-  // When it is looked up with nothing interacted
-  // Then no binding is found, so no run ever executes
-  assert.equal(lookup(TABLE, 'home', 'canvas'), null);
-  assert.equal(lookup(TABLE, 'home', 'selected'), null);
-});
-
-test('a type-scoped key is not found while another type is interacted', () => {
-  // Given home bound in the video scope
-  // When it is looked up while an audio item is interacted
-  // Then only the audio binding is found
-  assert.equal(lookup(TABLE, 'home', 'pdf'), null);
-});
-
-test('a canvas-scoped key is not found while an item is interacted', () => {
-  // Given a key bound only in the canvas scope
-  // When it is looked up while a video is interacted
-  // Then it is not found
-  assert.equal(lookup(TABLE, 'escape', 'video'), null);
-});
-
-test('an unbound key is not found', () => {
-  // Given a key that is not bound
-  // When it is looked up
-  // Then it is not found
-  assert.equal(lookup(TABLE, 'nope'), null);
-});
-
-test('an empty key name is not found', () => {
-  // Given an empty string
-  // When it is looked up
-  // Then it is not found
+test('an empty key is never found', () => {
+  // Given any table
+  // When looking up an empty key
+  // Then nothing is found
   assert.equal(lookup(TABLE, ''), null);
 });
 
-// ---------- activeScope: the one rule that decides what a key press means ----------
-
-test('the scope is the interacted item\'s type when something is interacted', () => {
-  // Given an audio item interacted
-  // When the scope is resolved
-  // Then it is audio
-  assert.equal(activeScope('audio', true), 'audio');
+test('the default scope is always', () => {
+  // Given a table with an always binding and a selected binding
+  // When looking up each with no scope argument
+  // Then the always binding is found and the selected one is not
+  assert.equal(lookup(TABLE, 'v').desc, 'Select tool');
+  assert.equal(lookup(TABLE, 'delete'), null);
 });
 
-test('the scope is selected when nothing is interacted but something is selected', () => {
-  // Given nothing interacted and a selection
-  // When the scope is resolved
+// ---------- activeScope: the one question the board asks with nothing interacted ----------
+
+test('the active scope is selected while anything is selected', () => {
+  // Given a non-empty selection
+  // When resolving the active scope
   // Then it is selected
-  assert.equal(activeScope(null, true), 'selected');
+  assert.equal(activeScope(true), 'selected');
 });
 
-test('the scope is canvas when nothing is interacted and nothing is selected', () => {
-  // Given nothing interacted and no selection
-  // When the scope is resolved
-  // Then it is canvas
-  assert.equal(activeScope(null, false), 'canvas');
+test('the active scope is always with nothing selected', () => {
+  // Given an empty selection
+  // When resolving the active scope
+  // Then it is always
+  assert.equal(activeScope(false), 'always');
 });
 
-test('an interacted item decides the scope even with no selection', () => {
-  // Given a video interacted by the modifier hold (which does not select)
-  // When the scope is resolved with no selection
-  // Then it is video
-  assert.equal(activeScope('video', false), 'video');
+test('the scope vocabulary is exactly always and selected', () => {
+  // Given the exported scope list
+  // When it is compared to the two board scopes
+  // Then it holds nothing else — no canvas, no item type
+  assert.deepEqual([...SCOPES], ['always', 'selected']);
+});
+
+test('isScope accepts the two board scopes and nothing else', () => {
+  // Given the exported scope list
+  // When each candidate is tested
+  // Then the two names pass and a type name or canvas does not
+  assert.equal(isScope('always'), true);
+  assert.equal(isScope('selected'), true);
+  assert.equal(isScope('canvas'), false);
+  assert.equal(isScope('video'), false);
 });
 
 // ---------- scopeMatches ----------
 
-test('always matches every scope and selected matches selection-bearing scopes only', () => {
-  // Given the four scope kinds
-  // When each is tested against each active scope
-  // Then always matches all; selected matches selected and every type; a type matches itself; canvas matches canvas
-  for (const s of ['canvas', 'selected', 'video']) assert.equal(scopeMatches('always', s), true, `always vs ${s}`);
-  assert.equal(scopeMatches('selected', 'canvas'), false);
+test('an always binding fires under both scopes', () => {
+  // Given an always binding
+  // When tested under each scope
+  // Then it matches both
+  assert.equal(scopeMatches('always', 'always'), true);
+  assert.equal(scopeMatches('always', 'selected'), true);
+});
+
+test('a selected binding fires only under the selected scope', () => {
+  // Given a selected binding
+  // When tested under each scope
+  // Then it matches selected and not always
   assert.equal(scopeMatches('selected', 'selected'), true);
-  assert.equal(scopeMatches('selected', 'video'), true);
-  assert.equal(scopeMatches('video', 'video'), true);
-  assert.equal(scopeMatches('video', 'audio'), false);
-  assert.equal(scopeMatches('canvas', 'canvas'), true);
-  assert.equal(scopeMatches('canvas', 'video'), false);
+  assert.equal(scopeMatches('selected', 'always'), false);
 });
 
 // ---------- config ----------

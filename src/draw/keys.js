@@ -14,7 +14,7 @@ const KEY_DESC = {
 };
 
 // Every tool's key binding: { keys, desc, when }. No run callback.
-export const KEY_ROWS = TOOLS.map((t) => ({ slice: 'draw', keys: [t.key], when: 'always', desc: KEY_DESC[t.key] }));
+export const KEY_BINDINGS = TOOLS.map((t) => ({ slice: 'draw', keys: [t.key], when: 'always', desc: KEY_DESC[t.key] }));
 
 // The same bindings bound to a tool-switch function.
-export const bindBindings = (setTool) => KEY_ROWS.map((r) => ({ ...r, run: () => setTool(TOOLS.find((t) => t.key === r.keys[0]).name) }));
+export const bindBindings = (setTool) => KEY_BINDINGS.map((r) => ({ ...r, run: () => setTool(TOOLS.find((t) => t.key === r.keys[0]).name) }));

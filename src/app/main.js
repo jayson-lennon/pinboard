@@ -3,7 +3,7 @@
 // tool, no item type, no theme mode, and holds no handler for either: those belong to the
 // slices, which contribute them through host.
 import { Store, normalize } from '../core/state.js';
-import { activeScope, eventToKey, isTextInput, lookup } from '../core/keymap.js';
+import { activeScope, eventToKey, lookup } from '../core/keymap.js';
 import { Host } from './host.js';
 import { activateAll } from './bootstrap.js';
 import { APP_BINDINGS } from './bindings.js';
@@ -27,44 +27,51 @@ async function main() {
   const APP_RUN = { 'ctrl+z': undo, 'ctrl+shift+z': redo, 'ctrl+y': redo };
   host.attachBindings(APP_BINDINGS.map((r) => ({ ...r, run: APP_RUN[r.keys[0]] })));
 
-  // ---------- key dispatch: one lookup over every slice's bindings ----------
-  // The active scope is decided by core's rule from two published facts: the interacted
-  // item's type (the board's 'interacted' cell) and whether anything is selected (the
-  // 'selection' cell, which app owns because it reads the board's selection directly).
-  // Keys are mapped by canvas when nothing is interacted and by item when something is.
+  // ---------- key dispatch: the app is first in the capture phase, and stands aside for an
+  // interacted item ----------
+  // The listener is on `document` in the CAPTURE phase, so it sees every key before any
+  // element does. The one question it asks is whether an item is interacted. If one is, the
+  // item owns the keyboard: the app returns and the event continues down to the item (its
+  // textarea, its player, whatever it is), which decides what its keys do. If none is, these
+  // are the board's keys: the app runs the key's binding and STOPS the event, so nothing
+  // downstream — a focused element, the page — also acts on a key the board has taken.
+  // There is no text-input special case: a note is interacted while it is typed in, so its
+  // keys never come near this lookup.
   host.registerCell('selection', { size: () => handles.board.selected.size });
   const onKeydown = (e) => {
     // While the server is offline the overlay is modal with NO escape: every key is swallowed
-    // before anything else looks at it — before isTextInput, so a note that held focus cannot
-    // keep taking text under the overlay, and before the help gate, so Escape cannot close
-    // help or anything else run. The cell is a getter, like 'helpOpen', read live.
-    if (host.cell('offline')?.get()) { e.preventDefault(); return; }
-    if (isTextInput(e.target)) return;
-    const key = eventToKey(e);
-    if (!key) return;
+    // before anything else looks at it, so a note that held focus cannot keep taking text
+    // under the overlay and Escape cannot close help or anything else run.
+    if (host.cell('offline')?.get()) { e.preventDefault(); e.stopPropagation(); return; }
     // While the shortcuts popup is open it is modal: only the two chords that close it reach
-    // the bindings, and every other key is swallowed with preventDefault so neither a slice nor
-    // the browser acts on it (a stray Delete must not remove a tab while the user reads help).
-    // The cell exposes a getter — like 'selection' — because the state changes at runtime.
+    // the bindings, and every other key is stopped so neither a slice nor the browser acts on
+    // it (a stray Delete must not remove a tab while the user reads help). This gate is before
+    // the interact gate because the popup is ALREADY open: it must always be closable.
     if (host.cell('helpOpen')?.get()) {
+      const key = eventToKey(e);
       const closes = key === 'shift+/' || key === 'escape';
       const binding = closes ? host.bindings().find((r) => r.keys.includes(key) && r.when === 'always') : null;
-      e.preventDefault();
+      e.preventDefault(); e.stopPropagation();
       if (binding?.run) binding.run(e);
       return;
     }
-    const scope = activeScope(host.cell('interacted')?.type() ?? null, !!host.cell('selection').size());
+    // An interacted item owns the keyboard. Let the event through untouched.
+    if (host.cell('interacted')?.get()) return;
+    // Nothing is interacted: these are the board's keys. 'selected' bindings need a selection;
+    // 'always' bindings fire regardless. Both are answered with nothing interacted.
+    const key = eventToKey(e);
+    if (!key) return;
+    const scope = activeScope(!!host.cell('selection').size());
     // Shift is a constraint modifier (nudge 10px, etc.): "shift+arrowdown" falls back to
     // the plain "arrowdown" binding and the handler reads e.shiftKey. Only when the
-    // shift-chord itself is not a binding (shift+delete / shift+home are real bindings).
+    // shift-chord itself is not a binding (shift+delete is a real binding).
     const plain = key.startsWith('shift+') ? key.slice(6) : key;
     const bindings = host.bindings();
     const useKey = lookup(bindings, key, scope) ? key : (lookup(bindings, plain, scope) ? plain : null);
-    if (!useKey) return;
-    const binding = lookup(bindings, useKey, scope);
-    if (binding?.run) { e.preventDefault(); binding.run(e); }
+    const binding = useKey ? lookup(bindings, useKey, scope) : null;
+    if (binding?.run) { e.preventDefault(); e.stopPropagation(); binding.run(e); }
   };
-  document.addEventListener('keydown', onKeydown);
+  document.addEventListener('keydown', onKeydown, true);
 
   handles.draw.setTool('select');
   host.toast('pinboard ready');

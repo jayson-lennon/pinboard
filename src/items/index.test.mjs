@@ -23,14 +23,15 @@ test('every type in the registry exports the full contract', () => {
   // Given the registry.
   // When checking each type for the contract's required exports.
   for (const t of types()) {
-    // Then every member is present with the right kind.
+    // Then every member is present with the right kind. No `keys`: an item handles its own
+    // keys on its own element and contributes nothing to the key table.
     assert.equal(typeof t.type, 'string', t.type);
     assert.ok(Array.isArray(t.extensions), `${t.type}.extensions`);
     assert.equal(typeof t.mime, 'function', `${t.type}.mime`);
     assert.equal(typeof t.initialSize, 'function', `${t.type}.initialSize`);
     assert.equal(typeof t.normalize, 'function', `${t.type}.normalize`);
     assert.equal(typeof t.serialize, 'function', `${t.type}.serialize`);
-    assert.ok(Array.isArray(t.keys), `${t.type}.keys`);
+    assert.equal((t.keys ?? []).length, 0, `${t.type} must contribute no key bindings`);
     assert.equal(typeof t.mount, 'function', `${t.type}.mount`);
   }
 });

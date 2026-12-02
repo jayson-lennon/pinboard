@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BINDINGS } from './bindings.js';
-import { SCOPES, activeScope, eventToKey, isScope, lookup, scopeMatches } from '../core/keymap.js';
-import { types } from '../items/index.js';
+import { Host } from './host.js';
+import { Store } from '../core/state.js';
+import { SCOPES, activeScope, eventToKey, isScope, lookup } from '../core/keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -28,15 +29,11 @@ test('every binding has a description', () => {
   for (const b of BINDINGS) assert.ok(b.desc && b.desc.length > 3, `binding ${b.keys} needs a description`);
 });
 
-test('every binding is in a known scope', () => {
-  // Given the assembled table and the registry's type list
-  const typeNames = types().map((t) => t.type);
+test('every binding is in a board scope', () => {
+  // Given the assembled table
   // When each binding's scope is read
-  // Then it is canvas, always, selected, or a registered item type's name
-  for (const b of BINDINGS) {
-    assert.ok(isScope(b.when), `malformed scope on ${b.keys}: ${b.when}`);
-    assert.ok(SCOPES.includes(b.when) || typeNames.includes(b.when), `unknown scope on ${b.keys}: ${b.when}`);
-  }
+  // Then it is always or selected — the table is about the board and names no item type
+  for (const b of BINDINGS) assert.ok(SCOPES.includes(b.when), `unknown scope on ${b.keys}: ${b.when}`);
 });
 
 test('every key name is well-formed', () => {
@@ -46,30 +43,24 @@ test('every key name is well-formed', () => {
   for (const { k } of everyKey()) assert.match(k, /^(?:(?:alt|ctrl|meta|shift)\+)*[a-z0-9_[\];',.\/\\=+-]+$/, `malformed key ${k}`);
 });
 
-test('no key is bound twice in the same scope', () => {
+test('no key is bound twice', () => {
   // Given the assembled table
-  // When (key, scope) pairs are collected
-  // Then each pair appears once — the same key in two type scopes is legal
+  // When every key is collected
+  // Then each appears once — items own their own keys, so the table never needs two meanings
   const seen = new Map();
   for (const b of BINDINGS) for (const k of b.keys) {
-    const pair = `${k}@${b.when}`;
-    assert.ok(!seen.has(pair), `${pair} bound twice: "${seen.get(pair)}" and "${b.desc}"`);
-    seen.set(pair, b.desc);
+    assert.ok(!seen.has(k), `${k} bound twice: "${seen.get(k)}" and "${b.desc}"`);
+    seen.set(k, b.desc);
   }
 });
 
-test('a key that fires under a type scope is bound by at most one binding there', () => {
-  // Given the assembled table and every registered type's scope
-  // When each type scope is resolved the way a key press is
-  // Then every key bound in it resolves to exactly one binding
-  const bindings = BINDINGS;
-  for (const t of types()) for (const b of bindings) {
-    if (!b.keys.length) continue;
-    for (const k of b.keys) {
-      const hits = bindings.filter((r) => r.keys.includes(k) && scopeMatches(r.when, t.type));
-      assert.ok(hits.length <= 1, `key ${k} fires ${hits.length} times in the ${t.type} scope`);
-    }
-  }
+test('the host refuses a second binding for a key', () => {
+  // Given a host with one binding for a key
+  const host = new Host(new Store());
+  host.attachBindings([{ slice: 'a', keys: ['f9'], when: 'always', desc: 'first' }]);
+  // When another slice binds the same key in the other scope
+  // Then the host throws — one key, one binding, whatever the scope
+  assert.throws(() => host.attachBindings([{ slice: 'b', keys: ['f9'], when: 'selected', desc: 'second' }]), /"f9" is bound by both "a" and "b"/);
 });
 
 test('every bound key can be produced from a KeyboardEvent', () => {
@@ -114,18 +105,18 @@ test('no browser-owned chord is bound', () => {
   for (const k of ['ctrl+p', 'ctrl+f', 'ctrl+w', 'ctrl+t', 'ctrl+n', 'ctrl+r']) assert.ok(!all.includes(k), `${k} is browser-owned`);
 });
 
-test('an always-scoped tool key is found in the canvas scope', () => {
+test('an always-scoped tool key is found with nothing selected', () => {
   // Given the assembled table
-  // When "v" is looked up with nothing interacted
+  // When "v" is looked up with nothing selected
   // Then the select tool is found
   assert.equal(lookup(BINDINGS, 'v').desc, 'Select tool (return to item manipulation)');
 });
 
-test('a selected-scoped key is hidden on the canvas', () => {
+test('a selected-scoped key is not found with nothing selected', () => {
   // Given the assembled table
-  // When "delete" is looked up with nothing selected or interacted
+  // When "delete" is looked up with nothing selected
   // Then it is not found
-  assert.equal(lookup(BINDINGS, 'delete', 'canvas'), null);
+  assert.equal(lookup(BINDINGS, 'delete', 'always'), null);
 });
 
 test('a selected-scoped key is found in the selected scope', () => {
@@ -135,38 +126,22 @@ test('a selected-scoped key is found in the selected scope', () => {
   assert.equal(lookup(BINDINGS, 'delete', 'selected').when, 'selected');
 });
 
-test('a selected-scoped key still fires while an item is interacted', () => {
+test('no item content key is in the table', () => {
   // Given the assembled table
-  // When "delete" is looked up while a video is interacted
-  // Then it is found — Delete must still delete an interacted item
-  assert.equal(lookup(BINDINGS, 'delete', 'video').when, 'selected');
+  // When the mark keys and the PDF page keys are looked up in every board scope
+  // Then none is found — a player's keys are the player's own, handled on its element
+  for (const k of ['home', 'end', 'shift+home', 'ctrl+pageup', 'ctrl+pagedown']) {
+    assert.equal(lookup(BINDINGS, k, 'always'), null, k);
+    assert.equal(lookup(BINDINGS, k, 'selected'), null, k);
+  }
 });
 
-test('the video mark keys are found only in the video scope', () => {
-  // Given the assembled table
-  // When "home" is looked up in the canvas, selected, and video scopes
-  // Then only the video scope finds a binding, and it is the video's
-  assert.equal(lookup(BINDINGS, 'home', 'canvas'), null);
-  assert.equal(lookup(BINDINGS, 'home', 'selected'), null);
-  const binding = lookup(BINDINGS, 'home', 'video');
-  assert.equal(binding?.slice, 'video');
-  assert.equal(binding?.when, 'video');
-});
-
-test('the PDF page keys are found only in the pdf scope', () => {
-  // Given the assembled table
-  // When "ctrl+pagedown" is looked up with nothing interacted and with a PDF interacted
-  // Then nothing is found on the canvas and the pdf's binding is found in its scope
-  assert.equal(lookup(BINDINGS, 'ctrl+pagedown', 'canvas'), null);
-  assert.equal(lookup(BINDINGS, 'ctrl+pagedown', 'pdf')?.when, 'pdf');
-});
-
-test('the scope is resolved from the interacted item, never from the selection', () => {
-  // Given a selection and nothing interacted, then an interacted audio item with no selection
+test('the scope is resolved from the selection alone', () => {
+  // Given a selection, then none
   // When the active scope is resolved
-  // Then it is selected in the first case and audio in the second
-  assert.equal(activeScope(null, true), 'selected');
-  assert.equal(activeScope('audio', false), 'audio');
+  // Then it is selected, then always
+  assert.equal(activeScope(true), 'selected');
+  assert.equal(activeScope(false), 'always');
 });
 
 test('an unbound key is not found', () => {
@@ -178,9 +153,9 @@ test('an unbound key is not found', () => {
 
 test('the shortcuts popup is bound to Shift+/ (the ? key) in the always scope, by the shell', () => {
   // Given the assembled table
-  // When "shift+/" is looked up in the canvas scope
+  // When "shift+/" is looked up with nothing selected
   // Then the binding is the shell's and is always in scope
-  const binding = lookup(BINDINGS, 'shift+/', 'canvas');
+  const binding = lookup(BINDINGS, 'shift+/');
   assert.equal(binding?.slice, 'shell');
   assert.equal(binding?.when, 'always');
 });

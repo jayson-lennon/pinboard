@@ -12,7 +12,7 @@
 // Coordinate rule: the wrapper's transform is `translate(x,y) rotate(deg)` in board px;
 // the layer's transform is the camera. Pointer → board coords via camera.toBoard().
 //
-// Key rows it owns: the item verbs — delete/backspace, ctrl+d, the arrows, [ and ].
+// Key bindings it owns: the item verbs — delete/backspace, ctrl+d, the arrows, [ and ].
 import { Camera } from '../core/camera.js';
 import { CONFIG } from '../core/keys.js';
 import { GridLayer } from '../core/grid.js';
@@ -208,6 +208,9 @@ export class Board {
     const w = document.createElement('div');
     w.className = `item item-${item.type}`;
     w.dataset.id = item.id;
+    // Focusable (programmatically) so an interacted item can hold the keyboard: setInteracted
+    // focuses it, keys are addressed to the item, and the view's own handlers hear them.
+    w.tabIndex = -1;
     const content = document.createElement('div');
     content.className = 'item-content';
     const shield = document.createElement('div');
@@ -220,6 +223,24 @@ export class Board {
     w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
     w.addEventListener('pointerenter', (e) => this.onItemEnter(e, item));
     w.addEventListener('pointerleave', () => this.onItemLeave(item));
+    // Keys addressed to an interacted item arrive here: the wrapper is what setInteracted
+    // focuses, so this element is the event's target. Two host-side handlers, in order:
+    //   1. the view's own keys (a player's mark keys) — `view.onKey(e)` returns true when it
+    //      took the key, and the event stops there;
+    //   2. an Escape the view did not take leaves INTERACT and clears the selection. (A note
+    //      takes Escape itself, through its textarea's own handler, which stops the event
+    //      long before it bubbles here.)
+    // The app's capture-phase listener stands aside for an interacted item, so this is the
+    // only host-side path an item's keys have.
+    w.addEventListener('keydown', (e) => {
+      if (this.interacted !== item.id) return;
+      const view = this.views.get(item.id);
+      if (view?.onKey?.(e)) { e.preventDefault(); e.stopPropagation(); return; }
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      this.exitInteract(item);
+      this.clearSelection();
+    });
     w.addEventListener('contextmenu', (e) => e.preventDefault());
     return w;
   }
@@ -342,6 +363,8 @@ export class Board {
       pushHistory: (entry) => this.store.history.push(entry),
       emitChange: () => this.host.emit('change'),
       onTheme: (cb) => this.host.onTheme(cb),
+      // A view's own keys (a player's mark keys) report through the same toast the board's do.
+      toast: (msg) => this.host.toast(msg),
     });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
@@ -924,6 +947,18 @@ export class Board {
     if (prev) this.updateInteractClass(prev);
     const next = id && this.itemById(id);
     if (next) this.updateInteractClass(next);
+    // An interacted item owns the keyboard, so it must HAVE it. A view may say where its keys
+    // land (view.focus(): an iframe-based item focuses its frame so the viewer inside gets
+    // them); otherwise the item's wrapper (tabindex -1, set in makeWrapper) is focused when
+    // nothing inside it already holds focus — keys are then addressed to the item and the
+    // board's per-item listener forwards them to the view. A later click into the item's
+    // content (a note's textarea, a player) moves focus to that content.
+    if (next) {
+      const view = this.views.get(next.id);
+      const w = this.wrapperFor(next);
+      if (view?.focus) view.focus();
+      else if (w && !w.contains(document.activeElement)) w.focus({ preventScroll: true });
+    }
   }
 
   onHandleDown(e, item, handle) {
@@ -1199,31 +1234,8 @@ export class Board {
     this.store.emit('camera');
   }
 
-  // ---------- item operations (the context a type's key action receives) ----------
-  // A type's keys[].run(ctx) gets this object: the selection, the mounted views, a page
-  // setter, the emitter and the toaster. A type never reaches into the board itself.
-  keyContext() {
-    return {
-      selectedItem: () => this.selectedItem(),
-      // The item whose content owns the keys right now: the persistently interacted one, or
-      // the one the interact modifier is held over. A type's content keys act on THIS, never
-      // on the selection — the scope they fire under is this item's type.
-      interactedItem: () => (this.interacted ? this.itemById(this.interacted) : null) || (this.hoverInteract ? this.itemById(this.hoverInteract) : null),
-      view: (id) => this.views.get(id),
-      goToPage: (item, p) => this.goToPage(item, p),
-      emit: () => this.host.emit('change'),
-      toast: (t) => this.host.toast(t),
-    };
-  }
-
-  // The type name of the item that owns the keys right now, or null when none is
-  // interacted. Published as the 'interacted' cell; app resolves every key press against it.
-  interactedType() {
-    const it = this.keyContext().interactedItem();
-    return it ? it.type : null;
-  }
-
-  // Show page p of the selected item, for a type whose view pages (a PDF). Records one
+  // ---------- item operations ----------
+  // Show page p of the given item, for a type whose view pages (a PDF). Records one
   // history entry and toasts. Clamped by the view; no-op when already on that page.
   goToPage(item, p) {
     const view = this.views.get(item.id);

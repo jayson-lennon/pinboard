@@ -15,14 +15,13 @@
 // fetches the page (or the file) and the same item is rewritten into what it became — see
 // capture.js for the flow.
 //
-// Key row it owns: i (open the file picker).
+// Key binding it owns: i (open the file picker).
 import { byName, forFile, forHtml, forText } from '../items/index.js';
-import { isTextInput } from '../core/keymap.js';
 import { normalizeItem } from '../core/state.js';
 import { upload, importByPath, importByUrl, importByJob } from './upload.js';
 import { startCapture } from './capture.js';
 import { classify } from './clipboard.js';
-import { bindRows } from './keys.js';
+import { bindBindings } from './keys.js';
 
 // An item record for each file that imported OK. A file no type wants, or that failed to
 // upload, is skipped. Items come back at the origin; the board places them.
@@ -105,7 +104,9 @@ export function activate(host) {
   // download then fails is still suppressed; the toast says why, and nothing is added.
   async function onPaste(e) {
     const cd = e.clipboardData;
-    if (!cd || isTextInput(e.target)) return;
+    // A paste while an item is interacted belongs to that item (a note's textarea, a
+    // viewer): the same rule as keys — the item owns input while it is interacted.
+    if (!cd || host.cell('interacted')?.get()) return;
     const form = classify([...cd.types], (t) => cd.getData(t), [...(cd.files || [])]);
     if (!form) return;
 
@@ -156,6 +157,6 @@ export function activate(host) {
   // address that overwrites its file. A cell, so the board never imports this slice.
   host.registerCell('capture', (item) => (item?.url ? capture(item, item.url) : Promise.resolve(false)));
 
-  host.attachRows(bindRows(() => picker.click()));
+  host.attachBindings(bindBindings(() => picker.click()));
   return { importFiles };
 }

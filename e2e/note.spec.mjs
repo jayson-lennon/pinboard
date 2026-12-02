@@ -124,6 +124,18 @@ test('typing in the editor writes the text into the model', async ({ page, pinbo
   await expect(input(page)).toHaveValue('hello');
 });
 
+test('Backspace in the editor deletes a character and keeps the note', async ({ page, pinboard }) => {
+  // Given a note open for editing with "hello" in it
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('hello');
+  // When Backspace is pressed
+  await page.keyboard.press('Backspace');
+  // Then a character is gone and the note is still on the board — the item owns the keyboard
+  await expect(input(page)).toHaveValue('hell');
+  await expect(wrapper(page)).toHaveCount(1);
+});
+
 test('clicking empty board leaves the editor and keeps the text', async ({ page, pinboard }) => {
   // Given a note open for editing with new text typed.
   await openWithNote(page, pinboard);

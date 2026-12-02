@@ -2,8 +2,8 @@
 // everything here is testable in Node. draw/strokes.js turns a stroke into a Konva node.
 
 // Every tool the draw slice offers. `key` is its binding; `select` is the no-tool.
-// The toolbar buttons and the key rows are both generated from this table, so a new tool
-// is one row here plus its node builder in strokes.js.
+// The toolbar buttons and the key bindings are both generated from this table, so a new tool
+// is one entry here plus its node builder in strokes.js.
 export const TOOLS = [
   { name: 'select', key: 'v', label: 'Select' },
   { name: 'freehand', key: 'p', label: 'Pen' },

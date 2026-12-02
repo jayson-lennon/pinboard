@@ -41,30 +41,31 @@ export const create = () => initialSize();
 // A new audio item starts at 0 and has no end mark.
 export const defaults = () => ({ start: 0, end: null });
 
-// The mark keys. Scoped `audio`: they fire only while an audio item is interacted and act on
-// it, through the mounted view. Nothing interacted means the key never resolved to this row,
-// so there is no "select an item first" path — the run is total and simply does nothing.
-export const keys = [
-  { keys: ['home'], when: 'audio', desc: 'Set the audio start mark to the current playhead', run: (ctx) => mark(ctx, 'start') },
-  { keys: ['end'], when: 'audio', desc: 'Set the audio end mark to the current playhead', run: (ctx) => mark(ctx, 'end') },
-  { keys: ['shift+home'], when: 'audio', desc: 'Clear the audio start/end marks', run: (ctx) => clearMarks(ctx) },
-];
-
-function interactedAudio(ctx) {
-  const it = ctx.interactedItem();
-  if (!it || it.type !== type) return null;
-  return ctx.view(it.id);
-}
-function mark(ctx, which) {
-  const v = interactedAudio(ctx);
-  if (!v) return;
-  const t = v.markFromPlayhead(which);
-  ctx.emit('change');
-  ctx.toast(`${which} mark: ${t.toFixed(2)}s`);
-}
-function clearMarks(ctx) {
-  const v = interactedAudio(ctx);
-  if (v) { v.clearMarks(); ctx.emit('change'); }
+// The Home / End keys are the audio item's own: they set the marks from the playhead. They
+// are handled on the item's element and are in no key table — an interacted item owns the
+// keyboard (the app's capture-phase listener stands aside), so this only ever runs while
+// the item is interacted. Pure over its inputs so the unit tier can drive it: `e` is
+// { key, shiftKey, preventDefault() }, `view` is { markFromPlayhead(which), clearMarks() },
+// `report` is { toast(msg) }. The view's own mark functions record history and emit, so
+// there is nothing to report as changed. Returns true when it took the key.
+export function handleMarkKey(e, view, report) {
+  const k = e.key;
+  if (k === 'Home' && !e.shiftKey) {
+    e.preventDefault();
+    report.toast(`start mark: ${view.markFromPlayhead('start').toFixed(2)}s`);
+    return true;
+  }
+  if (k === 'End') {
+    e.preventDefault();
+    report.toast(`end mark: ${view.markFromPlayhead('end').toFixed(2)}s`);
+    return true;
+  }
+  if (k === 'Home' && e.shiftKey) {
+    e.preventDefault();
+    view.clearMarks();
+    return true;
+  }
+  return false;
 }
 
 // The colours the waveform draws with, read from the active theme's CSS variables. Read at
@@ -307,6 +308,11 @@ export async function mount(item, ctx = {}) {
     markFromPlayhead,
     clearMarks,
     currentTime() { return audio.currentTime; },
+    // The item's own keys. The board forwards each keydown addressed to the interacted item
+    // here (see its per-item listener); true means the key was taken and the event stops.
+    onKey(e) {
+      return handleMarkKey(e, view, { toast: (m) => ctx.toast?.(m) });
+    },
     // Enter the flat-bar fallback now. A decode failure reaches it through wavesurfer's own
     // `error`; this is the same door, exposed so a test can walk through it without a file
     // no browser can decode.

@@ -36,34 +36,40 @@ export const create = () => initialSize();
 // A new video starts at 0 and plays to the file's end.
 export const defaults = () => ({ start: 0, end: null });
 
-// Key actions. `ctx` is `{ selectedItem(), view(id) }` — the board's selection and the
-// mounted view, so the action never reaches into the board itself.
-export const keys = [
-  { keys: ['home'], when: 'video', desc: 'Set the video start mark to the current playhead', run: (ctx) => mark(ctx, 'start') },
-  { keys: ['end'], when: 'video', desc: 'Set the video end mark to the current playhead', run: (ctx) => mark(ctx, 'end') },
-  { keys: ['shift+home'], when: 'video', desc: 'Clear the video start/end marks', run: (ctx) => clearMarks(ctx) },
-];
+// The Home / End keys are the video's own: they set the marks from the playhead. They are
+// handled here, on the video's element, and are in no key table — an interacted item owns
+// the keyboard (the app's capture-phase listener stands aside), so this only ever runs
+// while the video is interacted, which is the only time it has the keys.
+//
+// Pure over its inputs, so the unit tier can drive it: `e` is { key, shiftKey,
+// preventDefault() }, `view` is the mounted view ({ mark(which), clearMarks(), currentTime()
+// }), `report` is { changed(), toast(msg) }. Returns true when it took the key.
+export function handleMarkKey(e, view, report) {
+  const k = e.key;
+  if (k === 'Home' && !e.shiftKey) {
+    e.preventDefault();
+    const t = view.mark('start');
+    report.changed();
+    report.toast(`start mark: ${t.toFixed(2)}s`);
+    return true;
+  }
+  if (k === 'End') {
+    e.preventDefault();
+    const t = view.mark('end');
+    report.changed();
+    report.toast(`end mark: ${t.toFixed(2)}s`);
+    return true;
+  }
+  if (k === 'Home' && e.shiftKey) {
+    e.preventDefault();
+    view.clearMarks();
+    report.changed();
+    return true;
+  }
+  return false;
+}
 
-// The rows are scoped `video`: they fire only while a video is interacted, and act on it.
-// Nothing interacted means the key was never resolved to this row — there is no toast path.
-function interactedVideo(ctx) {
-  const it = ctx.interactedItem();
-  if (!it || it.type !== type) return null;
-  return ctx.view(it.id);
-}
-function mark(ctx, which) {
-  const v = interactedVideo(ctx);
-  if (!v) return;
-  const t = v.mark(which);
-  ctx.emit('change');
-  ctx.toast(`${which} mark: ${t.toFixed(2)}s`);
-}
-function clearMarks(ctx) {
-  const v = interactedVideo(ctx);
-  if (v) { v.clearMarks(); ctx.emit('change'); }
-}
-
-export function mount(item) {
+export function mount(item, ctx = {}) {
   if (!item.src) return { el: placeholder(item, 'Video'), destroy() {} };
   // The view's element is a wrapper so the replay button is a DOM sibling of the
   // <video> — never part of native controls, never blocking the rest of the item.
@@ -85,6 +91,7 @@ export function mount(item) {
 
   let seekPending = true;
   let stopTimer = null;
+  let interact = false;
 
   function seekToStart() {
     const s = item.start ?? 0;
@@ -132,11 +139,11 @@ export function mount(item) {
   video.addEventListener('play', () => { if (item.end != null) stopTimer = requestAnimationFrame(tick); });
   video.addEventListener('pause', () => { if (stopTimer) cancelAnimationFrame(stopTimer); });
 
-  return {
+  const view = {
     el: wrap,
     kind: 'video',
     video,
-    setInteract(on) { video.controls = on; },
+    setInteract(on) { interact = !!on; video.controls = interact; },
     // Scrubbing alone never changes marks; only these do.
     mark(which) {
       const t = video.currentTime;
@@ -146,6 +153,12 @@ export function mount(item) {
     },
     clearMarks() { item.start = 0; item.end = null; },
     currentTime() { return video.currentTime; },
+    // The item's own keys. The board forwards each keydown addressed to the interacted item
+    // here (see its per-item listener); true means the key was taken and the event stops.
+    // The board only forwards while the item is interacted, so no gate is needed here.
+    onKey(e) {
+      return handleMarkKey(e, view, { changed: () => ctx.emitChange?.(), toast: (m) => ctx.toast?.(m) });
+    },
     destroy() {
       if (stopTimer) cancelAnimationFrame(stopTimer);
       video.pause();
@@ -153,4 +166,5 @@ export function mount(item) {
       video.load();
     },
   };
+  return view;
 }

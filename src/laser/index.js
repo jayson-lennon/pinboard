@@ -9,12 +9,12 @@
 // attaches a pointermove listener to each same-origin frame's OWN document (every frame
 // pinboard embeds is same-origin). See laser.js for the attach/detach lifecycle.
 import { Laser } from './laser.js';
-import { bindRows } from './keys.js';
+import { bindBindings } from './keys.js';
 import { mountLaserToolbar } from './toolbar.js';
 
 export function activate(host) {
   const laser = new Laser(host);
-  host.attachRows(bindRows(() => laser.toggle()));
+  host.attachBindings(bindBindings(() => laser.toggle()));
   host.registerSlot('laser', (toolbar) => mountLaserToolbar(toolbar, {
     onToggle: () => laser.toggle(),
     onColor: (c) => laser.setColor(c),

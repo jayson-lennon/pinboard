@@ -48,16 +48,13 @@ export class Host {
   cell(key) { return this._cells.get(key); }
 
   // ---------- keybinds as data ----------
-  // A key is bound once per scope: `home` may be the video's and the audio's, never two
-  // bindings that fire under the SAME active scope. 'always' fires under every scope and
-  // 'selected' under every scope with a selection, so those two must be unique per key
-  // across the whole table; a type-scoped binding clashes only with another binding that would fire
-  // under that type — an 'always' binding, a 'selected' binding, or the same type.
+  // A key is bound once, across the whole table. The table is about the board, and an
+  // interacted item owns its own keys outside it, so no key ever needs two meanings here.
   attachBindings(bindings) {
     for (const r of bindings) {
       for (const k of r.keys) {
-        const clash = this._bindings.find((x) => x.keys.includes(k) && (r.when === 'always' || r.when === 'selected' || x.when === 'always' || x.when === 'selected' || x.when === r.when));
-        if (clash) throw new Error(`host: "${k}" (${r.when}) is bound by both "${clash.slice}" (${clash.when}) and "${r.slice}"`);
+        const clash = this._bindings.find((x) => x.keys.includes(k));
+        if (clash) throw new Error(`host: "${k}" is bound by both "${clash.slice}" and "${r.slice}"`);
       }
     }
     this._bindings.push(...bindings);

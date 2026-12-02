@@ -1,7 +1,7 @@
 // The board slice's key bindings, as pure data: the item verbs. Imports nothing, so
 // app/bindings.js can read it from Node for the integrity tests. (The item TYPES add their
 // own bindings through the registry at activate time — see index.js.)
-export const KEY_ROWS = [
+export const KEY_BINDINGS = [
   { slice: 'board', keys: ['delete', 'backspace'], when: 'selected', desc: 'Delete the selected item(s)' },
   { slice: 'board', keys: ['ctrl+d'], when: 'selected', desc: 'Duplicate the selected item(s)' },
   { slice: 'board', keys: ['arrowleft'], when: 'selected', desc: 'Nudge the selected item(s) left by 1px (Shift: 10px)' },
@@ -17,4 +17,4 @@ export const KEY_ROWS = [
 
 // The bindings bound to a live board. `actions` maps each binding (by its keys joined with a
 // comma) to its run.
-export const bindBindings = (actions) => KEY_ROWS.map((r) => ({ ...r, run: actions[r.keys.join(',')] }));
+export const bindBindings = (actions) => KEY_BINDINGS.map((r) => ({ ...r, run: actions[r.keys.join(',')] }));

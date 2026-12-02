@@ -196,7 +196,6 @@ test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
   // When empty board is clicked
   await page.mouse.click(60, 700);
-  await page.waitForTimeout(200);
   // Then the page mode is board and the video has no native controls
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
   expect((await videoEl(page)).controls).toBe(false);
@@ -304,4 +303,50 @@ test('the video is served with HTTP Range support', async ({ page, pinboard }) =
   // Then the server answers 206 with 100 bytes
   expect(res.status()).toBe(206);
   expect((await res.body()).length).toBe(100);
+});
+
+test('Backspace on an interacted video does not delete it', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When Backspace is pressed
+  await page.keyboard.press('Backspace');
+  // Then the video is still on the board — the item owns the keyboard while it is interacted,
+  // and Delete is a board key the app never consults for it
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.filter((i) => i.type === 'video').length)).toBe(1);
+  await expect(page.locator('video.item-video')).toHaveCount(1);
+});
+
+test('Delete with nothing interacted deletes the selected video', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) video
+  await dropVideo(page, pinboard);
+  // When Delete is pressed
+  await page.keyboard.press('Delete');
+  // Then the video is gone
+  await expect(page.locator('video.item-video')).toHaveCount(0);
+});
+
+test('Escape on an interacted video leaves INTERACT and clears the selection', async ({ page, pinboard }) => {
+  // Given an interacted video
+  const id = await dropInteractedVideo(page, pinboard);
+  // When Escape is pressed
+  await page.keyboard.press('Escape');
+  // Then the item is neither interacted nor selected, and its handles are gone
+  const w = page.locator(`.item[data-id="${id}"]`);
+  await expect(w).not.toHaveClass(/\binteract\b/);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await expect(page.locator('.item-handles')).toHaveCount(0);
+  // And the video is still on the board — Escape does not delete
+  await expect(page.locator('video.item-video')).toHaveCount(1);
+});
+
+test('Escape with nothing interacted changes nothing', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) video
+  await dropVideo(page, pinboard);
+  const before = await page.evaluate(() => ({ items: document.getElementById('app').__pinboard.store.tab.items.length, mode: document.getElementById('app').dataset.mode }));
+  // When Escape is pressed
+  await page.keyboard.press('Escape');
+  // Then the board is exactly as it was
+  const after = await page.evaluate(() => ({ items: document.getElementById('app').__pinboard.store.tab.items.length, mode: document.getElementById('app').dataset.mode }));
+  expect(after).toEqual(before);
+  await expect(page.locator('video.item-video')).toHaveCount(1);
 });

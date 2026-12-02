@@ -1,5 +1,5 @@
 // Unit tests for the audio item's pure contract: type, extensions, MIME rule, default size, the
-// start/end mark normalisation and serialisation, the key rows, and what those key actions do
+// start/end mark normalisation and serialisation, and the mark-key handler
 // with a fake board ctx. `mount` needs a DOM (wavesurfer, an <audio> element); e2e/audio.spec.mjs
 // covers it. Every test is one behaviour; nothing here shares state.
 import { test } from 'node:test';
@@ -194,113 +194,62 @@ test('copy drops a running capture flag, like every captured type', () => {
   assert.deepEqual(out, { start: 1, end: 2 });
 });
 
-// ---------- key rows ----------
+// ---------- the mark-key handler (pure: a fake event, a recording view, a recording report) ----------
 
-test('the audio type binds exactly home, end and shift+home, all in the audio scope', () => {
-  // Given the audio contract's key rows.
-  const rows = audio.keys;
+// A KeyboardEvent-shaped object: what the handler reads, plus a count of preventDefault calls.
+const MARK = (key, shift = false) => ({ key, shiftKey: shift, prevented: 0, preventDefault() { this.prevented++; } });
+// The audio view's own mark functions record history and emit, so the handler only toasts.
 
-  // When listing their keys and scopes.
-  const keys = rows.map((r) => r.keys[0]);
-  const scopes = rows.map((r) => r.when);
-
-  // Then there are exactly three rows, in this order, each bound to one key in the audio scope.
-  assert.deepEqual(keys, ['home', 'end', 'shift+home']);
-  assert.deepEqual(scopes, ['audio', 'audio', 'audio']);
-});
-
-// ---------- key actions (a plain fake ctx: { interactedItem(), view(id), emit(), toast() }) ----------
-
-const fakeCtx = (item, playhead) => {
+const fakeView = (playhead) => {
   const calls = [];
   const view = {
     markFromPlayhead(which) { calls.push(['mark', which]); return playhead; },
     clearMarks() { calls.push(['clearMarks']); },
   };
-  const ctx = {
-    interactedItem: () => item,
-    view: (id) => { calls.push(['view', id]); return view; },
-    emit: (evt) => calls.push(['emit', evt]),
-    toast: (msg) => calls.push(['toast', msg]),
-  };
-  return { ctx, calls };
+  const report = { toast: (m) => calls.push(['toast', m]) };
+  return { view, report, calls };
 };
 
-test('home asks the interacted audio view to set the start mark from the playhead', () => {
-  // Given an interacted audio item whose playhead is at 12.345s, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'audio' }, 12.345);
-
-  // When running the home action.
-  audio.keys[0].run(ctx);
-
-  // Then the view is asked to mark the start.
-  assert.deepEqual(calls.filter((c) => c[0] !== 'toast'), [['view', 'it_1'], ['mark', 'start'], ['emit', 'change']]);
+test('Home sets the start mark from the playhead and toasts the time', () => {
+  // Given an audio view whose playhead is at 12.345s
+  const { view, report, calls } = fakeView(12.345);
+  const e = MARK('Home');
+  // When the handler is given a Home keypress
+  const took = audio.handleMarkKey(e, view, report);
+  // Then it took the key, prevented its default, marked the start, and said so
+  assert.equal(took, true);
+  assert.equal(e.prevented, 1);
+  assert.deepEqual(calls, [['mark', 'start'], ['toast', 'start mark: 12.35s']]);
 });
 
-test('home announces the new start mark time, rounded to two decimals', () => {
-  // Given an interacted audio item whose playhead is at 12.345s, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'audio' }, 12.345);
-
-  // When running the home action.
-  audio.keys[0].run(ctx);
-
-  // Then the toast reads "start mark: 12.35s".
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), [['toast', 'start mark: 12.35s']]);
+test('End sets the end mark from the playhead and toasts the time', () => {
+  // Given an audio view whose playhead is at 30s
+  const { view, report, calls } = fakeView(30);
+  // When the handler is given an End keypress
+  const took = audio.handleMarkKey(MARK('End'), view, report);
+  // Then it took the key and marked the end
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['mark', 'end'], ['toast', 'end mark: 30.00s']]);
 });
 
-test('end asks the interacted audio view to set the end mark', () => {
-  // Given an interacted audio item whose playhead is at 30s, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'audio' }, 30);
-
-  // When running the end action.
-  audio.keys[1].run(ctx);
-
-  // Then the view is asked to mark the end, and a change is emitted.
-  assert.deepEqual(calls.filter((c) => c[0] !== 'toast'), [['view', 'it_1'], ['mark', 'end'], ['emit', 'change']]);
+test('Shift+Home clears both marks and says nothing', () => {
+  // Given an audio view
+  const { view, report, calls } = fakeView(30);
+  // When the handler is given Shift+Home
+  const took = audio.handleMarkKey(MARK('Home', true), view, report);
+  // Then it took the key, cleared, and toasted nothing
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['clearMarks']]);
 });
 
-test('shift+home asks the interacted audio view to clear its marks', () => {
-  // Given an interacted audio item, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'audio' }, 30);
-
-  // When running the shift+home action.
-  audio.keys[2].run(ctx);
-
-  // Then the view is asked to clear, and a change is emitted; nothing is said.
-  assert.deepEqual(calls.filter((c) => c[0] !== 'view'), [['clearMarks'], ['emit', 'change']]);
-});
-
-test('a mark key with nothing interacted does nothing — no toast, no emit, no view', () => {
-  // Given nothing interacted (the key would never resolve to this row; the run is still total).
-  const { ctx, calls } = fakeCtx(null, 12.345);
-
-  // When running each mark action.
-  audio.keys[0].run(ctx);
-  audio.keys[1].run(ctx);
-  audio.keys[2].run(ctx);
-
-  // Then nothing at all happens.
+test('a key that is not a mark key is left alone', () => {
+  // Given an audio view
+  const { view, report, calls } = fakeView(5);
+  const e = MARK('a');
+  // When the handler is given an unrelated key
+  const took = audio.handleMarkKey(e, view, report);
+  // Then it did not take it, prevented nothing, and touched nothing
+  assert.equal(took, false);
+  assert.equal(e.prevented, 0);
   assert.deepEqual(calls, []);
-});
-
-test('a mark key when the interacted item is not audio does nothing', () => {
-  // Given an interacted video (the video scope would own the key; the run is still total).
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
-
-  // When running the home action.
-  audio.keys[0].run(ctx);
-
-  // Then nothing at all happens.
-  assert.deepEqual(calls, []);
-});
-
-// ---------- purity at import ----------
-
-test('audio/index.js imports in Node with no DOM (wavesurfer is reached only from mount)', () => {
-  // Given a Node process with no `document`.
-  // When importing audio/index.js.
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(fileURLToPath(new URL('./index.js', import.meta.url)))})`], { encoding: 'utf8' });
-
-  // Then the import succeeds.
-  assert.equal(r.status, 0, r.stderr);
 });

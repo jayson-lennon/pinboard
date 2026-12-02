@@ -169,7 +169,10 @@ test('the mark-start button sets the start mark and one undo restores it', async
   await toolbar(page).locator('.audio-tb-btn[title="Mark start at the playhead"]').click();
   // Then the start mark is at the playhead
   expect((await model(page)).start).toBeGreaterThan(0.85);
-  // And one undo puts it back to 0
+  // And one undo puts it back to 0. Board undo is unreachable while an item is interacted
+  // (the item owns the keyboard), so leave interact first — Escape, which also clears the
+  // selection; undo is an always binding and needs no selection.
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
   expect((await model(page)).start).toBe(0);
 });
@@ -244,7 +247,8 @@ test('a region-handle drag rewrites the marks and one undo restores them', async
   // Then the start mark moved to near 60% of the clip
   const after = await model(page);
   expect(after.start).toBeGreaterThan(before.start + 0.5);
-  // And one undo puts it back
+  // And one undo puts it back (after leaving interact — the item owns the keyboard while interacted)
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
   expect((await model(page)).start).toBeCloseTo(before.start, 2);
 });
