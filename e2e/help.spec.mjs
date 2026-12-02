@@ -100,27 +100,28 @@ test('the popup lists every bound key, spelled the way the keymap spells it', as
   // The expected list is the arrangement (read through the test hook on #app), spelled with
   // the same rules the popup's prettyKey uses; the keycaps on screen are the assertion.
   const expected = await page.evaluate(() => {
-    const rows = document.getElementById('app').__pinboard.host.rows();
+    const bindings = document.getElementById('app').__pinboard.host.bindings();
     const pretty = (k) => k.split('+').map((p) => ({ arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', pageup: 'Page Up', pagedown: 'Page Down' }[p] || (p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)))).join('+');
-    return rows.flatMap((r) => r.keys.map(pretty)).sort();
+    return bindings.flatMap((r) => r.keys.map(pretty)).sort();
   });
   // Then the two lists are the same, key for key
   expect(shown).toEqual(expected);
-  // And there is one row on screen per assembled row
-  expect(await page.locator('.help-row').count()).toBe(await page.evaluate(() => document.getElementById('app').__pinboard.host.rows().length));
+  // And there is one entry on screen per assembled binding
+  expect(await page.locator('.help-binding').count()).toBe(await page.evaluate(() => document.getElementById('app').__pinboard.host.bindings().length));
 });
 
-test('the popup groups its rows into sections', async ({ page, pinboard }) => {
+test('the popup groups its bindings into sections', async ({ page, pinboard }) => {
   // Given the popup open
   pinboard.seedBoard([{ name: 'Tab 1' }]);
   await pinboard.openPage();
   await openHelp(page);
   // When the section headings are read
   const titles = await page.evaluate(() => [...document.querySelectorAll('.help-section')].map((h) => h.textContent));
-  // Then General comes first and Draw tools and PDF are among them
+  // Then General comes first, Draw tools and Selected items are among them, and no item type has a heading
   expect(titles[0]).toBe('General');
   expect(titles).toContain('Draw tools');
-  expect(titles).toContain('PDF');
+  expect(titles).toContain('Selected items');
+  for (const t of ['Video', 'Audio', 'PDF', 'Note', 'Html']) expect(titles).not.toContain(t);
 });
 
 test('the popup follows the theme', async ({ page, pinboard }) => {
@@ -134,38 +135,3 @@ test('the popup follows the theme', async ({ page, pinboard }) => {
   expect(color).not.toBe('rgb(230, 232, 238)');
 });
 
-test('the popup gives Video and Audio a section of their own', async ({ page, pinboard }) => {
-  // Given the popup open
-  pinboard.seedBoard([{ name: 'Tab 1' }]);
-  await pinboard.openPage();
-  await openHelp(page);
-  // When the section headings are read
-  const headings = await panel(page).locator('.help-section').allTextContents();
-  // Then each type that binds keys has a heading of its own
-  expect(headings).toContain('Video');
-  expect(headings).toContain('Audio');
-});
-
-// The rows under one heading: the .help-row siblings between it and the next .help-section.
-const rowsUnder = (page, title) => page.evaluate((t) => {
-  const h = [...document.querySelectorAll('.help-section')].find((e) => e.textContent.trim() === t);
-  const out = [];
-  for (let n = h?.nextElementSibling; n && !n.classList.contains('help-section'); n = n.nextElementSibling) if (n.classList.contains('help-row')) out.push(n.textContent);
-  return out;
-}, title);
-
-test('Video and Audio each list Home, End and Shift+Home under their own heading', async ({ page, pinboard }) => {
-  // Given the popup open
-  pinboard.seedBoard([{ name: 'Tab 1' }]);
-  await pinboard.openPage();
-  await openHelp(page);
-  // When the rows under each type's heading are read
-  const video = await rowsUnder(page, 'Video');
-  const audio = await rowsUnder(page, 'Audio');
-  // Then both list exactly the three mark keys — the same key bound once per type
-  expect(video.length).toBe(3);
-  expect(audio.length).toBe(3);
-  for (const rows of [video, audio]) {
-    expect(rows.filter((r) => /Home|End/.test(r)).length).toBe(3);
-  }
-});

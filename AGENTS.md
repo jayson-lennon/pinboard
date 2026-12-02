@@ -12,7 +12,7 @@ This document defines the _coding conventions_, _patterns_, and _architecture_ f
 
 The e2e tier takes about half a minute on four workers and every test in it pays for a page load. The unit tier is about eight hundred tests in just over a second. Treat the e2e suite as expensive and the unit suite as free:
 
-1. **Prove a fact in the cheapest tier that can observe it.** A pure function, a model mutation, a key row's `run`, a serializer, a theme header, a grid angle, a tab rule: the unit tier, beside the module, under Node. An e2e test exists to observe what only a browser produces — pixels, hit-testing, CSS, an iframe, a `<video>`, a real drag — or what only the server produces — the file on disk, a `Range` response.
+1. **Prove a fact in the cheapest tier that can observe it.** A pure function, a model mutation, a key binding's `run`, a serializer, a theme header, a grid angle, a tab rule: the unit tier, beside the module, under Node. An e2e test exists to observe what only a browser produces — pixels, hit-testing, CSS, an iframe, a `<video>`, a real drag — or what only the server produces — the file on disk, a `Range` response.
 2. **An e2e test asserts a screen fact or an on-disk fact.** Reading the live model through the test hook is how a spec *arranges* state, not how it *asserts*. A model fact with no screen projection (a stroke's point array, which is canvas pixels) is the one exception. If a behaviour's only observable is the model, it belongs in the unit tier.
 3. **No assertion depends on the clock.** Never `waitForTimeout` before an assertion — wait on the condition (`waitForFunction`, `toHaveText`, `expect.poll` on the saved file). Never assert a duration; if a thing must be cheap, assert what makes it cheap (a count of draw calls, a cache hit) rather than how long it took on this machine. A sleep is legitimate only when the elapsed time *is* the behaviour under test.
 4. **Tests share nothing.** Every test seeds its own board before the page opens and gets its own browser context and its own project per worker, so the runner uses several workers and shuffles the order. A test that passes only alone, or only in one order, is a bug in the test — never pin the order or lower the worker count to fix it.
@@ -24,7 +24,7 @@ This guide covers the slice architecture, the host as the only cross-slice edge,
 
 ## 2. Architecture: The Slice System
 
-`pinboard` is assembled out of **slices** under `src/`. A slice is one self-contained domain feature: it owns its state, its view, its key rows, its stylesheet, and its tests, and it contributes all of it through a single `activate(host)` called from the boot list. Nothing outside a slice names anything inside it. The reason for the shape is concurrency: several agents work on separate branches at once, and a slice is the unit one agent can change without touching another's files.
+`pinboard` is assembled out of **slices** under `src/`. A slice is one self-contained domain feature: it owns its state, its view, its key bindings, its stylesheet, and its tests, and it contributes all of it through a single `activate(host)` called from the boot list. Nothing outside a slice names anything inside it. The reason for the shape is concurrency: several agents work on separate branches at once, and a slice is the unit one agent can change without touching another's files.
 
 ### The host is the only edge
 
@@ -56,14 +56,16 @@ There is no rule about _where_ a slice's files go, because the tree does not fol
 
 ### Keys Are Data
 
-Each slice declares its rows in its own `keys.js` as pure data: `{ keys, desc, when, run }`. `when` is the row's **scope**, and a key press is resolved against the active scope, which comes from one source: the **interacted** item's type when an item is interacted (by double-click, or by the interact modifier held over it); else `selected` while anything is selected; else `canvas`. The selection is never consulted for a type's content keys — an interacted item's type always wins. A scope is one of:
+A key press is handled in the **capture phase on `document`**. The listener's first question, after the offline and help gates, is whether an item is interacted. If one is, the app returns and the event continues down to the item, which decides what its keys do; if none is, the app finds the key's binding, runs it, and stops the event, so nothing downstream also acts on a key the board has taken. There is no text-input special case and no per-type scope: an interacted item owns the keyboard, and `Delete` in a note deletes a character because the note is interacted and the app never looked at the key.
 
-- `'always'` — fires under every scope (undo/redo, `?`, tabs, theme): the row for an app-wide chord that must keep working while an item is interacted.
-- `'canvas'` — fires only when nothing is interacted and nothing is selected. No existing row needs this; it exists so a row that must be suppressed inside an item can be written that way.
-- `'selected'` — fires whenever the selection is non-empty, including while an item is interacted (an interacted item is always also selected). The board's item-manipulation keys (delete, duplicate, nudge, reorder, spotlight) live here: selection is the meta-level state for positioning and deletion, and `Delete` must still delete an interacted item.
-- an **item type name** (`'video'`, `'audio'`, `'pdf'`) — the type's content keys, which act on the interacted item of that type and are found in no other scope. A key that resolves to no row simply does nothing — never a toast.
+Each slice declares the **board's** key bindings in its own `keys.js` as pure data: `{ keys, desc, when, run }`. `when` is the binding's scope and is one of two values:
 
-One row per (key, scope): the same key may be bound in several type scopes (`home` is `video`'s and `audio`'s), and `host.attachRows` refuses a second row for the same pair. A type's row never reaches a selected-but-shielded item, because the scope is never read from the selection. `src/app/bindings.js` assembles every slice's rows into one `BINDINGS` array, which is what the binding-integrity tests (`src/app/bindings.test.mjs`) validate. The same assembled rows build the shortcuts popup (`src/shell/help.js`), grouped by scope, which is the one place a keybind is documented: nothing is checked against README. Key names are lowercase, modifiers alphabetical (`ctrl+shift+z`). Never bind a key inline in a handler; add a row. A row's `run` is a pure function over the model, which is why it is unit-testable without a browser; a type row's `run` receives `ctx.interactedItem()` and `ctx.view(id)`.
+- `'always'` — fires with nothing interacted, whether or not anything is selected (undo/redo, `?`, tabs, tools, theme).
+- `'selected'` — fires while the selection is non-empty, with nothing interacted. The board's item-manipulation keys (delete, duplicate, nudge, reorder, spotlight) live here: selection is the meta-level state for positioning and deletion.
+
+The key table is about the board only, and never names an item type. **An item's content keys are the item's own**: handled by its view on its own element (`keydown` on the wrapper, live only while the item is interacted), unit-tested as a pure function over a `{ key, shiftKey, … }` object, and documented where the item is — on its toolbar, as a tooltip. Video and audio handle `Home`/`End`/`Shift+Home` this way; the note handles `Escape`. An `Escape` the interacted item does not handle leaves INTERACT and clears the selection; with nothing interacted it does nothing.
+
+One binding per key: the host refuses a second. `src/app/bindings.js` assembles every slice's bindings into one `BINDINGS` array, which the binding-integrity tests (`src/app/bindings.test.mjs`) validate. The same assembled bindings build the shortcuts popup (`src/shell/help.js`) — `always` bindings under their slice's heading, `selected` bindings under "Selected items" — which is the one place a board keybind is documented: nothing is checked against README. Key names are lowercase, modifiers alphabetical (`ctrl+shift+z`). Never bind a key inline in a handler; add a binding. A binding's `run` is a pure function over the model, which is why it is unit-testable without a browser.
 
 ### A View Never Throws for a Bad File
 
@@ -122,7 +124,7 @@ When implementing features, locate each concern by convention rather than hardco
 1. **Create the directory** under `src/` with an `index.js` that exports exactly one `activate(host)`.
 2. **Add it to the checker's list** in `scripts/check_architecture.mjs` — a new top-level directory under `src/` is a new slice.
 3. **Add the call to the boot list** in `src/app/bootstrap.js`, in the place its constraints put it, with a comment naming what it provides and what consumes it.
-4. **Declare its key rows** in its own `keys.js`, its stylesheet beside it, and its tests beside its modules.
+4. **Declare its key bindings** in its own `keys.js`, its stylesheet beside it, and its tests beside its modules.
 
 **Adding an item type:**
 
@@ -136,8 +138,8 @@ When implementing features, locate each concern by convention rather than hardco
 
 **Adding a keybind to an existing slice:**
 
-1. **Add a row** to the slice's `keys.js`: `{ keys, desc, when, run }`, keys lowercase, modifiers alphabetical. Pick the scope by what the `run` acts on: the selected set → `'selected'`; one item's content → that **type's name**, and the row belongs in the type's own `keys` (it will receive `ctx.interactedItem()`); an app-wide chord → `'always'`. A key already bound in the scope you want is taken — bind it in a different scope or pick another key; the host refuses a duplicate pair.
-2. **Check the shortcuts popup** (`src/shell/help.js`, opened with `?`). It is built from the assembled rows and grouped by scope, so the new key appears in it with no edit — a type-scoped row under its type's heading, a `selected` row under "Selected items", an `always` row under its slice's section. What it needs from you is that the row reads well there: the `desc` is printed verbatim as the explanation a user sees, so write it as a phrase for them, not a table cell. If the row is an `always` row for a **new slice**, add the slice to `SECTION_ORDER` and `SECTION_TITLE` in that file, or it is appended last under a title made from its slice name; a new type's heading comes from `TYPE_TITLE` there (or its capitalised name). A **mouse gesture** is not a key row and is not picked up: add it to `MOUSE_GESTURES` there.
+1. **Add a binding** to the slice's `keys.js`: `{ keys, desc, when, run }`, keys lowercase, modifiers alphabetical. Pick the scope by what the `run` acts on: the selected set → `'selected'`; anything else on the board → `'always'`. A key that acts on one item's content is **not** a binding: the item's view handles it on its own element (see Keys Are Data). A key already bound is taken — pick another; the host refuses a duplicate key.
+2. **Check the shortcuts popup** (`src/shell/help.js`, opened with `?`). It is built from the assembled bindings, so the new key appears in it with no edit — a `selected` binding under "Selected items", an `always` binding under its slice's section. What it needs from you is that the binding reads well there: the `desc` is printed verbatim as the explanation a user sees, so write it as a phrase for them, not a table cell. If the binding is `always` for a **new slice**, add the slice to `SECTION_ORDER` and `SECTION_TITLE` in that file, or it is appended last under a title made from its slice name. A **mouse gesture** is not a key binding and is not picked up: add it to `MOUSE_GESTURES` there.
 
 **Adding a style rule:**
 

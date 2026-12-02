@@ -35,41 +35,14 @@ test('selected bindings go under one "Selected items" section after the slice se
   assert.equal(out.find((s) => s.title === 'Selected items').bindings[0].items, true);
 });
 
-test('type-scoped bindings get one section per type, titled by the type, after Selected items', () => {
-  // Given the pdf's and the video's bindings in attach order, plus a board selected binding
-  const bindings = [binding('pdf', ['ctrl+pagedown'], 'pdf'), binding('video', ['home'], 'video'), binding('board', ['delete'], 'selected')];
-  // When they are grouped
-  const out = sections(bindings);
-  // Then Selected items comes first, then the type sections in attach order — each holding only its own bindings
-  assert.deepEqual(out.map((s) => s.title), ['Selected items', 'PDF', 'Video']);
-  assert.deepEqual(out.find((s) => s.title === 'Video').bindings.map((r) => r.keys), [['home']]);
-});
-
-test('two types binding the same key each list it under their own section', () => {
-  // Given home bound by video and by audio
-  const bindings = [binding('video', ['home'], 'video'), binding('audio', ['home'], 'audio')];
-  // When they are grouped
-  const out = sections(bindings);
-  // Then Video and Audio each list Home once
-  assert.deepEqual(out.map((s) => s.title), ['Video', 'Audio']);
-  for (const s of out) assert.deepEqual(s.bindings.map((r) => r.keys), [['home']]);
-});
-
-test('a type the popup has never heard of is appended, titled by its capitalised name', () => {
-  // Given a binding scoped to an unknown type
-  const bindings = [binding('html', ['x'], 'html')];
-  // When they are grouped
-  const out = sections(bindings);
-  // Then it is the final section, titled Html
-  assert.deepEqual(out.map((s) => s.title), ['Html']);
-});
-
-test('a type binding is not marked as a selection binding', () => {
-  // Given a type-scoped binding
+test('a binding with an unknown scope is grouped under its slice, never as its own section', () => {
+  // Given a binding whose scope is not selected — whatever else it is
   const bindings = [binding('video', ['home'], 'video')];
-  // When it is grouped
+  // When they are grouped
   const out = sections(bindings);
-  // Then it carries no selection marker — its section title says when it fires
+  // Then it sits under its slice's section, titled from the slice name: the popup has no
+  // per-type grouping, because the key table never names a type
+  assert.deepEqual(out.map((s) => s.title), ['Video']);
   assert.equal(out[0].bindings[0].items, false);
 });
 

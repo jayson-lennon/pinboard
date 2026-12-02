@@ -6,43 +6,32 @@
 import { prettyKey } from '../core/keymap.js';
 
 // The order the popup shows the slice sections in, and what each binding's `slice` tag is called
-// on screen. These hold the `always` bindings (and any `canvas` binding): keys that fire whatever is
-// interacted. A slice not listed here (a future slice) is appended after these, titled by name.
+// on screen. A slice not listed here (a future slice) is appended after these, titled by name.
 const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'import'];
 const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', import: 'Add' };
 
-// Type names, titled. A type whose bindings are all type-scoped gets its own section, titled
-// from this table (or its capitalised name). Scope drives the grouping; the type name
-// is the section key.
-const TYPE_TITLE = { pdf: 'PDF', video: 'Video', audio: 'Audio' };
-
 // Pure. Group assembled bindings ({ slice, keys, when, desc }) into display order:
-// [{ title, bindings: [{ keys, desc, items }] }]). Grouping is by SCOPE:
-//   - an `always`/`canvas` binding goes under its slice's section (as before);
-//   - a `selected` binding goes under "Selected items" (it fires whenever anything is selected,
-//     whatever is interacted);
-//   - a type-scoped binding goes under that type's section.
-// Empty sections are dropped; a section keeps its bindings in the order they were attached;
-// `items` marks a binding that only acts with a selection (kept for the Selected items section).
+// [{ title, bindings: [{ keys, desc }] }]). Grouping is by SCOPE:
+//   - an `always` binding goes under its slice's section;
+//   - a `selected` binding goes under "Selected items" (it fires while anything is selected).
+// The table is about the board only — an item's own keys are the item's and never appear here.
+// Empty sections are dropped; a section keeps its bindings in the order they were attached.
 export function sections(bindings) {
   const byKey = new Map();
+  // `items` marks a binding that only acts with a selection, for the "with an item selected" note.
   const push = (key, r, items) => {
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push({ keys: r.keys, desc: r.desc, items });
   };
   for (const r of bindings) {
     if (r.when === 'selected') push('\u0000selected', r, true);
-    else if (r.when === 'always' || r.when === 'canvas') push(r.slice, r, false);
-    else push(r.when, r, false);           // a type name
+    else push(r.slice, r, false);
   }
-  const slices = [...SECTION_ORDER.filter((s) => byKey.has(s)), ...[...byKey.keys()].filter((s) => !SECTION_ORDER.includes(s) && s !== '\u0000selected' && !TYPE_TITLE[s] && !(s === 'canvas'))];
-  const types = [...byKey.keys()].filter((s) => !slices.includes(s) && s !== '\u0000selected');
-  const title = (s) => SECTION_TITLE[s] ?? TYPE_TITLE[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
+  const slices = [...SECTION_ORDER.filter((s) => byKey.has(s)), ...[...byKey.keys()].filter((s) => !SECTION_ORDER.includes(s) && s !== '\u0000selected')];
+  const title = (s) => SECTION_TITLE[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
   const out = slices.map((s) => ({ title: title(s), bindings: byKey.get(s) }));
-  // "Selected items" sits after the slice sections and before the type sections: the
-  // manipulation verbs read as board-level, the type keys as per-item.
+  // "Selected items" sits after the slice sections: the manipulation verbs read as board-level.
   if (byKey.has('\u0000selected')) out.push({ title: 'Selected items', bindings: byKey.get('\u0000selected') });
-  out.push(...types.map((s) => ({ title: title(s), bindings: byKey.get(s) })));
   return out;
 }
 
