@@ -18,7 +18,8 @@
     "konva": "^9.3.20",
     "markdown-it": "^15.0.3",
     "shiki": "^4.6.0",
-    "single-file-cli": "^2.30.0"
+    "single-file-cli": "^2.30.0",
+    "wavesurfer.js": "^8.1.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

@@ -6,19 +6,21 @@
 //
 // ORDER MATTERS where extension tables overlap: `.md` is in both the markdown and the text
 // tables, and forFile() returns the FIRST match, so markdown precedes text. A new type that
-// overlaps an existing one's extensions goes before it.
+// overlaps an existing one's extensions goes before it. Audio claims `.ogg` where video
+// claims `.ogv`, so the two tables do not overlap and audio's place after video is free.
 import * as markdown from './markdown/index.js';
 import * as text from './text/index.js';
 import * as pdf from './pdf/index.js';
 import * as image from './image/index.js';
 import * as video from './video/index.js';
+import * as audio from './audio/index.js';
 import * as html from './html/index.js';
 import * as link from './link/index.js';
 import * as note from './note/index.js';
 
 // `note` claims no file (no extensions, no MIME), so its position never matters to forFile();
 // last keeps the file types' order intact.
-const TYPES = [markdown, text, pdf, image, video, html, link, note];
+const TYPES = [markdown, text, pdf, image, video, audio, html, link, note];
 
 import { placeholder } from './common.js';
 import { uid } from '../core/ids.js';

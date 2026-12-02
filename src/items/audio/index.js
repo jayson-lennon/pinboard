@@ -1,0 +1,332 @@
+// Audio item. A wavesurfer.js waveform over a hidden <audio> element, with ONE region that
+// IS the item's start/end marks (drag its handles to set them). Play is range-blind: it plays
+// from the playhead wherever a scrub or a stop left it. Replay seeks to the start mark and
+// plays; when an end mark is set and replay reaches it, playback STOPS without rewinding.
+//
+// Every interactive surface — seek, scrub, the region's handles, the toolbar, the mark keys —
+// is live only while the item is interacted; otherwise the waveform is a still picture.
+//
+// The contract half is pure and safe to import in Node (core/state.js imports every type).
+// `mount` is the only DOM-touching export, and it is the only place wavesurfer is imported —
+// dynamically — so this module never drags the library into the unit tier.
+import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
+import { mountAudioToolbar } from './toolbar.js';
+
+export const type = 'audio';
+export const extensions = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'weba'];
+export const mime = (file) => !!file?.type?.startsWith('audio/');
+
+// Seconds, never negative, never NaN — the video's exact shape. `end` is null when absent,
+// empty, or not after `start`: a start mark alone is valid, the end mark is optional.
+function normalizeOwn(v) {
+  const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
+  const start = Math.max(0, num(v?.start, 0));
+  let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
+  if (end != null && end <= start) end = null;
+  return { start, end };
+}
+// The capture field (`url`) rides along after the range: an audio file fetched from a web
+// address can be re-downloaded from the chip row, like a video's or an image's.
+const fields = withCaptureFields({ normalize: normalizeOwn, serialize: (it) => ({ start: it.start ?? 0, end: it.end ?? null }) });
+export const normalize = fields.normalize;
+export const serialize = fields.serialize;
+export const copy = fields.copy;
+export const controls = CAPTURE_CONTROLS;
+
+export const initialSize = () => ({ w: 640, h: 360 });
+
+// A new item of this type from an imported file: a fixed size, never read from the file.
+export const create = () => initialSize();
+
+// A new audio item starts at 0 and has no end mark.
+export const defaults = () => ({ start: 0, end: null });
+
+// The mark keys. Scoped `audio`: they fire only while an audio item is interacted and act on
+// it, through the mounted view. Nothing interacted means the key never resolved to this row,
+// so there is no "select an item first" path — the run is total and simply does nothing.
+export const keys = [
+  { keys: ['home'], when: 'audio', desc: 'Set the audio start mark to the current playhead', run: (ctx) => mark(ctx, 'start') },
+  { keys: ['end'], when: 'audio', desc: 'Set the audio end mark to the current playhead', run: (ctx) => mark(ctx, 'end') },
+  { keys: ['shift+home'], when: 'audio', desc: 'Clear the audio start/end marks', run: (ctx) => clearMarks(ctx) },
+];
+
+function interactedAudio(ctx) {
+  const it = ctx.interactedItem();
+  if (!it || it.type !== type) return null;
+  return ctx.view(it.id);
+}
+function mark(ctx, which) {
+  const v = interactedAudio(ctx);
+  if (!v) return;
+  const t = v.markFromPlayhead(which);
+  ctx.emit('change');
+  ctx.toast(`${which} mark: ${t.toFixed(2)}s`);
+}
+function clearMarks(ctx) {
+  const v = interactedAudio(ctx);
+  if (v) { v.clearMarks(); ctx.emit('change'); }
+}
+
+// The colours the waveform draws with, read from the active theme's CSS variables. Read at
+// mount and again on every theme change; nothing here is hard-coded. Returns resolved strings
+// because wavesurfer paints with canvas, which cannot read a var().
+function themeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
+  return {
+    wave: v('--fg-dim', 'rgba(255,255,255,0.45)'),
+    progress: v('--accent', '#e6a23c'),
+    cursor: v('--accent', '#e6a23c'),
+    region: v('--accent', '#e6a23c'),
+  };
+}
+
+// `ctx` is the board's view context: { pushHistory(entry), emitChange(), onTheme(fn) }.
+export async function mount(item, ctx = {}) {
+  if (!item.src) return { el: placeholder(item, 'Audio'), destroy() {} };
+  const pushHistory = ctx.pushHistory || (() => {});
+  const emitChange = ctx.emitChange || (() => {});
+  const onTheme = ctx.onTheme || null;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'item-audio-wrap';
+  // The one playback element. Wavesurfer is handed it (its `media` option) so the item never
+  // has a second playback path; the flat-bar fallback drives this same element.
+  const audio = document.createElement('audio');
+  audio.className = 'item-audio-media';
+  audio.preload = 'metadata';
+  audio.src = mediaUrl(item.src);
+  const bar = document.createElement('div');
+  bar.className = 'item-audio-bar';
+  const head = document.createElement('div');
+  head.className = 'item-audio-bar-head';
+  bar.appendChild(head);
+  wrap.append(audio, bar);
+
+  let ws = null;
+  let regions = null;
+  let region = null;
+  let ready = false;
+  let failed = false;
+  let interact = false;
+  let applying = false;
+  let mode = 'idle';            // idle | playing | replaying
+  let stopTimer = null;
+  let colors = themeColors();
+
+  // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
+  // It is built before the functions it calls are declared: they are hoisted, and the toolbar
+  // only invokes them from a click long after this mount has returned.
+  const tb = mountAudioToolbar({ get: () => item, audio, play, pause, mark: markFromPlayhead, clearMarks, replay });
+
+  // ---------- marks: every path funnels here, one history entry per gesture ----------
+  // `start`/`end` are the item's persisted marks. A zero-length range is "no end".
+  function setMarks(start, end, label) {
+    const s = Math.max(0, Number(start) || 0);
+    const e = (end != null && Number.isFinite(end) && end > s) ? end : null;
+    const before = { start: item.start ?? 0, end: item.end ?? null };
+    const after = { start: s, end: e };
+    if (before.start === after.start && before.end === after.end) return;
+    const write = (values) => { item.start = values.start; item.end = values.end; applyMarks(); tb.sync(); };
+    pushHistory({ label, undo: () => write(before), redo: () => write(after) });
+    write(after);
+    emitChange();
+  }
+  function markFromPlayhead(which) {
+    const t = audio.currentTime;
+    if (which === 'start') { setMarks(t, (item.end != null && item.end > t) ? item.end : null, 'audio start mark'); }
+    if (which === 'end') { setMarks(item.start ?? 0, t > (item.start ?? 0) ? t : null, 'audio end mark'); }
+    return t;
+  }
+  function clearMarks() { setMarks(0, null, 'clear audio marks'); }
+
+  // Move the wavesurfer region to the item's marks. Only after `ready`; guarded so the
+  // region events this fires never re-enter history.
+  function applyMarks() {
+    if (!ws || !regions || !ready) return;
+    applying = true;
+    try {
+      const duration = ws.getDuration() || 0;
+      const start = Math.min(item.start ?? 0, duration);
+      const end = item.end != null ? Math.min(item.end, duration) : duration;
+      if (region) region.remove();
+      region = regions.addRegion({
+        start, end,
+        color: colors.region,
+        drag: false,                  // the body does not move; only the handles set the marks
+        resizeStart: true,
+        resizeEnd: item.end != null,  // a start-only mark has an open end
+        content: '',
+      });
+    } finally {
+      applying = false;
+    }
+  }
+
+  // ---------- playback: play is range-blind; replay honours the marks ----------
+  function seekTo(t) {
+    if (ws && ready) ws.setTime(t); else { try { audio.currentTime = t; } catch { /* not ready */ } }
+  }
+  function play() {
+    mode = 'playing';
+    const p = (ws && ready ? ws.play() : audio.play());
+    p?.catch(() => { /* autoplay blocked: stays paused */ });
+    armStop();
+    tb.sync();
+  }
+  function replay() {
+    mode = 'replaying';
+    seekTo(item.start ?? 0);
+    const p = (ws && ready ? ws.play() : audio.play());
+    p?.catch(() => { /* autoplay blocked */ });
+    armStop();
+    tb.sync();
+  }
+  function pause() {
+    if (ws && ready) ws.pause(); else audio.pause();
+    mode = 'idle';
+    tb.sync();
+  }
+  // Stop at the end mark during REPLAY only, without rewinding. timeupdate fires at ~4 Hz,
+  // so poll while it matters, exactly as the video does.
+  function checkEnd() {
+    if (mode !== 'replaying' || item.end == null) return;
+    const t = audio.currentTime;
+    if (t >= item.end - 0.02) {
+      if (ws && ready) ws.pause(); else audio.pause();
+      mode = 'idle';
+      tb.sync();
+    }
+  }
+  function tick() {
+    checkEnd();
+    if (mode === 'replaying' && item.end != null) stopTimer = requestAnimationFrame(tick);
+    else stopTimer = null;
+  }
+  function armStop() {
+    if (stopTimer) cancelAnimationFrame(stopTimer);
+    stopTimer = null;
+    if (item.end != null) stopTimer = requestAnimationFrame(tick);
+  }
+
+  // ---------- interaction is live only while interacted ----------
+  function applyInteract() {
+    if (ws && ready) ws.setOptions({ interact: interact, dragToSeek: interact });
+    bar.classList.toggle('live', interact);
+  }
+
+  // ---------- the flat-bar fallback ----------
+  function fail() {
+    if (failed) return;
+    failed = true;
+    try { ws?.destroy(); } catch { /* ignore */ }
+    ws = null; regions = null; region = null;
+    bar.classList.add('on');
+    applyInteract();
+  }
+  function drawBar() {
+    const d = audio.duration;
+    head.style.left = d ? `${(audio.currentTime / d) * 100}%` : '0%';
+    tb?.sync();
+  }
+  // Press/drag on the bar seeks, mapped by x, only while interacted.
+  bar.addEventListener('pointerdown', (e) => {
+    if (!interact) return;
+    e.stopPropagation();
+    bar.setPointerCapture(e.pointerId);
+    const seek = (ev) => {
+      const r = bar.getBoundingClientRect();
+      const d = audio.duration;
+      if (d) audio.currentTime = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * d;
+    };
+    seek(e);
+    const move = (ev) => seek(ev);
+    const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
+  });
+
+  audio.addEventListener('timeupdate', drawBar);
+  audio.addEventListener('play', () => { if (mode === 'idle') mode = 'playing'; armStop(); tb.sync(); });
+  audio.addEventListener('pause', () => { mode = 'idle'; tb.sync(); });
+  audio.addEventListener('ended', () => { mode = 'idle'; tb.sync(); });
+  audio.addEventListener('loadedmetadata', drawBar);
+
+  // ---------- wavesurfer ----------
+  try {
+    const [{ default: WaveSurfer }, { default: RegionsPlugin }] = await Promise.all([
+      import('wavesurfer.js'),
+      import('wavesurfer.js/dist/plugins/regions.js'),
+    ]);
+    ws = WaveSurfer.create({
+      container: wrap,
+      media: audio,
+      backend: 'MediaElement',
+      interact: false,
+      dragToSeek: false,
+      height: 'auto',
+      fillParent: true,
+      waveColor: colors.wave,
+      progressColor: colors.progress,
+      cursorColor: colors.cursor,
+      barWidth: 2,
+      barGap: 1,
+      barRadius: 1,
+      autoScroll: false,
+      hideScrollbar: true,
+      normalize: false,
+    });
+    regions = ws.registerPlugin(RegionsPlugin.create());
+    ws.on('ready', () => {
+      ready = true;
+      if (ws.getDuration() === 0) { fail(); return; }
+      applyMarks();
+      applyInteract();
+      drawBar();
+    });
+    ws.on('error', fail);
+    ws.on('timeupdate', checkEnd);
+    regions.on('region-updated', (r) => {
+      if (applying) return;
+      const end = item.end != null || r.end < (ws.getDuration() - 0.01) ? r.end : null;
+      setMarks(r.start, end, 'drag audio range');
+    });
+  } catch {
+    fail();
+  }
+
+  const view = {
+    el: wrap,
+    kind: 'audio',
+    audio,
+    toolbarWhen: 'interact',
+    toolbarEdge: 'bottom',
+    setInteract(on) { interact = !!on; applyInteract(); },
+    setMarks,
+    markFromPlayhead,
+    clearMarks,
+    currentTime() { return audio.currentTime; },
+    // After undo/redo the model is restored but the view is not re-mounted: follow it.
+    refresh() { applyMarks(); tb.sync(); },
+    toolbar() { tb.sync(); return tb.el; },
+    destroy() {
+      if (stopTimer) cancelAnimationFrame(stopTimer);
+      offTheme?.();
+      tb.destroy();
+      try { ws?.destroy(); } catch { /* ignore */ }
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    },
+  };
+
+  const offTheme = onTheme ? onTheme(() => {
+    colors = themeColors();
+    if (ws && ready) ws.setOptions({ waveColor: colors.wave, progressColor: colors.progress, cursorColor: colors.cursor });
+    if (region) region.element.style.background = colors.region;
+  }) : null;
+
+  applyInteract();
+  return view;
+}

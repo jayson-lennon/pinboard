@@ -28,7 +28,7 @@ const respond = (ok, body) => async () => ({ ok, arrayBuffer: async () => body }
 
 const LABELS = [
   ['text', 'Text'], ['markdown', 'Markdown'], ['pdf', 'PDF'],
-  ['image', 'Image'], ['video', 'Video'], ['html', 'HTML'],
+  ['image', 'Image'], ['video', 'Video'], ['audio', 'Audio'], ['html', 'HTML'],
 ];
 
 for (const [type, want] of LABELS) {

@@ -61,6 +61,18 @@
           "end": 4.25
         },
         {
+          "id": "it_a8",
+          "type": "audio",
+          "src": "media/beep.wav",
+          "x": 300,
+          "y": 500,
+          "w": 640,
+          "h": 360,
+          "rotation": -10,
+          "start": 0.5,
+          "end": 1.75
+        },
+        {
           "id": "it_a3",
           "type": "image",
           "src": "media/checker.png",
