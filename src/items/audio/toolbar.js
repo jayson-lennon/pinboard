@@ -26,11 +26,11 @@ export function mountAudioToolbar(api) {
   el.setAttribute('role', 'toolbar');
   el.setAttribute('aria-label', 'Audio playback');
 
-  // A press on the toolbar must never start a board drag, and a key pressed inside a control
-  // must never reach the app's bindings (a <button> is not a text input, so the app's own
-  // guard does not cover it).
+  // A press on the toolbar must never start a board drag. Keys are NOT swallowed: the app's
+  // capture-phase listener already stands aside while an item is interacted, and Escape has
+  // to reach the board (through the toolbar's own listener in mountToolbar) so it can leave
+  // INTERACT.
   el.addEventListener('pointerdown', (e) => e.stopPropagation());
-  for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => e.stopPropagation());
 
   const btn = (label, cls, title, onClick) => {
     const b = document.createElement('button');

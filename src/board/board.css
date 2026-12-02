@@ -81,7 +81,7 @@
 .item {
   position: absolute;
   left: 0; top: 0;
-  /* The wrapper is focusable only so an interacted item holds the keyboard (setInteracted
+  /* The wrapper is focusable only so an interacted item holds the keyboard (setInteract
      focuses it); the INTERACT outline is the one the user sees, never a focus ring. */
   outline: none;
   /* Rotation pivots on the item's centre (matches the rotation-grip drag math in

@@ -1,6 +1,6 @@
 // Note items: created on the board (never imported), edited in place, resized like a text
 // object, formatted from a mini toolbar, and persisted in board.json.
-import { test, expect, selectItem, dropFiles, waitForSavedBoard } from './fixture.mjs';
+import { test, expect, selectItem, interactItem, dropFiles, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 // A note item as the app writes it. `extra` overrides any field.
@@ -412,7 +412,7 @@ test('a note has the right-edge grip and an image does not', async ({ page, pinb
 
   // When reading the grips on the image, then selecting the note and reading its grips.
   const imgGrips = await page.locator(`.item[data-id="${img}"] .handle`).evaluateAll((els) => els.map((e) => e.dataset.handle).sort());
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   const noteGrips = await page.locator('.item[data-id="n1"] .handle').evaluateAll((els) => els.map((e) => e.dataset.handle).sort());
 
   // Then only the note carries the edge grip; both carry four rotation zones under four grips.
@@ -426,25 +426,65 @@ test('a note has the right-edge grip and an image does not', async ({ page, pinb
 const tb = (page) => page.locator('#floating .note-toolbar[data-for="n1"]');
 // The rendered box and font, read off the screen: the wrapper's inline size is what the board
 // paints, and the layer's inline font is what the text is set in.
+// The note's LIVE text element: the textarea while the note is editing (interacted), the
+// static layer otherwise. The on-screen text is whichever of the two is up, so every style
+// assertion reads this — a note arranged through INTERACT shows its textarea, not the layer.
 const box = (page) => page.evaluate(() => {
   const w = document.querySelector('.item[data-id="n1"]');
-  const l = w.querySelector('.item-note-layer');
+  const l = w.querySelector('.item-note-input') ?? w.querySelector('.item-note-layer');
   return { w: parseFloat(w.style.width), h: parseFloat(w.style.height), fontSize: parseFloat(l.style.fontSize) };
 });
-const layerStyle = (page, prop) => page.evaluate((p) => document.querySelector('.item[data-id="n1"] .item-note-layer').style[p], prop);
+const layerStyle = (page, prop) => page.evaluate((p) => { const w = document.querySelector('.item[data-id="n1"]'); return (w.querySelector('.item-note-input') ?? w.querySelector('.item-note-layer')).style[p]; }, prop);
 
-test('the mini toolbar appears only while a note is the selected item', async ({ page, pinboard }) => {
-  // Given a board holding one note, nothing selected.
+test('the mini toolbar appears only while a note is interacted', async ({ page, pinboard }) => {
+  // Given a board holding one note, nothing interacted.
   await openWithNote(page, pinboard);
   await expect(tb(page)).toHaveCount(0);
 
-  // When selecting the note, then clicking empty board.
-  await selectItem(page, 'n1');
+  // When the note is double-clicked into INTERACT, then empty board is clicked.
+  await interactItem(page, 'n1');
   await expect(tb(page)).toHaveCount(1);
   await clickAway(page);
 
-  // Then the toolbar went away with the selection.
+  // Then the toolbar went away with INTERACT — every bar is keyed to isInteracted().
   await expect(tb(page)).toHaveCount(0);
+});
+
+test('a merely selected note shows no mini toolbar', async ({ page, pinboard }) => {
+  // Given a board holding one note
+  await openWithNote(page, pinboard);
+  // When the note is single-clicked (selected, shield still up)
+  await selectItem(page, 'n1');
+  // Then there is no toolbar — selection is for positioning and deletion, never for chrome
+  await expect(page.locator('.item[data-id="n1"]')).toHaveClass(/\bselected\b/);
+  await expect(tb(page)).toHaveCount(0);
+});
+
+test('holding Alt over a note shows its mini toolbar', async ({ page, pinboard }) => {
+  // Given a board holding one note
+  await openWithNote(page, pinboard);
+  const box = await wrapper(page).boundingBox();
+  // When Alt is held and the pointer moves over the note
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // Then the toolbar is up — INTERACT is INTERACT, however it was entered
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+  await expect(tb(page)).toHaveCount(1);
+  await page.keyboard.up('Alt');
+});
+
+test('releasing Alt over a note hides its mini toolbar', async ({ page, pinboard }) => {
+  // Given a note in INTERACT under a held Alt, its toolbar up
+  await openWithNote(page, pinboard);
+  const box = await wrapper(page).boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(tb(page)).toHaveCount(1);
+  // When Alt is released
+  await page.keyboard.up('Alt');
+  // Then the toolbar is gone with the hover — the note was INTERACT, not sticky
+  await expect(tb(page)).toHaveCount(0);
+  await expect(wrapper(page)).not.toHaveClass(/\binteract\b/);
 });
 
 test('the mini toolbar is not offered for an image', async ({ page, pinboard }) => {
@@ -461,7 +501,7 @@ test('the mini toolbar is not offered for an image', async ({ page, pinboard }) 
 test('the size stepper shows the current size and + steps up the ladder', async ({ page, pinboard }) => {
   // Given a selected note at 16px.
   await openWithNote(page, pinboard, { fontSize: 16 });
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
 
   // When reading the stepper, then clicking +.
   await expect(tb(page).locator('.note-tb-size')).toHaveValue('16');
@@ -475,7 +515,7 @@ test('the size stepper shows the current size and + steps up the ladder', async 
 test('the size stepper − steps down the ladder', async ({ page, pinboard }) => {
   // Given a selected note at 16px.
   await openWithNote(page, pinboard, { fontSize: 16 });
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
 
   // When clicking −.
   await tb(page).locator('.note-tb-step').nth(0).click();
@@ -490,7 +530,7 @@ test('the size stepper − steps down the ladder', async ({ page, pinboard }) =>
 test('the size input has no native number spinner', async ({ page, pinboard }) => {
   // Given a selected note.
   await openWithNote(page, pinboard);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
 
   // When reading the size input's appearance.
   const appearance = await tb(page).locator('.note-tb-size').evaluate((el) => getComputedStyle(el).appearance);
@@ -502,7 +542,7 @@ test('the size input has no native number spinner', async ({ page, pinboard }) =
 test('typing a size into the stepper sets it', async ({ page, pinboard }) => {
   // Given a selected note.
   await openWithNote(page, pinboard);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
 
   // When typing 30 into the stepper and leaving it.
   await tb(page).locator('.note-tb-size').fill('30');
@@ -516,7 +556,7 @@ test('typing a size into the stepper sets it', async ({ page, pinboard }) => {
 test('picking Serif sets the font face and the text is rendered in a serif family', async ({ page, pinboard }) => {
   // Given a selected note in the default face.
   await openWithNote(page, pinboard);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
 
   // When picking Serif.
   await tb(page).locator('.note-tb-face').selectOption('serif');
@@ -529,7 +569,7 @@ test('picking Serif sets the font face and the text is rendered in a serif famil
 test('clicking a colour swatch sets the colour and the text is rendered in it', async ({ page, pinboard }) => {
   // Given a selected note.
   await openWithNote(page, pinboard);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
 
   // When clicking the #32adee swatch.
   await tb(page).locator('.note-tb-swatch[data-color="#32adee"]').click();
@@ -546,7 +586,7 @@ for (const [field, prop, want] of TOGGLES) {
   test(`the ${field} toggle sets ${field} and the text is rendered ${field}`, async ({ page, pinboard }) => {
     // Given a selected note that is not ${field}.
     await openWithNote(page, pinboard);
-    await selectItem(page, 'n1');
+    await interactItem(page, 'n1');
 
     // When clicking the ${field} toggle.
     await tb(page).locator(`.note-tb-${field}`).click();
@@ -559,17 +599,20 @@ for (const [field, prop, want] of TOGGLES) {
 }
 
 test('undo after a format change restores the previous formatting', async ({ page, pinboard }) => {
-  // Given a note that was made bold.
+  // Given a note that was made bold through its toolbar, then left INTERACT with Escape
+  // (an interacted item owns the keyboard, so board undo is a board gesture — pressed with
+  // nothing interacted).
   await openWithNote(page, pinboard);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   await tb(page).locator('.note-tb-bold').click();
+  await page.keyboard.press('Escape');
+  await expect(wrapper(page)).not.toHaveClass(/\binteract\b/);
 
   // When pressing Ctrl+Z.
   await page.keyboard.press('Control+z');
 
-  // Then bold is false again, and the button shows it.
+  // Then bold is false again.
   expect((await note(page)).bold).toBe(false);
-  await expect(tb(page).locator('.note-tb-bold')).not.toHaveClass(/\bactive\b/);
 });
 
 test('the mini toolbar is shown while the note is being edited', async ({ page, pinboard }) => {
@@ -701,7 +744,7 @@ test('an edited and formatted note is saved to board.json with every field and n
   await dblclickNote(page);
   await input(page).fill('saved text');
   await clickAway(page);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   await tb(page).locator('.note-tb-bold').click();
   await tb(page).locator('.note-tb-face').selectOption('mono');
   const beforeSave = JSON.stringify(pinboard.savedBoard());
@@ -792,7 +835,7 @@ test('undo after creating a note removes it', async ({ page, pinboard }) => {
 test('the stepper shows the font size a corner drag produced', async ({ page, pinboard }) => {
   // Given a selected note at 16px.
   await openWithNote(page, pinboard, { w: 320, h: 48, fontSize: 16 });
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   const from = await gripPoint(page, 'se');
 
   // When dragging the south-east grip 160px wider.
@@ -809,7 +852,7 @@ test('the stepper shows the font size a corner drag produced', async ({ page, pi
 test('the mini toolbar is a child of the floating layer, not of the note', async ({ page, pinboard }) => {
   // Given a selected note
   await openWithNote(page, pinboard);
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   // When the toolbar's parent is asked for
   const parent = await tb(page).evaluate((el) => el.parentElement.id);
   // Then it is the floating layer in the chrome band, tagged with the note's id
@@ -820,7 +863,7 @@ test('the mini toolbar is a child of the floating layer, not of the note', async
 test('the mini toolbar does not rotate with the note', async ({ page, pinboard }) => {
   // Given a selected note rotated 30 degrees
   await openWithNote(page, pinboard, { rotation: 30 });
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   // When the toolbar's on-screen box is read
   const box = await tb(page).boundingBox();
   // Then it is upright: a 30° tilt would make its box far taller than a single row of controls
@@ -837,7 +880,7 @@ test('a stroke drawn across the note does not cover the mini toolbar', async ({ 
   await dragMouse(page, { x: n.x - 80, y: band }, { x: n.x + n.width + 80, y: band });
   await page.keyboard.press('v');
   // When the note is selected, so its toolbar shows over the stroke
-  await selectItem(page, 'n1');
+  await interactItem(page, 'n1');
   const centre = await tb(page).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   // Then the element at the toolbar's centre is inside the toolbar: the stroke is under it
   const hit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.note-toolbar'), centre);

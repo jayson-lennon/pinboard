@@ -32,7 +32,7 @@ export function activate(host) {
   // The board in turn publishes 'interacted' so the draw slice can compute the mode a tool
   // switch lands in (INTERACT survives a return to the select tool). App reads the same cell
   // as its key gate: while an item is interacted the app lets every key through to the item.
-  host.registerCell('interacted', { get: () => board.interacted });
+  host.registerCell('interacted', { get: () => board.anyInteracted() });
   // The spotlight (dim all but the selected item). Screen state: published through the host,
   // never the store, so toggling it marks nothing dirty and schedules no save.
   host.registerCell('spotlight', { get: () => board.spotlight });

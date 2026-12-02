@@ -301,7 +301,8 @@ export async function mount(item, ctx = {}) {
     el: wrap,
     kind: 'audio',
     audio,
-    toolbarWhen: 'interact',
+    // Every view toolbar is shown by the one predicate, isInteracted(); there is no per-view
+    // gate. The edge is this view's one declaration: a player's controls belong underneath.
     toolbarEdge: 'bottom',
     setInteract(on) { interact = !!on; applyInteract(); },
     setMarks,
