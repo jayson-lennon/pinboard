@@ -99,7 +99,17 @@ export async function launchBrowser() {
 // Write board.json into the project before the page loads. `tabs` is an array of plain
 // tab records ({ name, items?, strokes?, camera? }); board-level fields default to the
 // app's defaults (version 3, rail right, sonokai, dark).
+//
+// The directory is recreated if it is gone. A worker-scoped project's teardown can land
+// between two of the worker's tests under load (seen once in 351: the next test's seedBoard
+// found its dir removed, the three after it found it present), and a seeded board is a
+// complete project on its own — the server creates media/ on demand — so the setup verb
+// must not be the one thing that fails on a directory it does not own the lifetime of.
 export function seedBoard(dir, tabs, board = {}) {
+  // Returns whether the directory had to be brought back, so the caller can restart the
+  // server whose working directory it was (see the pinboard fixture).
+  const revived = !existsSync(dir);
+  mkdirSync(dir, { recursive: true });
   const full = {
     version: 3, railSide: 'right', currentTab: 0, theme: 'sonokai', mode: 'dark',
     ...board,
@@ -111,6 +121,7 @@ export function seedBoard(dir, tabs, board = {}) {
     })),
   };
   writeFileSync(join(dir, 'board.json'), JSON.stringify(full));
+  full.revived = revived;
   return full;
 }
 

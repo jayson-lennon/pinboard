@@ -61,6 +61,9 @@ export function activate(host) {
   // Keys reach the board so Alt-hold is tracked without pointer movement.
   document.addEventListener('keydown', (e) => board.syncModifier(e));
   document.addEventListener('keyup', (e) => board.syncModifier(e));
+  // Alt released while another window has focus never delivers its keyup: without this
+  // every command bar would stay lit until the next key event.
+  window.addEventListener('blur', () => board.clearModifier());
 
   return board;
 }

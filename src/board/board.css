@@ -197,15 +197,28 @@
   clip-path: polygon(0 32px, 32px 32px, 32px 0, 100% 0, 100% 100%, 0 100%);
 }
 
-.item.interact .item-content { outline: 2px solid var(--amber); outline-offset: -2px; }
+/* The INTERACT outline. Drawn OUTSIDE the content box (offset 0): the content holds an
+   opaque iframe (a PDF, an html page), and a negative offset tucks the outline inside the
+   box, beneath that iframe, where it can never be seen. An item interacted by the modifier
+   alone is usually not selected, so this rule is the only thing painting its outline — it
+   must be the one that shows. The selected+interact rule below keeps the same offset and
+   only recolours the selection outline. */
+.item.interact .item-content { outline: 2px solid var(--amber); outline-offset: 0; }
 
 .item.interact { cursor: default; }
 
 /* The filename chip sits OUTSIDE the item, flush to its top-left corner and wholly above
    its top edge, so it never covers the content. The shield is inset:0 — the item's own box
    — so it never covers the chip, and the pushpin stays clickable in BOARD mode with no
-   notch. Shown while the item is interacted (persistent or modifier-held: both land the
-   same .interact class on the wrapper) and always once pinned.
+   notch.
+
+   The chip and the control bar (below) are ONE thing to the user — the item's command bar,
+   the row of chrome above its top edge — and are shown by one rule over three independent
+   conditions, any of which lights the bar: the interact modifier is held (the item layer
+   carries .modifier-held, and EVERY item shows its bar at once), the item is interacted
+   (persistent, by double-click, which is independent of the modifier), or the item is
+   pinned. Only the interacted condition also drops the shield and paints the amber
+   outline; the modifier-held condition is chrome only.
 
    The chip's hover reach must be continuous with the item. The chip is a child of the item
    wrapper, so hovering it keeps the modifier-held interact alive — but only while the
@@ -226,14 +239,17 @@
   pointer-events: auto;
 }
 .item.interact .item-filename,
-.item.pinned .item-filename { display: flex; }
-/* An item with no file has nothing to name, and this must win over the two rules above
-   whatever the item's state: interact, pinned, or both. Each of those is a two-class
-   selector, so a one-class rule here loses on specificity however late it sits in the file.
-   A link item is the case that exposes it: it is not a file, and it can be interacted. */
+.item.pinned .item-filename,
+.modifier-held .item .item-filename { display: flex; }
+/* An item with no file has nothing to name, and this must win over the three rules above
+   whatever the item's state: interact, pinned, modifier held, or any of them together. Each
+   of those is a three-class selector (the modifier arm counts .modifier-held and .item), so
+   a one-class rule here loses on specificity however late it sits in the file. A link item
+   is the case that exposes it: it is not a file, and it can be interacted. */
 .item-filename.no-file,
 .item.interact .item-filename.no-file,
-.item.pinned .item-filename.no-file { display: none; }
+.item.pinned .item-filename.no-file,
+.modifier-held .item .item-filename.no-file { display: none; }
 
 /* The visible chip: what the user sees as "the chip". It fills the hover reach above. */
 .item-filename-box {
@@ -270,10 +286,13 @@
 /* The item control bar: the filename chip's mirror at the item's top-RIGHT. Exactly the
    chip's two-part shape — an outer hover reach and the panel box inside it — with `right`
    where the chip has `left`, so the two share a row and a height. It is a GENERIC surface:
-   the board draws whatever the item's type declares, and whether it is shown is one rule,
-   computed in the board and written here as a single wrapper class — shown while the item
-   is interacted, or while the type reports a status worth showing (a capture's spinner).
-   The pin is NOT among the terms: the pin keeps the file NAME shown, never the controls. */
+   the board draws whatever the item's type declares. It is the other half of the chip's
+   command bar (see the chip above) and shares the chip's modifier-held and interacted
+   conditions, plus one of its own: a status the type is reporting (a capture's spinner),
+   which must be seen the moment it starts whatever the mode. A type that declares no
+   controls applicable to this item marks the wrapper .controlbar-unused, and the
+   modifier-held arm skips it: there is nothing to show. The pin is NOT among the bar's
+   terms: the pin keeps the file NAME shown, never the controls. */
 .item-control-bar {
   position: absolute; right: 0; bottom: 100%;
   /* The chip's z, for the chip's reason: above the selection overlay (z 3), whose NE
@@ -290,7 +309,11 @@
   margin: 0; padding: 0 0 6px 0;
   pointer-events: auto;
 }
-.item.controlbar-visible .item-control-bar { display: flex; }
+/* Shown by any one of: a status capturing (whatever the mode), the item interacted, or the
+   interact modifier held board-wide — the last on every item that has anything to show. */
+.item.capturing .item-control-bar,
+.item.interact .item-control-bar,
+.modifier-held .item:not(.controlbar-unused) .item-control-bar { display: flex; }
 
 .item-control-bar-box {
   display: flex; align-items: center; gap: 4px;
