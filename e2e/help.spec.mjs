@@ -133,3 +133,39 @@ test('the popup follows the theme', async ({ page, pinboard }) => {
   // Then it is not the dark theme's foreground
   expect(color).not.toBe('rgb(230, 232, 238)');
 });
+
+test('the popup gives Video and Audio a section of their own', async ({ page, pinboard }) => {
+  // Given the popup open
+  pinboard.seedBoard([{ name: 'Tab 1' }]);
+  await pinboard.openPage();
+  await openHelp(page);
+  // When the section headings are read
+  const headings = await panel(page).locator('.help-section').allTextContents();
+  // Then each type that binds keys has a heading of its own
+  expect(headings).toContain('Video');
+  expect(headings).toContain('Audio');
+});
+
+// The rows under one heading: the .help-row siblings between it and the next .help-section.
+const rowsUnder = (page, title) => page.evaluate((t) => {
+  const h = [...document.querySelectorAll('.help-section')].find((e) => e.textContent.trim() === t);
+  const out = [];
+  for (let n = h?.nextElementSibling; n && !n.classList.contains('help-section'); n = n.nextElementSibling) if (n.classList.contains('help-row')) out.push(n.textContent);
+  return out;
+}, title);
+
+test('Video and Audio each list Home, End and Shift+Home under their own heading', async ({ page, pinboard }) => {
+  // Given the popup open
+  pinboard.seedBoard([{ name: 'Tab 1' }]);
+  await pinboard.openPage();
+  await openHelp(page);
+  // When the rows under each type's heading are read
+  const video = await rowsUnder(page, 'Video');
+  const audio = await rowsUnder(page, 'Audio');
+  // Then both list exactly the three mark keys — the same key bound once per type
+  expect(video.length).toBe(3);
+  expect(audio.length).toBe(3);
+  for (const rows of [video, audio]) {
+    expect(rows.filter((r) => /Home|End/.test(r)).length).toBe(3);
+  }
+});

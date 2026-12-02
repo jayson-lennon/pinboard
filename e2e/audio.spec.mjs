@@ -248,3 +248,52 @@ test('a region-handle drag rewrites the marks and one undo restores them', async
   await page.keyboard.press('Control+z');
   expect((await model(page)).start).toBeCloseTo(before.start, 2);
 });
+
+test('a file the browser cannot decode falls back to a flat bar, and the same element still plays', async ({ page, pinboard }) => {
+  // Given an interacted audio item, tagged so the same element can be recognised
+  const id = await dropInteractedClip(page, pinboard);
+  await page.evaluate(() => { document.querySelector('audio.item-audio-media').dataset.probe = 'same'; });
+  // When the view enters its fallback (the door a decode error opens)
+  await page.evaluate((i) => document.getElementById('app').__pinboard.board.views.get(i).fail(), id);
+  // Then the waveform is gone, the flat bar is on, and it is the same element — still loaded, still playable
+  await expect(page.locator('.item-audio-bar.on')).toHaveCount(1);
+  expect(await page.locator('.item-audio-wrap canvas').count()).toBe(0);
+  const a = await page.evaluate(() => { const x = document.querySelector('audio.item-audio-media'); return { probe: x.dataset.probe, ready: x.readyState }; });
+  expect(a.probe).toBe('same');
+  expect(a.ready).toBeGreaterThanOrEqual(1);
+  await toolbar(page).locator('.audio-tb-btn[title="Play"]').click();
+  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+});
+
+test('a press-drag on the flat bar seeks the playhead', async ({ page, pinboard }) => {
+  // Given an interacted audio item in the flat-bar fallback
+  const id = await dropInteractedClip(page, pinboard);
+  await page.evaluate((i) => document.getElementById('app').__pinboard.board.views.get(i).fail(), id);
+  // When the bar is pressed at three quarters of its width
+  const bar = await page.locator('.item-audio-bar').boundingBox();
+  await page.mouse.click(bar.x + bar.width * 0.75, bar.y + bar.height / 2);
+  // Then the playhead is at three quarters of the clip
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return Math.abs(a.currentTime / a.duration - 0.75) < 0.08; }, null, { timeout: 5000 });
+  expect((await audioEl(page)).t).toBeGreaterThan(1.35);
+});
+
+test('the waveform takes its colours from the theme and follows a theme change', async ({ page, pinboard }) => {
+  // Given a dark board with an interacted audio item and a start mark (so the region is drawn)
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await dropFiles(page, [CLIP], { x: 200, y: 150 });
+  await page.waitForSelector('.item-audio-wrap', { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('audio.item-audio-media')?.readyState >= 1, null, { timeout: 8000 });
+  const id = (await model(page)).id;
+  await interactItem(page, id);
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('Home');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
+  const regionBg = () => page.evaluate(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return getComputedStyle(host.shadowRoot.querySelector('[part~="region"]')).backgroundColor; });
+  const before = await regionBg();
+  // When the mode is flipped to light
+  await page.click('.mode-btn');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  // Then the region's colour changed with it
+  await expect.poll(regionBg, { timeout: 4000 }).not.toBe(before);
+});

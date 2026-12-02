@@ -307,6 +307,10 @@ export async function mount(item, ctx = {}) {
     markFromPlayhead,
     clearMarks,
     currentTime() { return audio.currentTime; },
+    // Enter the flat-bar fallback now. A decode failure reaches it through wavesurfer's own
+    // `error`; this is the same door, exposed so a test can walk through it without a file
+    // no browser can decode.
+    fail,
     // After undo/redo the model is restored but the view is not re-mounted: follow it.
     refresh() { applyMarks(); tb.sync(); },
     toolbar() { tb.sync(); return tb.el; },
