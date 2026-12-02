@@ -100,18 +100,52 @@ function removeDirs(dirs, log) {
   return removed;
 }
 
+// Playwright's own per-launch browser profiles, `playwright_chromiumdev_profile-*` in the
+// shared temp dir. Playwright removes them when a worker exits; a worker that is SIGKILLed
+// (Playwright's own 30 s interrupt window, then a hard kill) never gets to, and they are
+// debris of a pinboard run even though pinboard's code did not make them. They are NOT under
+// the worktree's root, so the slug cannot scope them: a live one is told apart by being held
+// — its path is in a running browser's argv — and only an unheld one is removed. Since the
+// sweep runs BEFORE Playwright starts, nothing of this run's exists yet; a concurrent run in
+// another worktree keeps its live profiles by this rule. The transform cache is never touched.
+const PLAYWRIGHT_PROFILE_PREFIX = 'playwright_chromiumdev_profile-';
+
+export function orphanedPlaywrightProfiles(procs, tmp) {
+  if (procs === null) return [];
+  // A profile path appears in a browser's argv as a flag VALUE (`--user-data-dir=<p>` or
+  // `--user-data-dir <p>`), so the test is "some argv contains this path", never "some token
+  // starts with it" — the token starts with the flag name.
+  const argvs = procs.map((p) => p.args);
+  const held = (p) => argvs.some((a) => a.includes(p + '/') || a.endsWith(p));
+  let names;
+  try { names = readdirSync(tmp); } catch { return []; }
+  return names
+    .filter((n) => n.startsWith(PLAYWRIGHT_PROFILE_PREFIX))
+    .map((n) => join(tmp, n))
+    .filter((p) => statSync(p, { throwIfNoEntry: false })?.isDirectory())
+    .filter((p) => !held(p));
+}
+
 // The sweep: this worktree's stray servers first (one holds its project as cwd, and a live one
-// would re-create board.json mid-removal), then its `run-*` dirs. Best-effort throughout — a
-// sweep must never be the reason a run fails. `root` is an override for the tests, so they can
-// point the sweep at a fixture instead of the real scratch root.
+// would re-create board.json mid-removal), then its `run-*` dirs, then Playwright's orphaned
+// profiles. Best-effort throughout — a sweep must never be the reason a run fails. `root` is
+// an override for the tests, so they can point the sweep at a fixture instead of the real
+// scratch root.
 export function clean(repoRoot, { log = () => {}, processToken = 'pinboard', root = null } = {}) {
-  const target = root ?? scratchRoot(repoRoot);
-  if (!existsSync(target)) return { killed: 0, removed: 0 };
-  const needle = `-d ${join(target, RUN_PREFIX)}`;
   const procs = listProcesses();
   if (procs === null) log('e2e-clean: ps unavailable, skipping the server sweep');
-  const killed = procs === null ? 0 : killServers(strayServers(procs, processToken, needle));
-  const removed = removeDirs(runDirs(target), log);
+  const target = root ?? scratchRoot(repoRoot);
+  let killed = 0;
+  let removed = 0;
+  if (existsSync(target)) {
+    const needle = `-d ${join(target, RUN_PREFIX)}`;
+    killed = procs === null ? 0 : killServers(strayServers(procs, processToken, needle));
+    removed = removeDirs(runDirs(target), log);
+  }
+  // The profiles are swept even when the worktree root is empty: a SIGKILLed worker can leave
+  // a profile behind after its run-* dir was already cleaned by a later worker. Skipped under
+  // the tests' `root` override, which must never reach into the real temp dir.
+  if (root === null) removed += removeDirs(orphanedPlaywrightProfiles(procs, tmpdir()), log);
   return { killed, removed };
 }
 

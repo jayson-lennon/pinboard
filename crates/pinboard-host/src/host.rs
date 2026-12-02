@@ -70,20 +70,22 @@ mod tests {
     use super::SliceHost;
     use crate::Project;
 
-    fn host() -> SliceHost {
+    /// A host over a fresh scratch project, with the scratch folder's guard handed back so the
+    /// test owns it: dropped at the end of the test, the folder is removed. (It was once
+    /// `mem::forget`ted on the theory that the router needed the folder to outlive the test —
+    /// it does not; `Project::open` reads what it needs up front — which left two empty
+    /// `.tmp*` dirs in the temp dir on every `cargo test`.)
+    fn host() -> (SliceHost, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
-        // The scratch folder outlives the host; leaking the TempDir keeps it from being
-        // removed while the router is still alive.
-        std::mem::forget(dir);
-        SliceHost::new(project)
+        (SliceHost::new(project), dir)
     }
 
     #[rstest::rstest]
     #[tokio::test]
     async fn a_slice_mounts_its_routes() {
         // Given an empty host.
-        let mut host = host();
+        let (mut host, _dir) = host();
 
         // When a slice mounts a route.
         host.mount(Router::new().route("/x", get(|| async { "x" })));
@@ -105,12 +107,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
         let host = SliceHost::new(project.clone());
-        std::mem::forget(dir);
 
         // When asking for the project.
         let got = host.project();
 
         // Then it is the same project, by Arc pointer.
         assert!(std::ptr::eq(Arc::as_ptr(got), Arc::as_ptr(&project)));
+        drop(host);
+        drop(dir);
     }
 }
