@@ -4,6 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "The pinboard server binary: argument parsing and the composition root where every slice's routes are mounted."
+repository = "https://github.com/jayson-lennon/pinboard"
+
+# cargo-binstall artifact discovery. The binary is built locally and pushed
+# to GitHub releases (see `just build-release-tarball` / `just release`).
+# `disabled-strategies` ensures binstall never silently falls back to building
+# from source — the front-end bundle is compiled inside cargo and needs a Node
+# toolchain, so a source build is not something a binstall user expects — nor
+# to the third-party quick-install host, which never holds our artifacts.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }-v{ version }{ archive-suffix }"
+bin-dir = "{ name }-{ target }-v{ version }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+disabled-strategies = ["quick-install", "compile"]
 
 [lib]
 name = "pinboard"

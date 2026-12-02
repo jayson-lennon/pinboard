@@ -1,7 +1,6 @@
 // The shortcuts popup: every keybind the app has, grouped by section, opened with ? and
 // closed with Escape, ? or a click outside. It is built from the assembled key rows at open
-// time (host.rows()) — the same rows the README table is generated from — so a row added by
-// any slice appears here without touching this file.
+// time (host.rows()), so a row added by any slice appears here without touching this file.
 //
 // The grouping is pure (sections) and unit-tested; the DOM half (Help) is screen-only.
 import { prettyKey } from '../core/keymap.js';
@@ -27,7 +26,7 @@ export function sections(rows) {
 }
 
 // Pure. The one line of mouse gestures that are not key rows, shown under the key table so
-// the popup is the complete reference. Kept in step with README's sentence of the same name.
+// the popup is the complete reference.
 export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · double-click an item = interact · hold Alt over an item = interact while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation.';
 
 // Build the popup's DOM from grouped sections. Everything is set through textContent: no

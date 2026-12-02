@@ -1,5 +1,5 @@
 // The import slice's key rows, as pure data. Imports nothing, so app/bindings.js can read
-// it from Node for the README check.
+// it from Node for the integrity tests.
 export const KEY_ROWS = [
   { slice: 'import', keys: ['i'], when: 'always', desc: 'Add file… (opens a file picker; files are copied into media/)' },
 ];

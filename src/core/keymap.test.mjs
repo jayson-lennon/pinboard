@@ -283,7 +283,7 @@ test('the default colour is a six-digit hex string', () => {
   assert.match(CONFIG.defaultColor, /^#[0-9a-f]{6}$/i);
 });
 
-// One test per (bound name → on-screen spelling). Shared by README and the shortcuts popup.
+// One test per (bound name → on-screen spelling). The shortcuts popup puts these on screen.
 const PRETTY = [
   { k: 'shift+/', want: 'Shift+/' },
   { k: 'escape', want: 'Escape' },

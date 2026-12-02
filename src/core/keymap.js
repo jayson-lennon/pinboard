@@ -72,8 +72,7 @@ export function lookup(bindings, key, scope = 'always') {
 }
 
 // Pretty-print a key name for humans: ctrl+shift+z → Ctrl+Shift+Z, arrowleft → ←.
-// Shared by the README generator (scripts/check_keybinds.mjs) and the shortcuts popup, so
-// the two can never spell a key differently.
+// The one spelling the shortcuts popup puts on screen, so a key is never spelled two ways.
 export function prettyKey(k) {
   const arrows = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', pageup: 'Page Up', pagedown: 'Page Down' };
   return k.split('+').map((p) => {

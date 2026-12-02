@@ -6,7 +6,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BINDINGS } from './bindings.js';
 import { eventToKey, lookup } from '../core/keymap.js';
-import { parseReadme } from '../../scripts/check_keybinds.mjs';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -121,34 +120,6 @@ test('an unbound key is not found', () => {
   // When an unbound name is looked up
   // Then it is not found
   assert.equal(lookup(BINDINGS, 'nope'), null);
-});
-
-// The README parser separates alternatives only on a whitespace-surrounded slash, because a
-// key may itself be '/' (Shift+/ is ?). Each row below is one README table line.
-const README_LINE = (cell) => parseReadme(`## Keyboard shortcuts\n| Key | Action |\n|---|---|\n| \`${cell}\` | Show help |\n`).keys;
-
-test('a README cell whose key is a slash keeps the slash in the key', () => {
-  // Given the cell `Shift+/ / Escape`
-  // When the README is parsed
-  // Then exactly two keys are found and the first still carries its slash
-  const keys = [...README_LINE('Shift+/ / Escape').keys()];
-  assert.deepEqual(keys, ['Shift+/', 'Escape']);
-});
-
-test('a README cell still splits on the alternatives separator', () => {
-  // Given the cell `Delete / Backspace`
-  // When the README is parsed
-  // Then both alternatives are separate keys
-  const keys = [...README_LINE('Delete / Backspace').keys()];
-  assert.deepEqual(keys, ['Delete', 'Backspace']);
-});
-
-test('a README cell with a single key parses as one key', () => {
-  // Given the cell `Ctrl+Z`
-  // When the README is parsed
-  // Then exactly one key is found
-  const keys = [...README_LINE('Ctrl+Z').keys()];
-  assert.deepEqual(keys, ['Ctrl+Z']);
 });
 
 test('the shortcuts popup is bound to Shift+/ (the ? key) in the always scope, by the shell', () => {

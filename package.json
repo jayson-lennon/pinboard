@@ -11,7 +11,6 @@
     "test": "node scripts/test-all.mjs",
     "test:unit": "node --test --test-randomize \"src/**/*.test.mjs\"",
     "test:e2e": "npx playwright test --config e2e/playwright.config.mjs --shuffle",
-    "test:keybinds": "node scripts/check_keybinds.mjs",
     "test:arch": "node scripts/check_architecture.mjs && node scripts/check_bdd.mjs && node scripts/check_bdd.test.mjs"
   },
   "dependencies": {

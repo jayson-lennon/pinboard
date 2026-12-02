@@ -22,7 +22,6 @@ if (!existsSync(new URL('../build/index.html', import.meta.url))) {
 const TIERS = [
   ['unit', 'node --test --test-randomize "src/**/*.test.mjs"'],
   ['e2e', 'scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
-  ['keybinds', 'node scripts/check_keybinds.mjs'],
   ['rust', 'cargo test --workspace --no-fail-fast'],
 ];
 

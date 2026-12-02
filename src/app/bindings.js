@@ -1,6 +1,6 @@
 // The assembled binding table. Two sources, one shape:
 //   - every slice's PURE key table (<slice>/keys.js, and each item type's `keys` export),
-//     read statically here so the README check and the integrity tests can run in Node;
+//     read statically here so the integrity tests can run in Node;
 //   - the rows slices attach at activate time through host.attachRows, which carry the
 //     live `run` callbacks. Runtime dispatch uses those (see lookup below).
 // This is the composition root's one chance to name its slices; nothing else in app does.
@@ -20,8 +20,8 @@ export const APP_ROWS = [
 ];
 
 // The static table: every row every slice declares, without run callbacks. This is what
-// scripts/check_keybinds.mjs cross-references against README and what the integrity tests
-// in bindings.test.mjs validate. Item types contribute their rows through the registry.
+// the integrity tests in bindings.test.mjs validate. Item types contribute their rows
+// through the registry.
 export const BINDINGS = [
   ...APP_ROWS,
   ...shellRows,
