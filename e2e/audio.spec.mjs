@@ -117,6 +117,10 @@ test('the range is a translucent tint distinct from the playhead', async ({ page
   await page.keyboard.press('Home');
   await scrubTo(page, 0.5);
   await page.keyboard.press('End');
+  // The range is painted by wavesurfer once its waveform is ready, which can land after the
+  // keys under load — wait on the range itself, never on a clock.
+  const regionInShadow = () => page.locator('.item-audio-wrap [part="wave"]').locator('[part~="region"]').first();
+  await expect(regionInShadow()).toHaveCount(1);
   // When the painted colours are read off the screen
   const c = await page.evaluate(() => {
     // wavesurfer renders inside a shadow root; the view tags its host part="wave".

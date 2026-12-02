@@ -366,7 +366,9 @@ const styleFiles = readdirSync(join(root, 'src'), { recursive: true })
   .sort();
 const allStyles = styleFiles.map((f) => readFileSync(join(root, 'src', f), 'utf8')).join('\n');
 // The variables that are geometry or typography, not colours: global, never themed.
-const GEOMETRY_VARS = new Set(['--edge', '--rail-w', '--toolbar-b', '--counter', '--ox', '--oy', '--font', '--rail-left', '--rail-right', '--rail-sign', '--stroke']);
+// `--audio-region` is a colour, but not a theme's: the audio view derives it from --fg (a
+// 20% tint) and writes it on the item's wrap, so board.css can paint the range through ::part.
+const GEOMETRY_VARS = new Set(['--edge', '--rail-w', '--toolbar-b', '--counter', '--ox', '--oy', '--font', '--rail-left', '--rail-right', '--rail-sign', '--stroke', '--audio-region']);
 
 // Written from a string, with the opening paren spelled as a hex escape: the test-shape checker
 // finds where a test() ends by counting paren characters, and a paren inside a pattern — even an
