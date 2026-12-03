@@ -1,7 +1,7 @@
 node_modules/
 /build/
 test-results/
-media/
+/media/
 board.json
 board.json.*
 *.log
