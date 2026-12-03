@@ -266,12 +266,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) No server slice imports another and there is no message bus. BECAUSE: a request/response server needs none of the TUI's actor machinery.
 - (server) The server answers `HEAD /ping` with 204 and no body. BECAUSE: the heartbeat needs a probe that cannot fail for any reason other than the server being down.
 - (server) The server is a Rust binary with the front-end build output embedded at compile time. BECAUSE: a cwd-relative `build/` made every project a 14 MB copy and left nothing installable.
-- (server) A project folder holds only `board.json`, `media/`, and optionally `themes/` and `singlefile.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
+- (server) A project folder holds only `board.json`, `media/`, and optionally `themes/`, `singlefile.json`, and `media/.hashes.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
 - (server) The server never writes outside the project folder. BECAUSE: the user wants a project to be self-contained and portable, and a stray write would break that.
 - (server) Every static response matches the original Python server byte for byte: path, query keys, status, JSON body, headers. BECAUSE: the port kept every observable, and the untouched front end is the oracle that the two agreed.
-- (server) Embedded assets carry no `Last-Modified` header, the one departure from the Python server's responses. BECAUSE: an embedded asset has no mtime, and inventing one would make the byte-for-byte claim a lie.
+- (server) Embedded assets carry no `Last-Modified` header, one departure from the Python server's responses. BECAUSE: an embedded asset has no mtime, and inventing one would make the byte-for-byte claim a lie.
+- (server) A dotfile under the project is a 404, the other departure from the Python server's responses. BECAUSE: the hash index lives under `media/` and must never be served as media, and Python had no dotfile to protect.
 - (server) No request body is capped: `POST /import` takes a dropped file and `POST /save` a `board.json` of any size. BECAUSE: the server runs locally and the user keeps files of hundreds of megabytes on the board.
 - (server) A request cap would refuse material the board must hold. BECAUSE: a cap sized for a network server has nothing to do with what a local board needs.
+- (server) File work in a handler runs on the blocking pool, never on the request thread, enforced by a lint. BECAUSE: a blocked worker cannot answer the heartbeat, which the browser reads as offline.
+- (server) The de-dupe lookup answers from `media/.hashes.json` and re-hashes a file only when its size or mtime changed. BECAUSE: a full re-hash on every import grew with the show and took seconds.
+- (server) `media/.hashes.json` is rebuilt from scratch when missing or corrupt, and is never served as media. BECAUSE: an index is a cache, so a bad one must cost one scan and nothing more.
+- (import) A running import shows a persistent indicator with a live count, decremented on completion or failure. BECAUSE: imports range from instant to many seconds and the user had no feedback.
+- (import) A failed import is a toast naming the file and the reason. BECAUSE: a silently skipped file left the user with an item that never appeared.
 - (tests) The e2e tier writes every worker's scratch project under `/tmp/pinboard-e2e/<worktree-slug>/run-*`. BECAUSE: scoping the project to the worktree means two checkouts never delete each other's live dirs.
 - (tests) `just e2e-clean` removes that worktree's `run-*` dirs and kills any `pinboard` server whose command line names that root. BECAUSE: a worker killed without teardown leaves its project and its server behind.
 - (tests) `just e2e-clean` also removes Playwright browser profiles no live process holds. BECAUSE: a killed worker leaves its browser profile behind, and a stale profile is state the next run inherits.

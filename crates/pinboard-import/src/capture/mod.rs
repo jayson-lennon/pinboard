@@ -278,8 +278,9 @@ async fn run_job_inner(
                 return Err("not a PDF".into());
             }
             let fname = name.map_or_else(|| page_filename(url, &html), str::to_owned);
-            let (path, _) =
-                write_media_exact(project, &fname, html.as_bytes()).ok_or("missing filename")?;
+            let (path, _) = write_media_exact(project, &fname, html.into_bytes())
+                .await
+                .ok_or("missing filename")?;
             Ok(Job::Done {
                 path,
                 kind: "page".into(),
@@ -298,7 +299,9 @@ async fn run_job_inner(
                 || crate::url_filename(url, &ctype, Some(&file_ext)),
                 str::to_owned,
             );
-            let (path, _) = write_media_exact(project, &fname, &data).ok_or("missing filename")?;
+            let (path, _) = write_media_exact(project, &fname, data)
+                .await
+                .ok_or("missing filename")?;
             Ok(Job::Done {
                 path,
                 kind: "file".into(),

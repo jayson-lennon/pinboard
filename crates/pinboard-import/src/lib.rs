@@ -66,7 +66,7 @@ impl ImportState {
     /// The sheet is rendered off the request's path, so this answers at once. A file with no
     /// duration to spread thumbnails over gets no sheet and no job: there is nothing to
     /// render, and the reply must not promise one.
-    fn start_strip(
+    async fn start_strip(
         &self,
         path: &str,
         video: Option<probe::VideoStream>,
@@ -78,7 +78,7 @@ impl ImportState {
             return Some(serde_json::json!({ "status": "none" }));
         };
         if let filmstrip::StripStatus::Done(geometry) =
-            self.strips.lookup(self.project.root(), path)
+            self.strips.lookup(self.project.root(), path).await
         {
             return Some(strip_done(path, &geometry));
         }
@@ -226,7 +226,7 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
         return capture::job_status(&state.jobs, &q);
     }
     if let Some(path) = &q.strip {
-        return strip_status(&state, path);
+        return strip_status(&state, path).await;
     }
     hash_lookup(&state, &q).await
 }
@@ -235,10 +235,10 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
 /// path and never by a job id, so a reload, a remount, or a second drop of the same file all
 /// learn it the same way. A path that is not a video in `media/` is `none`, never an error:
 /// the client stops asking, exactly as it does for a render that failed.
-fn strip_status(state: &ImportState, path: &str) -> Response {
+async fn strip_status(state: &ImportState, path: &str) -> Response {
     let inside_media = path.starts_with("media/") && !path.contains("..");
     let status = if inside_media && is_video_file(path) {
-        state.strips.lookup(state.project.root(), path)
+        state.strips.lookup(state.project.root(), path).await
     } else {
         filmstrip::StripStatus::None
     };
@@ -267,7 +267,8 @@ async fn post_import(
         return import_url(&state, url).await;
     }
     let name = q.name.as_deref().unwrap_or("");
-    match write_media(&state.project, name, &body) {
+    // The body IS the dropped file and it is moved onto the blocking pool, not copied.
+    match write_media(&state.project, name, body.to_vec()).await {
         Some((path, bytes)) => written_with_strip(&state, &path, bytes).await,
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
@@ -276,21 +277,21 @@ async fn post_import(
 
 /// `GET /import?hash=<sha256>`: the de-dupe lookup. A bad digest is 400; a miss is 200 with
 /// a null path, never a 404 — Chromium logs every 404 as a console error, and a first-time
-/// import is always a miss.
+/// import is always a miss. The scan itself is off the request thread (see `find_by_hash`).
 ///
-/// A hit carries the file's frame rate too, exactly as a fresh upload would: the client
-/// never uploads the bytes again for a file already in `media/`, so this reply is the only
-/// place a second drop of the same video can learn its rate.
+/// A hit carries the file's frame rate and the state of its thumbnail sheet too, exactly as
+/// a fresh upload would: the client never uploads the bytes again for a file already in
+/// `media/`, so this reply is the only place a second drop of the same video can learn them.
 async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
     if !is_sha256(&digest) {
         return error(StatusCode::BAD_REQUEST, "bad hash", None);
     }
-    let Some(path) = find_by_hash(&state.project, &digest) else {
+    let Some(path) = find_by_hash(&state.project, &digest).await else {
         return axum::Json(serde_json::json!({ "path": serde_json::Value::Null })).into_response();
     };
     let video = state.video_of(&path).await;
-    let strip = state.start_strip(&path, video);
+    let strip = state.start_strip(&path, video).await;
     let mut body = serde_json::Map::new();
     body.insert("path".into(), serde_json::json!(path));
     add_rate(&mut body, video.and_then(|v| v.rate));
@@ -324,13 +325,15 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
     if !meta.is_file() {
         return error(StatusCode::BAD_REQUEST, "not a regular file", None);
     }
-    let Ok(data) = tokio::fs::read(&full).await else {
+    // A pasted path can be any size of file; the read is a whole-file blocking read and
+    // belongs on the pool, not on a worker. The name is taken first: the closure consumes
+    // the path.
+    let name = data_name(&full);
+    let read = tokio::task::spawn_blocking(move || std::fs::read(&full)).await;
+    let Ok(Ok(data)) = read else {
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
-    let name = full
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    match write_media(&state.project, &name, &data) {
+    match write_media(&state.project, &name, data).await {
         Some((path, bytes)) => written_with_strip(state, &path, bytes).await,
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
@@ -340,8 +343,15 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
 /// thumbnail sheet stands. The sheet's render is started here and runs off the request.
 async fn written_with_strip(state: &ImportState, path: &str, bytes: usize) -> Response {
     let video = state.video_of(path).await;
-    let strip = state.start_strip(path, video);
+    let strip = state.start_strip(path, video).await;
     written(path, bytes, video, strip)
+}
+
+/// The pasted path's file name — what the file is called under media/. Read before the path
+/// is moved into the blocking closure, since the closure consumes it.
+fn data_name(full: &std::path::Path) -> String {
+    full.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 /// `os.path.expanduser` for a leading `~`: the home directory replaces it. No `~user`
@@ -387,7 +397,7 @@ async fn import_url(state: &ImportState, url: &str) -> Response {
     let name = url_filename(url, &ctype, None);
     // A fetched URL is an image or nothing (above), so there is never a frame rate to probe
     // and never a thumbnail sheet to render.
-    match write_media(&state.project, &name, &data) {
+    match write_media(&state.project, &name, data).await {
         Some((path, bytes)) => written(&path, bytes, None, None),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }

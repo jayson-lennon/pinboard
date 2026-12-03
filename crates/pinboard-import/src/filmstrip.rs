@@ -133,12 +133,14 @@ impl Strips {
 
     /// Where `media_path`'s sheet stands: the table first, then the sidecar a previous
     /// process wrote beside the video, so a sheet rendered before this server started is
-    /// still found. Anything else is [`StripStatus::None`].
-    pub fn lookup(&self, root: &Path, media_path: &str) -> StripStatus {
+    /// still found. Anything else is [`StripStatus::None`]. The sidecar read is `tokio::fs`,
+    /// which hops to the blocking pool: this runs on the request path.
+    pub async fn lookup(&self, root: &Path, media_path: &str) -> StripStatus {
         if let Some(status) = self.lock().get(media_path).cloned() {
             return status;
         }
-        match read_sidecar(&sidecar_path(root, media_path)) {
+        let path = sidecar_path(root, media_path);
+        match read_sidecar(&path).await {
             Some(geometry) => StripStatus::Done(geometry),
             None => StripStatus::None,
         }
@@ -194,10 +196,17 @@ fn sidecar_path(root: &Path, media_path: &str) -> PathBuf {
     root.join(format!("{media_path}-strip.json"))
 }
 
-/// Read a sidecar's geometry, refusing anything that is not a complete, sane sheet.
-pub fn read_sidecar(path: &Path) -> Option<Geometry> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let geometry: Geometry = serde_json::from_str(&text).ok()?;
+/// Read a sidecar's geometry off the blocking pool, refusing anything that is not a
+/// complete, sane sheet.
+pub async fn read_sidecar(path: &Path) -> Option<Geometry> {
+    let text = tokio::fs::read_to_string(path).await.ok()?;
+    parse_sidecar(&text)
+}
+
+/// The sidecar's geometry from its text, refusing anything that is not a complete, sane
+/// sheet. Pure, so the rule about what counts as a sheet is tested without a filesystem.
+pub fn parse_sidecar(text: &str) -> Option<Geometry> {
+    let geometry: Geometry = serde_json::from_str(text).ok()?;
     (geometry.cols > 0
         && geometry.rows > 0
         && geometry.interval > 0
@@ -226,7 +235,7 @@ pub async fn render(
     if !run_ffmpeg(&bin, &file, &geometry, &sheet_path(root, media_path)).await {
         return StripStatus::None;
     }
-    write_sidecar(&sidecar_path(root, media_path), &geometry);
+    write_sidecar(&sidecar_path(root, media_path), &geometry).await;
     tracing::info!(
         media = media_path,
         thumbs = geometry.count,
@@ -305,7 +314,9 @@ async fn run_ffmpeg(bin: &Path, file: &Path, geometry: &Geometry, sheet: &Path) 
         );
         return false;
     }
-    sheet.is_file()
+    // The stat goes to the pool too, and `is_file` on a `Metadata` is a field read, not a
+    // second syscall.
+    matches!(tokio::fs::metadata(sheet).await, Ok(meta) if meta.is_file())
 }
 
 /// The interval as `ffmpeg`'s `fps` filter wants it, in seconds.
@@ -314,8 +325,10 @@ fn interval_seconds(geometry: &Geometry) -> f64 {
 }
 
 /// Write the sidecar: the sheet's shape, so a later process can serve it without `ffprobe`.
-fn write_sidecar(path: &Path, geometry: &Geometry) {
-    if let Err(error) = std::fs::write(path, serde_json::to_string(geometry).unwrap_or_default()) {
+/// `tokio::fs`, so the write lands on the blocking pool and never on a worker.
+async fn write_sidecar(path: &Path, geometry: &Geometry) {
+    let json = serde_json::to_string(geometry).unwrap_or_default();
+    if let Err(error) = tokio::fs::write(path, json).await {
         tracing::warn!(%error, "could not write the thumbnail sidecar");
     }
 }
@@ -333,8 +346,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        COLS, Duration, StripStatus, Strips, THUMB_W, VideoFacts, geometry_of, read_sidecar,
-        strip_interval, thumb_count,
+        COLS, Duration, StripStatus, Strips, THUMB_W, VideoFacts, geometry_of, parse_sidecar,
+        read_sidecar, strip_interval, thumb_count,
     };
 
     fn facts(duration_s: f64) -> VideoFacts {
@@ -445,7 +458,7 @@ mod tests {
 
         // When it is read.
         // Then there is no sheet: a zero row count is not a layout.
-        assert!(read_sidecar(&path).is_none());
+        assert!(parse_sidecar(&std::fs::read_to_string(&path).expect("read")).is_none());
     }
 
     #[rstest]
@@ -459,12 +472,16 @@ mod tests {
 
         // When it is read.
         // Then it is the same geometry.
-        assert_eq!(read_sidecar(&path), Some(geometry));
+        assert_eq!(
+            parse_sidecar(&std::fs::read_to_string(&path).expect("read")),
+            Some(geometry)
+        );
     }
 
     #[rstest]
-    #[test]
-    fn lookup_falls_back_to_the_sidecar_of_a_previous_process() {
+    #[rstest]
+    #[tokio::test]
+    async fn lookup_falls_back_to_the_sidecar_of_a_previous_process() {
         // Given a sheet a previous process rendered, so the table is empty.
         let dir = tempfile::tempdir().expect("tempdir");
         let strips = Strips::default();
@@ -477,21 +494,22 @@ mod tests {
         .expect("write");
 
         // When the sheet is looked up by media path.
-        let status = strips.lookup(dir.path(), "media/clip.mp4");
+        let status = strips.lookup(dir.path(), "media/clip.mp4").await;
 
         // Then it is done, with the geometry the sidecar carries.
         assert_eq!(status, StripStatus::Done(geometry));
     }
 
     #[rstest]
-    #[test]
-    fn lookup_answers_none_for_a_file_with_no_sheet() {
+    #[rstest]
+    #[tokio::test]
+    async fn lookup_answers_none_for_a_file_with_no_sheet() {
         // Given a video that never had a render.
         let dir = tempfile::tempdir().expect("tempdir");
         let strips = Strips::default();
 
         // When its sheet is looked up.
-        let status = strips.lookup(dir.path(), "media/clip.mp4");
+        let status = strips.lookup(dir.path(), "media/clip.mp4").await;
 
         // Then there is none, and none is coming.
         assert_eq!(status, StripStatus::None);
@@ -530,7 +548,7 @@ mod tests {
         let geometry = geometry_of(facts(6.0));
         assert_eq!(status, StripStatus::Done(geometry));
         assert_eq!(
-            read_sidecar(&dir.path().join("media/clip.mp4-strip.json")),
+            read_sidecar(&dir.path().join("media/clip.mp4-strip.json")).await,
             Some(geometry)
         );
     }

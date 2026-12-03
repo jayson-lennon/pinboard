@@ -18,7 +18,7 @@ use crate::StaticState;
 
 /// `/` and `""`: the embedded `index.html`, whatever the project folder holds at that path.
 pub async fn root(State(state): State<StaticState>, headers: HeaderMap) -> Response {
-    let resolved = resolve(&state.project, "index.html");
+    let resolved = resolve(&state.project, "index.html").await;
     reply(resolved, &headers, false).await
 }
 
@@ -44,13 +44,13 @@ pub async fn fallback(
     Path(path): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let resolved = resolve(&state.project, &path);
+    let resolved = resolve(&state.project, &path).await;
     reply(resolved, &headers, false).await
 }
 
 /// The HEAD twins: the same resolution and headers, no body.
 pub async fn root_head(State(state): State<StaticState>, headers: HeaderMap) -> Response {
-    let resolved = resolve(&state.project, "index.html");
+    let resolved = resolve(&state.project, "index.html").await;
     reply(resolved, &headers, true).await
 }
 
@@ -60,7 +60,7 @@ pub async fn fallback_head(
     Path(path): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let resolved = resolve(&state.project, &path);
+    let resolved = resolve(&state.project, &path).await;
     reply(resolved, &headers, true).await
 }
 
@@ -83,29 +83,53 @@ enum Resolved {
 /// The Python's lookup order: the 204 for a missing board, a project file, an embedded
 /// asset, else nothing. A symlink whose target leaves the project is nothing, as the
 /// Python's realpath check made it.
-fn resolve(project: &Project, path: &str) -> Resolved {
-    if path == "board.json" && !project.board().is_file() {
+async fn resolve(project: &Project, path: &str) -> Resolved {
+    if path == "board.json"
+        && !tokio::fs::metadata(project.board())
+            .await
+            .is_ok_and(|meta| meta.is_file())
+    {
         return Resolved::NoBoard;
     }
     let local = project.root().join(path);
-    if let Some(resolved) = project_file(project, &local) {
+    if let Some(resolved) = project_file(project, &local).await {
         return resolved;
     }
     pinboard_assets::find(path).map_or(Resolved::Missing, Resolved::Embedded)
 }
 
 /// A project file at `local` when it is a regular file inside the project.
-fn project_file(project: &Project, local: &std::path::Path) -> Option<Resolved> {
-    let canonical = std::fs::canonicalize(local).ok()?;
-    if !canonical.is_file() || !canonical.starts_with(project.root()) {
+async fn project_file(project: &Project, local: &std::path::Path) -> Option<Resolved> {
+    let canonical = tokio::fs::canonicalize(local).await.ok()?;
+    if !canonical.starts_with(project.root()) {
         return None;
     }
-    let meta = std::fs::metadata(&canonical).ok()?;
+    // A dotfile under the project is infrastructure, not a thing the show serves: the
+    // de-dupe hash index (`media/.hashes.json`), an editor's swap file, a `.git` folder.
+    if is_hidden_inside(project, &canonical) {
+        return None;
+    }
+    let meta = tokio::fs::metadata(&canonical).await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
     Some(Resolved::ProjectFile {
         path: canonical,
         size: meta.len(),
         modified: meta.modified().ok(),
     })
+}
+
+/// Whether any component of `path` below the project root starts with `.`. The root itself
+/// is not examined — a project may live in a dot-directory — only what is under it.
+fn is_hidden_inside(project: &Project, path: &std::path::Path) -> bool {
+    path.strip_prefix(project.root())
+        .is_ok_and(|under| under.components().any(is_dot_component))
+}
+
+/// A path component that is a normal name starting with `.` — `.` and `..` are not names.
+fn is_dot_component(component: std::path::Component) -> bool {
+    matches!(component, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
 }
 
 /// The port of `_serve_file`: parse the Range against the resolved size, answer the two

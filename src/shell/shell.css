@@ -169,6 +169,24 @@
   border: 1px solid var(--border); font-size: 12px; box-shadow: 0 4px 14px var(--shadow);
 }
 
+/* The importing indicator: persistent while imports run, a live count that ticks down.
+   Hidden until .on; sits above the toast stack in the same bottom band, never takes a
+   click. The spinner is a ::before ring so the element holds only text. */
+.importing {
+  position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%);
+  display: none; align-items: center; gap: 8px; z-index: 30; pointer-events: none;
+  background: var(--bg-panel); color: var(--fg); padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--border); font-size: 12px; box-shadow: 0 4px 14px var(--shadow);
+}
+.importing.on { display: flex; }
+.importing::before {
+  content: ''; width: 12px; height: 12px; border-radius: 50%; flex: none;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: importing-spin 0.8s linear infinite;
+}
+@keyframes importing-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .importing::before { animation: none; } }
+
 
 /* ---------- hide-for-recording ---------- */
 #app[data-hidden="1"] .rail {
@@ -185,7 +203,7 @@
 #app[data-hidden="1"][data-reveal="1"] .toolbar { transform: translate(-50%, 0); opacity: 1; }
 
 /* Chrome (rail, toolbar, toasts, help) is never selectable, interact or not. */
-.rail, .toolbar, .toasts, .tab, .toast, .help-backdrop { user-select: none; -webkit-user-select: none; }
+.rail, .toolbar, .toasts, .tab, .toast, .importing, .help-backdrop { user-select: none; -webkit-user-select: none; }
 
 
 /* ---------- shortcuts popup ----------

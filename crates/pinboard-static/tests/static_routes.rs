@@ -292,6 +292,20 @@ async fn a_symlink_out_of_the_project_is_404() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_dotfile_under_the_project_is_404() {
+    // Given a project whose media/ holds a dotfile — the hash index's shape.
+    let serve = Serve::new();
+    std::fs::write(serve.path("media/.hashes.json"), b"{}").expect("write");
+
+    // When GET the dotfile by its path.
+    let (status, _, _) = serve.get("/media/.hashes.json").await;
+
+    // Then it is 404: a dotfile under the project is infrastructure, never served.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn a_full_get_has_accept_ranges() {
     // Given the 16384-byte clip.
     let serve = Serve::new();

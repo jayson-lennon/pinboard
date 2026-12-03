@@ -32,8 +32,9 @@ serve DIR="." PORT="8765": build
 check:
     node scripts/check_architecture.mjs
     node scripts/check_bdd.mjs
+    node scripts/check_blocking_fs.mjs
 
-[doc("ESLint over src/, scripts/ and e2e/, then the static guards, then the Rust half (fmt, clippy, test-attr guard). The commit gate.")]
+[doc("ESLint over src/, scripts/ and e2e/, then the static guards (architecture, BDD shape, no std::fs in a handler), then the Rust half (fmt, clippy, test-attr guard). The commit gate.")]
 lint:
     node_modules/.bin/eslint src/ scripts/ e2e/
     just check

@@ -57,8 +57,16 @@ async fn save(State(state): State<BoardState>, body: Body) -> Response {
             &serde_json::json!({ "error": "invalid JSON" }),
         );
     }
-    match write_board_atomically(&state.project, &bytes) {
-        Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
+    let project = state.project.clone();
+    let write = tokio::task::spawn_blocking(move || write_board_atomically(&project, &bytes));
+    match write.await {
+        Ok(Ok(())) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok(Err(error)) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &serde_json::json!({ "error": "could not write board.json", "detail": error.to_string() }),
+        ),
+        // A panic on the pool is the one failure the sync version could not produce; it is
+        // reported as the same "could not write" and the server stays up.
         Err(error) => json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &serde_json::json!({ "error": "could not write board.json", "detail": error.to_string() }),
@@ -69,9 +77,9 @@ async fn save(State(state): State<BoardState>, body: Body) -> Response {
 /// The Python's temp-file-then-rename, with the same prefix and suffix so a stray is
 /// recognisable. Written, flushed, fsynced, renamed; the temp is removed on any failure.
 ///
-/// Std IO, not tokio's: a board is kilobytes, the two syscalls this blocks on are the
-/// fsync and the rename the atomicity depends on, and `NamedTempFile::persist` is the
-/// one rename that also cleans up on failure.
+/// Std IO, run on the blocking pool by the handler: the two syscalls this blocks on are
+/// the fsync and the rename the atomicity depends on, and `NamedTempFile::persist` is the
+/// one rename that also cleans up on failure — neither has an async form worth using.
 fn write_board_atomically(project: &Project, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = tempfile::Builder::new()
         .prefix(".board.")
