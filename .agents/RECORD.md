@@ -306,10 +306,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) An audio item is a wavesurfer.js waveform over one hidden audio element, with a single region. BECAUSE: the user wants exactly one range per clip.
 - (items) An audio item's region is its start and end marks; a start alone is valid and an end is optional. BECAUSE: the range and the marks must be the same thing.
 - (items) A new audio item is 500 by 80. BECAUSE: a waveform is a strip, and a video-sized box leaves the board mostly empty.
-- (items) An audio item's play is range-blind and runs from wherever the playhead was left. BECAUSE: the presenter scrubs through a clip even with a mark set.
+- (items) An audio item's play starts from wherever the playhead was left. BECAUSE: the presenter scrubs through a clip even with a mark set.
 - (items) An audio item's play button toggles playback. BECAUSE: a play button with no pause path could not stop a clip.
-- (items) An audio item's jump-to-start button moves the playhead to the start mark without changing play state. BECAUSE: a jump that started or stopped playback would be a surprise.
-- (items) An audio item stops at its end mark without rewinding. BECAUSE: the user asked for playback to stop and the playhead to stay.
+- (items) An audio item's jump-to-start button moves the playhead to the start mark and keeps the play state. BECAUSE: the button is how the playhead moves, not whether the item plays.
+- (items) An audio item's playhead always stops at the range's end mark, never rewinding. BECAUSE: the user wants playback to stop and the playhead to stay.
+- (items) An audio item's playhead always stops at the end of the audio track. BECAUSE: there is nothing beyond the track to play, so it is never looped or held open.
 - (items) An audio item's range body ignores the pointer, and only its two handles are grabbable. BECAUSE: the range sits above the waveform and swallowed drags that should scrub.
 - (items) Every interactive surface of an audio item is live only while it is interacted. BECAUSE: items are either interactable or not, with no exceptions.
 - (items) An audio item's mini toolbar floats below the item only while it is interacted. BECAUSE: a player's controls belong underneath, and chrome stays out of a recorded frame until asked for.

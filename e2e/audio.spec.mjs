@@ -1,6 +1,6 @@
 // Audio items: a dropped clip renders a waveform; the toolbar is chrome that appears only on
 // interact and sits BELOW the item; the range is the marks and every path into it is one undo
-// entry; play is range-blind while replay honours the marks and stops without rewinding.
+// entry; play starts from the playhead, and the end mark stops it without rewinding.
 // Every test drops its own clip.
 import { test, expect, dropFiles, interactItem, selectItem, holdAltOver, releaseAlt, firefoxBroken } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
@@ -326,20 +326,22 @@ test('the mark-start button sets the start mark and one undo restores it', async
   expect((await model(page)).start).toBe(0);
 });
 
-test('play is range-blind: it plays from a scrubbed position even with a range set', async ({ page, pinboard }) => {
-  // Given an interacted audio item with a range 0.5..1.0 and the playhead scrubbed to 1.5
+test('play starts from a scrubbed position even with a range set', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 0.5s..1.0s and the playhead scrubbed to 0.2s —
+  // BEFORE the range, so play is not already at or past the end mark
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.25);
   await page.keyboard.press('Home');
   await scrubTo(page, 0.5);
   await page.keyboard.press('End');
-  await scrubTo(page, 0.75);
+  await scrubTo(page, 0.1);
   // When play is pressed
   await toolbar(page).locator('.audio-tb-btn[title="Play"]').click();
-  // Then it is playing from the scrubbed position, past the range's end
+  // Then it is playing from the scrubbed position, not from the start mark
   await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
   const a = await audioEl(page);
-  expect(a.t).toBeGreaterThanOrEqual(1.4);
+  expect(a.t).toBeGreaterThanOrEqual(0.15);
+  expect(a.t).toBeLessThan(0.45);
   await page.evaluate(() => document.querySelector('audio.item-audio-media').pause());
 });
 
@@ -370,14 +372,38 @@ test('jump-to-start while paused moves the playhead to the start mark and stays 
   expect(a.paused).toBe(true);
 });
 
-test('jump-to-start while playing keeps playing and still stops at the end mark', async ({ page, pinboard }) => {
-  // Given an interacted audio item with a range 0.5..1.0, playing from past the range
+// The end mark stops EVERY play, not only one that followed a jump: pressing play from
+// inside the range runs to the end mark and stops there.
+test('play from inside a range stops at the end mark', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 0.5s..1.0s (25%..50% of the 2s clip), playhead
+  // scrubbed to 0.6s — inside the range
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.25);
   await page.keyboard.press('Home');
   await scrubTo(page, 0.5);
   await page.keyboard.press('End');
-  await scrubTo(page, 0.9);
+  await scrubTo(page, 0.3);
+  // When play is pressed — a plain play, no jump
+  await toolbar(page).locator('.audio-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+  // Then it plays from where the playhead was, and stops AT the end mark — not before it,
+  // not past it, and not rewound to the start
+  await waitPaused(page);
+  const a = await audioEl(page);
+  expect(a.paused).toBe(true);
+  expect(a.t).toBeGreaterThanOrEqual(0.95);
+  expect(a.t).toBeLessThan(1.1);
+});
+
+test('jump-to-start while playing keeps playing and still stops at the end mark', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 0.5s..1.0s, playing from inside the range
+  // (0.6s: the end mark stops every play, so a play from past it would stop at once)
+  await dropInteractedClip(page, pinboard);
+  await scrubTo(page, 0.25);
+  await page.keyboard.press('Home');
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('End');
+  await scrubTo(page, 0.3);
   await toolbar(page).locator('.audio-tb-play').click();
   await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
   // When the jump button is pressed

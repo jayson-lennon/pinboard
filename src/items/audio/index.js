@@ -1,9 +1,9 @@
 // Audio item. A wavesurfer.js waveform over a hidden <audio> element, with ONE region that
-// IS the item's start/end marks (drag its handles to set them). Play is range-blind: it plays
-// from the playhead wherever a scrub or a stop left it. The jump button only moves the
-// playhead to the start mark — it never starts or stops playback. A jump while playing keeps
-// the end-stop armed: when an end mark is set and playback reaches it, it STOPS without
-// rewinding.
+// IS the item's start/end marks (drag its handles to set them). Play starts from the
+// playhead wherever a scrub or a stop left it. The jump button only moves the playhead to
+// the start mark and never changes whether the item is playing. The playhead always stops
+// at the end of an audio track, and always stops when it reaches the range's end mark; it
+// is never rewound by either.
 //
 // Every interactive surface — seek, scrub, the region's handles, the toolbar, the mark keys —
 // is live only while the item is interacted; otherwise the waveform is a still picture.
@@ -145,8 +145,8 @@ export async function mount(item, ctx = {}) {
   let interact = false;
   let applying = false;
   let mode = 'idle';            // idle | playing
-  // The end-stop watch: true only after a jump while playing, so plain play stays
-  // range-blind. Cleared the moment playback stops for any reason.
+  // The end-stop watch: armed by every play and kept across a jump while playing. Cleared
+  // the moment playback stops for any reason.
   let stopArmed = false;
   let stopTimer = null;
   let colors = themeColors();
@@ -235,7 +235,7 @@ export async function mount(item, ctx = {}) {
     requestAnimationFrame(measure);
   }
 
-  // ---------- playback: play is range-blind; only a jump arms the end-stop ----------
+  // ---------- playback ----------
   function seekTo(t) {
     if (ws && ready) ws.setTime(t); else { try { audio.currentTime = t; } catch { /* not ready */ } }
   }
@@ -243,13 +243,14 @@ export async function mount(item, ctx = {}) {
     mode = 'playing';
     const p = (ws && ready ? ws.play() : audio.play());
     p?.catch(() => { /* autoplay blocked: stays paused */ });
-    // Plain play is range-blind: it never arms the end-stop (only a jump while playing does).
+    // Play starts from the playhead, and the end mark still stops it: the watch is armed
+    // for every play, and a jump while playing keeps it.
+    armStop();
     tb.sync();
   }
   // Jump the playhead to the start mark. It is a SEEK and nothing else: it never starts or
   // stops playback. While playing, the end-stop stays armed — a jump is a scrub by another
-  // name, and a scrub during play keeps the "stop at the end mark" watch. While paused, the
-  // playhead simply lands on the mark.
+  // name. While paused, the playhead simply lands on the mark.
   function jumpToStart() {
     seekTo(item.start ?? 0);
     if (!audio.paused) armStop();
@@ -260,11 +261,17 @@ export async function mount(item, ctx = {}) {
     mode = 'idle';
     tb.sync();
   }
-  // Stop at the end mark while the watch is armed, without rewinding. The watch is armed
-  // ONLY by a jump while playing — plain play is range-blind (it plays through the end mark
-  // from wherever the playhead is). timeupdate fires at ~4 Hz, so poll while it matters.
+  // Stop at the end mark while the watch is armed, without rewinding. Armed by every play
+  // and kept across a jump while playing; cleared by pause and by the clip's end.
+  // timeupdate fires at ~4 Hz, so poll while it matters.
   function checkEnd() {
     if (!stopArmed || item.end == null) return;
+    // A play that has not started yet (the element is still resolving its play() promise)
+    // cannot be paused: a pause() in that window cancels the pending play, fires `pause`,
+    // which clears this watch, and then playback proceeds anyway. Wait for the element to
+    // report playing before the end mark is consulted. A seek in flight is the same wait:
+    // currentTime is stale until it lands, so a check mid-seek reads the wrong position.
+    if (audio.paused || audio.seeking) return;
     const t = audio.currentTime;
     if (t >= item.end - 0.02) {
       if (ws && ready) ws.pause(); else audio.pause();
