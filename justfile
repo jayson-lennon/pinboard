@@ -97,8 +97,9 @@ e2e-one SPEC GREP="" FF="":
     grep_args=()
     if [[ -n '{{GREP}}' ]]; then grep_args=(--grep '{{GREP}}'); fi
     # FF=1 (a recipe argument, not an env var: `just e2e-one <spec> <grep> FF=1`) runs the
-    # Firefox project only; see playwright.config.mjs.
-    if [[ -n '{{FF}}' ]]; then grep_args+=(--project=firefox); fi
+    # Firefox project only; otherwise the run is Chromium, like every default run. Without
+    # --project at all Playwright would run BOTH projects for a matching spec.
+    if [[ -n '{{FF}}' ]]; then grep_args+=(--project=firefox); else grep_args+=(--project=chromium); fi
     scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
     echo '==> e2e-one green'
 

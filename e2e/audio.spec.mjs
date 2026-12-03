@@ -47,14 +47,16 @@ test('a dropped audio file becomes an audio item with a waveform and metadata lo
   // Given an empty board
   // When a wav is dropped
   await dropClip(page, pinboard);
-  // Then there is a hidden audio element with metadata, paused, marks 0/null, a 640x360 box, and wavesurfer drew a waveform
+  // Then there is a hidden audio element with metadata, paused, marks 0/null, a 500x80 box, and wavesurfer drew a waveform
   const a = await audioEl(page);
   expect(a.ready).toBeGreaterThanOrEqual(1);
   expect(a.paused).toBe(true);
   expect(a.duration).toBeCloseTo(2, 1);
-  expect(await model(page)).toMatchObject({ start: 0, end: null, w: 640, h: 360 });
-  // And wavesurfer painted its waveform (two stacked canvases in its shadow root: the wave and the progress layer)
-  expect(await page.locator('.item-audio-wrap canvas').count()).toBe(2);
+  expect(await model(page)).toMatchObject({ start: 0, end: null, w: 500, h: 80 });
+  // And wavesurfer painted its waveform (two stacked canvases in its shadow root: the wave and
+  // the progress layer). The paint lands after the peaks decode — a later event than the
+  // element's metadata under load — so wait on the canvases, never on a clock.
+  await expect(page.locator('.item-audio-wrap canvas')).toHaveCount(2, { timeout: 8000 });
   expect(await page.locator('.item-audio-bar.on').count()).toBe(0);
 });
 
@@ -68,6 +70,30 @@ test('the audio item persists to board.json as type audio with its src under med
   const it = pinboard.savedBoard().tabs[0].items.find((i) => i.type === 'audio');
   expect(it.src).toMatch(/^media\/.*\.wav$/);
   expect(it).toMatchObject({ start: 0, end: null });
+});
+
+// The audio item's import size is the 500x80 strip, and the corner-grip double-click is the
+// one-gesture way back to it after a resize — for an audio item as for any other.
+test('double-clicking a corner grip after a resize restores the audio item to 500x80', async ({ page, pinboard }) => {
+  // Given a dropped audio item, selected and resized larger by a grip drag
+  const id = await dropClip(page, pinboard);
+  await selectItem(page, id);
+  const geom = () => page.evaluate((id) => { const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id); return { w: it.w, h: it.h }; }, id);
+  const grip = () => page.locator(`.item[data-id="${id}"] [data-handle="se"]`).boundingBox();
+  const g = await grip();
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2 + 150, g.y + g.height / 2 + 150, { steps: 6 });
+  await page.mouse.up();
+  const resized = await geom();
+  expect(resized.w).toBeGreaterThan(500);
+  // When the SE grip is double-clicked
+  const g2 = await grip();
+  await page.mouse.dblclick(g2.x + g2.width / 2, g2.y + g2.height / 2);
+  // Then the box is the import strip again
+  const reset = await geom();
+  expect(reset.w).toBeCloseTo(500, 0);
+  expect(reset.h).toBeCloseTo(80, 0);
 });
 
 test('a non-interacted audio item shows no toolbar', async ({ page, pinboard }) => {
@@ -127,21 +153,24 @@ test('the range is a translucent tint distinct from the playhead', async ({ page
     const sr = document.querySelector('.item-audio-wrap [part="wave"]').shadowRoot;
     const body = sr.querySelector('[part~="region"]');
     const l = sr.querySelector('[part~="region-handle-left"]');
-    const cursor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    const root = getComputedStyle(document.documentElement);
     return {
       region: getComputedStyle(body).backgroundColor,
       handle: getComputedStyle(l).borderLeftColor,
-      accent: cursor,
+      accent: root.getPropertyValue('--accent').trim(),
+      green: root.getPropertyValue('--timer-green').trim(),
     };
   });
-  // Then the range body is translucent (the waveform shows through), and the playhead's accent
-  // colour is not what the body is painted in — the handles, though, are the accent
+  // Then the range body is translucent (the waveform shows through) and is not the playhead's
+  // colour — and the handles are the theme's status green, never the playhead's accent: the
+  // playhead is the one line the eye must find, and a handle sharing its colour hid it
   const m = /rgba?\(([^)]+)\)/.exec(c.region);
   expect(m, 'region background is a colour').not.toBeNull();
   const parts = m[1].split(',').map((x) => parseFloat(x));
   expect(parts.length === 4 ? parts[3] : 1).toBeLessThan(0.5);
   expect(c.region).not.toBe(c.accent);
-  expect(c.handle).toBe(rgbOf(c.accent));
+  expect(c.handle).toBe(rgbOf(c.green));
+  expect(c.handle).not.toBe(rgbOf(c.accent));
 });
 
 function rgbOf(css) {
@@ -374,6 +403,7 @@ test('a region-handle drag rewrites the marks and one undo restores them', async
   await scrubTo(page, 0.25);
   await page.keyboard.press('Home');
   const before = await model(page);
+  const t0 = (await audioEl(page)).t;
   // When the region's start handle is dragged right by a quarter of the waveform
   const wrap = await page.locator('.item-audio-wrap').boundingBox();
   // (wavesurfer renders in an open shadow root, which Playwright's CSS pierces; the `part`
@@ -383,13 +413,125 @@ test('a region-handle drag rewrites the marks and one undo restores them', async
   await page.mouse.down();
   await page.mouse.move(wrap.x + wrap.width * 0.6, handle.y + handle.height / 2, { steps: 6 });
   await page.mouse.up();
-  // Then the start mark moved to near 60% of the clip
+  // Then the start mark moved to near 60% of the clip, and the playhead stayed where it was:
+  // a handle is the one place a drag resizes rather than scrubs
   const after = await model(page);
   expect(after.start).toBeGreaterThan(before.start + 0.5);
+  expect((await audioEl(page)).t).toBeCloseTo(t0, 2);
   // And one undo puts it back (after leaving interact — the item owns the keyboard while interacted)
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
   expect((await model(page)).start).toBeCloseTo(before.start, 2);
+});
+
+// The range's body is transparent to the pointer: only its handles are grabbable. A drag that
+// starts INSIDE the range is a scrub like any other — it was swallowed by the region element
+// before, which sat above the waveform with pointer-events:all.
+test('a drag starting inside the range moves the playhead and leaves the marks alone', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range from 25% to 75% of the clip
+  await dropInteractedClip(page, pinboard);
+  await scrubTo(page, 0.25);
+  await page.keyboard.press('Home');
+  await scrubTo(page, 0.75);
+  await page.keyboard.press('End');
+  const before = await model(page);
+  // When the pointer presses inside the range at 40% and drags to 60%
+  const wrap = await page.locator('.item-audio-wrap').boundingBox();
+  const y = wrap.y + wrap.height / 2;
+  await page.mouse.move(wrap.x + wrap.width * 0.4, y);
+  await page.mouse.down();
+  await page.mouse.move(wrap.x + wrap.width * 0.6, y, { steps: 6 });
+  await page.mouse.up();
+  // Then the playhead followed the drag to about 60% — wavesurfer applies a paused drag's
+  // seek after a 200ms debounce, so wait on the position, never on a clock
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); const f = a.currentTime / a.duration; return f > 0.5 && f < 0.7; }, null, { timeout: 5000 });
+  // And the marks did not move: the drag was a scrub, not a resize
+  const after = await model(page);
+  expect(after.start).toBeCloseTo(before.start, 2);
+  expect(after.end).toBeCloseTo(before.end, 2);
+});
+
+// ---------- the range's length label ----------
+// The range shows end minus start as a dark translucent pill at its bottom-right, in the
+// toolbar's own time format. The label lives in wavesurfer's shadow root; Playwright's CSS
+// pierces it, and `part` carries two tokens, so match the token.
+const rangeLabel = (page) => page.locator('.item-audio-wrap [part="wave"] [part~="region-content"]').first();
+// Set a closed range by scrubbing to two fractions and pressing the mark keys, then wait
+// for the range to be painted (it lands after the waveform decodes, under load).
+async function setRange(page, fromFrac, toFrac) {
+  await scrubTo(page, fromFrac);
+  await page.keyboard.press('Home');
+  await scrubTo(page, toFrac);
+  await page.keyboard.press('End');
+  await expect(page.locator('.item-audio-wrap [part~="region"]').first()).toHaveCount(1);
+}
+const fmt = (t) => { const s = Math.max(0, t); const m = Math.floor(s / 60); const sec = s % 60; return `${m}:${sec.toFixed(1).padStart(4, '0')}`; };
+
+test('the range shows its length as a dark label at its bottom-right', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range from 25% to 75% of the clip
+  await dropInteractedClip(page, pinboard);
+  await setRange(page, 0.25, 0.75);
+  const { start, end } = await model(page);
+  // When the label and its range are measured on screen
+  await expect(rangeLabel(page)).toHaveCount(1);
+  const lbl = await rangeLabel(page).evaluate((el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height, bg: cs.backgroundColor, display: cs.display }; });
+  const reg = await page.locator('.item-audio-wrap [part~="region"]').first().evaluate((el) => el.getBoundingClientRect().toJSON());
+  // Then it reads end minus start in the toolbar's format
+  expect(lbl.text).toBe(fmt(end - start));
+  // And it sits inside the range at its bottom-right corner, within a few pixels
+  expect(lbl.x).toBeGreaterThanOrEqual(reg.x);
+  expect(lbl.x + lbl.w).toBeLessThanOrEqual(reg.x + reg.width);
+  expect(lbl.y + lbl.h).toBeLessThanOrEqual(reg.y + reg.height);
+  expect(reg.x + reg.width - (lbl.x + lbl.w)).toBeLessThan(8);
+  expect(reg.y + reg.height - (lbl.y + lbl.h)).toBeLessThan(8);
+  // And it is dark and translucent
+  expect(lbl.bg).toMatch(/^rgba\(0, 0, 0, 0\.\d+\)$/);
+});
+
+test('a handle drag updates the range label live, before the drag ends', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range from 25% to 75%, and its label's text
+  await dropInteractedClip(page, pinboard);
+  await setRange(page, 0.25, 0.75);
+  const before = await rangeLabel(page).textContent();
+  // When the end handle is dragged left to the middle of the waveform — and NOT yet released
+  const wrap = await page.locator('.item-audio-wrap').boundingBox();
+  const handle = await page.locator('.item-audio-wrap [part~="region-handle-right"]').first().boundingBox();
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(handle.x + handle.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(wrap.x + wrap.width * 0.5, y, { steps: 6 });
+  // Then the label already changed mid-drag: the number follows the handle, not the release
+  await expect(rangeLabel(page)).not.toHaveText(before);
+  await page.mouse.up();
+  // And after release the label reads exactly the model's end minus start
+  const { start, end } = await model(page);
+  await expect(rangeLabel(page)).toHaveText(fmt(end - start));
+});
+
+test('a range too narrow for its label hides the label', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 120ms wide: 30px of the 500px waveform, narrower than the pill
+  const id = await dropInteractedClip(page, pinboard);
+  await page.evaluate((i) => document.getElementById('app').__pinboard.board.views.get(i).setMarks(1, 1.12, 'test range'), id);
+  await expect(page.locator('.item-audio-wrap [part~="region"]').first()).toHaveCount(1);
+  // When the label's display is read after layout (poll: the view fits the label a frame or two
+  // after the range is attached)
+  await expect(rangeLabel(page)).toHaveCount(1);
+  await expect.poll(async () => rangeLabel(page).evaluate((el) => getComputedStyle(el).display), { timeout: 4000 }).toBe('none');
+  const display = await rangeLabel(page).evaluate((el) => getComputedStyle(el).display);
+  // Then it is not shown: a pill wider than its range would cover waveform it does not describe
+  expect(display).toBe('none');
+});
+
+test('a start-only range shows no length label', async ({ page, pinboard }) => {
+  // Given an interacted audio item with only a start mark
+  await dropInteractedClip(page, pinboard);
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('Home');
+  await expect(page.locator('.item-audio-wrap [part~="region"]').first()).toHaveCount(1);
+  // When the shadow root is searched for a label element
+  const n = await rangeLabel(page).count();
+  // Then there is none: an open-ended range has no length to show
+  expect(n).toBe(0);
 });
 
 test('a file the browser cannot decode falls back to a flat bar, and the same element still plays', async ({ page, pinboard }) => {
@@ -429,17 +571,23 @@ test('the waveform takes its colours from the theme and follows a theme change',
   await page.waitForFunction(() => document.querySelector('audio.item-audio-media')?.readyState >= 1, null, { timeout: 8000 });
   const id = (await model(page)).id;
   await interactItem(page, id);
-  await scrubTo(page, 0.5);
+  await scrubTo(page, 0.25);
   await page.keyboard.press('Home');
+  await scrubTo(page, 0.75);
+  await page.keyboard.press('End');
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
   const regionBg = () => page.evaluate(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return getComputedStyle(host.shadowRoot.querySelector('[part~="region"]')).backgroundColor; });
+  const handleColor = () => page.evaluate(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return getComputedStyle(host.shadowRoot.querySelector('[part~="region-handle-left"]')).borderLeftColor; });
   // The region is drawn once the waveform has decoded — under load that is after the mark is
   // in the model — so wait on the element, never on a clock.
   await page.waitForFunction(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return !!host?.shadowRoot?.querySelector('[part~="region"]'); }, null, { timeout: 8000 });
   const before = await regionBg();
+  const handleBefore = await handleColor();
   // When the mode is flipped to light
   await page.click('.mode-btn');
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
-  // Then the region's colour changed with it
+  // Then the region's colour changed with it, and so did the handles' — both are theme colours
+  // read live through the wrap's variables, never re-applied by the view
   await expect.poll(regionBg, { timeout: 4000 }).not.toBe(before);
+  await expect.poll(handleColor, { timeout: 4000 }).not.toBe(handleBefore);
 });

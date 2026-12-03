@@ -10,15 +10,7 @@
 // clearMarks(), jumpToStart() }. `mark`/`clearMarks` are the very functions the mark keys call, so a button press
 // and a key press share one history path. This module never touches the model itself.
 // Pure at import: nothing here touches the DOM until mountAudioToolbar() is called.
-const fmt = (t) => {
-  if (!Number.isFinite(t)) return '0:00.0';
-  const s = Math.max(0, t);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  if (h) return `${h}:${String(m).padStart(2, '0')}:${String(Math.floor(sec)).padStart(2, '0')}`;
-  return `${m}:${sec.toFixed(1).padStart(4, '0')}`;
-};
+import { fmt } from './format.js';
 
 export function mountAudioToolbar(api) {
   const el = document.createElement('div');

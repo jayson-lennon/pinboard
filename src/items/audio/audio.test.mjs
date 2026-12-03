@@ -88,13 +88,13 @@ test('mime tolerates a file with no MIME type at all', () => {
 
 // ---------- size ----------
 
-test('a new audio item is a fixed 640x360, never sized from the file', () => {
+test('a new audio item is a fixed 500x80 strip, never sized from the file', () => {
   // Given the audio contract.
   // When creating an item's size.
   const size = audio.create();
 
   // Then it is the fixed landscape size, like a video's.
-  assert.deepEqual(size, { w: 640, h: 360 });
+  assert.deepEqual(size, { w: 500, h: 80 });
 });
 
 test('a new audio item starts at 0 with no end mark', () => {

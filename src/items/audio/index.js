@@ -13,6 +13,7 @@
 // dynamically — so this module never drags the library into the unit tier.
 import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 import { mountAudioToolbar } from './toolbar.js';
+import { fmt } from './format.js';
 
 export const type = 'audio';
 export const extensions = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'weba'];
@@ -35,13 +36,19 @@ export const serialize = fields.serialize;
 export const copy = fields.copy;
 export const controls = CAPTURE_CONTROLS;
 
-export const initialSize = () => ({ w: 640, h: 360 });
+// A waveform is a strip: wide and short, the shape the user sized their own audio items to.
+// The corner-grip double-click restores this as the import size.
+export const initialSize = () => ({ w: 500, h: 80 });
 
 // A new item of this type from an imported file: a fixed size, never read from the file.
 export const create = () => initialSize();
 
 // A new audio item starts at 0 and has no end mark.
 export const defaults = () => ({ start: 0, end: null });
+
+// The range label's horizontal breathing room on top of its text, in px, when deciding
+// whether the range is wide enough to show it.
+const LABEL_PADDING = 8;
 
 // The Home / End keys are the audio item's own: they set the marks from the playhead. They
 // are handled on the item's element and are in no key table — an interacted item owns the
@@ -100,7 +107,10 @@ function themeColors() {
     progress: accent,
     cursor: accent,
     region: tint(v('--fg', '#808080'), 0.2),
-    handle: accent,
+    // The handles are NOT the accent: the playhead is. The theme's status green reads as
+    // "marked", sits far from the accent in every shipped theme, and — unlike the foreground —
+    // is mid-saturation enough to be a grip rather than a warning. Optional on a theme.
+    handle: v('--timer-green', '#9ed072'),
   };
 }
 
@@ -129,6 +139,7 @@ export async function mount(item, ctx = {}) {
   let ws = null;
   let regions = null;
   let region = null;
+  let label = null;
   let ready = false;
   let failed = false;
   let interact = false;
@@ -139,8 +150,10 @@ export async function mount(item, ctx = {}) {
   let stopArmed = false;
   let stopTimer = null;
   let colors = themeColors();
-  // The range's fill is painted by board.css through this variable (see the theme handler).
+  // The range's fill and its handles are painted by board.css through these variables (see
+  // the theme handler).
   wrap.style.setProperty('--audio-region', colors.region);
+  wrap.style.setProperty('--audio-handle', colors.handle);
 
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
   // It is built before the functions it calls are declared: they are hoisted, and the toolbar
@@ -181,17 +194,45 @@ export async function mount(item, ctx = {}) {
       const start = Math.min(item.start ?? 0, duration);
       const end = item.end != null ? Math.min(item.end, duration) : duration;
       if (region) region.remove();
+      // The range's length, shown inside the range at its bottom-right. A start-only mark has
+      // an open end and so no length to show; a degenerate range (a marker) has none worth
+      // showing. The label is an ELEMENT the plugin mounts inside the range and tags
+      // part="region-content", so board.css styles it across the shadow boundary; the pill's
+      // pointer-events is none so a press on it scrubs like any press on the body.
+      const closed = item.end != null && end - start >= 0.05;
+      label = closed ? document.createElement('span') : null;
+      if (label) { label.className = 'audio-range-len'; label.textContent = fmt(end - start); }
       region = regions.addRegion({
         start, end,
         color: colors.region,
         drag: false,                  // the body does not move; only the handles set the marks
         resizeStart: true,
         resizeEnd: item.end != null,  // a start-only mark has an open end
-        content: '',
+        content: label ?? '',
       });
     } finally {
       applying = false;
     }
+    fitLabel();
+  }
+
+  // Show the label only when the range is wide enough to hold it: a label wider than its
+  // range would cover waveform it does not describe. Measured after layout — offsetWidth is
+  // 0 until the element is in the shadow DOM and positioned — so this runs a frame later,
+  // and is safe to call on every update (idempotent, no model write).
+  function fitLabel() {
+    if (!label || !region?.element) return;
+    let tries = 0;
+    const measure = () => {
+      if (!label || !region?.element) return;
+      const regionW = region.element.getBoundingClientRect().width;
+      // The plugin appends a new region's element on a zero-second timeout, so for a frame
+      // or two it has no layout: wait on a real width, not on a clock, and give up quietly.
+      if (regionW === 0 && tries++ < 30) { requestAnimationFrame(measure); return; }
+      const need = label.offsetWidth + LABEL_PADDING;
+      label.style.display = regionW >= need ? '' : 'none';
+    };
+    requestAnimationFrame(measure);
   }
 
   // ---------- playback: play is range-blind; only a jump arms the end-stop ----------
@@ -254,7 +295,7 @@ export async function mount(item, ctx = {}) {
     if (failed) return;
     failed = true;
     try { ws?.destroy(); } catch { /* ignore */ }
-    ws = null; regions = null; region = null;
+    ws = null; regions = null; region = null; label = null;
     bar.classList.add('on');
     applyInteract();
   }
@@ -324,6 +365,13 @@ export async function mount(item, ctx = {}) {
     });
     ws.on('error', fail);
     ws.on('timeupdate', checkEnd);
+    // The number follows the handle while it is dragged (region-update fires per move);
+    // the model is written once at the end (region-updated), as before.
+    regions.on('region-update', (r) => {
+      if (applying || !label || r !== region) return;
+      label.textContent = fmt(Math.max(0, r.end - r.start));
+      fitLabel();
+    });
     regions.on('region-updated', (r) => {
       if (applying) return;
       const end = item.end != null || r.end < (ws.getDuration() - 0.01) ? r.end : null;
@@ -372,9 +420,10 @@ export async function mount(item, ctx = {}) {
     colors = themeColors();
     if (ws && ready) ws.setOptions({ waveColor: colors.wave, progressColor: colors.progress, cursorColor: colors.cursor });
     // The range body and handles are coloured by board.css through var(--audio-region) and
-    // var(--accent) — !important over wavesurfer's inline paint — so a theme change only
-    // has to refresh this one variable on the wrap; the handles follow var(--accent) live.
+    // var(--audio-handle) — !important over wavesurfer's inline paint — so a theme change
+    // only has to refresh the two variables on the wrap; both follow the theme live.
     wrap.style.setProperty('--audio-region', colors.region);
+    wrap.style.setProperty('--audio-handle', colors.handle);
   }) : null;
 
   applyInteract();
