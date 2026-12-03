@@ -331,7 +331,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (keys) A video item's `,` and `.` step one frame while it is interacted, with no on-screen buttons. BECAUSE: the user wants frame stepping as keys only.
 - (items) A video item stores the frame rate the server measured with ffprobe at import. BECAUSE: `,` and `.` must step exactly one frame.
 - (items) A video item with no stored frame rate steps a thirtieth of a second. BECAUSE: a missing tool must never block an import.
-- (server) The server runs ffprobe on an imported video and never fails the import when it cannot. BECAUSE: the frame rate is a nicety, not a precondition for the item.
+- (server) The server runs ffprobe and ffmpeg on an imported video, never failing the import when either cannot. BECAUSE: the frame rate and thumbnails are niceties, not preconditions for the item.
 - (items) Video and audio keep separate range implementations: video's on a seek strip, audio's on a waveform. BECAUSE: the two differ enough to warrant separate versions.
 - (items) A new video imports at its file's aspect, with the longer side at most 1280. BECAUSE: a fixed landscape box puts black bars on a portrait video.
 - (items) A video scrub seeks at most every fifty milliseconds and never stacks a seek. BECAUSE: a queue of seeks leaves the picture seconds behind the thumb.
+- (items) A video's thumbnail strip arrives after import, by a background job, and is absent until then. BECAUSE: the video must reach the board before its thumbnails exist.
+- (server) A video's thumbnail sheet is looked up by media path, never by job id. BECAUSE: a reload or a de-duplicated drop must find a finished sheet as done.
+- (items) A video adopts its thumbnail strip as a normalisation, never as an undo entry. BECAUSE: undo must not strip the previews off a video the user did not touch.

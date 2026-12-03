@@ -430,3 +430,106 @@ test('serialize writes no fps key for an unknown rate, so an older board round-t
   // Then there is no fps key at all — never a "fps": null line
   assert.equal('fps' in video.serialize({ start: 0, end: null }), false);
 });
+
+// ---------- the thumbnail sheet's contract ----------
+
+const SHEET = { strip: 'media/c.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripH: 90 };
+
+test('normalize keeps a complete thumbnail sheet', () => {
+  // Given a video item with all six sheet fields, sane
+  // When normalising
+  const out = video.normalize({ start: 1, ...SHEET });
+  // Then every field is kept, exactly
+  assert.equal(out.strip, SHEET.strip);
+  assert.equal(out.stripCols, 10);
+  assert.equal(out.stripRows, 2);
+  assert.equal(out.stripSecs, 0.5);
+  assert.equal(out.stripCount, 12);
+  assert.equal(out.stripH, 90);
+});
+
+test('normalize drops the whole sheet when its path is empty', () => {
+  // Given a sheet whose path is the empty string
+  // When normalising
+  const out = video.normalize({ ...SHEET, strip: '' });
+  // Then no sheet field survives: a half-described sheet is no sheet
+  assert.equal('strip' in out, false);
+  assert.equal('stripCols' in out, false);
+  assert.equal('stripH' in out, false);
+});
+
+test('normalize drops the whole sheet when a count is zero', () => {
+  // Given a sheet whose column count is zero
+  // When normalising
+  const out = video.normalize({ ...SHEET, stripCols: 0 });
+  // Then no sheet field survives
+  assert.equal('strip' in out, false);
+});
+
+test('normalize drops the whole sheet when an interval is NaN', () => {
+  // Given a sheet whose interval is not a number
+  // When normalising
+  const out = video.normalize({ ...SHEET, stripSecs: NaN });
+  // Then no sheet field survives
+  assert.equal('strip' in out, false);
+});
+
+test('serialize writes the six sheet fields, in order, only when there is a sheet', () => {
+  // Given a video item with a sheet
+  // When serialising
+  const out = video.serialize({ type: 'video', src: 'media/c.mp4', start: 0, end: null, ...SHEET });
+  // Then the six follow the marks, in the order the item stores them
+  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripH']);
+});
+
+test('serialize writes no sheet field for a video without one', () => {
+  // Given a video item with no sheet
+  // When serialising
+  const out = video.serialize({ type: 'video', src: 'media/c.mp4', start: 0, end: null });
+  // Then no strip key appears — a board saved before sheets existed round-trips byte-identically
+  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), []);
+});
+
+// ---------- the hover card's maths ----------
+
+test('thumbIndex picks the bucket a position falls in', () => {
+  // Given 120 thumbs five seconds apart
+  // When asking which one shows 300 seconds
+  // Then it is the sixtieth
+  assert.equal(video.thumbIndex(300, 5, 120), 60);
+});
+
+test('thumbIndex clamps a position past the last thumb', () => {
+  // Given 120 thumbs five seconds apart
+  // When asking about a position beyond them all
+  // Then it is the last one, never off the sheet
+  assert.equal(video.thumbIndex(999, 5, 120), 119);
+});
+
+test('thumbIndex answers the first thumb for the start', () => {
+  // Given 120 thumbs five seconds apart
+  // When asking about zero
+  // Then it is the first
+  assert.equal(video.thumbIndex(0, 5, 120), 0);
+});
+
+test('cardLeft keeps the card inside the item at its left edge', () => {
+  // Given the cursor at the item's left edge
+  // When the card is placed
+  // Then its left is the item's left, not half outside it
+  assert.equal(video.cardLeft(0, 0, 640, 160), 0);
+});
+
+test('cardLeft keeps the card inside the item at its right edge', () => {
+  // Given the cursor at the item's right edge
+  // When the card is placed
+  // Then its right edge is the item's right edge
+  assert.equal(video.cardLeft(640, 0, 640, 160), 480);
+});
+
+test('cardLeft centres the card on a cursor in the middle', () => {
+  // Given the cursor at the item's centre
+  // When the card is placed
+  // Then the card is centred on it
+  assert.equal(video.cardLeft(320, 0, 640, 160), 240);
+});

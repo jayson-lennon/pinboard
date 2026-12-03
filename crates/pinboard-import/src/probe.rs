@@ -13,7 +13,7 @@
 #![warn(missing_docs)]
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 
@@ -35,6 +35,36 @@ impl FrameRate {
     }
 }
 
+/// What one `ffprobe` call learns about a video file beyond its rate: the facts the
+/// thumbnail sheet needs, read in the same pass so the file is probed once per import.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoStream {
+    /// The stream's frame rate, when it has one.
+    pub rate: Option<FrameRate>,
+    /// The file's duration in seconds, when `ffprobe` reports one.
+    pub duration_s: Option<f64>,
+    /// The video stream's width in pixels.
+    pub width_px: u32,
+    /// The video stream's height in pixels.
+    pub height_px: u32,
+}
+
+/// A positive dimension `ffprobe` reports as a string of digits; anything else is zero.
+fn dimension(field: Option<&serde_json::Value>) -> u32 {
+    field
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| raw.parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+/// A positive, finite duration `ffprobe` reports, in seconds; anything else is `None`.
+fn duration_of(field: Option<&serde_json::Value>) -> Option<f64> {
+    field
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+}
+
 /// Parse an `ffprobe` rate: a `"numerator/denominator"` fraction such as `"30000/1001"`.
 ///
 /// `Some` only for a positive, finite rate. `ffprobe` reports `"0/0"` for a stream with no
@@ -51,7 +81,8 @@ pub fn parse_rate(raw: &str) -> Option<FrameRate> {
 /// `avg_frame_rate` is what a variable-rate stream actually plays at; `r_frame_rate` is the
 /// container's nominal rate and the fallback when the average is `"0/0"`. A reply with no
 /// video stream, or JSON of another shape, is no rate.
-pub fn rate_from_probe(json: &str) -> Option<FrameRate> {
+#[cfg(test)]
+fn rate_from_probe(json: &str) -> Option<FrameRate> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let stream = value.get("streams")?.as_array()?.first()?;
     let field = |name: &str| stream.get(name)?.as_str().and_then(parse_rate);
@@ -71,41 +102,58 @@ fn search_path_for(search_path: Option<&OsStr>) -> Option<OsString> {
     )
 }
 
-/// Find `ffprobe` on `search_path` (`None` is the process `PATH`) and ask it the file's rate.
+/// Read the whole video stream out of `ffprobe`'s JSON: its rate, the file's duration, and
+/// its pixel size. A reply with no video stream, or JSON of another shape, is no stream.
+pub fn stream_from_probe(json: &str) -> Option<VideoStream> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let stream = value.get("streams")?.as_array()?.first()?;
+    let rate = |name: &str| stream.get(name)?.as_str().and_then(parse_rate);
+    Some(VideoStream {
+        rate: rate("avg_frame_rate").or_else(|| rate("r_frame_rate")),
+        duration_s: duration_of(value.get("format").and_then(|f| f.get("duration"))),
+        width_px: dimension(stream.get("width")),
+        height_px: dimension(stream.get("height")),
+    })
+}
+
+/// Ask `ffprobe` everything one import needs of a video: its rate, its duration, its size.
 ///
-/// Every failure is `None` with one warning: the tool absent, the spawn refused, the probe
-/// timing out, a non-zero exit, or output with no rate. The import that called this goes on.
-pub async fn probe_fps(file: &Path, search_path: Option<&OsStr>) -> Option<FrameRate> {
-    // `which_in`'s own `None` does NOT mean "the process PATH" — it means an empty list, and
-    // only the cwd is searched. Resolve it here so the two callers (production with None, the
-    // tests with an injected directory) go through the identical lookup.
-    let bin = match which::which_in("ffprobe", search_path_for(search_path), "/") {
-        Ok(bin) => bin,
+/// Every failure is `None` with one warning, exactly as [`probe_fps`]. The fields asked for
+/// are a superset of that probe's, so one call serves both the frame rate on the reply and
+/// the geometry of the thumbnail sheet.
+pub async fn probe_stream(file: &Path, search_path: Option<&OsStr>) -> Option<VideoStream> {
+    let bin = find_ffprobe(search_path)?;
+    let output = run_ffprobe(&bin, file).await?;
+    if !output.status.success() {
+        tracing::warn!(code = ?output.status.code(), "ffprobe failed; video imported without a frame rate");
+        return None;
+    }
+    stream_from_probe(&String::from_utf8_lossy(&output.stdout)).or_else(|| {
+        tracing::warn!("ffprobe reported no video stream; video imported without one");
+        None
+    })
+}
+
+/// Resolve `ffprobe` on `search_path`, warning once when it is not there.
+fn find_ffprobe(search_path: Option<&OsStr>) -> Option<PathBuf> {
+    match which::which_in("ffprobe", search_path_for(search_path), "/") {
+        Ok(bin) => Some(bin),
         // "Not found" is the ordinary case on a machine without ffmpeg — the empty search
         // path of a test is the same answer — and it is why this returns Option, not Result.
         Err(
             which::Error::CannotFindBinaryPath | which::Error::CannotGetCurrentDirAndPathListEmpty,
         ) => {
             tracing::warn!("ffprobe not found; video imported without a frame rate");
-            return None;
+            None
         }
         Err(error) => {
             tracing::warn!(%error, "ffprobe lookup failed; video imported without a frame rate");
-            return None;
+            None
         }
-    };
-    let output = run_ffprobe(&bin, file).await?;
-    if !output.status.success() {
-        tracing::warn!(code = ?output.status.code(), "ffprobe failed; video imported without a frame rate");
-        return None;
     }
-    rate_from_probe(&String::from_utf8_lossy(&output.stdout)).or_else(|| {
-        tracing::warn!("ffprobe reported no frame rate; video imported without one");
-        None
-    })
 }
 
-/// Run `ffprobe` for the one stream's two rate fields, under the probe timeout.
+/// Run `ffprobe` for the stream's rate, size and the file's duration, under the probe timeout.
 async fn run_ffprobe(bin: &Path, file: &Path) -> Option<Output> {
     let cmd = tokio::process::Command::new(bin)
         .arg("-v")
@@ -113,7 +161,7 @@ async fn run_ffprobe(bin: &Path, file: &Path) -> Option<Output> {
         .arg("-select_streams")
         .arg("v:0")
         .arg("-show_entries")
-        .arg("stream=avg_frame_rate,r_frame_rate")
+        .arg("stream=avg_frame_rate,r_frame_rate,width,height:format=duration")
         .arg("-of")
         .arg("json")
         .arg(file)
@@ -141,7 +189,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{FrameRate, parse_rate, rate_from_probe, search_path_for};
+    use super::{FrameRate, parse_rate, rate_from_probe, search_path_for, stream_from_probe};
 
     fn rate(raw: &str) -> Option<f64> {
         parse_rate(raw).map(FrameRate::per_second)
@@ -241,5 +289,38 @@ mod tests {
 
         // Then there is no rate.
         assert!(rate.is_none());
+    }
+
+    #[rstest]
+    #[test]
+    fn stream_from_probe_reads_duration_and_size_beside_the_rate() {
+        // Given a probe reply carrying the rate, the pixel size and the file's duration.
+        let json = r#"{"streams":[{"avg_frame_rate":"25/1","r_frame_rate":"25/1","width":"1080","height":"1920"}],"format":{"duration":"6.000000"}}"#;
+
+        // When the stream is read.
+        let stream = stream_from_probe(json).expect("a stream");
+
+        // Then all three are there, so one call serves the rate and the sheet's geometry.
+        assert_eq!(stream.rate.map(FrameRate::per_second), Some(25.0));
+        assert_eq!(stream.width_px, 1080);
+        assert_eq!(stream.height_px, 1920);
+        assert_eq!(stream.duration_s, Some(6.0));
+    }
+
+    #[rstest]
+    #[test]
+    fn stream_from_probe_tolerates_a_reply_without_duration_or_size() {
+        // Given a probe reply with only the rate — the shape the fake in the integration
+        // tests answers, and what an odd container may report.
+        let json = r#"{"streams":[{"avg_frame_rate":"30000/1001","r_frame_rate":"600/1"}]}"#;
+
+        // When the stream is read.
+        let stream = stream_from_probe(json).expect("a stream");
+
+        // Then the rate is there and the rest is unknown rather than an error.
+        let rate = stream.rate.expect("a rate").per_second();
+        assert!((rate - 29.97).abs() < 0.01);
+        assert_eq!((stream.width_px, stream.height_px), (0, 0));
+        assert_eq!(stream.duration_s, None);
     }
 }

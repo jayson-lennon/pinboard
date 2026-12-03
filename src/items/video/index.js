@@ -28,26 +28,65 @@ export function frameStep(fps) { return 1 / (frameStep.fps(fps) ?? 30); }
 // on `frameStep` so the normaliser and the helper share one reading of "known".
 frameStep.fps = (fps) => { const n = Number(fps); return Number.isFinite(n) && n > 0 ? n : null; };
 
+// The thumbnail sheet's geometry as the item stores it: the `media/` path of the sheet, and
+// the numbers the player needs to cut one cell out of it. `interval` is the server's, in
+// milliseconds, so it round-trips as a whole number.
+const STRIP_KEYS = ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripH'];
+
+// The sheet's fields off a raw record, or null when any one of them is missing or unsane.
+// All-or-nothing: a half-described sheet is no sheet, since a wrong count or a missing path
+// would show the player the wrong frame, or nothing where a frame should be.
+function stripOf(v) {
+  const path = typeof v?.strip === 'string' && v.strip ? v.strip : null;
+  const pos = (x) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : null; };
+  const cols = pos(v?.stripCols), rows = pos(v?.stripRows), secs = pos(v?.stripSecs);
+  const count = pos(v?.stripCount), h = pos(v?.stripH);
+  if (!path || !cols || !rows || !secs || !count || !h) return null;
+  return { strip: path, stripCols: cols, stripRows: rows, stripSecs: secs, stripCount: count, stripH: h };
+}
+
 // Seconds, never negative, never NaN — the audio item's exact shape. `end` is null when
 // absent, empty, or not after `start`: a start mark alone is valid, the end mark is optional.
 // `fps` is the frame rate the server measured with ffprobe at import, null when it could not.
+// The thumbnail sheet's six fields are present together or absent together.
 function normalizeOwn(v) {
   const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
   const start = Math.max(0, num(v?.start, 0));
   let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
   if (end != null && end <= start) end = null;
-  return { start, end, fps: frameStep.fps(v?.fps) };
+  return { start, end, fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
 }
 // The capture field (`url`) rides along after the range: a video fetched from a web address
 // can be re-downloaded from the chip row.
-// `fps` is written only when known: a board saved before rates were stored round-trips
-// byte-identically (the same rule `importSize` follows), and a video that has a rate keeps it.
-const serializeOwn = (it) => { const out = { start: it.start ?? 0, end: it.end ?? null }; if (it.fps != null) out.fps = it.fps; return out; };
+// `fps` and the sheet's fields are written only when known: a board saved before they were
+// stored round-trips byte-identically (the same rule `importSize` follows).
+const serializeOwn = (it) => {
+  const out = { start: it.start ?? 0, end: it.end ?? null };
+  if (it.fps != null) out.fps = it.fps;
+  const sheet = stripOf(it);
+  if (sheet) for (const k of STRIP_KEYS) out[k] = sheet[k];
+  return out;
+};
 const fields = withCaptureFields({ normalize: normalizeOwn, serialize: serializeOwn });
 export const normalize = fields.normalize;
 export const serialize = fields.serialize;
 export const copy = fields.copy;
 export const controls = CAPTURE_CONTROLS;
+
+// Which thumbnail of a sheet shows the frame at `t` seconds: the bucket `t` falls in, clamped
+// to the sheet's last cell so a position past the final thumb never indexes off the sheet.
+export function thumbIndex(t, intervalSecs, count) {
+  if (!(intervalSecs > 0) || !(count > 0)) return 0;
+  return Math.min(Math.floor(t / intervalSecs), count - 1);
+}
+
+// Where the hover card's left edge goes: centred on the cursor, then clamped so the card
+// stays inside the item — never spilling onto the board at either end. Expressed in the
+// item's own coordinates, so the caller passes cursor and item edges on the same axis.
+export function cardLeft(cursorX, itemLeft, itemWidth, cardW) {
+  const min = itemLeft, max = itemLeft + Math.max(0, itemWidth - cardW);
+  return Math.max(min, Math.min(cursorX - cardW / 2, max));
+}
 
 // The longest side a new video is imported at: a larger file is scaled down to it, so a 4K
 // recording does not cover the whole board, while a small one is never scaled up.
@@ -210,7 +249,13 @@ export function mount(item, ctx = {}) {
   range.appendChild(label);
   track.append(buffer, fill, range, thumb, handleStart, handleEnd);
   strip.appendChild(track);
-  wrap.append(video, strip);
+  // ---------- the hover card: one cell of the thumbnail sheet, above the band ----------
+  // It exists from mount and stays hidden until the item has a sheet AND the pointer is over
+  // the band while interacted. Nothing is shown in its place before the sheet lands: a
+  // placeholder for a feature that may never arrive (no ffmpeg) would read as broken.
+  const card = document.createElement('div');
+  card.className = 'item-video-card';
+  wrap.append(video, strip, card);
 
   let interact = false;
   // The end-stop watch, armed by every play and cleared the moment playback stops for any
@@ -349,14 +394,18 @@ export function mount(item, ctx = {}) {
   // Move the thumb to a fraction of the file, from the pointer: the one writer of --p while
   // a scrub is active.
   const thumbTo = (frac) => { const d = duration(); if (d) strip.style.setProperty('--p', pct(frac)); };
+  track.addEventListener('pointerenter', (e) => showCardAt(fractionOf(e.clientX)));
+  track.addEventListener('pointermove', (e) => { if (!track.hasPointerCapture?.(e.pointerId)) showCardAt(fractionOf(e.clientX)); });
+  track.addEventListener('pointerleave', hideCard);
   track.addEventListener('pointerdown', (e) => {
     if (!interact) return;
     e.stopPropagation();
     track.setPointerCapture(e.pointerId);
     const f0 = fractionOf(e.clientX);
     thumbTo(f0);
+    showCardAt(f0);
     scrub.start(f0 * duration());
-    const move = (ev) => { const f = fractionOf(ev.clientX); thumbTo(f); scrub.move(f * duration()); };
+    const move = (ev) => { const f = fractionOf(ev.clientX); thumbTo(f); showCardAt(f); scrub.move(f * duration()); };
     const up = () => {
       track.removeEventListener('pointermove', move);
       track.removeEventListener('pointerup', up);
@@ -365,6 +414,10 @@ export function mount(item, ctx = {}) {
       scrub.release();
       drawStrip();
       tb.sync();
+      // Capture kept the moves flowing past the band's edge; now that it is released, a
+      // pointer outside the band must not leave the card up.
+      const r = track.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) hideCard();
     };
     track.addEventListener('pointermove', move);
     track.addEventListener('pointerup', up);
@@ -417,7 +470,51 @@ export function mount(item, ctx = {}) {
   dragHandle(handleEnd, 'end');
 
   // ---------- interaction is live only while interacted ----------
-  function applyInteract() { wrap.classList.toggle('live', interact); }
+  function applyInteract() { wrap.classList.toggle('live', interact); if (!interact) hideCard(); }
+
+  // ---------- the thumbnail sheet: adopt it when it lands, show one cell per hover ----------
+  // The sheet is a normalisation, never an undo step: the model is written and a change is
+  // emitted — the way the board's applyFit records an image's reported size — so Ctrl+Z can
+  // never strip the previews off a video the user did not touch. (patchItem would push one.)
+  function adoptStrip(geometry) {
+    if (!geometry?.path || disposed) return;
+    const cols = Number(geometry.cols), rows = Number(geometry.rows), interval = Number(geometry.interval);
+    const count = Number(geometry.count), h = Number(geometry.h); // the card's width is the sheet's, fixed in CSS
+    Object.assign(item, { strip: geometry.path, stripCols: cols, stripRows: rows, stripSecs: interval / 1000, stripCount: count, stripH: h });
+    delete item._stripJob;
+    emitChange();
+    applyStrip();
+  }
+  // Paint the card from the model: the sheet as a sprite, sized so one cell is the card.
+  function applyStrip() {
+    const sheet = stripOf(item);
+    if (!sheet) { card.style.backgroundImage = ''; card.style.removeProperty('--card-h'); hideCard(); return; }
+    card.style.backgroundImage = `url("${mediaUrl(sheet.strip)}")`;
+    card.style.backgroundSize = `${sheet.stripCols * 100}% ${sheet.stripRows * 100}%`;
+    card.style.setProperty('--card-h', `${sheet.stripH}px`);
+  }
+  function showCardAt(frac) {
+    const sheet = stripOf(item);
+    if (!interact || !sheet) return;
+    const i = thumbIndex(frac * duration(), sheet.stripSecs, sheet.stripCount);
+    const col = i % sheet.stripCols, row = Math.floor(i / sheet.stripCols);
+    card.style.backgroundPosition = `${-col * 100}% ${-row * 100}%`;
+    const wr = wrap.getBoundingClientRect(), tr = track.getBoundingClientRect();
+    // The card's width is the thumbnail's, scaled to the item (a thumbnail is a fraction of
+    // the item's width); its left is clamped inside the item, centred on the cursor.
+    const cardW = Math.min(sheet.stripCols && 160, tr.width);
+    card.style.left = `${cardLeft(tr.left - wr.left + frac * tr.width, 0, wr.width, cardW)}px`;
+    card.classList.add('show');
+  }
+  function hideCard() { card.classList.remove('show'); }
+  // At mount: a sheet already on the item, or one the server says is done, is adopted now;
+  // a running one — or no word at all, after a reload — is asked for by media path.
+  let disposed = false;
+  const sheet = stripOf(item);
+  if (sheet) applyStrip();
+  else if (item._stripJob?.status === 'done') adoptStrip(item._stripJob);
+  // The lookup is the import slice's, handed in by the board — a type never imports a slice.
+  else ctx.lookupStrip?.(item.src).then((g) => { if (g) adoptStrip(g); });
 
   // ---------- the element's own events ----------
   video.addEventListener('loadedmetadata', () => {
@@ -466,11 +563,13 @@ export function mount(item, ctx = {}) {
       return handleMarkKey(e, view, { changed: () => emitChange(), toast: (m) => ctx.toast?.(m) });
     },
     // After undo/redo the model is restored but the view is not re-mounted: follow it.
-    refresh() { applyMarks(); tb.sync(); },
+    refresh() { applyMarks(); applyStrip(); tb.sync(); },
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
+      disposed = true;
       if (stopTimer) cancelAnimationFrame(stopTimer);
       scrub.release();
+      hideCard();
       offTheme?.();
       tb.destroy();
       video.pause();

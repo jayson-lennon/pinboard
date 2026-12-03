@@ -376,6 +376,9 @@ export class Board {
       onTheme: (cb) => this.host.onTheme(cb),
       // A view's own keys (a player's mark keys) report through the same toast the board's do.
       toast: (msg) => this.host.toast(msg),
+      // The import slice's thumbnail-sheet lookup, by media path (a video adopts its sheet at
+      // mount). Read per mount, not at construction: import activates after the board.
+      lookupStrip: (src) => this.host.cell('strip')?.(src) ?? Promise.resolve(null),
     });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';

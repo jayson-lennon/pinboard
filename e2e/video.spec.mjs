@@ -3,15 +3,22 @@
 // marks persisting. Every test drops its own video.
 import { test, expect, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds.mp4', import.meta.url)) };
 // A portrait file (720×1280, 25 fps, 2 s): a new video must import at its real aspect.
 const PORTRAIT = { name: 'portrait.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/portrait.mp4', import.meta.url)) };
+// A thumbnail sheet: 10 columns × 2 rows of 160×90 cells, each a distinct colour, exactly the
+// shape the server renders (160 wide, 120 thumbs at most). Seeded beside a video, it lets the
+// hover card be tested without a render.
+const SHEET = { name: 'six-seconds.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-10x2.jpg', import.meta.url)) };
+// The sheet's geometry as the server writes it for a 6 s file at 0.5 s per thumb.
+const SHEET_FIELDS = { strip: 'media/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripH: 90 };
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
 
 const model = (page) => page.evaluate(() => {
   const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video');
-  return it ? { start: it.start, end: it.end, id: it.id, w: it.w, h: it.h } : null;
+  return it ? { start: it.start, end: it.end, id: it.id, w: it.w, h: it.h, strip: it.strip ?? null, stripCols: it.stripCols, stripRows: it.stripRows, stripSecs: it.stripSecs, stripCount: it.stripCount, stripH: it.stripH } : null;
 });
 const videoEl = (page) => page.evaluate(() => { const v = document.querySelector('video'); return v ? { t: v.currentTime, d: v.duration, paused: v.paused, controls: v.controls, ready: v.readyState, vw: v.videoWidth, vh: v.videoHeight } : null; });
 // Wait for a toast matching `re` (the boot toast "pinboard ready" is still showing at first).
@@ -57,6 +64,24 @@ async function play(page) {
 }
 
 const toolbar = (page) => page.locator('#floating .video-toolbar');
+const card = (page) => page.locator('.item-video-card');
+// Drop a video, then adopt a seeded sheet onto it exactly as the view does at mount when the
+// server answers done — the model written, a change emitted, no history entry. The sheet file
+// is placed in media/ first so the card's background can load it.
+async function dropVideoWithSheet(page, pinboard) {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  await dropInteractedVideo(page, pinboard);
+  await page.evaluate((fields) => {
+    const app = document.getElementById('app').__pinboard;
+    const it = app.store.tab.items.find((i) => i.type === 'video');
+    Object.assign(it, fields);
+    app.host.emit('change');
+  }, SHEET_FIELDS);
+  await page.waitForFunction(() => document.querySelector('.item-video-card')?.style.backgroundImage.includes('-strip.jpg'));
+}
 const strip = (page) => page.locator('.item-video-strip');
 // Wait until the element reports paused (a stop or the file's end).
 const waitPaused = (page) => page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 6000 });
@@ -825,4 +850,181 @@ test('a landscape video under the cap imports at its own pixels, never upscaled'
   const v = await videoEl(page);
   expect(m.w).toBe(v.vw);
   expect(m.h).toBe(v.vh);
+});
+
+// ---------- the hover card: one cell of the thumbnail sheet, nothing before it ----------
+
+test('the hover card shows nothing while the video has no sheet', async ({ page, pinboard }) => {
+  // Given a video the server cannot render a sheet for — bytes named .mp4 that ffprobe reads no
+  // duration from, so it answers none at once and nothing ever lands — dropped and interacted
+  // The harness's dropFiles base64-encodes a Node Buffer (readFileSync), never a Uint8Array.
+  const NOT_A_VIDEO = { name: 'blank.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/blank.mp4', import.meta.url)) };
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [NOT_A_VIDEO], { x: 200, y: 150 });
+  await page.waitForSelector('.item-video-strip', { state: 'attached' });
+  await interactItem(page, (await model(page)).id);
+  // When the pointer sweeps across the band
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.1, b.y + b.height / 2);
+  await page.mouse.move(b.x + b.width * 0.9, b.y + b.height / 2);
+  // Then no card is visible, and nothing stands in its place
+  await expect(card(page)).toBeHidden();
+  await expect(card(page)).toHaveText('');
+});
+
+test('sweeping the band shows the hover card once the sheet has landed', async ({ page, pinboard }) => {
+  // Given an interacted video that has adopted a sheet
+  await dropVideoWithSheet(page, pinboard);
+  // When the pointer moves over the band
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  // Then the card is visible, 160 wide, sitting just above the band inside the item
+  await expect(card(page)).toBeVisible();
+  const cb = await card(page).boundingBox();
+  expect(cb.width).toBe(160);
+  // The card sits exactly on top of the band: its bottom edge is the band's top edge, and it
+  // never rises past the item — the picture is 360 tall, the band 56, the card 90.
+  expect(Math.abs(cb.y + cb.height - b.y)).toBeLessThan(1);
+  expect(cb.y).toBeGreaterThanOrEqual(b.y - 56 - 90);
+});
+
+test('the card snaps between thumbnails as the pointer crosses their boundaries', async ({ page, pinboard }) => {
+  // Given an interacted video with a 12-thumb sheet, half a second per thumb
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  const posAt = async (frac) => {
+    await page.mouse.move(b.x + b.width * frac, b.y + b.height / 2);
+    return page.evaluate(() => document.querySelector('.item-video-card').style.backgroundPosition);
+  };
+  // When the pointer is at the start, then at the end of the file
+  const first = await posAt(0.02);
+  const last = await posAt(0.98);
+  // Then two different cells of the sheet are shown: the first, and the twelfth — index 11 of a
+  // 10-column grid, which is the second cell of the second row
+  expect(first).toBe('0% 0%');
+  expect(last).toBe('-100% -100%');
+});
+
+test('two positions inside one thumbnail show the same cell', async ({ page, pinboard }) => {
+  // Given an interacted video with a 12-thumb sheet over 6 s
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  const posAt = async (frac) => {
+    await page.mouse.move(b.x + b.width * frac, b.y + b.height / 2);
+    return page.evaluate(() => document.querySelector('.item-video-card').style.backgroundPosition);
+  };
+  // When the pointer moves within the first thumb's half second
+  const a = await posAt(0.02);
+  const c = await posAt(0.06);
+  // Then the card shows the same cell both times: it snaps per thumb, not per pixel
+  expect(a).toBe(c);
+});
+
+test('leaving the band hides the card', async ({ page, pinboard }) => {
+  // Given the card showing over the band
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  // When the pointer leaves the band for the picture above it
+  await page.mouse.move(b.x + b.width * 0.5, b.y - 40);
+  // Then the card is hidden
+  await expect(card(page)).toBeHidden();
+});
+
+test('the card never shows outside interact, even with a sheet', async ({ page, pinboard }) => {
+  // Given a video with a sheet that leaves interact
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.click(10, 300);
+  // When the pointer sweeps where the band was
+  await page.mouse.move(b.x + b.width * 0.3, b.y - 2);
+  await page.mouse.move(b.x + b.width * 0.7, b.y - 2);
+  // Then no card shows: every surface of the player is live only while interacted
+  await expect(card(page)).toBeHidden();
+});
+
+test('adopting a sheet is not an undo step', async ({ page, pinboard }) => {
+  // Given an interacted video with one real history entry: a start mark set with Home
+  await dropInteractedVideo(page, pinboard);
+  await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 2; });
+  await page.keyboard.press('Home');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video').start === 2);
+  const before = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.length);
+  // When the view adopts a sheet: the model written, a change emitted, as the view does at mount
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  await page.evaluate((fields) => {
+    const app = document.getElementById('app').__pinboard;
+    Object.assign(app.store.tab.items.find((i) => i.type === 'video'), fields);
+    app.host.emit('change');
+  }, SHEET_FIELDS);
+  // Then the history is exactly as long as before, and undo reverts the MARK — the one entry
+  // the user made — while the sheet stays on the item
+  const after = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.length);
+  expect(after).toBe(before);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  const m = await model(page);
+  expect(m.start).toBe(0);
+  expect(m.strip).toBe(SHEET_FIELDS.strip);
+});
+
+test('a board with a seeded sheet loads with the card ready and no poll', async ({ page, pinboard }) => {
+  // Given a board whose video already carries its six sheet fields and the sheet in media/
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/six-seconds.mp4'), VIDEO.buffer);
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  const { interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'media/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('video');
+  await interactItem(page, 'v1');
+  // When the pointer moves over the band
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  // Then the card shows, straight from the stored sheet
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toHaveCSS('background-image', /-strip\.jpg/);
+});
+
+// ---------- the sheet lands end to end, on a machine that has ffmpeg ----------
+
+// Whether the real tool is on PATH, asked once. Without it the server answers none and no
+// sheet can ever render, so the one test that needs a real render is skipped, by name.
+const FFMPEG = (() => { try { return execFileSync('which', ['ffmpeg'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
+
+test('a dropped video adopts the sheet the server renders in the background', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given a real video dropped — the item is on the board at once, with the render off the
+  // request's path (the server tests pin that the reply precedes the render)
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  await dropFiles(page, [VIDEO], { x: 200, y: 150 });
+  await page.waitForSelector('video');
+  const id = (await model(page)).id;
+  // When the background render has landed and the view has adopted it, with nothing done
+  // but wait — a six-second file renders in well under a second, so it may already be here
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  // Then the item carries the sheet and its geometry, the sheet is in media/, and the card shows
+  const m = await model(page);
+  expect(m.strip).toBe('media/six-seconds.mp4-strip.jpg');
+  expect(m.stripCols).toBe(10);
+  expect(m.stripCount).toBe(12);
+  expect(m.stripH).toBe(90);
+  const { existsSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  expect(existsSync(join(pinboard.root, m.strip))).toBe(true);
+  await interactItem(page, id);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toHaveCSS('background-image', /six-seconds\.mp4-strip\.jpg/);
 });

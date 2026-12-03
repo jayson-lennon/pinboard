@@ -157,6 +157,18 @@
   pointer-events: none; white-space: nowrap;
 }
 
+/* The hover card: one cell of the thumbnail sheet, above the band and following the cursor.
+   The sheet is a sprite — background-size stretches it to cols×rows cards' worth, and the
+   view moves background-position by whole cells — so each hover costs one CSS write and no
+   decode. Shown only while interacted, the pointer is over the band, and the item has a
+   sheet; nothing stands in for it before then. Its height is the thumbnail's own. */
+.item-video-card {
+  display: none; position: absolute; bottom: 56px; width: 160px; height: var(--card-h, 90px);
+  border-radius: 4px; background-repeat: no-repeat; background-color: var(--bg);
+  box-shadow: 0 2px 8px var(--shadow); pointer-events: none; z-index: 4;
+}
+.item-video-wrap.live .item-video-card.show { display: block; }
+
 /* The audio item: a wavesurfer.js waveform fills the box; the <audio> element is hidden and
    is the one playback path (wavesurfer is handed it). The bar is the FALLBACK for a file the
    browser cannot decode for peaks: hidden until the view adds .on, and its playhead line is
