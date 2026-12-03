@@ -65,7 +65,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
 - (items) Holding Alt puts the item under the cursor into INTERACT and shows every item's command bar. BECAUSE: the user wants every item's controls on demand while only the hovered one becomes interactive.
 - (items) A double-clicked item drops its shield and takes the amber INTERACT outline, and stays interacted until click-away. BECAUSE: double-click is the gesture that hands an item to its content.
-- (keys) `Space` is not bound to any action in pinboard. BECAUSE: the user does not want Space used as a modifier, and video uses native controls instead.
+- (keys) `Space` is not bound to any action in pinboard, including an interacted video. BECAUSE: the user does not want Space used as a modifier anywhere.
 - (keys) `Shift` is the constraint key, and `Ctrl` serves app-wide shortcuts and switches a corner drag to free resize. BECAUSE: a corner drag has no key conflict, so the modifier can serve both roles without ambiguity.
 - (ui) Hide-for-recording collapses the tab rail and the toolbar to the screen edge, and they slide out on pointer approach. BECAUSE: the app window is what gets recorded, so chrome must be out of frame but still reachable.
 - (ui) The tab rail is the show's order: tabs are renamed, dragged to reorder, and navigated with keys. BECAUSE: the user's rundown is the vertical tab bar, not a separate list.
@@ -104,7 +104,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The grid's phase is snapped to whole pixels. BECAUSE: a sub-pixel phase shimmers as the camera moves.
 - (ui) The grid's colour comes from the active theme. BECAUSE: the grid must match the board in light and dark.
 - (ui) The grid's rotation is `CONFIG.gridAngle`, from 1 to 89 degrees and 45 by default. BECAUSE: the user wants the rotation configurable.
-- (ui) Video items show a replay button in the top-left whenever paused that restarts from the start mark. BECAUSE: the user replays marked ranges during recording and native controls offer no replay.
+- (items) A video item's jump-to-start button moves the playhead to the start mark without changing play state. BECAUSE: a jump that started or stopped playback would be a surprise.
 - (keys) `H` toggles hide-for-recording. BECAUSE: the user asked for one key to clear the chrome before a take.
 - (keys) Highlighting is the pdf.js viewer's own floating Highlight button over a selection. BECAUSE: the user chose pdf.js's built-in highlighting over a hand-rolled key.
 - (arch) A tab switch shows only the new tab's items in the same frame. BECAUSE: two tabs' items visible at once was a defect that made the board feel broken during recording.
@@ -329,3 +329,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) An audio item's range shows its length as a dark translucent label at its bottom-right. BECAUSE: the presenter needs the marked span's duration at a glance.
 - (items) An audio item's range label hides when the range is too narrow to hold it. BECAUSE: a label wider than its range would cover waveform it does not describe.
 - (items) A start-only range shows no length label. BECAUSE: an open-ended range has no length to show.
+- (items) A video item's seek strip is a tall band over its bottom edge, live only while interacted. BECAUSE: a player's timeline belongs on the frame, and chrome stays off a recorded frame.
+- (items) A video item's seek strip holds one range whose two handles are its start and end marks. BECAUSE: the range and the marks must be the same thing, as on audio.
+- (items) A video item's playhead always stops at the end mark, never rewinding. BECAUSE: the user wants playback to stop and the playhead to stay.
+- (items) A video item's mini toolbar floats below the item with audio's controls, shown only while interacted. BECAUSE: video and audio are both players and must read alike.
+- (items) Every video mark change, by key, button, or handle drag, is one undo entry. BECAUSE: one gesture is one step of history.
+- (keys) A video item's `,` and `.` step one frame while it is interacted, with no on-screen buttons. BECAUSE: the user wants frame stepping as keys only.
+- (items) A video item stores the frame rate the server measured with ffprobe at import. BECAUSE: `,` and `.` must step exactly one frame.
+- (items) A video item with no stored frame rate steps a thirtieth of a second. BECAUSE: a missing tool must never block an import.
+- (server) The server runs ffprobe and ffmpeg on an imported video, never failing the import when either cannot. BECAUSE: the frame rate and thumbnails are niceties, not preconditions for the item.
+- (items) Video and audio keep separate range implementations: video's on a seek strip, audio's on a waveform. BECAUSE: the two differ enough to warrant separate versions.
+- (items) A new video imports at its file's aspect, with the longer side at most 1280. BECAUSE: a fixed landscape box puts black bars on a portrait video.
+- (items) A video scrub seeks at most every fifty milliseconds and never stacks a seek. BECAUSE: a queue of seeks leaves the picture seconds behind the thumb.
+- (items) A video's thumbnail strip arrives after import, by a background job, and is absent until then. BECAUSE: the video must reach the board before its thumbnails exist.
+- (server) A video's thumbnail sheet is looked up by media path, never by job id. BECAUSE: a reload or a de-duplicated drop must find a finished sheet as done.
+- (items) A video adopts its thumbnail strip as a normalisation, never as an undo entry. BECAUSE: undo must not strip the previews off a video the user did not touch.

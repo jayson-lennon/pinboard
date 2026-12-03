@@ -3,7 +3,7 @@
 // loop runs without a clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importByJob } from './upload.js';
+import { imported, importByJob, importByPath, lookupStrip, upload } from './upload.js';
 
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 
@@ -99,4 +99,110 @@ test('importByJob asks for scripts when told to', async () => {
   // Then only the first start carries the flag
   assert.match(calls[0], /&scripts=1$/);
   assert.doesNotMatch(calls[2], /scripts/);
+});
+
+// ---------- the import reply's shape: { path, fps } ----------
+
+// Swap `fetchFn` in for the global for the duration of `run`, restoring it after: the three
+// import functions read the global, and no test may leave a stub behind for the next one.
+function withFetch(fetchFn, run) {
+  const real = globalThis.fetch;
+  globalThis.fetch = fetchFn;
+  return run().finally(() => { globalThis.fetch = real; });
+}
+
+test('imported reads the path and the frame rate from a reply that has both', () => {
+  // Given a reply for a video the server could probe
+  // When it is read
+  const r = imported({ path: 'media/clip.mp4', bytes: 7, fps: 29.97 });
+  // Then both come through, and there is no sheet on a reply that names none
+  assert.deepEqual(r, { path: 'media/clip.mp4', fps: 29.97, strip: null });
+});
+
+test('imported reads a missing frame rate as null', () => {
+  // Given a reply with no fps (a non-video, or a video ffprobe could not read)
+  // When it is read
+  const r = imported({ path: 'media/song.mp3', bytes: 3 });
+  // Then there is no rate and no sheet
+  assert.deepEqual(r, { path: 'media/song.mp3', fps: null, strip: null });
+});
+
+test('imported carries the sheet the reply names, running or done', () => {
+  // Given a reply for a video whose sheet render has just been started
+  // When it is read
+  const r = imported({ path: 'media/clip.mp4', strip: { status: 'running' } });
+  // Then the sheet's status comes through untouched
+  assert.deepEqual(r.strip, { status: 'running' });
+});
+
+test('lookupStrip resolves the geometry once the sheet is done', async () => {
+  // Given a server that says running once, then done with the geometry
+  const calls = [];
+  let waits = 0;
+  const fetch = async (url) => { calls.push(url); return ok({ strip: calls.length === 1 ? { status: 'running' } : { status: 'done', path: 'media/c.mp4-strip.jpg', cols: 10, rows: 2, interval: 500, count: 12, w: 160, h: 90 } }); };
+  // When the sheet is looked up by media path
+  const g = await lookupStrip('media/c.mp4', { deps: { fetch, setTimeout: () => { waits++; return Promise.resolve(); } } });
+  // Then it resolves the geometry, after exactly one wait and by the media path
+  assert.deepEqual(g, { status: 'done', path: 'media/c.mp4-strip.jpg', cols: 10, rows: 2, interval: 500, count: 12, w: 160, h: 90 });
+  assert.equal(waits, 1);
+  assert.deepEqual(calls, ['import?strip=media%2Fc.mp4', 'import?strip=media%2Fc.mp4']);
+});
+
+test('lookupStrip resolves null, with one request, when there is no sheet', async () => {
+  // Given a server that says none — no ffmpeg, or a render that failed
+  const calls = [];
+  const fetch = async (url) => { calls.push(url); return ok({ strip: { status: 'none' } }); };
+  // When the sheet is looked up
+  const g = await lookupStrip('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait for a none'); } } });
+  // Then it is null, and the client stops asking
+  assert.equal(g, null);
+  assert.equal(calls.length, 1);
+});
+
+test('lookupStrip does not wait when the sheet is already done', async () => {
+  // Given a server that answers done at once
+  const fetch = async () => ok({ strip: { status: 'done', path: 'media/c.mp4-strip.jpg', cols: 10, rows: 1, interval: 500, count: 4, w: 160, h: 90 } });
+  // When the sheet is looked up
+  const g = await lookupStrip('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait for a done'); } } });
+  // Then it resolves the geometry without a single wait
+  assert.equal(g.path, 'media/c.mp4-strip.jpg');
+});
+
+test('lookupStrip resolves null when the lookup itself is refused', async () => {
+  // Given a server that refuses the lookup outright
+  const fetch = async () => ({ ok: false, status: 500 });
+  // When the sheet is looked up
+  const g = await lookupStrip('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait on an error'); } } });
+  // Then it is null — a refused lookup is no sheet, never a loop on an error
+  assert.equal(g, null);
+});
+
+const emptyVideo = { name: 'clip.mp4', arrayBuffer: async () => new ArrayBuffer(0) };
+
+test('upload answers a miss then an upload with the path and the rate', async () => {
+  // Given a server that misses the hash lookup and then answers the upload with a rate
+  const replies = [ok({ path: null }), ok({ path: 'media/clip.mp4', bytes: 7, fps: 25 })];
+  // When a video file is uploaded
+  const r = await withFetch(async () => replies.shift(), () => upload(emptyVideo));
+  // Then the result is the uploaded path with its rate
+  assert.deepEqual(r, { path: 'media/clip.mp4', fps: 25, strip: null });
+});
+
+test('upload answers a de-dupe hit with the lookup reply, rate included', async () => {
+  // Given a server whose hash lookup hits: the same bytes are already in media/
+  const calls = [];
+  const fetchFn = async (url, init) => { calls.push(init?.method || 'GET'); return ok({ path: 'media/clip.mp4', fps: 29.97 }); };
+  // When the same file is uploaded again
+  const r = await withFetch(fetchFn, () => upload(emptyVideo));
+  // Then no bytes were posted, and the hit carried the rate
+  assert.deepEqual(r, { path: 'media/clip.mp4', fps: 29.97, strip: null });
+  assert.deepEqual(calls, ['GET']);
+});
+
+test('importByPath returns the copied path and its rate', async () => {
+  // Given a server that copied a video in by its path and probed it
+  // When the path is imported
+  const r = await withFetch(async () => ok({ path: 'media/clip.webm', bytes: 9, fps: 24 }), () => importByPath('/tmp/clip.webm'));
+  // Then the result carries both
+  assert.deepEqual(r, { path: 'media/clip.webm', fps: 24, strip: null });
 });

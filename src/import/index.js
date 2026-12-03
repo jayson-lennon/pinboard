@@ -18,7 +18,7 @@
 // Key binding it owns: i (open the file picker).
 import { byName, forFile, forHtml, forText } from '../items/index.js';
 import { normalizeItem } from '../core/state.js';
-import { upload, importByPath, importByUrl, importByJob } from './upload.js';
+import { upload, importByPath, importByUrl, importByJob, lookupStrip } from './upload.js';
 import { startCapture } from './capture.js';
 import { classify } from './clipboard.js';
 import { isTextInput } from '../core/keymap.js';
@@ -32,13 +32,20 @@ export async function importFiles(files, put = upload) {
     const type = forFile(file);
     if (!type) continue;
     // An upload that fails is reported by the caller (see importOne), so it propagates.
-    const src = await put(file);
+    // The uploader resolves the `media/` path — or, from the real upload, a reply object
+    // carrying the frame rate and the thumbnail sheet's state beside it. A bare string is a
+    // path with nothing extra (a test's fake, or any uploader that knows only the path).
+    const reply = await put(file);
+    const { path: src, fps = null, strip = null } = typeof reply === 'string' ? { path: reply } : reply;
     let size;
     try { size = await type.create(src); } catch { size = { w: 480, h: 320 }; }
     // The size the item is created at IS its import size: the one a corner-grip double-click
-    // restores. The fallback counts too — it is what this item had at import.
-    const item = normalizeItem({ type: type.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
-    if (item) out.push(item);
+    // restores. The fallback counts too — it is what this item had at import. The frame rate
+    // the server measured rides along; a type that has no use for it drops it in normalize.
+    const item = normalizeItem({ type: type.type, src, fps, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
+    // The pair keeps the server's word on the thumbnail sheet OFF the item record: `strip` is
+    // not a model field, and the view adopts its geometry — or asks by path — at mount.
+    if (item) out.push({ item, strip });
   }
   return out;
 }
@@ -58,8 +65,15 @@ export async function importOne(file, { upload: put, importing, toast, add, at }
   if (!forFile(file)) return;
   const done = importing.begin();
   try {
-    const items = await importFiles([file], put);
-    for (const it of items) add({ ...it }, at);
+    const pairs = await importFiles([file], put);
+    for (const { item, strip } of pairs) {
+      const live = add({ ...item }, at);
+      // Where a video's thumbnail sheet stands rides along as a transient on the LIVE item —
+      // `add` returns the board's object, and the view mounts on the emit that follows, so the
+      // view reads it at mount. Underscored because it is never persisted: the view adopts the
+      // sheet's geometry into real fields, or asks the server by path.
+      if (live && strip) live._stripJob = strip;
+    }
   } catch (error) {
     toast(`Couldn't import \`${file.name}\`: ${error?.message || error}`);
   } finally {
@@ -94,14 +108,15 @@ export function activate(host) {
   // HTML); null asks `forFile` from the stored file's name, exactly as for a drop.
   // Returns the item the board placed — the object its `add` history entry closes over, which
   // a capture then rewrites in place.
-  async function place(type, src) {
+  async function place(type, src, fps = null, strip = null) {
     const name = src.slice(src.lastIndexOf('/') + 1);
     const chosen = type || forFile({ name, type: '' });
     if (!chosen) return null;
     let size;
     try { size = await chosen.create(src); } catch { size = { w: 480, h: 320 }; }
-    const item = normalizeItem({ type: chosen.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
+    const item = normalizeItem({ type: chosen.type, src, fps, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
     const placed = item ? host.cell('add')({ ...item }, null) : null;
+    if (placed && strip) placed._stripJob = strip; // a transient on the live item, read at mount
     host.emit('change');
     return placed;
   }
@@ -150,7 +165,7 @@ export function activate(host) {
       if (!hit) return;                               // HTML with no image: not ours
       e.preventDefault();
       let src;
-      try { src = await withImport(() => importByUrl(hit.value)); } catch { host.toast('Could not fetch image'); return; }
+      try { ({ path: src } = await withImport(() => importByUrl(hit.value))); } catch { host.toast('Could not fetch image'); return; }
       await place(hit.type, src);
       return;
     }
@@ -167,9 +182,9 @@ export function activate(host) {
     const path = form.text.trim();
     if (!mightBePath(path)) return;                   // not a path: leave it to the browser
     e.preventDefault();
-    let src;
-    try { src = await withImport(() => importByPath(path)); } catch { return; }   // missing file: nothing
-    await place(null, src);
+    let imported;
+    try { imported = await withImport(() => importByPath(path)); } catch { return; }   // missing file: nothing
+    await place(null, imported.path, imported.fps, imported.strip);
   }
 
   function onPick() {
@@ -185,6 +200,9 @@ export function activate(host) {
   // The chip row's re-download button calls this with the item: a capture from its remembered
   // address that overwrites its file. A cell, so the board never imports this slice.
   host.registerCell('capture', (item) => (item?.url ? capture(item, item.url) : Promise.resolve(false)));
+  // Where a video's thumbnail sheet stands, by media path — the one door a view has to the
+  // sheet. It resolves the sheet's geometry once rendered, or null when there is none.
+  host.registerCell('strip', (src) => lookupStrip(src));
 
   host.attachBindings(bindBindings(() => picker.click()));
   return { importFiles };

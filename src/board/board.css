@@ -107,18 +107,67 @@
    proportional scale: the whole picture, never clipped, never letterboxed. */
 .item-image { width: 100%; height: 100%; object-fit: fill; display: block; }
 
-/* Replay button: top-left overlay on the video, a sibling of the <video> (never part
-   of native controls). Shown whenever paused; the 'playing' class hides it. Hit area
-   is kept small so it never blocks the video surface in INTERACT. */
-.item-video-replay {
-  position: absolute; left: 6px; top: 6px; width: 26px; height: 26px; z-index: 1;
-  border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff;
-  font: 15px/26px var(--font); text-align: center; padding: 0; cursor: pointer;
+/* The video item's seek strip: the timeline, along the frame's bottom edge and stretched
+   edge to edge. It holds the buffered end, the filled progress, the playhead, and ONE range
+   whose two handles are the item's start and end marks — the video's counterpart of the
+   audio item's waveform region. Everything on it is positioned by percentages the view writes
+   as custom properties: --p the playhead, --b the buffered end, --rs/--re the range's ends.
+   Live only while the item is interacted: hidden until the view adds .live, and the shield
+   covers a non-interacted item like every other. */
+/* z-index 4: above .item-handles (z 3), whose 32px corner grips sit exactly where the start
+   and end handles are at 0% and 100% — under the grips, a mark at the file's start could
+   never be grabbed. The strip is shown only while interacted, and a grip's painted circle
+   is 16px inside a 32px hit area, so each corner grip keeps its upper half reachable.
+   The strip is a tall band over the frame's bottom edge (it overlays the picture only while
+   interacted), with the plain pointer cursor everywhere on it: it is a surface to press and
+   drag, not an edge to resize. */
+.item-video-strip { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: 4; cursor: default; }
+.item-video-wrap.live .item-video-strip { display: block; }
+.item-video-track { position: absolute; inset: 0; cursor: default; }
+/* The bar sits at the band's vertical centre; the band's upper and lower halves are grab
+   room, so the handles can be a comfortable height without the bar itself being thick. */
+.item-video-buffer, .item-video-fill, .item-video-range, .item-video-thumb { position: absolute; top: 50%; height: 8px; transform: translateY(-50%); pointer-events: none; }
+.item-video-buffer { left: 0; width: var(--b, 0%); background: var(--fg-dim); opacity: 0.45; }
+.item-video-fill { left: 0; width: var(--p, 0%); background: var(--accent); }
+.item-video-range { left: var(--rs, 0%); width: calc(var(--re, 0%) - var(--rs, 0%)); background: var(--video-region, rgba(128, 128, 128, 0.2)); }
+/* A start-only mark (no end) has an open end: no tinted span and no end handle. */
+.item-video-strip.open .item-video-range, .item-video-strip.open .item-video-handle-end { display: none; }
+/* The playhead: a full-height accent line, so it reads across the whole band. */
+.item-video-thumb { left: var(--p, 0%); top: 0; height: 100%; transform: none; width: 4px; margin-left: -2px; background: var(--accent); }
+/* The two handles: the theme's timer-green grips (the playhead keeps the accent), the full
+   band's height with a painted line inset from the ends. pointer-events is set explicitly
+   because the range is none. */
+.item-video-handle-start, .item-video-handle-end {
+  position: absolute; top: 0; bottom: 0; width: 10px; margin-left: -5px; padding: 0; border: 0;
+  background: transparent; cursor: default; pointer-events: auto; touch-action: none;
+}
+.item-video-handle-start::before, .item-video-handle-end::before {
+  content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px;
+  background: var(--video-handle, #9ed072); border-radius: 1px;
+}
+.item-video-handle-start { left: var(--rs, 0%); }
+.item-video-handle-end { left: var(--re, 0%); }
+/* The range's length: a small dark translucent pill in the band's lower half, under the bar,
+   as on audio. It is positioned from the range (the bar) downward, so it stays inside the
+   band. The view hides it when the range is too narrow. pointer-events:none so a press is a
+   scrub. */
+.item-video-range-len {
+  position: absolute; right: 4px; top: calc(50% + 8px); padding: 1px 5px;
+  font: 600 10px/14px var(--font); color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: 3px;
+  pointer-events: none; white-space: nowrap;
 }
 
-.item-video-replay:hover { background: rgba(0, 0, 0, 0.8); }
-
-.item-video-replay.playing { display: none; }
+/* The hover card: one cell of the thumbnail sheet, above the band and following the cursor.
+   The sheet is a sprite — background-size stretches it to cols×rows cards' worth, and the
+   view moves background-position by whole cells — so each hover costs one CSS write and no
+   decode. Shown only while interacted, the pointer is over the band, and the item has a
+   sheet; nothing stands in for it before then. Its height is the thumbnail's own. */
+.item-video-card {
+  display: none; position: absolute; bottom: 56px; width: var(--card-w, 160px); height: var(--card-h, 90px);
+  border-radius: 4px; background-repeat: no-repeat; background-color: var(--bg);
+  box-shadow: 0 2px 8px var(--shadow); pointer-events: none; z-index: 4;
+}
+.item-video-wrap.live .item-video-card.show { display: block; }
 
 /* The audio item: a wavesurfer.js waveform fills the box; the <audio> element is hidden and
    is the one playback path (wavesurfer is handed it). The bar is the FALLBACK for a file the
@@ -240,13 +289,6 @@
 }
 
 .item.interact .item-shield { pointer-events: none; }
-
-/* The video replay button must be clickable in BOARD mode too, where the shield sits
-   above it. Cut a top-left notch out of the shield's hit area (clip-path governs
-   hit-testing) so the button is reachable; everything else on the item still drags. */
-.item-video > .item-shield {
-  clip-path: polygon(0 32px, 32px 32px, 32px 0, 100% 0, 100% 100%, 0 100%);
-}
 
 /* The INTERACT outline. Drawn OUTSIDE the content box (offset 0): the content holds an
    opaque iframe (a PDF, an html page), and a negative offset tucks the outline inside the
@@ -793,6 +835,51 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   color: var(--fg-dim);
   padding: 0 4px;
 }
+
+/* The video item's mini toolbar: the audio toolbar's shape and look — a player's controls
+   belong underneath, and the two must read alike. Shown only while the video item is
+   INTERACTED, placed below the item, mounted in #floating like every mini toolbar. */
+#floating .video-toolbar {
+  position: fixed;
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px var(--shadow);
+  color: var(--fg);
+  font: 12px var(--font);
+  white-space: nowrap;
+  cursor: default;
+  pointer-events: auto;
+}
+
+#floating .video-tb-group { display: inline-flex; align-items: center; gap: 2px; }
+
+#floating .video-tb-btn {
+  height: 22px; min-width: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel-2);
+  color: var(--fg);
+  font: 12px var(--font);
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+#floating .video-tb-btn:hover { background: var(--border); }
+
+#floating .video-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+#floating .video-tb-btn.disabled { opacity: 0.4; pointer-events: none; }
+
+#floating .video-tb-time {
+  min-width: 11ch; text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+  padding: 0 4px;
+}
+
 
 #floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
 #floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

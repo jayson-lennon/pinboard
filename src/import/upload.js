@@ -8,6 +8,11 @@ export async function sha256(file) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// What an import reply carries: the `media/` path, the frame rate the server measured when
+// the file is a video ffprobe could read (null otherwise, and for every non-video), and where
+// that video's thumbnail sheet stands — `null` for every non-video, since only a video has one.
+export const imported = (reply) => ({ path: reply.path, fps: reply.fps ?? null, strip: reply.strip ?? null });
+
 // Store the file under media/ unless identical bytes are already there. De-dupe is
 // best-effort: any failure in hashing or the lookup falls through to a plain upload.
 export async function upload(file) {
@@ -15,13 +20,13 @@ export async function upload(file) {
   try {
     const hash = await sha256(file);
     const r = await fetch(`import?hash=${hash}`); // GET: lookup only, no body
-    // 200 {"path": "media/…"} on a hit; 200 {"path": null} on a miss (not an error).
-    if (r.ok) existing = (await r.json()).path || null;
+    // 200 {"path": "media/…", "fps": …} on a hit; 200 {"path": null} on a miss (not an error).
+    if (r.ok) { const hit = imported(await r.json()); if (hit.path) existing = hit; }
   } catch { /* fall through to upload */ }
   if (existing) return existing;
   const r = await fetch(`import?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
   if (!r.ok) throw new Error(`import failed (${r.status})`);
-  return (await r.json()).path; // "media/<name>"
+  return imported(await r.json()); // { path: "media/<name>", fps }
 }
 
 // Copy a LOCAL file into media/ by its path. The browser cannot read an arbitrary path, so the
@@ -29,21 +34,42 @@ export async function upload(file) {
 export async function importByPath(path) {
   const r = await fetch(`import?path=${encodeURIComponent(path)}`, { method: 'POST' });
   if (!r.ok) throw new Error(`import by path failed (${r.status})`);
-  return (await r.json()).path;
+  return imported(await r.json());
 }
 
+// How often the page asks the server whether a background job has finished — a capture, or a
+// video's thumbnail sheet. A capture takes seconds to a minute and the server holds no long
+// connection, so the client polls; a second is fine-grained enough that a 3-second capture
+// still feels immediate, and a sheet render is faster than that.
+export const POLL_MS = 1000;
+
 // Download a remote image into media/. Only an http(s) URL that replies with an image is
-// accepted; anything else is a non-OK reply.
+// accepted; anything else is a non-OK reply. An image has no frame rate; `fps` is null.
 export async function importByUrl(url) {
   const r = await fetch(`import?url=${encodeURIComponent(url)}`, { method: 'POST' });
   if (!r.ok) throw new Error(`import by url failed (${r.status})`);
-  return (await r.json()).path;
+  return imported(await r.json());
 }
 
-// How often the page asks the server whether a capture job has finished. A capture takes
-// seconds to a minute and the stdlib server holds no long connection, so the client polls;
-// a second is fine-grained enough that a 3-second capture still feels immediate.
-export const POLL_MS = 1000;
+// Ask the server where a video's thumbnail sheet stands, by `media/` path, until it is settled.
+// Resolves the sheet's geometry once it is `done`, and null when there is `none` — no ffmpeg,
+// or a render that failed — so the caller stops asking. `running` waits one poll and asks
+// again. The sheet is looked up by path and never by a job id, so a reload or a second drop
+// of the same file learns it exactly as the first drop would.
+//
+// `deps` is { fetch, setTimeout } so the unit tests drive the poll without a clock.
+export async function lookupStrip(path, { deps = {} } = {}) {
+  const f = deps.fetch || fetch;
+  const wait = deps.setTimeout || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  for (;;) {
+    const r = await f(`import?strip=${encodeURIComponent(path)}`);
+    if (!r.ok) return null; // a refused lookup is no sheet; never a loop on an error
+    const { strip } = await r.json();
+    if (strip?.status === 'done') return strip;
+    if (strip?.status !== 'running') return null;
+    await wait(POLL_MS);
+  }
+}
 
 // Fetch a web address through the server's capture job: the server decides what the URL is
 // (a page to capture, a file to download) and this resolves once the file is in media/.

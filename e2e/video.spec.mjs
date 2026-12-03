@@ -1,25 +1,39 @@
-// Video items: the playhead and the start/end marks (this type's own keys), range playback
-// that stops at the end mark, and the marks persisting. Every test drops its own video.
+// Video items: the seek strip and its range handles (the marks), this type's own keys, range
+// playback that stops AT the end mark without rewinding, the toolbar below the item, and the
+// marks persisting. Every test drops its own video.
 import { test, expect, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds.mp4', import.meta.url)) };
+// A portrait file (720×1280, 25 fps, 2 s): a new video must import at its real aspect.
+const PORTRAIT = { name: 'portrait.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/portrait.mp4', import.meta.url)) };
+// A thumbnail sheet: 10 columns × 2 rows of 160×90 cells, each a distinct colour, exactly the
+// shape the server renders (160 wide, 120 thumbs at most). Seeded beside a video, it lets the
+// hover card be tested without a render.
+const SHEET = { name: 'six-seconds.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-10x2.jpg', import.meta.url)) };
+// A portrait video's sheet: 10 × 2 cells of 160×284 — the 720×1280 fixture's own aspect at the
+// sheet's width. The card must take THIS aspect, never a landscape cell's.
+const SHEET_PORTRAIT = { name: 'portrait.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-portrait-10x2.jpg', import.meta.url)) };
+const SHEET_PORTRAIT_FIELDS = { strip: 'media/portrait.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 4, stripW: 160, stripH: 284 };
+// The sheet's geometry as the server writes it for a 6 s file at 0.5 s per thumb.
+const SHEET_FIELDS = { strip: 'media/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
 
 const model = (page) => page.evaluate(() => {
   const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video');
-  return it ? { start: it.start, end: it.end, id: it.id } : null;
+  return it ? { start: it.start, end: it.end, id: it.id, w: it.w, h: it.h, strip: it.strip ?? null, stripCols: it.stripCols, stripRows: it.stripRows, stripSecs: it.stripSecs, stripCount: it.stripCount, stripW: it.stripW, stripH: it.stripH } : null;
 });
-const videoEl = (page) => page.evaluate(() => { const v = document.querySelector('video'); return v ? { t: v.currentTime, paused: v.paused, controls: v.controls, ready: v.readyState } : null; });
+const videoEl = (page) => page.evaluate(() => { const v = document.querySelector('video'); return v ? { t: v.currentTime, d: v.duration, paused: v.paused, controls: v.controls, ready: v.readyState, vw: v.videoWidth, vh: v.videoHeight } : null; });
 // Wait for a toast matching `re` (the boot toast "pinboard ready" is still showing at first).
 const toast = (page, re) => page.waitForFunction((src) => { const re = new RegExp(src); return [...document.querySelectorAll('.toast')].some((t) => re.test(t.textContent)); }, re.source, { timeout: 3000 }).then(() => page.evaluate((src) => { const re = new RegExp(src); return [...document.querySelectorAll('.toast')].map((t) => t.textContent).find((t) => re.test(t)); }, re.source));
 
 // Drop a video, wait for its metadata, select it. Resolves the item id.
-async function dropVideo(page, pinboard) {
+async function dropVideo(page, pinboard, file = VIDEO) {
   const { dropFiles, selectItem } = await import('./fixture.mjs');
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
-  await dropFiles(page, [VIDEO], { x: 200, y: 150 });
+  await dropFiles(page, [file], { x: 200, y: 150 });
   await page.waitForSelector('video', { timeout: 10000 });
   await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
   const id = (await model(page)).id;
@@ -51,6 +65,43 @@ async function play(page) {
   // rejection there is a pageerror, which fails the test for a reason that is not the app's.
   await page.evaluate(() => { document.querySelector('video').play().catch(() => {}); });
   await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused; }, null, { timeout: 6000 });
+}
+
+const toolbar = (page) => page.locator('#floating .video-toolbar');
+const card = (page) => page.locator('.item-video-card');
+// Drop a video, then adopt a seeded sheet onto it exactly as the view does at mount when the
+// server answers done — the model written, a change emitted, no history entry. The sheet file
+// is placed in media/ first so the card's background can load it.
+async function dropVideoWithSheet(page, pinboard) {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  await dropInteractedVideo(page, pinboard);
+  await page.evaluate((fields) => {
+    const app = document.getElementById('app').__pinboard;
+    const it = app.store.tab.items.find((i) => i.type === 'video');
+    Object.assign(it, fields);
+    app.host.emit('change');
+  }, SHEET_FIELDS);
+  await page.waitForFunction(() => document.querySelector('.item-video-card')?.style.backgroundImage.includes('-strip.jpg'));
+}
+const strip = (page) => page.locator('.item-video-strip');
+// Wait until the element reports paused (a stop or the file's end).
+const waitPaused = (page) => page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 6000 });
+// Press the strip at a fraction of its width — a real pointer event on the real timeline —
+// and wait until the playhead lands there.
+async function scrubTo(page, frac) {
+  const b = await strip(page).boundingBox();
+  await page.mouse.click(b.x + b.width * frac, b.y + b.height / 2);
+  await page.waitForFunction((f) => { const v = document.querySelector('video'); return v && Math.abs(v.currentTime / v.duration - f) < 0.08; }, frac, { timeout: 5000 });
+}
+// Set a closed range by scrubbing to two fractions and pressing the mark keys.
+async function setRange(page, fromFrac, toFrac) {
+  await scrubTo(page, fromFrac);
+  await page.keyboard.press('Home');
+  await scrubTo(page, toFrac);
+  await page.keyboard.press('End');
 }
 
 // Seek the video to t seconds and wait until the seek lands.
@@ -108,30 +159,44 @@ test('Home on a merely selected video does nothing — no mark, no toast', async
   expect(said).toEqual([]);
 });
 
-test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
+test('playing inside a marked range stops at the end mark and stays there', async ({ page, pinboard }) => {
   // Given an interacted video with marks 2..4, playing from the start mark
   await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
   await seek(page, 2);
-  await page.keyboard.press('Home');
-  await seek(page, 4);
-  await page.keyboard.press('End');
-  await seek(page, 2);
-  await play(page);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
   // When the playhead reaches the end mark while playing. The playhead is moved there by a
-  // seek rather than by waiting for the media clock to run two seconds: the stop is driven
-  // by timeupdate/seeked/requestAnimationFrame on the ELEMENT (video/index.js), so a seek to
-  // just before the mark is the same event to the app as playing up to it — and it costs no
-  // wall time, which a headless media thread under contention does not reliably provide.
+  // seek rather than by waiting for the media clock to run two seconds: the stop is
+  // driven by requestAnimationFrame on the ELEMENT (video/index.js), so a seek to just before
+  // the mark is the same event to the app as playing up to it — and it costs no wall time,
+  // which a headless media thread under contention does not reliably provide.
   const during = await videoEl(page);
   await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
-  await page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 5000 });
-  // Then it was playing inside the range, then paused back at the start mark
+  await waitPaused(page);
+  // Then it was playing inside the range, then paused AT the end mark — not rewound
   expect(during.paused).toBe(false);
   expect(during.t).toBeGreaterThanOrEqual(2);
   expect(during.t).toBeLessThan(4);
   const after = await videoEl(page);
   expect(after.paused).toBe(true);
-  expect(Math.abs(after.t - 2)).toBeLessThan(0.05);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.1);
+});
+
+test('a playhead that reaches the end mark from BEFORE the range also stops there', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, playing from 0
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  await seek(page, 0);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
+  // When the playhead reaches the end mark
+  await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
+  await waitPaused(page);
+  // Then it paused AT the end mark — the end mark stops every playhead, from anywhere
+  const after = await videoEl(page);
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.1);
 });
 
 test('playing with no end mark does not stop early', async ({ page, pinboard }) => {
@@ -150,42 +215,24 @@ test('playing with no end mark does not stop early', async ({ page, pinboard }) 
   await page.evaluate(() => document.querySelector('video').pause());
 });
 
-test('the video shows a replay button while paused', async ({ page, pinboard }) => {
-  // Given a selected video
-  await dropVideo(page, pinboard);
-  // When the item's DOM is read
-  // Then a replay control titled "Replay from start mark" is visible
-  await expect(page.locator('.item-video-replay')).toBeVisible();
-  await expect(page.locator('.item-video-replay')).toHaveAttribute('title', 'Replay from start mark');
-});
-
-test('clicking replay seeks to the start mark and plays', async ({ page, pinboard }) => {
-  // Given an interacted video with a start mark at 3, paused
-  await dropInteractedVideo(page, pinboard);
-  await seek(page, 3);
-  await page.keyboard.press('Home');
-  // When the replay button is clicked
-  await page.locator('.item-video-replay').click({ force: true });
-  await page.waitForTimeout(400);
-  // Then it is playing from near the start mark
-  const v = await videoEl(page);
-  expect(v.paused).toBe(false);
-  expect(v.t).toBeGreaterThanOrEqual(3);
-  expect(v.t).toBeLessThan(3.6);
-  await page.evaluate(() => document.querySelector('video').pause());
-});
-
-test('double-clicking a video enters INTERACT and shows native controls', async ({ page, pinboard }) => {
+test('double-clicking a video enters INTERACT and shows the seek strip', async ({ page, pinboard }) => {
   // Given a selected video in BOARD mode
   const id = await dropVideo(page, pinboard);
   // When it is double-clicked
   const b = await page.locator('.item[data-id="' + id + '"]').boundingBox();
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  // Then the page mode is interact, the item is outlined, and the video has native controls
+  // Then the page mode is interact, the item is outlined, the video has no native controls,
+  // and the seek strip is shown — spanning the frame's bottom edge edge to edge
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
   await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/interact/);
-  expect((await videoEl(page)).controls).toBe(true);
+  expect((await videoEl(page)).controls).toBe(false);
+  await expect(strip(page)).toBeVisible();
+  const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  const bar = await strip(page).boundingBox();
+  expect(Math.abs(bar.x - item.x)).toBeLessThan(1);
+  expect(Math.abs(bar.x + bar.width - (item.x + item.width))).toBeLessThan(1);
+  expect(Math.abs(bar.y + bar.height - (item.y + item.height))).toBeLessThan(1);
 });
 
 test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
@@ -196,9 +243,9 @@ test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
   // When empty board is clicked
   await page.mouse.click(60, 700);
-  // Then the page mode is board and the video has no native controls
+  // Then the page mode is board and the seek strip is hidden
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
-  expect((await videoEl(page)).controls).toBe(false);
+  await expect(strip(page)).toBeHidden();
 });
 
 test('with Alt held over a video, a press reaches the video: the board neither selects nor drags it', async ({ page, pinboard }) => {
@@ -398,4 +445,738 @@ test('Escape with nothing interacted changes nothing', async ({ page, pinboard }
   const after = await page.evaluate(() => ({ items: document.getElementById('app').__pinboard.store.tab.items.length, mode: document.getElementById('app').dataset.mode }));
   expect(after).toEqual(before);
   await expect(page.locator('video.item-video')).toHaveCount(1);
+});
+
+// ---------- the seek strip: interact-only, and inert outside INTERACT ----------
+
+test('a merely selected video shows no seek strip', async ({ page, pinboard }) => {
+  // Given a video that is selected but not interacted
+  await dropVideo(page, pinboard);
+  // When the item's DOM is read
+  // Then the strip is hidden — the timeline is a player surface, and players live in INTERACT
+  await expect(strip(page)).toBeHidden();
+  await expect(page.locator('.item-video-wrap.live')).toHaveCount(0);
+});
+
+test('outside INTERACT a press on the strip area does not move the playhead', async ({ page, pinboard }) => {
+  // Given a selected, not interacted video
+  const id = await dropVideo(page, pinboard);
+  const b = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  // When the bottom edge is pressed where the strip would be
+  await page.mouse.click(b.x + b.width * 0.5, b.y + b.height - 4);
+  // Then the playhead did not move and nothing played
+  const v = await videoEl(page);
+  expect(v.t).toBeLessThan(0.05);
+  expect(v.paused).toBe(true);
+});
+
+test('a press on the strip seeks the playhead across the whole file', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When the strip is pressed at its midpoint
+  await scrubTo(page, 0.5);
+  // Then the playhead is at half the file, paused — a scrub never plays
+  const v = await videoEl(page);
+  expect(Math.abs(v.t / 6 - 0.5)).toBeLessThan(0.08);
+  expect(v.paused).toBe(true);
+});
+
+test('a range never cages the playhead: a press outside it seeks there', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a third..two thirds
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  // When the strip is pressed before the range
+  await scrubTo(page, 0.1);
+  // Then the playhead is there, outside the range
+  const v = await videoEl(page);
+  expect(Math.abs(v.t / 6 - 0.1)).toBeLessThan(0.08);
+});
+
+test('a drag that starts inside the range moves the playhead and leaves the marks alone', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a third..two thirds
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  const before = await model(page);
+  // When a drag starts inside the range and ends near its end
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.45, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.6, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.up();
+  // Then the playhead moved and the marks are exactly what they were
+  const v = await videoEl(page);
+  expect(v.t / 6).toBeGreaterThan(0.55);
+  const after = await model(page);
+  expect(after.start).toBe(before.start);
+  expect(after.end).toBe(before.end);
+});
+
+// ---------- the range handles: the marks ARE the handles ----------
+
+test('a video with no end mark shows a start handle and no end handle — an open range', async ({ page, pinboard }) => {
+  // Given an interacted video with no marks
+  await dropInteractedVideo(page, pinboard);
+  // When the strip's DOM is read
+  // Then the start handle is on the strip and there is no end handle
+  await expect(page.locator('.item-video-handle-start')).toBeVisible();
+  await expect(page.locator('.item-video-handle-end')).toBeHidden();
+});
+
+test('setting an end mark shows the end handle', async ({ page, pinboard }) => {
+  // Given an interacted video with no marks
+  await dropInteractedVideo(page, pinboard);
+  // When an end mark is set from the playhead at half the file
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('End');
+  // Then the end handle appears on the strip
+  await expect(page.locator('.item-video-handle-end')).toBeVisible();
+});
+
+test('dragging the end handle sets the end mark, and one undo restores it', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  const before = await model(page);
+  // When the end handle is dragged right, to about three quarters
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.75, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // Then the end mark moved to about three quarters
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeGreaterThan(4.2);
+  const after = await model(page);
+  expect(after.start).toBe(before.start);
+  expect(after.end).toBeLessThan(4.8);
+  // And one undo restores the mark the drag replaced — the drag is ONE history entry.
+  // (Leave INTERACT first: an interacted item owns the keyboard, so the app's undo binding
+  // never sees a key until the item releases it — the same arrangement audio's drag test uses.)
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeCloseTo(before.end, 1);
+});
+
+test('dragging the start handle sets the start mark and it persists across a reload', async ({ page, pinboard }) => {
+  // Given an interacted video with no marks, and the saved board as it is now
+  const id = await dropInteractedVideo(page, pinboard);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
+  // When the start handle is dragged to a third of the file
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-start').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.33, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await model(page)).start, { timeout: 4000 }).toBeGreaterThan(1.8);
+  // Then it is on disk, and back after a reload
+  await waitForSavedBoard(pinboard, beforeSave);
+  expect(pinboard.savedBoard().tabs[0].items.find((i) => i.id === id).start).toBeGreaterThan(1.8);
+  await page.reload();
+  await page.waitForSelector('video', { timeout: 10000 });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  expect((await model(page)).start).toBeGreaterThan(1.8);
+});
+
+test('the end handle cannot be dragged before the start mark', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at half..three quarters
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.5, 0.75);
+  const before = await model(page);
+  // When the end handle is dragged far left, before the start mark
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.1, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // Then the end mark sits at the start mark — collapsed, which is "no end" ��� never before it
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeNull();
+  expect((await model(page)).start).toBe(before.start);
+});
+
+test('a handle drag is one undo step: one undo skips the whole drag', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  const before = await model(page);
+  // When the end handle is dragged to three quarters, then undone ONCE
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.75, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeGreaterThan(4.2);
+  // Leave INTERACT so the app's undo binding receives the key (the item owns it while interacted).
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  // Then the marks are exactly what they were before the drag — no partial steps in between
+  await expect.poll(async () => JSON.stringify(await model(page)), { timeout: 4000 }).toBe(JSON.stringify(before));
+});
+
+// ---------- the toolbar below the item ----------
+
+test("an interacted video floats a toolbar below the item with audio's controls", async ({ page, pinboard }) => {
+  // Given an interacted video
+  const id = await dropInteractedVideo(page, pinboard);
+  // When the toolbar's DOM is read
+  // Then it is below the item's bottom edge, with the five buttons and their titles
+  const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  const bar = await toolbar(page).boundingBox();
+  expect(bar.y).toBeGreaterThanOrEqual(item.y + item.height - 1);
+  await expect(toolbar(page).locator('button')).toHaveText(['▶', '⟨[', ']⟩', '✕', '⟳']);
+  await expect(toolbar(page).locator('[title="Play"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Mark start at the playhead"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Mark end at the playhead"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Clear the range"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Jump to the start mark"]')).toHaveCount(1);
+  // And there is no frame-step control — `,` and `.` are keys only
+  await expect(toolbar(page).locator('button')).toHaveCount(5);
+});
+
+test('the video toolbar is hidden outside INTERACT', async ({ page, pinboard }) => {
+  // Given a selected, not interacted video
+  await dropVideo(page, pinboard);
+  // When the toolbar's DOM is read
+  // Then it is not shown
+  await expect(toolbar(page)).toBeHidden();
+});
+
+test('the play button plays from wherever the playhead is', async ({ page, pinboard }) => {
+  // Given an interacted video with the playhead at 3 seconds, paused
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  // When the play button is pressed
+  await toolbar(page).locator('.video-tb-play').click();
+  // Then it plays from 3 — not from the start mark
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return !v.paused && v.currentTime >= 3; }, null, { timeout: 6000 });
+  expect((await videoEl(page)).t).toBeLessThan(3.6);
+  await page.evaluate(() => document.querySelector('video').pause());
+});
+
+test('the jump button moves the playhead to the start mark and never changes play state', async ({ page, pinboard }) => {
+  // Given an interacted video with a start mark at 3, paused, the playhead elsewhere
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  await page.keyboard.press('Home');
+  await seek(page, 5);
+  // When the jump button is pressed
+  await toolbar(page).locator('.video-tb-jump').click();
+  // Then the playhead is at the start mark and the video is still paused
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 3) < 0.1, null, { timeout: 4000 });
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('the jump button while playing keeps playing from the start mark', async ({ page, pinboard }) => {
+  // Given an interacted video with a start mark at 3, playing
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  await page.keyboard.press('Home');
+  await seek(page, 4);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
+  // When the jump button is pressed
+  await toolbar(page).locator('.video-tb-jump').click();
+  // Then it is still playing, from the start mark
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeGreaterThanOrEqual(2.9);
+  expect((await videoEl(page)).paused).toBe(false);
+  await page.evaluate(() => document.querySelector('video').pause());
+});
+
+// ---------- frame stepping ----------
+
+test('pressing . steps one frame forward without playing', async ({ page, pinboard }) => {
+  // Given an interacted, paused video whose file is 25 fps
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 1);
+  const before = await videoEl(page);
+  // When `.` is pressed
+  await page.keyboard.press('.');
+  // Then the playhead advanced by one frame — a 25th of a second — and it is still paused
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeCloseTo(before.t + 1 / 25, 2);
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('pressing , steps one frame back without playing', async ({ page, pinboard }) => {
+  // Given an interacted, paused video
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 1);
+  const before = await videoEl(page);
+  // When `,` is pressed
+  await page.keyboard.press(',');
+  // Then the playhead went back by one frame and it is still paused
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeCloseTo(before.t - 1 / 25, 2);
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('a video with no frame rate steps a thirtieth of a second', async ({ page, pinboard }) => {
+  // Given an interacted, paused video whose item has no stored rate
+  await dropInteractedVideo(page, pinboard);
+  await page.evaluate(() => { const app = document.getElementById('app').__pinboard; const it = app.store.tab.items.find((i) => i.type === 'video'); it.fps = null; });
+  await seek(page, 1);
+  const before = await videoEl(page);
+  // When `.` is pressed
+  await page.keyboard.press('.');
+  // Then the playhead advanced by a 30th
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeCloseTo(before.t + 1 / 30, 2);
+});
+
+// ---------- the retired chrome ----------
+
+test('an interacted video has no replay button and no native controls', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When its DOM is read
+  // Then there is no floating replay button, and native controls are off
+  await expect(page.locator('.item-video-replay')).toHaveCount(0);
+  expect((await videoEl(page)).controls).toBe(false);
+});
+
+// ---------- the toolbar follows the item, and leaves with INTERACT ----------
+
+test('the toolbar follows the video when the item moves', async ({ page, pinboard }) => {
+  // Given an interacted video
+  const id = await dropInteractedVideo(page, pinboard);
+  await expect(toolbar(page)).toBeVisible();
+  // When the item is moved down and right on the board
+  await page.evaluate((itemId) => {
+    const app = document.getElementById('app').__pinboard;
+    const it = app.store.tab.items.find((i) => i.id === itemId);
+    it.x += 120; it.y += 90;
+    app.host.emit('change');
+  }, id);
+  // Then the toolbar sits at the board's 6px gap below the item's NEW bottom edge — it moved
+  // with the item, rather than staying where the item used to be
+  await expect.poll(async () => {
+    const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+    const bar = await toolbar(page).boundingBox();
+    return Math.abs(bar.y - (item.y + item.height) - 6);
+  }, { timeout: 4000 }).toBeLessThan(2);
+});
+
+test('the toolbar is removed when the video leaves INTERACT', async ({ page, pinboard }) => {
+  // Given an interacted video with its toolbar shown
+  await dropInteractedVideo(page, pinboard);
+  await expect(toolbar(page)).toBeVisible();
+  // When empty board is clicked
+  await page.mouse.click(60, 700);
+  // Then no video toolbar remains in the floating layer
+  await expect(toolbar(page)).toHaveCount(0);
+});
+
+// ---------- the strip: a tall band with the plain pointer ----------
+
+test('the seek strip is a 56-pixel band', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When the strip is measured
+  const bar = await strip(page).boundingBox();
+  // Then it is 56 pixels tall
+  expect(bar.height).toBe(56);
+});
+
+test('the strip, its track and both handles show the plain pointer cursor', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When the computed cursor is read on each surface
+  const cursors = await page.evaluate(() => {
+    const cs = (sel) => getComputedStyle(document.querySelector(sel)).cursor;
+    return [cs('.item-video-strip'), cs('.item-video-track'), cs('.item-video-handle-start'), cs('.item-video-handle-end')];
+  });
+  // Then none is a resize cursor
+  expect(cursors.every((c) => c !== 'ew-resize' && c !== 'col-resize'), JSON.stringify(cursors)).toBe(true);
+});
+
+// ---------- the scrub: the thumb tracks the pointer, the picture lands on release ----------
+
+test('a drag across the strip lands the picture where the pointer is released', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  const b = await strip(page).boundingBox();
+  // When the pointer presses at a tenth of the strip and drags to nine tenths in three steps
+  await page.mouse.move(b.x + b.width * 0.1, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.9, b.y + b.height / 2, { steps: 3 });
+  await page.mouse.up();
+  // Then the picture is at nine tenths of the file
+  await expect.poll(async () => { const v = await videoEl(page); return v.t / v.d; }, { timeout: 4000 }).toBeCloseTo(0.9, 2);
+});
+
+test('while the pointer is held down the thumb tracks the cursor, not the lagging picture', async ({ page, pinboard }) => {
+  // Given an interacted video, the pointer pressed at the strip's start
+  await dropInteractedVideo(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.02, b.y + b.height / 2);
+  await page.mouse.down();
+  // When the pointer moves to three quarters of the strip and is read before release
+  await page.mouse.move(b.x + b.width * 0.75, b.y + b.height / 2);
+  const p = await page.evaluate(() => parseFloat(document.querySelector('.item-video-strip').style.getPropertyValue('--p')));
+  await page.mouse.up();
+  // Then the thumb is at the cursor's fraction, within a percent — regardless of the decoder
+  expect(Math.abs(p - 75)).toBeLessThan(1);
+});
+
+// ---------- import size: the file's own aspect, the longer side at most 1280 ----------
+
+test('a portrait video imports taller than wide at its file aspect with no upscaling', async ({ page, pinboard }) => {
+  // Given a portrait 720×1280 file
+  // When it is dropped
+  await dropVideo(page, pinboard, PORTRAIT);
+  // Then the item is taller than wide, at the file's aspect, and within the cap
+  const m = await model(page);
+  const v = await videoEl(page);
+  expect(m.h).toBeGreaterThan(m.w);
+  expect(Math.max(m.w, m.h)).toBeLessThanOrEqual(1280);
+  expect(Math.abs(m.w / m.h - v.vw / v.vh)).toBeLessThan(0.01);
+  expect(Math.max(m.w, m.h)).toBe(Math.max(v.vw, v.vh));
+});
+
+test('a portrait video records its fitted size as the import size', async ({ page, pinboard }) => {
+  // Given a portrait video dropped, and the size the model gave it
+  await dropVideo(page, pinboard, PORTRAIT);
+  const m = await model(page);
+  // When the save that carries the fitted size lands — polled on importSize itself, because
+  // the drop writes the item first and its fitted size a moment later, and an earlier save
+  // can carry the item without one
+  const savedVideo = () => pinboard.savedBoard().tabs[0].items.find((i) => i.type === 'video');
+  await expect.poll(async () => savedVideo()?.importSize, { timeout: 8000 }).toBeDefined();
+  // Then the item's importSize is the fitted size, so the corner grip restores it
+  expect(savedVideo().importSize).toEqual({ w: m.w, h: m.h });
+});
+
+test('a landscape video under the cap imports at its own pixels, never upscaled', async ({ page, pinboard }) => {
+  // Given the 640×360 fixture
+  // When it is dropped
+  await dropVideo(page, pinboard);
+  // Then the item is exactly the file's pixels
+  const m = await model(page);
+  const v = await videoEl(page);
+  expect(m.w).toBe(v.vw);
+  expect(m.h).toBe(v.vh);
+});
+
+// ---------- the hover card: one cell of the thumbnail sheet, nothing before it ----------
+
+test('the hover card shows nothing while the video has no sheet', async ({ page, pinboard }) => {
+  // Given a video the server cannot render a sheet for — bytes named .mp4 that ffprobe reads no
+  // duration from, so it answers none at once and nothing ever lands — dropped and interacted
+  // The harness's dropFiles base64-encodes a Node Buffer (readFileSync), never a Uint8Array.
+  const NOT_A_VIDEO = { name: 'blank.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/blank.mp4', import.meta.url)) };
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [NOT_A_VIDEO], { x: 200, y: 150 });
+  await page.waitForSelector('.item-video-strip', { state: 'attached' });
+  await interactItem(page, (await model(page)).id);
+  // When the pointer sweeps across the band
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.1, b.y + b.height / 2);
+  await page.mouse.move(b.x + b.width * 0.9, b.y + b.height / 2);
+  // Then no card is visible, and nothing stands in its place
+  await expect(card(page)).toBeHidden();
+  await expect(card(page)).toHaveText('');
+});
+
+test('sweeping the band shows the hover card once the sheet has landed', async ({ page, pinboard }) => {
+  // Given an interacted video that has adopted a sheet
+  await dropVideoWithSheet(page, pinboard);
+  // When the pointer moves over the band
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  // Then the card is visible, 160 wide, sitting just above the band inside the item
+  await expect(card(page)).toBeVisible();
+  const cb = await card(page).boundingBox();
+  expect(cb.width).toBe(160);
+  // The card sits exactly on top of the band: its bottom edge is the band's top edge, and it
+  // never rises past the item — the picture is 360 tall, the band 56, the card 90.
+  expect(Math.abs(cb.y + cb.height - b.y)).toBeLessThan(1);
+  expect(cb.y).toBeGreaterThanOrEqual(b.y - 56 - 90);
+});
+
+test('the card snaps between thumbnails as the pointer crosses their boundaries', async ({ page, pinboard }) => {
+  // Given an interacted video with a 12-thumb sheet, half a second per thumb
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  const posAt = async (frac) => {
+    await page.mouse.move(b.x + b.width * frac, b.y + b.height / 2);
+    return page.evaluate(() => document.querySelector('.item-video-card').style.backgroundPosition);
+  };
+  // When the pointer is at the start, then at the end of the file
+  const first = await posAt(0.02);
+  const last = await posAt(0.98);
+  // Then two different cells of the sheet are shown, stepping by whole cells in pixels: the
+  // first, and the twelfth — index 11 of a 10-column grid, the second cell of the second row
+  expect(first).toBe('0px 0px');
+  expect(last).toBe('-160px -90px');
+});
+
+test('two positions inside one thumbnail show the same cell', async ({ page, pinboard }) => {
+  // Given an interacted video with a 12-thumb sheet over 6 s
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  const posAt = async (frac) => {
+    await page.mouse.move(b.x + b.width * frac, b.y + b.height / 2);
+    return page.evaluate(() => document.querySelector('.item-video-card').style.backgroundPosition);
+  };
+  // When the pointer moves within the first thumb's half second
+  const a = await posAt(0.02);
+  const c = await posAt(0.06);
+  // Then the card shows the same cell both times: it snaps per thumb, not per pixel
+  expect(a).toBe(c);
+});
+
+test('leaving the band hides the card', async ({ page, pinboard }) => {
+  // Given the card showing over the band
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  // When the pointer leaves the band for the picture above it
+  await page.mouse.move(b.x + b.width * 0.5, b.y - 40);
+  // Then the card is hidden
+  await expect(card(page)).toBeHidden();
+});
+
+test('the card never shows outside interact, even with a sheet', async ({ page, pinboard }) => {
+  // Given a video with a sheet that leaves interact
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.click(10, 300);
+  // When the pointer sweeps where the band was
+  await page.mouse.move(b.x + b.width * 0.3, b.y - 2);
+  await page.mouse.move(b.x + b.width * 0.7, b.y - 2);
+  // Then no card shows: every surface of the player is live only while interacted
+  await expect(card(page)).toBeHidden();
+});
+
+test('adopting a sheet is not an undo step', async ({ page, pinboard }) => {
+  // Given an interacted video with one real history entry: a start mark set with Home
+  await dropInteractedVideo(page, pinboard);
+  await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 2; });
+  await page.keyboard.press('Home');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video').start === 2);
+  const before = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.length);
+  // When the view adopts a sheet: the model written, a change emitted, as the view does at mount
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  await page.evaluate((fields) => {
+    const app = document.getElementById('app').__pinboard;
+    Object.assign(app.store.tab.items.find((i) => i.type === 'video'), fields);
+    app.host.emit('change');
+  }, SHEET_FIELDS);
+  // Then the history is exactly as long as before, and undo reverts the MARK — the one entry
+  // the user made — while the sheet stays on the item
+  const after = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.length);
+  expect(after).toBe(before);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  const m = await model(page);
+  expect(m.start).toBe(0);
+  expect(m.strip).toBe(SHEET_FIELDS.strip);
+});
+
+test('a board with a seeded sheet loads with the card ready and no poll', async ({ page, pinboard }) => {
+  // Given a board whose video already carries its six sheet fields and the sheet in media/
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/six-seconds.mp4'), VIDEO.buffer);
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  const { interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'media/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('video');
+  await interactItem(page, 'v1');
+  // When the pointer moves over the band
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  // Then the card shows, straight from the stored sheet
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toHaveCSS('background-image', /-strip\.jpg/);
+});
+
+// ---------- the sheet lands end to end, on a machine that has ffmpeg ----------
+
+// Whether the real tool is on PATH, asked once. Without it the server answers none and no
+// sheet can ever render, so the one test that needs a real render is skipped, by name.
+const FFMPEG = (() => { try { return execFileSync('which', ['ffmpeg'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
+
+test('a dropped portrait video gets a portrait sheet: the cell is the file\'s own aspect', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given a real PORTRAIT video dropped — the case a 16:9 cell gets wrong
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  await dropFiles(page, [PORTRAIT], { x: 200, y: 150 });
+  await page.waitForSelector('video');
+  const id = (await model(page)).id;
+  // When the background render has landed and the view has adopted it
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  // Then the item carries the SHEET's cell height — 284 for a 720×1280 file at 160 wide,
+  // read from the rendered JPEG, never the probe's 16:9 fallback of 90
+  const m = await model(page);
+  expect(m.stripCols).toBe(10);
+  expect(m.stripH).toBe(284);
+  // And the sheet on disk is whole rows of that cell
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const bytes = readFileSync(join(pinboard.root, m.strip));
+  let sof = -1;
+  for (let i = 2; i < bytes.length && sof < 0;) {
+    if (bytes[i] !== 0xFF) break;
+    const code = bytes[i + 1], len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (code >= 0xC0 && code <= 0xCF && code !== 0xC4 && code !== 0xC8) sof = i; else i += 2 + len;
+  }
+  const sheetH = (bytes[sof + 5] << 8) | bytes[sof + 6];
+  expect(sheetH).toBe(m.stripRows * 284);
+  // And the card shows a portrait cell: the video's own aspect, never a landscape one.
+  // The item is arranged to fit the 800px viewport (a 720×1280 import's band would be off
+  // screen) — arrangement, not the assertion; the card's shape comes from the sheet.
+  await page.evaluate((id) => {
+    const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id);
+    it.w = 450; it.h = 800; it.y = 0; it.x = 200;
+    document.getElementById('app').__pinboard.host.emit('change');
+  }, id);
+  await interactItem(page, id);
+  const box = await strip(page).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(card(page)).toBeVisible();
+  const box2 = await card(page).boundingBox();
+  expect(Math.abs(box2.height / box2.width - 1280 / 720)).toBeLessThan(0.02);
+});
+
+test('a stale sidecar that contradicts its sheet is re-rendered, not trusted', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given a portrait video already in media/ with a REAL portrait sheet beside a sidecar
+  // from an earlier render that claims 16:9 cells — the stale cache a board can carry
+  const { writeFileSync, mkdirSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/portrait.mp4'), PORTRAIT.buffer);
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const { dropFiles } = await import('./fixture.mjs');
+  // A first drop renders the real sheet; then the sidecar is replaced with a stale one
+  await dropFiles(page, [PORTRAIT], { x: 200, y: 150 });
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  const m = await model(page);
+  const sheetBytes = readFileSync(join(pinboard.root, m.strip));
+  writeFileSync(join(pinboard.root, 'media/portrait.mp4-strip.json'), JSON.stringify({ ...m, strip: undefined, cols: 10, rows: m.stripRows, interval: 500, count: m.stripCount, w: 160, h: 90 }));
+  // When the same file is dropped again — the de-dupe path, which trusts a sidecar
+  await dropFiles(page, [PORTRAIT], { x: 200, y: 600 });
+  // Then the stale sidecar is not what the board carries: the server found it contradicted
+  // the sheet, answered none, rendered again, and the item's cell height is the sheet's
+  await page.waitForFunction(() => {
+    const items = document.getElementById('app').__pinboard.store.tab.items.filter((i) => i.type === 'video');
+    return items.length === 2 && items[1].strip === items[0].strip && items[1].stripH === 284;
+  }, null, { timeout: 15000 });
+  // And the sheet itself was not touched — only the sidecar was wrong
+  expect(readFileSync(join(pinboard.root, m.strip)).equals(sheetBytes)).toBe(true);
+});
+
+test('a dropped video adopts the sheet the server renders in the background', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given a real video dropped — the item is on the board at once, with the render off the
+  // request's path (the server tests pin that the reply precedes the render)
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  await dropFiles(page, [VIDEO], { x: 200, y: 150 });
+  await page.waitForSelector('video');
+  const id = (await model(page)).id;
+  // When the background render has landed and the view has adopted it, with nothing done
+  // but wait — a six-second file renders in well under a second, so it may already be here
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  // Then the item carries the sheet and its geometry, the sheet is in media/, and the card shows
+  const m = await model(page);
+  expect(m.strip).toBe('media/six-seconds.mp4-strip.jpg');
+  expect(m.stripCols).toBe(10);
+  expect(m.stripCount).toBe(12);
+  expect(m.stripH).toBe(90);
+  const { existsSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  expect(existsSync(join(pinboard.root, m.strip))).toBe(true);
+  await interactItem(page, id);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toHaveCSS('background-image', /six-seconds\.mp4-strip\.jpg/);
+});
+
+// ---------- the card shows real pixels, and sits under the cursor at any zoom ----------
+
+test('the card draws the sheet at its natural size, so a cell fills it', async ({ page, pinboard }) => {
+  // Given an interacted video with a sheet whose cells are exactly the card's size
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  // When the card's background is read
+  const facts = await card(page).evaluate((el) => new Promise((resolve) => {
+    const i = new Image();
+    i.onload = () => resolve({ size: getComputedStyle(el).backgroundSize, w: el.offsetWidth, h: el.offsetHeight, nat: i.naturalWidth + 'x' + i.naturalHeight });
+    i.onerror = () => resolve({ error: true });
+    i.src = el.style.backgroundImage.slice(5, -2);
+  }));
+  // Then the sheet image actually loads (1600×180 — this was the blank box: no test looked),
+  // it is drawn at its natural size (`auto`, never stretched to cols× the card), and the card
+  // is exactly one cell (160×90) so a cell fills it
+  expect(facts.error).toBeUndefined();
+  expect(facts.nat).toBe('1600x180');
+  expect(facts.size).toBe('auto');
+  expect(facts.w).toBe(160);
+  expect(facts.h).toBe(90);
+});
+
+test('a portrait video shows a portrait card: the cell carries the video\'s own aspect', async ({ page, pinboard }) => {
+  // Given a portrait (720×1280) video whose sheet has 160×284 cells, with the band hovered
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/portrait.mp4'), PORTRAIT.buffer);
+  writeFileSync(join(pinboard.root, SHEET_PORTRAIT_FIELDS.strip), SHEET_PORTRAIT.buffer);
+  const { interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'media/portrait.mp4', x: 200, y: 150, w: 450, h: 800, rotation: 0, ...SHEET_PORTRAIT_FIELDS }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('video');
+  await interactItem(page, 'v1');
+  const box = await strip(page).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(card(page)).toBeVisible();
+  // When the card's box is read
+  const facts = await card(page).evaluate((el) => ({ w: el.offsetWidth, h: el.offsetHeight, video: document.querySelector('video').videoWidth + 'x' + document.querySelector('video').videoHeight }));
+  // Then the card is the cell's shape — 160 wide, 284 tall, the video's own 9:16 — never a
+  // landscape 16:9 cell stretched over a portrait frame
+  expect(facts.video).toBe('720x1280');
+  expect(facts.w).toBe(160);
+  expect(facts.h).toBe(284);
+  expect(Math.abs(facts.h / facts.w - 1280 / 720)).toBeLessThan(0.02);
+});
+
+test('at a zoomed-out camera the card stays centred on the cursor across the whole band', async ({ page, pinboard }) => {
+  // Given a sheet-bearing video on a board zoomed to half — where a screen-pixel mix-up
+  // drifts the furthest — interacted
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/six-seconds.mp4'), VIDEO.buffer);
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  const { interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 0.5 }, items: [{ id: 'v1', type: 'video', src: 'media/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('video');
+  await interactItem(page, 'v1');
+  // When the pointer visits three positions along the band
+  const b = await strip(page).boundingBox();
+  for (const frac of [0.1, 0.5, 0.9]) {
+    const cx = b.x + b.width * frac, cy = b.y + b.height / 2;
+    await page.mouse.move(cx, cy);
+    // Then the card is centred on the cursor, within the clamp at the ends, in SCREEN pixels
+    const cb = await card(page).boundingBox();
+    const clamped = Math.min(Math.max(cx, b.x + cb.width / 2), b.x + b.width - cb.width / 2);
+    expect(Math.abs(cb.x + cb.width / 2 - clamped)).toBeLessThan(2);
+  }
 });

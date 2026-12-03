@@ -1,6 +1,10 @@
 //! `POST /import?name=` and `GET /import?hash=`, ported test for test from
 //! `test/test_server.py`'s `ImportTest`.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+use std::{ffi::OsStr, sync::Arc};
+
 use super::common::{Serve, encode, error_of, json_of, path_of, sha};
 use axum::http::StatusCode;
 
@@ -266,5 +270,394 @@ async fn hash_lookup_ignores_symlink_outside_media() {
         json_of(&body)
             .get("path")
             .is_some_and(serde_json::Value::is_null)
+    );
+}
+
+// ---------- the frame-rate probe ----------
+
+/// A directory holding a fake `ffprobe`: a shell script that records it ran (a sentinel
+/// beside itself) and answers with the JSON the real tool would for a 29.97 fps file.
+fn fake_ffprobe() -> (tempfile::TempDir, Arc<OsStr>) {
+    fake_tools(false)
+}
+
+/// A directory holding a fake `ffprobe` and, with `with_ffmpeg`, a fake `ffmpeg` beside it.
+///
+/// The probe answers with the JSON the real tool would for a 29.97 fps, 1920×1080, six-second
+/// file, and records each run as a line in a `ran` sentinel. The fake `ffmpeg` records its
+/// runs the same way and writes a stand-in sheet to its last argument, so a render ends with
+/// a file on disk exactly as a real one would.
+fn fake_tools(with_ffmpeg: bool) -> (tempfile::TempDir, Arc<OsStr>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("ffprobe");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho run >> \"$(dirname \"$0\")/probe-ran\"\nprintf '%s' '{\"streams\":[{\"avg_frame_rate\":\"30000/1001\",\"r_frame_rate\":\"600/1\",\"width\":\"1920\",\"height\":\"1080\"}],\"format\":{\"duration\":\"6.000000\"}}'\n",
+    )
+    .expect("write fake");
+    let mut mode = std::fs::metadata(&script).expect("metadata").permissions();
+    mode.set_mode(0o755);
+    std::fs::set_permissions(&script, mode).expect("chmod");
+    if with_ffmpeg {
+        let script = dir.path().join("ffmpeg");
+        // The fake writes a REAL sheet — the 10×2 fixture of 160×90 cells, the geometry a
+        // six-second 1920×1080 file renders — because the render reads the cell height from
+        // the sheet it produced, and refuses one it cannot read.
+        let sheet = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/fixtures/sheet-10x2.jpg"
+        );
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho run >> \"$(dirname \"$0\")/ffmpeg-ran\"\nfor last; do :; done\ncp \"{sheet}\" \"$last\"\n"
+            ),
+        )
+        .expect("write fake ffmpeg");
+        let mut mode = std::fs::metadata(&script).expect("metadata").permissions();
+        mode.set_mode(0o755);
+        std::fs::set_permissions(&script, mode).expect("chmod");
+    }
+    let path: Arc<OsStr> = Arc::from(dir.path().as_os_str());
+    (dir, path)
+}
+
+/// The `strip` object of an import reply.
+fn strip_of(body: &[u8]) -> serde_json::Value {
+    json_of(body)
+        .get("strip")
+        .cloned()
+        .expect("strip on the reply")
+}
+
+/// Poll `GET /import?strip=<path>` until the sheet is done, and return its status object.
+async fn await_strip(serve: &Serve, path: &str) -> serde_json::Value {
+    for _ in 0..100 {
+        let (status, body) = serve.get(&format!("/import?strip={path}")).await;
+        assert_eq!(status, StatusCode::OK, "the strip lookup always answers");
+        let strip = json_of(&body).get("strip").cloned().expect("strip");
+        if strip.get("status").and_then(|s| s.as_str()) != Some("running") {
+            return strip;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the sheet never finished rendering");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_upload_carries_its_frame_rate() {
+    // Given a scratch project whose probe finds a fake ffprobe answering 30000/1001.
+    let (_tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_tool_path(Some(probe_path));
+
+    // When uploading "clip.mp4".
+    let (status, body) = serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+
+    // Then the file is in media/ as before, and the reply carries the rate.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.mp4");
+    let fps = json_of(&body)
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .expect("fps");
+    assert!((fps - 29.97).abs() < 0.01);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_upload_without_ffprobe_still_succeeds() {
+    // Given a scratch project whose probe searches an empty path: no ffprobe anywhere.
+    let empty: Arc<OsStr> = Arc::from(std::ffi::OsString::new());
+    let (serve, _handles) = Serve::with_tool_path(Some(empty));
+
+    // When uploading "clip.webm".
+    let (status, body) = serve
+        .post("/import?name=clip.webm", b"not really a video")
+        .await;
+
+    // Then the import succeeded exactly as it would have, with no rate to carry.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.webm");
+    assert!(json_of(&body).get("fps").is_none());
+    assert_eq!(serve.read("media/clip.webm"), b"not really a video");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hash_lookup_hit_carries_the_frame_rate() {
+    // Given a scratch project whose probe finds a fake ffprobe, with a video already imported.
+    let (_tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_tool_path(Some(probe_path));
+    serve
+        .post("/import?name=clip.mp4", b"same-video-bytes")
+        .await;
+
+    // When the client looks the same bytes up — the path a second drop of the file takes.
+    let (status, body) = serve
+        .get(&format!("/import?hash={}", sha(b"same-video-bytes")))
+        .await;
+
+    // Then the hit names the file and carries the rate, so a de-duplicated drop learns it.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.mp4");
+    let fps = json_of(&body)
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .expect("fps");
+    assert!((fps - 29.97).abs() < 0.01);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_non_video_upload_never_runs_the_probe() {
+    // Given a scratch project whose probe would find a fake ffprobe that leaves a sentinel.
+    let (tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_tool_path(Some(probe_path));
+
+    // When uploading "song.mp3".
+    let (status, body) = serve
+        .post("/import?name=song.mp3", b"not really audio")
+        .await;
+
+    // Then the import succeeded with no rate, and ffprobe was never run.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/song.mp3");
+    assert!(json_of(&body).get("fps").is_none());
+    assert!(!tool_dir.path().join("ran").exists());
+}
+
+// ---------- the thumbnail sheet ----------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_upload_starts_its_sheet_and_answers_running() {
+    // Given a scratch project whose tools are fakes, ffmpeg beside ffprobe.
+    let (_tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading "clip.mp4".
+    let (status, body) = serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+
+    // Then the import replied at once, before any render, with the sheet running.
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        path_of(&body),
+        "media/clip.mp4",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip_of(&body)["status"],
+        "running",
+        "the sheet is where the test expects it"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_sheet_renders_in_the_background_and_is_looked_up_done_by_media_path() {
+    // Given a video uploaded, its sheet started.
+    let (tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+
+    // When the render has had time to end and the sheet is asked for by media path.
+    let strip = await_strip(&serve, "media/clip.mp4").await;
+
+    // Then it is done with its geometry, the sheet and its sidecar are on disk, and ffmpeg
+    // ran exactly once — the render is off the request's path, and the upload did not wait.
+    assert_eq!(
+        strip["status"], "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip["path"], "media/clip.mp4-strip.jpg",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(strip["cols"], 10, "the sheet is where the test expects it");
+    assert_eq!(strip["rows"], 2, "the sheet is where the test expects it");
+    assert_eq!(strip["count"], 12, "the sheet is where the test expects it");
+    assert_eq!(strip["w"], 160, "the sheet is where the test expects it");
+    assert_eq!(strip["h"], 90, "the sheet is where the test expects it");
+    assert_eq!(
+        strip["interval"], 500,
+        "the sheet is where the test expects it"
+    );
+    assert!(
+        serve.path("media/clip.mp4-strip.jpg").is_file(),
+        "the sheet is on disk"
+    );
+    assert!(
+        serve.path("media/clip.mp4-strip.json").is_file(),
+        "the sidecar is on disk"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool_dir.path().join("ffmpeg-ran"))
+            .expect("sentinel")
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_sheet_looked_up_twice_is_answered_done_both_times() {
+    // Given a sheet already rendered for one video.
+    let (_tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+    await_strip(&serve, "media/clip.mp4").await;
+
+    // When the sheet is asked for twice, as a reload and then a remount would.
+    let first = await_strip(&serve, "media/clip.mp4").await;
+    let second = await_strip(&serve, "media/clip.mp4").await;
+
+    // Then both are done — the sheet is a fact about a file, never an event answered once.
+    assert_eq!(
+        first["status"], "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        second["status"], "done",
+        "the sheet is where the test expects it"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hash_lookup_hit_finds_the_sheet_done_without_a_second_render() {
+    // Given a video uploaded and its sheet rendered.
+    let (tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+    await_strip(&serve, "media/clip.mp4").await;
+    let digest = sha(b"not really a video");
+
+    // When the same bytes are dropped again and the client asks the de-dupe lookup.
+    let (status, body) = serve.get(&format!("/import?hash={digest}")).await;
+
+    // Then the hit carries the sheet done at once, and ffmpeg ran once in all.
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        path_of(&body),
+        "media/clip.mp4",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip_of(&body)["status"],
+        "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool_dir.path().join("ffmpeg-ran"))
+            .expect("sentinel")
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_without_ffmpeg_imports_with_no_sheet_and_no_job() {
+    // Given a fake ffprobe but no ffmpeg anywhere on the search path.
+    let (_tool_dir, tool_path) = fake_tools(false);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading "clip.mp4".
+    let (status, body) = serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+
+    // Then the import succeeded with its frame rate, the reply promised a render it cannot
+    // keep — running, from the table's point of view — and no sheet is ever written.
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip_of(&body)["status"],
+        "running",
+        "the sheet is where the test expects it"
+    );
+    let strip = await_strip(&serve, "media/clip.mp4").await;
+    assert_eq!(
+        strip["status"], "none",
+        "the sheet is where the test expects it"
+    );
+    assert!(
+        !serve.path("media/clip.mp4-strip.jpg").exists(),
+        "no sheet was ever written"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_audio_upload_carries_no_sheet() {
+    // Given a scratch project with both fakes on the search path.
+    let (tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading "song.mp3".
+    let (status, body) = serve
+        .post("/import?name=song.mp3", b"not really audio")
+        .await;
+
+    // Then the reply carries no strip, and ffmpeg never ran.
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the sheet is where the test expects it"
+    );
+    assert!(
+        json_of(&body).get("strip").is_none(),
+        "no strip on the reply"
+    );
+    assert!(
+        !tool_dir.path().join("ffmpeg-ran").exists(),
+        "ffmpeg never ran"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_sheet_looked_up_for_a_path_outside_media_is_none() {
+    // Given a scratch project.
+    let (_tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When a sheet is asked for a path that is not a video in media/.
+    let (status, body) = serve.get("/import?strip=etc/passwd.mp4").await;
+
+    // Then it is none, never an error: the client stops asking.
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        json_of(&body)["strip"]["status"],
+        "none",
+        "the sheet is where the test expects it"
     );
 }

@@ -79,12 +79,68 @@ test('mime tolerates a file with no MIME type', () => {
 
 // ---------- size / defaults ----------
 
-test('a new video is sized 640×360', () => {
-  // Given the video contract.
-  // When asking for the initial size of a video item.
-  const size = video.initialSize();
+test('a video whose dimensions are unknown gets the 16:9 default', () => {
+  // Given a file whose pixel dimensions could not be read.
+  // When asking for the initial size.
+  const size = video.initialSize(0, 0);
 
-  // Then it is 16:9 at 640×360 (import/ never sizes a video from the file).
+  // Then it is 640×360 — the fallback, never an error.
+  assert.deepEqual(size, { w: 640, h: 360 });
+});
+
+// ---------- import size: the file's own aspect, the longer side at most 1280 ----------
+
+test('a landscape 1080p file imports at 1280×720', () => {
+  // Given a 1920×1080 file.
+  // When it is sized for import.
+  const size = video.initialSize(1920, 1080);
+
+  // Then the longer side is capped at 1280 and the aspect is kept.
+  assert.deepEqual(size, { w: 1280, h: 720 });
+});
+
+test('a portrait 1080p file imports at 720×1280', () => {
+  // Given a 1080×1920 file.
+  // When it is sized for import.
+  const size = video.initialSize(1080, 1920);
+
+  // Then it is taller than wide, the longer side capped at 1280 — no bars.
+  assert.deepEqual(size, { w: 720, h: 1280 });
+});
+
+test('a 4K file imports at 1280×720', () => {
+  // Given a 3840×2160 file.
+  // When it is sized for import.
+  const size = video.initialSize(3840, 2160);
+
+  // Then it is scaled down to the cap.
+  assert.deepEqual(size, { w: 1280, h: 720 });
+});
+
+test('a small file is never upscaled', () => {
+  // Given a 640×480 file, under the cap on both sides.
+  // When it is sized for import.
+  const size = video.initialSize(640, 480);
+
+  // Then it imports at its own pixels.
+  assert.deepEqual(size, { w: 640, h: 480 });
+});
+
+test('a file at exactly the cap imports unchanged', () => {
+  // Given a 1000×1000 file.
+  // When it is sized for import.
+  const size = video.initialSize(1000, 1000);
+
+  // Then it is 1000×1000.
+  assert.deepEqual(size, { w: 1000, h: 1000 });
+});
+
+test('a file with one unreadable dimension gets the default', () => {
+  // Given a NaN width and a real height.
+  // When it is sized for import.
+  const size = video.initialSize(NaN, 5);
+
+  // Then the default: one bad dimension makes the aspect unknowable.
   assert.deepEqual(size, { w: 640, h: 360 });
 });
 
@@ -152,8 +208,8 @@ test('normalize keeps an end mark that is after the start mark', () => {
   // When normalising its marks.
   const out = video.normalize(raw);
 
-  // Then both marks survive unchanged.
-  assert.deepEqual(out, { start: 2, end: 4.5 });
+  // Then both marks survive unchanged, with no frame rate stored.
+  assert.deepEqual(out, { start: 2, end: 4.5, fps: null });
 });
 
 test('normalize judges the end mark against the CLAMPED start, so a negative start with a small end keeps the end', () => {
@@ -165,7 +221,7 @@ test('normalize judges the end mark against the CLAMPED start, so a negative sta
   const out = video.normalize(raw);
 
   // Then start is clamped to 0 and end survives as 0.5.
-  assert.deepEqual(out, { start: 0, end: 0.5 });
+  assert.deepEqual(out, { start: 0, end: 0.5, fps: null });
 });
 
 test('normalize turns a NaN start mark into 0', () => {
@@ -179,15 +235,15 @@ test('normalize turns a NaN start mark into 0', () => {
   assert.equal(out.start, 0);
 });
 
-test('normalize clamps a negative end mark to 0', () => {
+test('normalize nulls a negative end mark at start 0 — clamped to 0, and 0 is not after 0', () => {
   // Given a video item with start 0 and a negative end.
   const raw = { start: 0, end: -2 };
 
   // When normalising its marks.
   const out = video.normalize(raw);
 
-  // Then end is 0 — never a negative time.
-  assert.equal(out.end, 0);
+  // Then end is null: never a negative time, and a zero-length range is no range (audio's rule).
+  assert.equal(out.end, null);
 });
 
 test('normalize drops a negative end mark when the start is later than 0', () => {
@@ -211,7 +267,7 @@ test('serialize writes the start and end marks as they are', () => {
   // When serialising its marks.
   const out = video.serialize(item);
 
-  // Then both are written unchanged.
+  // Then both are written unchanged, and no frame rate key when there is none.
   assert.deepEqual(out, { start: 1.5, end: 4.25 });
 });
 
@@ -222,7 +278,7 @@ test('serialize writes start 0 and end null for a video with no marks', () => {
   // When serialising its marks.
   const out = video.serialize(item);
 
-  // Then the defaults are written explicitly, in the key order start, end.
+  // Then the defaults are written explicitly, in the key order start, end — and no fps key.
   assert.deepEqual(out, { start: 0, end: null });
 });
 
@@ -236,6 +292,7 @@ const fakeView = (playhead) => {
   const view = {
     mark(which) { calls.push(['mark', which]); return playhead; },
     clearMarks() { calls.push(['clearMarks']); },
+    step(dir) { calls.push(['step', dir]); },
   };
   const report = { changed: () => calls.push(['changed']), toast: (m) => calls.push(['toast', m]) };
   return { view, report, calls };
@@ -283,4 +340,196 @@ test('a key that is not a mark key is left alone', () => {
   assert.equal(took, false);
   assert.equal(e.prevented, 0);
   assert.deepEqual(calls, []);
+});
+
+test(', steps one frame back and reports nothing', () => {
+  // Given a video view
+  const { view, report, calls } = fakeView(5);
+  const e = MARK(',');
+  // When the handler is given a comma keypress
+  const took = video.handleMarkKey(e, view, report);
+  // Then it took the key, stepped back, and neither changed nor announced anything
+  assert.equal(took, true);
+  assert.equal(e.prevented, 1);
+  assert.deepEqual(calls, [['step', -1]]);
+});
+
+test('. steps one frame forward and reports nothing', () => {
+  // Given a video view
+  const { view, report, calls } = fakeView(5);
+  // When the handler is given a period keypress
+  const took = video.handleMarkKey(MARK('.'), view, report);
+  // Then it took the key and stepped forward
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['step', 1]]);
+});
+
+// ---------- the frame step: one frame is 1/fps, a thirtieth when the rate is unknown ----------
+
+test('frameStep is one over the rate when the rate is known', () => {
+  // Given a 25 fps video
+  // When one frame is measured
+  // Then it is a 25th of a second
+  assert.equal(video.frameStep(25), 0.04);
+});
+
+test('frameStep is a thirtieth when the rate is unknown', () => {
+  // Given a video with no stored rate
+  // When one frame is measured
+  // Then it is a 30th of a second
+  assert.equal(video.frameStep(null), 1 / 30);
+});
+
+test('frameStep is a thirtieth for a rate that is not a positive number', () => {
+  // Given a stored rate of zero
+  // When one frame is measured
+  // Then it is a 30th of a second: junk is no rate
+  assert.equal(video.frameStep(0), 1 / 30);
+});
+
+// ---------- the stored frame rate ----------
+
+test('normalize keeps a stored frame rate', () => {
+  // Given a video saved with fps 29.97
+  // When it is normalised
+  // Then the rate is kept
+  assert.equal(video.normalize({ fps: 29.97 }).fps, 29.97);
+});
+
+test('normalize reads junk as no frame rate', () => {
+  // Given a video saved with fps "abc"
+  // When it is normalised
+  // Then there is no rate
+  assert.equal(video.normalize({ fps: 'abc' }).fps, null);
+});
+
+test('normalize reads a missing frame rate as null', () => {
+  // Given a video saved before rates were stored
+  // When it is normalised
+  // Then there is no rate
+  assert.equal(video.normalize({}).fps, null);
+});
+
+test('normalize nulls an end equal to the start — a zero-length range is no range', () => {
+  // Given a video whose end mark sits on its start mark
+  // When it is normalised
+  // Then the end is dropped and the start kept, as on audio
+  assert.deepEqual(video.normalize({ start: 4, end: 4 }), { start: 4, end: null, fps: null });
+});
+
+test('serialize writes the frame rate when it is known', () => {
+  // Given a video with a 30 fps rate
+  // When it is serialised
+  // Then the rate is written
+  assert.equal(video.serialize({ start: 0, end: null, fps: 30 }).fps, 30);
+});
+
+test('serialize writes no fps key for an unknown rate, so an older board round-trips byte-identically', () => {
+  // Given a video saved before frame rates were stored
+  // When it is serialised
+  // Then there is no fps key at all — never a "fps": null line
+  assert.equal('fps' in video.serialize({ start: 0, end: null }), false);
+});
+
+// ---------- the thumbnail sheet's contract ----------
+
+const SHEET = { strip: 'media/c.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
+
+test('normalize keeps a complete thumbnail sheet', () => {
+  // Given a video item with all six sheet fields, sane
+  // When normalising
+  const out = video.normalize({ start: 1, ...SHEET });
+  // Then every field is kept, exactly
+  assert.equal(out.strip, SHEET.strip);
+  assert.equal(out.stripCols, 10);
+  assert.equal(out.stripRows, 2);
+  assert.equal(out.stripSecs, 0.5);
+  assert.equal(out.stripCount, 12);
+  assert.equal(out.stripH, 90);
+});
+
+test('normalize drops the whole sheet when its path is empty', () => {
+  // Given a sheet whose path is the empty string
+  // When normalising
+  const out = video.normalize({ ...SHEET, strip: '' });
+  // Then no sheet field survives: a half-described sheet is no sheet
+  assert.equal('strip' in out, false);
+  assert.equal('stripCols' in out, false);
+  assert.equal('stripH' in out, false);
+});
+
+test('normalize drops the whole sheet when a count is zero', () => {
+  // Given a sheet whose column count is zero
+  // When normalising
+  const out = video.normalize({ ...SHEET, stripCols: 0 });
+  // Then no sheet field survives
+  assert.equal('strip' in out, false);
+});
+
+test('normalize drops the whole sheet when an interval is NaN', () => {
+  // Given a sheet whose interval is not a number
+  // When normalising
+  const out = video.normalize({ ...SHEET, stripSecs: NaN });
+  // Then no sheet field survives
+  assert.equal('strip' in out, false);
+});
+
+test('serialize writes the six sheet fields, in order, only when there is a sheet', () => {
+  // Given a video item with a sheet
+  // When serialising
+  const out = video.serialize({ type: 'video', src: 'media/c.mp4', start: 0, end: null, ...SHEET });
+  // Then the six follow the marks, in the order the item stores them
+  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripW', 'stripH']);
+});
+
+test('serialize writes no sheet field for a video without one', () => {
+  // Given a video item with no sheet
+  // When serialising
+  const out = video.serialize({ type: 'video', src: 'media/c.mp4', start: 0, end: null });
+  // Then no strip key appears — a board saved before sheets existed round-trips byte-identically
+  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), []);
+});
+
+// ---------- the hover card's maths ----------
+
+test('thumbIndex picks the bucket a position falls in', () => {
+  // Given 120 thumbs five seconds apart
+  // When asking which one shows 300 seconds
+  // Then it is the sixtieth
+  assert.equal(video.thumbIndex(300, 5, 120), 60);
+});
+
+test('thumbIndex clamps a position past the last thumb', () => {
+  // Given 120 thumbs five seconds apart
+  // When asking about a position beyond them all
+  // Then it is the last one, never off the sheet
+  assert.equal(video.thumbIndex(999, 5, 120), 119);
+});
+
+test('thumbIndex answers the first thumb for the start', () => {
+  // Given 120 thumbs five seconds apart
+  // When asking about zero
+  // Then it is the first
+  assert.equal(video.thumbIndex(0, 5, 120), 0);
+});
+
+test('cardLeft keeps the card inside the item at its left edge', () => {
+  // Given the cursor at the item's left edge
+  // When the card is placed
+  // Then its left is the item's left, not half outside it
+  assert.equal(video.cardLeft(0, 0, 640, 160), 0);
+});
+
+test('cardLeft keeps the card inside the item at its right edge', () => {
+  // Given the cursor at the item's right edge
+  // When the card is placed
+  // Then its right edge is the item's right edge
+  assert.equal(video.cardLeft(640, 0, 640, 160), 480);
+});
+
+test('cardLeft centres the card on a cursor in the middle', () => {
+  // Given the cursor at the item's centre
+  // When the card is placed
+  // Then the card is centred on it
+  assert.equal(video.cardLeft(320, 0, 640, 160), 240);
 });

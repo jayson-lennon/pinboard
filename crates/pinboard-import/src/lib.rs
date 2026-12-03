@@ -21,7 +21,10 @@
 
 pub mod capture;
 mod fetch;
+pub mod filmstrip;
+mod probe;
 
+use std::ffi::OsStr;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -31,12 +34,93 @@ use axum::response::{IntoResponse, Response};
 use pinboard_host::{Project, SliceHost, find_by_hash, json_error, write_media};
 use serde::Deserialize;
 
-/// The slice's handler state: the project, the job table, and the capture runner.
+/// The slice's handler state: the project, the job table, the capture runner, the
+/// thumbnail-sheet table, and where the server looks for `ffprobe` and `ffmpeg`.
 #[derive(Clone)]
 pub struct ImportState {
     project: Arc<Project>,
     jobs: Arc<capture::Jobs>,
     runner: Arc<dyn capture::CaptureRunner>,
+    /// Where every video tool is looked up. `None` is the process's own `PATH`, which is
+    /// what production wants; the tests pass a directory holding fakes, because
+    /// `std::env::set_var` is `unsafe` on this edition and the crate forbids it.
+    tool_path: Option<Arc<OsStr>>,
+    /// Every video's thumbnail sheet, by media path.
+    strips: filmstrip::Strips,
+}
+
+impl ImportState {
+    /// What `ffprobe` learned about a video file just landed in `media/` — `None` for
+    /// anything else, or when it cannot answer. One place decides what a "video file" is:
+    /// by extension, the same way the front end's registry matches one.
+    async fn video_of(&self, path: &str) -> Option<probe::VideoStream> {
+        if !is_video_file(path) {
+            return None;
+        }
+        let file = self.project.root().join(path);
+        probe::probe_stream(&file, self.tool_path.as_deref()).await
+    }
+
+    /// Start the thumbnail sheet of a video just landed in `media/` and say where it stands.
+    ///
+    /// The sheet is rendered off the request's path, so this answers at once. A file with no
+    /// duration to spread thumbnails over gets no sheet and no job: there is nothing to
+    /// render, and the reply must not promise one.
+    async fn start_strip(
+        &self,
+        path: &str,
+        video: Option<probe::VideoStream>,
+    ) -> Option<serde_json::Value> {
+        if !is_video_file(path) {
+            return None;
+        }
+        let Some(video) = video.filter(|v| v.duration_s.is_some()) else {
+            return Some(serde_json::json!({ "status": "none" }));
+        };
+        if let filmstrip::StripStatus::Done(geometry) =
+            self.strips.lookup(self.project.root(), path).await
+        {
+            return Some(strip_done(path, &geometry));
+        }
+        self.strips.start(
+            self.project.root(),
+            path,
+            self.tool_path.as_deref(),
+            filmstrip::VideoFacts {
+                duration_s: video.duration_s.unwrap_or(0.0),
+                height_px: video.height_px,
+                width_px: video.width_px,
+            },
+        );
+        Some(serde_json::json!({ "status": "running" }))
+    }
+}
+
+/// The `done` shape of a sheet on a reply: its path and its geometry, which is what the
+/// player needs to cut one cell out of it.
+fn strip_done(path: &str, geometry: &filmstrip::Geometry) -> serde_json::Value {
+    serde_json::json!({
+        "status": "done",
+        "path": format!("{path}-strip.jpg"),
+        "cols": geometry.cols,
+        "rows": geometry.rows,
+        "interval": geometry.interval,
+        "count": geometry.count,
+        "w": geometry.w,
+        "h": geometry.h,
+    })
+}
+
+/// The extensions the front end's video item claims. The server has no registry to ask —
+/// it must not import the client's — so the list is repeated here, and only here.
+const VIDEO_EXTS: [&str; 5] = ["mp4", "webm", "mov", "m4v", "ogv"];
+
+/// Whether a `media/` path ends in one of [`VIDEO_EXTS`], case-insensitively.
+fn is_video_file(path: &str) -> bool {
+    let ext = path
+        .rsplit_once('.')
+        .map_or_else(String::new, |(_, e)| e.to_ascii_lowercase());
+    VIDEO_EXTS.contains(&ext.as_str())
 }
 
 /// Mount `/import` for both methods, capturing through the real `single-file` CLI —
@@ -49,10 +133,23 @@ pub fn activate(host: &mut SliceHost) {
 /// Mount `/import` with a capture runner of the caller's choosing. The composition root
 /// passes the real one; the tests pass a fake so no browser runs.
 pub fn activate_with(host: &mut SliceHost, runner: Arc<dyn capture::CaptureRunner>) {
+    activate_with_probe(host, runner, None);
+}
+
+/// Mount `/import` with a capture runner and the `PATH` the frame-rate probe searches for
+/// `ffprobe`. `None` is the process's own `PATH`. Only the tests pass a directory — one
+/// holding a fake `ffprobe` — since `std::env::set_var` is `unsafe` and the crate forbids it.
+pub fn activate_with_probe(
+    host: &mut SliceHost,
+    runner: Arc<dyn capture::CaptureRunner>,
+    probe_path: Option<Arc<OsStr>>,
+) {
     let state = ImportState {
         project: Arc::clone(host.project()),
         jobs: Arc::new(capture::Jobs::default()),
         runner,
+        tool_path: probe_path,
+        strips: filmstrip::Strips::default(),
     };
     host.mount(
         axum::Router::new()
@@ -83,6 +180,8 @@ pub struct ImportQuery {
     pub job: Option<String>,
     /// `scripts=1`: keep the page's scripts for this one capture.
     pub scripts: Option<String>,
+    /// `strip=<media path>` (GET): where that video's thumbnail sheet stands.
+    pub strip: Option<String>,
 }
 
 /// The one `{"error": …}` shape with a detail, as the Python's `_json` sent it.
@@ -94,9 +193,30 @@ fn error(status: StatusCode, error: &str, detail: Option<String>) -> Response {
     json_error(status, &body)
 }
 
-/// The one `{"path": …, "bytes": …}` success shape.
-fn written(path: &str, bytes: usize) -> Response {
-    axum::Json(serde_json::json!({ "path": path, "bytes": bytes })).into_response()
+/// The one `{"path": …, "bytes": …}` success shape, plus `"fps"` when the file is a video
+/// `ffprobe` could read. The Python's reply had two keys; the third is the one deliberate
+/// addition of the port, and it is present only when there is a rate to carry.
+fn written(
+    path: &str,
+    bytes: usize,
+    video: Option<probe::VideoStream>,
+    strip: Option<serde_json::Value>,
+) -> Response {
+    let mut body = serde_json::Map::new();
+    body.insert("path".into(), serde_json::json!(path));
+    body.insert("bytes".into(), serde_json::json!(bytes));
+    add_rate(&mut body, video.and_then(|v| v.rate));
+    if let Some(strip) = strip {
+        body.insert("strip".into(), strip);
+    }
+    axum::Json(body).into_response()
+}
+
+/// Put the frame rate on a reply, under `"fps"`, only when there is one.
+fn add_rate(body: &mut serde_json::Map<String, serde_json::Value>, fps: Option<probe::FrameRate>) {
+    if let Some(rate) = fps {
+        body.insert("fps".into(), serde_json::json!(rate.per_second()));
+    }
 }
 
 /// `GET /import`: the hash lookup, or a job's status when `job` is present. Never reads a
@@ -105,7 +225,29 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
     if q.job.is_some() {
         return capture::job_status(&state.jobs, &q);
     }
+    if let Some(path) = &q.strip {
+        return strip_status(&state, path).await;
+    }
     hash_lookup(&state, &q).await
+}
+
+/// `GET /import?strip=<media path>`: where that video's thumbnail sheet stands, by media
+/// path and never by a job id, so a reload, a remount, or a second drop of the same file all
+/// learn it the same way. A path that is not a video in `media/` is `none`, never an error:
+/// the client stops asking, exactly as it does for a render that failed.
+async fn strip_status(state: &ImportState, path: &str) -> Response {
+    let inside_media = path.starts_with("media/") && !path.contains("..");
+    let status = if inside_media && is_video_file(path) {
+        state.strips.lookup(state.project.root(), path).await
+    } else {
+        filmstrip::StripStatus::None
+    };
+    let strip = match status {
+        filmstrip::StripStatus::Running => serde_json::json!({ "status": "running" }),
+        filmstrip::StripStatus::Done(geometry) => strip_done(path, &geometry),
+        filmstrip::StripStatus::None => serde_json::json!({ "status": "none" }),
+    };
+    axum::Json(serde_json::json!({ "strip": strip })).into_response()
 }
 
 /// `POST /import`: the Python's dispatch order.
@@ -127,7 +269,7 @@ async fn post_import(
     let name = q.name.as_deref().unwrap_or("");
     // The body IS the dropped file and it is moved onto the blocking pool, not copied.
     match write_media(&state.project, name, body.to_vec()).await {
-        Some((path, bytes)) => written(&path, bytes),
+        Some((path, bytes)) => written_with_strip(&state, &path, bytes).await,
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
     .into_response()
@@ -136,13 +278,27 @@ async fn post_import(
 /// `GET /import?hash=<sha256>`: the de-dupe lookup. A bad digest is 400; a miss is 200 with
 /// a null path, never a 404 — Chromium logs every 404 as a console error, and a first-time
 /// import is always a miss. The scan itself is off the request thread (see `find_by_hash`).
+///
+/// A hit carries the file's frame rate and the state of its thumbnail sheet too, exactly as
+/// a fresh upload would: the client never uploads the bytes again for a file already in
+/// `media/`, so this reply is the only place a second drop of the same video can learn them.
 async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
     if !is_sha256(&digest) {
         return error(StatusCode::BAD_REQUEST, "bad hash", None);
     }
-    let path = find_by_hash(&state.project, &digest).await;
-    axum::Json(serde_json::json!({ "path": path })).into_response()
+    let Some(path) = find_by_hash(&state.project, &digest).await else {
+        return axum::Json(serde_json::json!({ "path": serde_json::Value::Null })).into_response();
+    };
+    let video = state.video_of(&path).await;
+    let strip = state.start_strip(&path, video).await;
+    let mut body = serde_json::Map::new();
+    body.insert("path".into(), serde_json::json!(path));
+    add_rate(&mut body, video.and_then(|v| v.rate));
+    if let Some(strip) = strip {
+        body.insert("strip".into(), strip);
+    }
+    axum::Json(body).into_response()
 }
 
 /// Exactly 64 hex characters, the Python's `HASH_RE`.
@@ -178,9 +334,17 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
     match write_media(&state.project, &name, data).await {
-        Some((path, bytes)) => written(&path, bytes),
+        Some((path, bytes)) => written_with_strip(state, &path, bytes).await,
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
+}
+
+/// The reply for a file just landed in `media/`: its rate and, for a video, where its
+/// thumbnail sheet stands. The sheet's render is started here and runs off the request.
+async fn written_with_strip(state: &ImportState, path: &str, bytes: usize) -> Response {
+    let video = state.video_of(path).await;
+    let strip = state.start_strip(path, video).await;
+    written(path, bytes, video, strip)
 }
 
 /// The pasted path's file name — what the file is called under media/. Read before the path
@@ -231,8 +395,10 @@ async fn import_url(state: &ImportState, url: &str) -> Response {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image", None);
     }
     let name = url_filename(url, &ctype, None);
+    // A fetched URL is an image or nothing (above), so there is never a frame rate to probe
+    // and never a thumbnail sheet to render.
     match write_media(&state.project, &name, data).await {
-        Some((path, bytes)) => written(&path, bytes),
+        Some((path, bytes)) => written(&path, bytes, None, None),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
 }

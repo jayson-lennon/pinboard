@@ -376,6 +376,9 @@ export class Board {
       onTheme: (cb) => this.host.onTheme(cb),
       // A view's own keys (a player's mark keys) report through the same toast the board's do.
       toast: (msg) => this.host.toast(msg),
+      // The import slice's thumbnail-sheet lookup, by media path (a video adopts its sheet at
+      // mount). Read per mount, not at construction: import activates after the board.
+      lookupStrip: (src) => this.host.cell('strip')?.(src) ?? Promise.resolve(null),
     });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
@@ -640,7 +643,7 @@ export class Board {
   // resize), which is all the stylesheet needs — nothing here names a colour or a shape.
   // Every mini toolbar class the board sweeps. A view's toolbar is built by its type, so the
   // board learns the class from the element it is handed; this list is only the sweep.
-  static TOOLBARS = '.note-toolbar, .audio-toolbar';
+  static TOOLBARS = '.note-toolbar, .audio-toolbar, .video-toolbar';
 
   renderSelection() {
     this.layer.querySelectorAll('.item-handles').forEach((n) => n.remove());
