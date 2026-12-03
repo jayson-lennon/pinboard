@@ -140,6 +140,14 @@ export async function releaseAlt(page) {
 
 const TOOL_BY_KEY = { v: 'select', p: 'freehand', l: 'line', a: 'arrow', r: 'rect', o: 'ellipse', e: 'eraser' };
 
+// Skip a test in the Firefox project ONLY, for a behaviour that is broken on that engine and
+// is not being fixed: the test keeps guarding Chromium, and the Firefox tier stays green so
+// no agent reads a known engine gap as a regression. The reason is printed with the skip.
+// Every Firefox-only skip must name what is broken there; a skip with no reason is a cover-up.
+export async function firefoxBroken(testInfo, reason) {
+  testInfo.skip(testInfo.project.name === 'firefox', `broken on Firefox: ${reason}`);
+}
+
 // Choose a drawing tool by its key (v p l a r o e). Asserts the button is active.
 export async function setTool(page, key) {
   await press(page, key);

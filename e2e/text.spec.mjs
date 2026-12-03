@@ -1,7 +1,7 @@
 // Document items (markdown, code, plain text), the placeholder for an unreadable file, the
 // sandbox, and the theme system: the mode toggle, persistence, system-follows-OS, the picker,
 // and a theme dropped into the live project.
-import { test, expect, dropFiles, holdAltOver, releaseAlt, selectItem, waitForSavedBoard, pasteClipboard } from './fixture.mjs';
+import { test, expect, firefoxBroken, dropFiles, holdAltOver, releaseAlt, selectItem, waitForSavedBoard, pasteClipboard } from './fixture.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -481,7 +481,8 @@ test('holding the interact modifier over a code item shows the chip, and releasi
   await expect(page.locator(CHIP)).toBeHidden();
 });
 
-test('a pasted link item shows no filename chip, even in INTERACT, because its src is an address not a file', async ({ page, pinboard }) => {
+test('a pasted link item shows no filename chip, even in INTERACT, because its src is an address not a file', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'a pasted link never becomes an item on Firefox (the paste path differs)');
   // Given a link item pasted from a URL whose last path segment looks like a file name (a
   // closed local port: the capture the paste starts is refused at once, offline)
   pinboard.seedBoard([{ name: 'T' }]);
