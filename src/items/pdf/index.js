@@ -25,11 +25,9 @@ import { pageSize as pdfPageSize } from './size.js';
 
 export const type = 'pdf';
 export const extensions = ['pdf'];
-export const keys = [
-  { keys: ['ctrl+pageup'], when: 'items', desc: 'Previous page of the selected PDF', run: (ctx) => goTo(ctx, -1) },
-  { keys: ['ctrl+pagedown'], when: 'items', desc: 'Next page of the selected PDF', run: (ctx) => goTo(ctx, 1) },
-];
-
+// No key table entries: the page keys are the item's own and land inside the iframe's
+// document (an interacted item owns the keyboard; the board focuses the frame), where the
+// viewer bridge handles Ctrl+PageUp/Down and routes them through the board's goToPage.
 export const mime = (file) => file?.type === 'application/pdf';
 
 const num = (v, fallback) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
@@ -128,12 +126,6 @@ export const defaults = () => ({ page: 1, highlights: [] });
 // in every other default (page 1, no highlights), so import never learns them.
 export const create = (src) => initialSize(src);
 
-function goTo(ctx, delta) {
-  const it = ctx.selectedItem();
-  if (!it || it.type !== type) return;
-  ctx.goToPage(it, (it.page ?? 1) + delta);
-}
-
 // The host's only direct pdf.js use is page sizing on import. It loads the viewer's OWN
 // library (build/pdfjs/build/pdf.mjs) so library and worker are the same build — bundling
 // the npm pdfjs-dist as well produced a 5.x host talking to a 6.x worker ("Unknown action
@@ -186,6 +178,12 @@ export function mount(item, ctx = {}) {
     el: frame,
     kind: 'pdf',
     setInteract(on) { frame.tabIndex = on ? 0 : -1; },
+    // Keys land inside the frame: an interacted PDF owns the keyboard, and pdf.js — which
+    // binds its own page keys — is what should receive them. The bridge writes the page it
+    // lands on back to the model.
+    focus() { frame.focus({ preventScroll: true }); },
+    // Keys land in the frame's document; the board listens there for the modifier key too.
+    keyDocument() { return frame.contentDocument ?? null; },
     // The board calls this on every theme change with the item's RESOLVED mode (the board
     // asks this type's resolveMode, so a forced colour is already applied). A repeat of the
     // mode the view already shows is dropped here, in the view — never in the bridge, whose
@@ -197,7 +195,8 @@ export function mount(item, ctx = {}) {
     },
     get numPages() { return bridge.numPages; },
     get aspect() { return aspect; },
-    // Jump to a page (1-based, clamped by the viewer). Called by this type's key actions.
+    // Jump to a page (1-based). The board's goToPage (the item control bar's page control)
+    // calls it; the viewer's own page keys inside the iframe need no host-side route.
     setPage(page) { bridge.setPage(page); },
     destroy() { bridge.destroy(); frame.removeAttribute('src'); frame.src = 'about:blank'; },
   };

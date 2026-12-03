@@ -12,6 +12,7 @@ A local whiteboard for recording with multiple tabs. Arrange content on a tab an
 - PDF support with light & dark mode, powered by the [Zoteroa fork of pdf.js](https://github.com/zotero/pdf.js)
 - Capture live web pages when pasting a URL, powered by [SingleFile](https://github.com/gildas-lormeau/SingleFile/)
 - Video start and end points for playing only a portion of a video
+- Audio items with a custom waveform player (powered by [wavesurfer.js](https://wavesurfer.xyz)): scrub, drag a marked range, replay it — no native browser controls
 - Laser pointer
 - Shape drawing
 - Text input

@@ -81,6 +81,9 @@
 .item {
   position: absolute;
   left: 0; top: 0;
+  /* The wrapper is focusable only so an interacted item holds the keyboard (setInteract
+     focuses it); the INTERACT outline is the one the user sees, never a focus ring. */
+  outline: none;
   /* Rotation pivots on the item's centre (matches the rotation-grip drag math in
      board.js, which measures the angle about x+w/2, y+h/2). translate() is applied
      first, so x/y still mean the top-left corner in board space. */
@@ -116,6 +119,54 @@
 .item-video-replay:hover { background: rgba(0, 0, 0, 0.8); }
 
 .item-video-replay.playing { display: none; }
+
+/* The audio item: a wavesurfer.js waveform fills the box; the <audio> element is hidden and
+   is the one playback path (wavesurfer is handed it). The bar is the FALLBACK for a file the
+   browser cannot decode for peaks: hidden until the view adds .on, and its playhead line is
+   positioned by the view. Interaction (seek, scrub, the region's handles) is live only while
+   the item is interacted — the shield covers a non-interacted item like every other. */
+.item-audio-wrap { position: absolute; inset: 0; background: var(--bg-panel-2); }
+.item-audio-media { display: none; }
+.item-audio-bar {
+  position: absolute; inset: 0; display: none; cursor: default;
+}
+.item-audio-bar.on { display: block; }
+.item-audio-bar.live { cursor: ew-resize; }
+.item-audio-bar-head {
+  position: absolute; top: 0; bottom: 0; width: 2px; left: 0;
+  background: var(--accent); pointer-events: none;
+}
+/* The region and its two handles are wavesurfer's own elements inside the wrapper (parts
+   "region", "region-handle-left"/"-right"). Their colour comes from the theme through the view
+   (the region's `color` option); the handles are tinted here so they read as the marks. The
+   item's shield still covers everything while it is not interacted. */
+/* wavesurfer renders inside an open shadow root and paints the range's fill and its handles'
+   borders INLINE from the region's `color` option, at region init. The shadow boundary lets
+   outer stylesheets in only through ::part, and the parts exist for exactly this: the range
+   reads as a translucent tint of the theme's foreground (the waveform shows through it) while
+   the handles read as the accent-coloured grips. !important beats the inline paint; var()
+   makes both follow a theme change live, with no re-apply from the view. The host is
+   wavesurfer's own container div, which the view tags part="wave" on ready: ::part must name
+   the shadow host. */
+/* The range's BODY is transparent to the pointer: a press or drag anywhere but on a handle
+   must reach the waveform and scrub the playhead. The plugin paints the body
+   pointer-events:all inline, and its drag observer swallows every pointermove of a gesture
+   that starts inside the body — even with dragging off — so without this a drag in the
+   range did nothing. The handles set pointer-events EXPLICITLY because pointer-events is an
+   inherited property: left to inherit, they would go dead with the body. */
+.item-audio-wrap [part="wave"]::part(region) { background-color: var(--audio-region) !important; pointer-events: none !important; }
+.item-audio-wrap [part="wave"]::part(region-handle-left),
+.item-audio-wrap [part="wave"]::part(region-handle-right) { border-color: var(--audio-handle) !important; pointer-events: all !important; }
+/* The range's length: a small dark translucent pill at the range's bottom-right. The view
+   hides it when the range is too narrow to hold it. pointer-events:none so a press on the
+   pill is a press on the body — a scrub. margin:0 overrides the plugin's overlap-avoidance
+   margin, which is for several regions, not for one label. */
+.item-audio-wrap [part="wave"]::part(region-content) {
+  position: absolute; right: 4px; bottom: 4px; margin: 0; padding: 1px 5px;
+  font: 600 10px/14px var(--font);
+  color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: 3px;
+  pointer-events: none;
+}
 
 .item-html { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 
@@ -698,6 +749,50 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 }
 
 #floating .note-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+
+/* The audio item's mini toolbar: shown only while the audio item is INTERACTED (the note's is
+   shown while selected), and placed BELOW the item — a player's controls belong underneath.
+   Mounted in #floating like the note's, for the same reason: chrome above strokes. */
+#floating .audio-toolbar {
+  position: fixed;
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px var(--shadow);
+  color: var(--fg);
+  font: 12px var(--font);
+  white-space: nowrap;
+  cursor: default;
+  pointer-events: auto;
+}
+
+#floating .audio-tb-group { display: inline-flex; align-items: center; gap: 2px; }
+
+#floating .audio-tb-btn {
+  height: 22px; min-width: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel-2);
+  color: var(--fg);
+  font: 12px var(--font);
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+#floating .audio-tb-btn:hover { background: var(--border); }
+
+#floating .audio-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+#floating .audio-tb-btn.disabled { opacity: 0.4; pointer-events: none; }
+
+#floating .audio-tb-time {
+  min-width: 11ch; text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+  padding: 0 4px;
+}
 
 #floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
 #floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

@@ -1,11 +1,13 @@
-// The binding table's integrity, against the ASSEMBLED rows (app/bindings.js). Each test is
+// The binding table's integrity, against the ASSEMBLED bindings (app/bindings.js). Each test is
 // one rule from AGENTS.md's invariants: well-formed keys, no double binds, every key
 // reachable from a real KeyboardEvent, Space/Enter/Tab never bound, browser chords left
-// alone. These tests are what make a new key row safe to add in any slice.
+// alone. These tests are what make a new key binding safe to add in any slice.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BINDINGS } from './bindings.js';
-import { eventToKey, lookup } from '../core/keymap.js';
+import { Host } from './host.js';
+import { Store } from '../core/state.js';
+import { SCOPES, activeScope, eventToKey, lookup } from '../core/keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -22,16 +24,16 @@ const everyKey = () => BINDINGS.flatMap((b) => b.keys.map((k) => ({ k, desc: b.d
 
 test('every binding has a description', () => {
   // Given the assembled table
-  // When each row is read
-  // Then every row carries a description longer than three characters
+  // When each binding is read
+  // Then every binding carries a description longer than three characters
   for (const b of BINDINGS) assert.ok(b.desc && b.desc.length > 3, `binding ${b.keys} needs a description`);
 });
 
-test('every binding is in a known scope', () => {
+test('every binding is in a board scope', () => {
   // Given the assembled table
-  // When each row's scope is read
-  // Then it is "always" or "items"
-  for (const b of BINDINGS) assert.ok(b.when === 'always' || b.when === 'items', `bad scope on ${b.keys}`);
+  // When each binding's scope is read
+  // Then it is always or selected — the table is about the board and names no item type
+  for (const b of BINDINGS) assert.ok(SCOPES.includes(b.when), `unknown scope on ${b.keys}: ${b.when}`);
 });
 
 test('every key name is well-formed', () => {
@@ -43,13 +45,22 @@ test('every key name is well-formed', () => {
 
 test('no key is bound twice', () => {
   // Given the assembled table
-  // When keys are collected
-  // Then each appears once
+  // When every key is collected
+  // Then each appears once — items own their own keys, so the table never needs two meanings
   const seen = new Map();
-  for (const { k, desc } of everyKey()) {
-    assert.ok(!seen.has(k), `key ${k} bound twice: "${seen.get(k)}" and "${desc}"`);
-    seen.set(k, desc);
+  for (const b of BINDINGS) for (const k of b.keys) {
+    assert.ok(!seen.has(k), `${k} bound twice: "${seen.get(k)}" and "${b.desc}"`);
+    seen.set(k, b.desc);
   }
+});
+
+test('the host refuses a second binding for a key', () => {
+  // Given a host with one binding for a key
+  const host = new Host(new Store());
+  host.attachBindings([{ slice: 'a', keys: ['f9'], when: 'always', desc: 'first' }]);
+  // When another slice binds the same key in the other scope
+  // Then the host throws — one key, one binding, whatever the scope
+  assert.throws(() => host.attachBindings([{ slice: 'b', keys: ['f9'], when: 'selected', desc: 'second' }]), /"f9" is bound by both "a" and "b"/);
 });
 
 test('every bound key can be produced from a KeyboardEvent', () => {
@@ -94,25 +105,43 @@ test('no browser-owned chord is bound', () => {
   for (const k of ['ctrl+p', 'ctrl+f', 'ctrl+w', 'ctrl+t', 'ctrl+n', 'ctrl+r']) assert.ok(!all.includes(k), `${k} is browser-owned`);
 });
 
-test('an always-scoped tool key is found without a scope', () => {
+test('an always-scoped tool key is found with nothing selected', () => {
   // Given the assembled table
-  // When "v" is looked up with no scope
+  // When "v" is looked up with nothing selected
   // Then the select tool is found
   assert.equal(lookup(BINDINGS, 'v').desc, 'Select tool (return to item manipulation)');
 });
 
-test('an items-scoped key is hidden in the always scope', () => {
+test('a selected-scoped key is not found with nothing selected', () => {
   // Given the assembled table
-  // When "delete" is looked up in the always scope
+  // When "delete" is looked up with nothing selected
   // Then it is not found
   assert.equal(lookup(BINDINGS, 'delete', 'always'), null);
 });
 
-test('an items-scoped key is found in the items scope', () => {
+test('a selected-scoped key is found in the selected scope', () => {
   // Given the assembled table
-  // When "delete" is looked up in the items scope
+  // When "delete" is looked up with something selected
   // Then it is found with its scope
-  assert.equal(lookup(BINDINGS, 'delete', 'items').when, 'items');
+  assert.equal(lookup(BINDINGS, 'delete', 'selected').when, 'selected');
+});
+
+test('no item content key is in the table', () => {
+  // Given the assembled table
+  // When the mark keys and the PDF page keys are looked up in every board scope
+  // Then none is found — a player's keys are the player's own, handled on its element
+  for (const k of ['home', 'end', 'shift+home', 'ctrl+pageup', 'ctrl+pagedown']) {
+    assert.equal(lookup(BINDINGS, k, 'always'), null, k);
+    assert.equal(lookup(BINDINGS, k, 'selected'), null, k);
+  }
+});
+
+test('the scope is resolved from the selection alone', () => {
+  // Given a selection, then none
+  // When the active scope is resolved
+  // Then it is selected, then always
+  assert.equal(activeScope(true), 'selected');
+  assert.equal(activeScope(false), 'always');
 });
 
 test('an unbound key is not found', () => {
@@ -124,9 +153,9 @@ test('an unbound key is not found', () => {
 
 test('the shortcuts popup is bound to Shift+/ (the ? key) in the always scope, by the shell', () => {
   // Given the assembled table
-  // When "shift+/" is looked up in the always scope
-  // Then the row is the shell's and is always in scope
-  const row = lookup(BINDINGS, 'shift+/', 'always');
-  assert.equal(row?.slice, 'shell');
-  assert.equal(row?.when, 'always');
+  // When "shift+/" is looked up with nothing selected
+  // Then the binding is the shell's and is always in scope
+  const binding = lookup(BINDINGS, 'shift+/');
+  assert.equal(binding?.slice, 'shell');
+  assert.equal(binding?.when, 'always');
 });

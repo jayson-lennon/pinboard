@@ -21,11 +21,11 @@ export function mountNoteToolbar(api) {
   el.setAttribute('role', 'toolbar');
   el.setAttribute('aria-label', 'Note formatting');
 
-  // A press on the toolbar must never start a board drag, and a key pressed inside a control
-  // must never reach the app's bindings (a <select> or <button> is not a text input, so the
-  // app's own guard does not cover them).
+  // A press on the toolbar must never start a board drag. Keys are NOT swallowed: the app's
+  // capture-phase listener already stands aside while an item is interacted, so a key pressed
+  // inside a control belongs to the item — and Escape has to reach the item's wrapper so the
+  // board can leave INTERACT. Swallowing it here left the note stuck after a toolbar click.
   el.addEventListener('pointerdown', (e) => e.stopPropagation());
-  for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => e.stopPropagation());
 
   const btn = (label, cls, title, onClick) => {
     const b = document.createElement('button');

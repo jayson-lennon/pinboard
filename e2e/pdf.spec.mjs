@@ -152,6 +152,59 @@ test('dragging across the first sentence in the viewer selects exactly that sent
   expect(selected.replace(/[.!?]$/, '')).toBe(sb.text.replace(/[.!?]$/, ''));
 });
 
+// Under Alt (not sticky) the frame takes focus the moment the item becomes interacted, and on
+// Firefox that focus move fires the parent window's blur. The blur must not be read as the
+// user leaving: the Alt flag and the interact both survive it, so the drag reaches the page.
+test('with Alt held over a PDF, a drag selects its text, and so does a second drag with Alt still held', async ({ page, pinboard }) => {
+  // Given a PDF item on empty board, nothing interacted, its first page rendered
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  await page.mouse.click(40, 700);
+  await page.waitForFunction(viewersReady, null, { timeout: 20000 });
+  const wrapper = page.locator('.item-pdf').first();
+  // The first span's screen position, re-read before each drag (the page can settle)
+  const firstSpan = async () => {
+    const f = viewerFrame(page);
+    const sb = await f.evaluate(() => { const s = document.querySelector('.page[data-page-number="1"] .textLayer span'); const r = s.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, text: s.textContent }; });
+    const fb = await page.locator('iframe.item-pdf-frame').first().boundingBox();
+    return { x0: fb.x + sb.x, y: fb.y + sb.y + sb.h / 2, x1: fb.x + sb.x + sb.w, text: sb.text };
+  };
+  const selection = () => viewerFrame(page).evaluate(() => window.getSelection().toString());
+  // Real Firefox reports document.hasFocus() === false for a moment after an interacted frame
+  // takes focus (headless Firefox does not), and the window blur that accompanies it is what
+  // once read as the user leaving. Reproduce that instant exactly: every hasFocus() read
+  // during the blur says false.
+  await page.evaluate(() => {
+    const real = document.hasFocus.bind(document);
+    document.hasFocus = () => (window.__blurUnfocused ? false : real());
+    window.addEventListener('blur', () => { window.__blurUnfocused = true; setTimeout(() => { window.__blurUnfocused = false; }, 50); }, true);
+  });
+  // When Alt is held and the first span is dragged across — the pointer arriving with the press
+  await page.keyboard.down('Alt');
+  let sb = await firstSpan();
+  await page.mouse.move(sb.x0 + 2, sb.y);
+  await page.mouse.down();
+  await page.mouse.move(sb.x1 - 2, sb.y, { steps: 15 });
+  await page.mouse.up();
+  // Then the press reached the viewer — text is selected — and the item is still in INTERACT:
+  // the frame taking focus did not read as the user leaving the window
+  expect((await selection()).replace(/[.!?]$/, '')).toBe(sb.text.replace(/[.!?]$/, ''));
+  await expect(wrapper).toHaveClass(/interact/);
+  // And a second drag with Alt still held selects again: the first release left the item in
+  // INTERACT, so no shield came back over the page between the two
+  await viewerFrame(page).evaluate(() => window.getSelection().removeAllRanges());
+  sb = await firstSpan();
+  await page.mouse.move(sb.x0 + 2, sb.y);
+  await page.mouse.down();
+  await page.mouse.move(sb.x1 - 2, sb.y, { steps: 15 });
+  await page.mouse.up();
+  expect((await selection()).replace(/[.!?]$/, '')).toBe(sb.text.replace(/[.!?]$/, ''));
+  await expect(wrapper).toHaveClass(/interact/);
+  await page.keyboard.up('Alt');
+  await expect(wrapper).not.toHaveClass(/interact/);
+});
+
 test('clicking Highlight on a selection creates a highlight annotation in the viewer', async ({ page, pinboard }) => {
   // Given a PDF item with its first sentence selected
   pinboard.seedBoard([{ name: 'T' }]);
@@ -272,8 +325,24 @@ test("the item's page follows the viewer when it scrolls to another page", async
   expect(modelPage).toBe(viewerPage);
 });
 
-test('Ctrl+PageDown on a selected PDF advances the model page and the viewer together', async ({ page, pinboard }) => {
-  // Given a selected PDF item on page 1, in BOARD mode
+test('Ctrl+PageDown on an interacted PDF advances the model page and the viewer together', async ({ page, pinboard }) => {
+  // Given an interacted PDF item on page 1
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropPdf(page, pinboard);
+  await interactFirst(page);
+  // When Ctrl+PageDown is pressed (the page keys are scoped to pdf: they fire only while a PDF is interacted)
+  await page.keyboard.press('Control+PageDown');
+  // Then the model is on page 2 and so is the viewer
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page === 2, null, { timeout: 5000 });
+  const modelPage = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page);
+  const viewerPage = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.currentPageNumber);
+  expect(modelPage).toBe(2);
+  expect(viewerPage).toBe(2);
+});
+
+test('Ctrl+PageDown on a merely selected PDF does nothing', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) PDF item on page 1, in BOARD mode
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const id = await dropPdf(page, pinboard);
@@ -282,12 +351,9 @@ test('Ctrl+PageDown on a selected PDF advances the model page and the viewer tog
   await selectItem(page, id);
   // When Ctrl+PageDown is pressed
   await page.keyboard.press('Control+PageDown');
-  await page.waitForTimeout(500);
-  // Then the model is on page 2 and so is the viewer
+  // Then the model is still on page 1
   const modelPage = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'pdf').page);
-  const viewerPage = await viewerFrame(page).evaluate(() => window.PDFViewerApplication.pdfViewer.currentPageNumber);
-  expect(modelPage).toBe(2);
-  expect(viewerPage).toBe(2);
+  expect(modelPage).toBe(1);
 });
 
 // ---------- dark mode: the page follows the board's theme mode ----------

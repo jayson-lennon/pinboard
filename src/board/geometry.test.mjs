@@ -1,10 +1,11 @@
 // Unit tests for the board's pure transform geometry: snapshot, proportional resize,
 // rotation, the interact-modifier check, the item under a board point, the cascade offset for
-// centre-placed items, the content bounds a recenter aims at, and the import-size reset.
+// centre-placed items, the content bounds a recenter aims at, the import-size reset, and the
+// screen-space rects that make an item's hit area (its box united with its toolbar).
 // No DOM, no state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, itemAt, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds, resetSize } from './geometry.js';
+import { snapshot, resize, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, itemAt, cascade, CASCADE_STEP, CASCADE_WRAP, contentBounds, resetSize, rectContains, rectsUnion, rectOfPoints, rectOfBox } from './geometry.js';
 
 const ITEM = { id: 'a', type: 'x', src: 's', x: 100, y: 200, w: 400, h: 200, rotation: 30 };
 
@@ -622,4 +623,61 @@ test('itemAt resolves null for an empty board', () => {
   const hit = itemAt([], { x: 10, y: 10 });
   // Then nothing is hit
   assert.equal(hit, null);
+});
+
+// ---------- screen rects: the interact hit area ----------
+
+test('rectContains is true inside and on the edge of a rect, false outside', () => {
+  // Given a rect and points inside, on its edge, and just outside it
+  const r = { x0: 10, y0: 20, x1: 110, y1: 60 };
+  // When the points are tested against it
+  // Then inside and the edge are in; outside is out
+  assert.equal(rectContains(r, { x: 50, y: 40 }), true);
+  assert.equal(rectContains(r, { x: 10, y: 20 }), true);
+  assert.equal(rectContains(r, { x: 110, y: 60 }), true);
+  assert.equal(rectContains(r, { x: 9, y: 40 }), false);
+  assert.equal(rectContains(r, { x: 50, y: 61 }), false);
+});
+
+test('rectContains is false for a missing rect or point', () => {
+  // Given a rect check with one side missing
+  // When the check is made
+  // Then nothing is contained — never a throw
+  assert.equal(rectContains(null, { x: 0, y: 0 }), false);
+  assert.equal(rectContains({ x0: 0, y0: 0, x1: 1, y1: 1 }, null), false);
+});
+
+test('rectsUnion covers both rects and ignores a null or degenerate side', () => {
+  // Given two overlapping rects, and a degenerate one measured before layout
+  const a = { x0: 0, y0: 0, x1: 100, y1: 50 };
+  const b = { x0: 60, y0: 30, x1: 140, y1: 90 };
+  // When they are united
+  const u = rectsUnion(a, b);
+  // Then the result is the smallest rect covering both
+  assert.deepEqual(u, { x0: 0, y0: 0, x1: 140, y1: 90 });
+  // And a missing side yields the other, a degenerate side (measured before layout) counts as absent
+  assert.deepEqual(rectsUnion(a, null), a);
+  assert.deepEqual(rectsUnion(null, b), b);
+  assert.deepEqual(rectsUnion(a, { x0: 300, y0: 10, x1: 200, y1: 20 }), a);
+  assert.equal(rectsUnion(null, null), null);
+});
+
+test('rectOfPoints bounds a rotated item corners and is null for no points', () => {
+  // Given the four corners of a 45-degree-rotated square
+  // When they are bounded
+  const r = rectOfPoints([{ x: 50, y: 0 }, { x: 100, y: 50 }, { x: 50, y: 100 }, { x: 0, y: 50 }]);
+  // Then the rect is the axis-aligned box around them
+  assert.deepEqual(r, { x0: 0, y0: 0, x1: 100, y1: 100 });
+  // And no points means no rect
+  assert.equal(rectOfPoints([]), null);
+  assert.equal(rectOfPoints(null), null);
+});
+
+test('rectOfBox reads a DOMRect-shaped box and is null without area', () => {
+  // Given a laid-out box and one measured before layout
+  // When both are read
+  // Then the first is a rect, the second is absent
+  assert.deepEqual(rectOfBox({ left: 10, top: 20, right: 110, bottom: 60, width: 100, height: 40 }), { x0: 10, y0: 20, x1: 110, y1: 60 });
+  assert.equal(rectOfBox({ left: 10, top: 20, right: 10, bottom: 60, width: 0, height: 40 }), null);
+  assert.equal(rectOfBox(null), null);
 });

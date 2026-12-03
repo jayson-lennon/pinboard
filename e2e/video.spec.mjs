@@ -27,6 +27,20 @@ async function dropVideo(page, pinboard) {
   return id;
 }
 
+// Drop a video and INTERACT it (double-click): the mark keys are scoped to the video type
+// and fire only while a video is interacted, so every mark test starts here.
+async function dropInteractedVideo(page, pinboard) {
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [VIDEO], { x: 200, y: 150 });
+  await page.waitForSelector('video', { timeout: 10000 });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  const id = (await model(page)).id;
+  await interactItem(page, id);
+  return id;
+}
+
 // Start playback and wait until the element is actually playing. The play() promise is NOT
 // awaited: it settles only when the media thread has buffered enough to start, which under a
 // loaded machine can stall for a long time — and the fact under test is "it plays", not "the
@@ -69,9 +83,9 @@ test('scrubbing the playhead does not touch the marks', async ({ page, pinboard 
 // The mark keys' model effect (start/end set, cleared, the scope gate with nothing selected)
 // is unit-tested in src/items/video/video.test.mjs and src/core/keymap.test.mjs. This is the one
 // e2e proof that the key reaches the verb: the screen says so.
-test('Home on a selected video shows a toast naming the new start mark', async ({ page, pinboard }) => {
-  // Given a selected video with the playhead at 2s
-  await dropVideo(page, pinboard);
+test('Home on an interacted video shows a toast naming the new start mark', async ({ page, pinboard }) => {
+  // Given an interacted video with the playhead at 2s
+  await dropInteractedVideo(page, pinboard);
   await seek(page, 2);
   // When Home is pressed
   await page.keyboard.press('Home');
@@ -79,9 +93,24 @@ test('Home on a selected video shows a toast naming the new start mark', async (
   expect(await toast(page, /^start mark:/)).toBe('start mark: 2.00s');
 });
 
-test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
-  // Given a video with marks 2..4, playing from the start mark
+test('Home on a merely selected video does nothing — no mark, no toast', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) video with the playhead at 2s
   await dropVideo(page, pinboard);
+  await seek(page, 2);
+  const { selectItem } = await import('./fixture.mjs');
+  await selectItem(page, (await model(page)).id);
+  // When Home is pressed
+  await page.keyboard.press('Home');
+  // Then the start mark is untouched and nothing was said
+  const m = await model(page);
+  expect(m.start).toBe(0);
+  const said = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).filter((t) => /mark/.test(t)));
+  expect(said).toEqual([]);
+});
+
+test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, playing from the start mark
+  await dropInteractedVideo(page, pinboard);
   await seek(page, 2);
   await page.keyboard.press('Home');
   await seek(page, 4);
@@ -131,8 +160,8 @@ test('the video shows a replay button while paused', async ({ page, pinboard }) 
 });
 
 test('clicking replay seeks to the start mark and plays', async ({ page, pinboard }) => {
-  // Given a video with a start mark at 3, paused
-  await dropVideo(page, pinboard);
+  // Given an interacted video with a start mark at 3, paused
+  await dropInteractedVideo(page, pinboard);
   await seek(page, 3);
   await page.keyboard.press('Home');
   // When the replay button is clicked
@@ -167,10 +196,58 @@ test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
   // When empty board is clicked
   await page.mouse.click(60, 700);
-  await page.waitForTimeout(200);
   // Then the page mode is board and the video has no native controls
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
   expect((await videoEl(page)).controls).toBe(false);
+});
+
+test('with Alt held over a video, a press reaches the video: the board neither selects nor drags it', async ({ page, pinboard }) => {
+  // Given a video, nothing selected, Alt held with the pointer over it (so it is interacted)
+  const id = await dropVideo(page, pinboard);
+  await page.mouse.click(60, 700);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const w = page.locator('.item[data-id="' + id + '"]');
+  const before = await w.boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(w).toHaveClass(/\binteract\b/);
+  // When the video is pressed and dragged by 80px — a content gesture on an interacted item
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 80, before.y + before.height / 2 + 60, { steps: 4 });
+  await page.mouse.up();
+  // Then the item has not moved and was not selected
+  const after = await w.boundingBox();
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await page.keyboard.up('Alt');
+});
+
+test('with Alt held over an image, a press does nothing to the board: no selection, no drag — the negative control', async ({ page, pinboard }) => {
+  // Given an image, nothing selected, Alt held with the pointer over it (so it is interacted)
+  const { dropFiles } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [CHECKER], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.mouse.click(60, 700);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const w = page.locator('.item[data-id="' + id + '"]');
+  const before = await w.boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(w).toHaveClass(/\binteract\b/);
+  // When the image is pressed and dragged — it has no content gesture, so nothing claims it
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 80, before.y + before.height / 2 + 60, { steps: 4 });
+  await page.mouse.up();
+  // Then the board did not act either: not moved, not selected
+  const after = await w.boundingBox();
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await page.keyboard.up('Alt');
 });
 
 test('holding Alt over an item outlines it for interaction only while held', async ({ page, pinboard }) => {
@@ -248,8 +325,8 @@ test('dragging just outside a corner rotates the item', async ({ page, pinboard 
 });
 
 test('video marks persist across a reload', async ({ page, pinboard }) => {
-  // Given a video with marks 2..4
-  await dropVideo(page, pinboard);
+  // Given an interacted video with marks 2..4
+  await dropInteractedVideo(page, pinboard);
   const beforeSave = JSON.stringify(pinboard.savedBoard());
   await seek(page, 2);
   await page.keyboard.press('Home');
@@ -275,4 +352,50 @@ test('the video is served with HTTP Range support', async ({ page, pinboard }) =
   // Then the server answers 206 with 100 bytes
   expect(res.status()).toBe(206);
   expect((await res.body()).length).toBe(100);
+});
+
+test('Backspace on an interacted video does not delete it', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When Backspace is pressed
+  await page.keyboard.press('Backspace');
+  // Then the video is still on the board — the item owns the keyboard while it is interacted,
+  // and Delete is a board key the app never consults for it
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.filter((i) => i.type === 'video').length)).toBe(1);
+  await expect(page.locator('video.item-video')).toHaveCount(1);
+});
+
+test('Delete with nothing interacted deletes the selected video', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) video
+  await dropVideo(page, pinboard);
+  // When Delete is pressed
+  await page.keyboard.press('Delete');
+  // Then the video is gone
+  await expect(page.locator('video.item-video')).toHaveCount(0);
+});
+
+test('Escape on an interacted video leaves INTERACT and clears the selection', async ({ page, pinboard }) => {
+  // Given an interacted video
+  const id = await dropInteractedVideo(page, pinboard);
+  // When Escape is pressed
+  await page.keyboard.press('Escape');
+  // Then the item is neither interacted nor selected, and its handles are gone
+  const w = page.locator(`.item[data-id="${id}"]`);
+  await expect(w).not.toHaveClass(/\binteract\b/);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await expect(page.locator('.item-handles')).toHaveCount(0);
+  // And the video is still on the board — Escape does not delete
+  await expect(page.locator('video.item-video')).toHaveCount(1);
+});
+
+test('Escape with nothing interacted changes nothing', async ({ page, pinboard }) => {
+  // Given a selected (not interacted) video
+  await dropVideo(page, pinboard);
+  const before = await page.evaluate(() => ({ items: document.getElementById('app').__pinboard.store.tab.items.length, mode: document.getElementById('app').dataset.mode }));
+  // When Escape is pressed
+  await page.keyboard.press('Escape');
+  // Then the board is exactly as it was
+  const after = await page.evaluate(() => ({ items: document.getElementById('app').__pinboard.store.tab.items.length, mode: document.getElementById('app').dataset.mode }));
+  expect(after).toEqual(before);
+  await expect(page.locator('video.item-video')).toHaveCount(1);
 });

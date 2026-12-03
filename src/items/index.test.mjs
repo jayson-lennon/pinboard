@@ -16,21 +16,22 @@ test('the registry lists markdown, text, pdf, image, video, html, link and note,
 
   // Then the order is the one forFile() relies on: markdown precedes text because both claim .md,
   // and note is last because it claims no file at all.
-  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'html', 'link', 'note']);
+  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note']);
 });
 
 test('every type in the registry exports the full contract', () => {
   // Given the registry.
   // When checking each type for the contract's required exports.
   for (const t of types()) {
-    // Then every member is present with the right kind.
+    // Then every member is present with the right kind. No `keys`: an item handles its own
+    // keys on its own element and contributes nothing to the key table.
     assert.equal(typeof t.type, 'string', t.type);
     assert.ok(Array.isArray(t.extensions), `${t.type}.extensions`);
     assert.equal(typeof t.mime, 'function', `${t.type}.mime`);
     assert.equal(typeof t.initialSize, 'function', `${t.type}.initialSize`);
     assert.equal(typeof t.normalize, 'function', `${t.type}.normalize`);
     assert.equal(typeof t.serialize, 'function', `${t.type}.serialize`);
-    assert.ok(Array.isArray(t.keys), `${t.type}.keys`);
+    assert.equal((t.keys ?? []).length, 0, `${t.type} must contribute no key bindings`);
     assert.equal(typeof t.mount, 'function', `${t.type}.mount`);
   }
 });
@@ -56,7 +57,7 @@ test('byName returns null for an unknown type', () => {
 
 // ---------- purity at import (invariant 3) ----------
 
-for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'html', 'link', 'note']) {
+for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note']) {
   test(`${name}/index.js imports in Node with no DOM`, () => {
     // Given a Node process with no `document`, `window` or `navigator`.
     // When importing the type's index.js.
@@ -88,6 +89,8 @@ const CASES = [
   ['Dockerfile', 'text'], ['Makefile', 'text'], ['makefile', 'text'], ['GNUmakefile', 'text'],
   ['page.html', 'html'], ['page.htm', 'html'],
   ['doc.pdf', 'pdf'], ['pic.png', 'image'], ['clip.mp4', 'video'],
+  ['song.mp3', 'audio'], ['beep.wav', 'audio'], ['tone.ogg', 'audio'], ['clip.ogv', 'video'],
+  ['voice.m4a', 'audio'], ['chime.aac', 'audio'], ['bass.flac', 'audio'], ['note.weba', 'audio'],
 ];
 
 for (const [name, want] of CASES) {

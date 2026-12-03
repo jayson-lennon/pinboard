@@ -1,55 +1,58 @@
-// The shortcuts popup's pure half: how assembled key rows are grouped for display. The DOM
+// The shortcuts popup's pure half: how assembled key bindings are grouped for display. The DOM
 // (Help, render) is screen-only and proved in e2e/help.spec.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sections, MOUSE_GESTURES } from './help.js';
 
-const row = (slice, keys, when = 'always', desc = `${slice} ${keys}`) => ({ slice, keys, when, desc });
+const binding = (slice, keys, when = 'always', desc = `${slice} ${keys}`) => ({ slice, keys, when, desc });
 
-test('rows are grouped by slice into titled sections in display order, empty ones dropped', () => {
-  // Given rows from app, pdf and shell, in an order that is not the display order
-  const rows = [row('pdf', ['ctrl+pagedown'], 'items'), row('app', ['ctrl+z']), row('shell', ['n'])];
+test('always bindings are grouped by slice into titled sections in display order, empty ones dropped', () => {
+  // Given bindings from app, shell and draw
+  const bindings = [binding('draw', ['v']), binding('app', ['ctrl+z']), binding('shell', ['n'])];
   // When they are grouped
-  const out = sections(rows);
-  // Then the sections are General, Tabs, PDF in that order, and no other section appears
-  assert.deepEqual(out.map((s) => s.title), ['General', 'Tabs', 'PDF']);
+  const out = sections(bindings);
+  // Then the sections are General, Tabs, Draw tools in that order, and no other section appears
+  assert.deepEqual(out.map((s) => s.title), ['General', 'Tabs', 'Draw tools']);
 });
 
-test('a section keeps its rows in the order they were attached', () => {
-  // Given two shell rows attached n before h
-  const rows = [row('shell', ['n']), row('shell', ['h'])];
+test('a section keeps its bindings in the order they were attached', () => {
+  // Given two shell bindings attached n before h
+  const bindings = [binding('shell', ['n']), binding('shell', ['h'])];
   // When they are grouped
-  const out = sections(rows);
+  const out = sections(bindings);
   // Then the Tabs section lists n first and h second
-  assert.deepEqual(out[0].rows.map((r) => r.keys), [['n'], ['h']]);
+  assert.deepEqual(out[0].bindings.map((r) => r.keys), [['n'], ['h']]);
 });
 
-test('a row whose scope is "items" carries the selection marker and an always row does not', () => {
-  // Given a board delete row (items scope) and a draw v row (always)
-  const rows = [row('board', ['delete'], 'items'), row('draw', ['v'])];
+test('selected bindings go under one "Selected items" section after the slice sections', () => {
+  // Given the board's manipulation bindings and an always binding
+  const bindings = [binding('board', ['delete'], 'selected'), binding('board', ['t'], 'always'), binding('shell', ['n'])];
   // When they are grouped
-  const out = sections(rows);
-  // Then the delete row is marked and the v row is not
-  assert.equal(out.find((s) => s.title === 'Items').rows[0].items, true);
-  assert.equal(out.find((s) => s.title === 'Draw tools').rows[0].items, false);
+  const out = sections(bindings);
+  // Then the board's t sits under Items, Delete sits under Selected items, and Selected items comes last
+  assert.deepEqual(out.map((s) => s.title), ['Tabs', 'Items', 'Selected items']);
+  assert.deepEqual(out.find((s) => s.title === 'Selected items').bindings.map((r) => r.keys), [['delete']]);
+  assert.equal(out.find((s) => s.title === 'Selected items').bindings[0].items, true);
 });
 
-test('a slice with no known title is appended last, titled by its capitalised name', () => {
-  // Given rows from pdf and a type the popup has never heard of
-  const rows = [row('html', ['x']), row('pdf', ['home'], 'items')];
+test('a binding with an unknown scope is grouped under its slice, never as its own section', () => {
+  // Given a binding whose scope is not selected — whatever else it is
+  const bindings = [binding('video', ['home'], 'video')];
   // When they are grouped
-  const out = sections(rows);
-  // Then PDF comes first and Html is the final section
-  assert.deepEqual(out.map((s) => s.title), ['PDF', 'Html']);
+  const out = sections(bindings);
+  // Then it sits under its slice's section, titled from the slice name: the popup has no
+  // per-type grouping, because the key table never names a type
+  assert.deepEqual(out.map((s) => s.title), ['Video']);
+  assert.equal(out[0].bindings[0].items, false);
 });
 
-test('a section entry carries the row\'s keys and description untouched', () => {
-  // Given a row with two keys and a description
-  const rows = [row('shell', ['shift+/', 'escape'], 'always', 'Show keyboard shortcuts')];
+test('a section entry carries the binding\'s keys and description untouched', () => {
+  // Given a binding with two keys and a description
+  const bindings = [binding('shell', ['shift+/', 'escape'], 'always', 'Show keyboard shortcuts')];
   // When it is grouped
-  const out = sections(rows);
+  const out = sections(bindings);
   // Then the entry holds the same keys and description
-  assert.deepEqual(out[0].rows[0], { keys: ['shift+/', 'escape'], desc: 'Show keyboard shortcuts', items: false });
+  assert.deepEqual(out[0].bindings[0], { keys: ['shift+/', 'escape'], desc: 'Show keyboard shortcuts', items: false });
 });
 
 test('the mouse gestures line names pan, zoom, interact and the Alt hold', () => {

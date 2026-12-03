@@ -6,7 +6,7 @@
 //
 // What a slice can contribute, and nothing else:
 //   registerCell(key, value) / cell(key)   private storage: written by its owner, read by others
-//   attachRows(rows)                       keybinds as data ({ slice, keys, desc, when, run })
+//   attachBindings(bindings)                       keybinds as data ({ slice, keys, desc, when, run })
 //   registerSlot(name, mount)              a toolbar slot the shell renders; mount(toolbarEl)
 //   setMode(mode, tool) / onMode(fn)       BOARD | INTERACT | DRAW, with the active tool
 //   setSpotlight(on) / onSpotlight(fn)     the board dims all but the selected item; the draw
@@ -24,7 +24,7 @@ export class Host {
   constructor(store) {
     this._store = store;
     this._cells = new Map();
-    this._rows = [];
+    this._bindings = [];
     this._slots = new Map();      // name -> mount(toolbarEl)
     this._modeListeners = new Set();
     this._spotlightListeners = new Set();
@@ -48,16 +48,18 @@ export class Host {
   cell(key) { return this._cells.get(key); }
 
   // ---------- keybinds as data ----------
-  attachRows(rows) {
-    for (const r of rows) {
+  // A key is bound once, across the whole table. The table is about the board, and an
+  // interacted item owns its own keys outside it, so no key ever needs two meanings here.
+  attachBindings(bindings) {
+    for (const r of bindings) {
       for (const k of r.keys) {
-        const clash = this._rows.find((x) => x.keys.includes(k) && x.when === r.when);
-        if (clash) throw new Error(`host: "${k}" (${r.when}) is bound by both "${clash.slice}" and "${r.slice}"`);
+        const clash = this._bindings.find((x) => x.keys.includes(k));
+        if (clash) throw new Error(`host: "${k}" is bound by both "${clash.slice}" and "${r.slice}"`);
       }
     }
-    this._rows.push(...rows);
+    this._bindings.push(...bindings);
   }
-  rows() { return this._rows; }
+  bindings() { return this._bindings; }
 
   // ---------- toolbar slots ----------
   registerSlot(name, mount) { this._slots.set(name, mount); }

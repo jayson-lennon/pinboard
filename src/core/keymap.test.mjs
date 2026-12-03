@@ -1,10 +1,10 @@
 // Unit tests for the pure key-name resolver and the key config. Nothing here reads the
 // binding table: core is below every slice, and the table is assembled by app from the
-// slices' rows. The binding-integrity tests live in src/app/bindings.test.mjs.
+// slices' bindings. The binding-integrity tests live in src/app/bindings.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG, MOD_LABEL } from './keys.js';
-import { eventToKey, isTextInput, lookup, prettyKey } from './keymap.js';
+import { SCOPES, activeScope, eventToKey, isTextInput, lookup, prettyKey, scopeMatches } from './keymap.js';
 
 const ev = (key, code, m = {}) => ({
   key, code, ctrlKey: !!m.c, altKey: !!m.a, shiftKey: !!m.s, metaKey: !!m.mm,
@@ -166,83 +166,153 @@ test('Space resolves to "space" so the unbound check can assert on it', () => {
   assert.equal(eventToKey(ev(' ', 'Space')), 'space');
 });
 
-// ---------- isTextInput ----------
+// ---------- lookup (against a local table: core never reads app's) ----------
+// The table is about the board. There is no type scope and no canvas scope: an interacted
+// item owns the keyboard and the app never consults the table for it.
 
-test('an INPUT element is a text input', () => {
-  // Given an INPUT element
-  // When it is checked
-  // Then it is a text input
-  assert.equal(isTextInput({ tagName: 'INPUT' }), true);
+const TABLE = [
+  { keys: ['v'], when: 'always', desc: 'Select tool' },
+  { keys: ['delete'], when: 'selected', desc: 'Delete item' },
+];
+
+test('an always binding is found with nothing selected', () => {
+  // Given a table with an always binding
+  // When looking it up under the always scope
+  // Then it is found
+  assert.equal(lookup(TABLE, 'v', 'always').desc, 'Select tool');
 });
 
-test('a TEXTAREA element is a text input', () => {
-  // Given a TEXTAREA element
-  // When it is checked
+test('an always binding is found with something selected', () => {
+  // Given a table with an always binding
+  // When looking it up under the selected scope
+  // Then it is found too
+  assert.equal(lookup(TABLE, 'v', 'selected').desc, 'Select tool');
+});
+
+test('a selected binding is not found with nothing selected', () => {
+  // Given a table with a selected binding
+  // When looking it up under the always scope
+  // Then nothing is found
+  assert.equal(lookup(TABLE, 'delete', 'always'), null);
+});
+
+test('a selected binding is found with something selected', () => {
+  // Given a table with a selected binding
+  // When looking it up under the selected scope
+  // Then it is found
+  assert.equal(lookup(TABLE, 'delete', 'selected').when, 'selected');
+});
+
+test('an unbound key is found in no scope', () => {
+  // Given a table without the key
+  // When looking up the key under each scope
+  // Then nothing is found
+  assert.equal(lookup(TABLE, 'nope', 'always'), null);
+  assert.equal(lookup(TABLE, 'nope', 'selected'), null);
+});
+
+test('an empty key is never found', () => {
+  // Given any table
+  // When looking up an empty key
+  // Then nothing is found
+  assert.equal(lookup(TABLE, ''), null);
+});
+
+test('the default scope is always', () => {
+  // Given a table with an always binding and a selected binding
+  // When looking up each with no scope argument
+  // Then the always binding is found and the selected one is not
+  assert.equal(lookup(TABLE, 'v').desc, 'Select tool');
+  assert.equal(lookup(TABLE, 'delete'), null);
+});
+
+// ---------- activeScope: the one question the board asks with nothing interacted ----------
+
+test('the active scope is selected while anything is selected', () => {
+  // Given a non-empty selection
+  // When resolving the active scope
+  // Then it is selected
+  assert.equal(activeScope(true), 'selected');
+});
+
+test('the active scope is always with nothing selected', () => {
+  // Given an empty selection
+  // When resolving the active scope
+  // Then it is always
+  assert.equal(activeScope(false), 'always');
+});
+
+test('the scope vocabulary is exactly always and selected', () => {
+  // Given the exported scope list
+  // When it is compared to the two board scopes
+  // Then it holds nothing else — no canvas, no item type
+  assert.deepEqual([...SCOPES], ['always', 'selected']);
+});
+
+test('SCOPES holds exactly the two board scopes', () => {
+  // Given the exported scope list
+  // When it is read
+  // Then it is always and selected, and no type name or canvas is in it
+  assert.deepEqual([...SCOPES], ['always', 'selected']);
+});
+
+// ---------- isTextInput ----------
+// The DOM's own rule for "the user is typing": a key or paste addressed to a field is the
+// field's. It is not about item types — the tab-rename field is not an item.
+
+test('a textarea is a text input', () => {
+  // Given a textarea target
+  // When it is tested
   // Then it is a text input
   assert.equal(isTextInput({ tagName: 'TEXTAREA' }), true);
 });
 
+test('an input is a text input', () => {
+  // Given an input target
+  // When it is tested
+  // Then it is a text input
+  assert.equal(isTextInput({ tagName: 'INPUT' }), true);
+});
+
 test('a contentEditable element is a text input', () => {
-  // Given a contentEditable DIV
-  // When it is checked
+  // Given a contentEditable target
+  // When it is tested
   // Then it is a text input
   assert.equal(isTextInput({ tagName: 'DIV', isContentEditable: true }), true);
 });
 
-test('a plain DIV is not a text input', () => {
-  // Given a DIV that is not editable
-  // When it is checked
+test('a plain element is not a text input', () => {
+  // Given a div with no contentEditable
+  // When it is tested
   // Then it is not a text input
   assert.equal(isTextInput({ tagName: 'DIV' }), false);
 });
 
-test('no element is not a text input', () => {
-  // Given null
-  // When it is checked
-  // Then it is not a text input
+test('a null or non-element target is not a text input', () => {
+  // Given null, a string and the window
+  // When each is tested
+  // Then none is a text input
   assert.equal(isTextInput(null), false);
+  assert.equal(isTextInput('x'), false);
+  assert.equal(isTextInput({}), false);
 });
 
-// ---------- lookup (against a local table: core never reads app's) ----------
+// ---------- scopeMatches ----------
 
-const TABLE = [
-  { keys: ['v'], when: 'always', desc: 'Select' },
-  { keys: ['delete'], when: 'items', desc: 'Delete item' },
-];
-
-test('an always-scoped key is found without a scope', () => {
-  // Given a key bound in the always scope
-  // When it is looked up with no scope given
-  // Then it is found
-  assert.equal(lookup(TABLE, 'v').desc, 'Select');
+test('an always binding fires under both scopes', () => {
+  // Given an always binding
+  // When tested under each scope
+  // Then it matches both
+  assert.equal(scopeMatches('always', 'always'), true);
+  assert.equal(scopeMatches('always', 'selected'), true);
 });
 
-test('an items-scoped key is not found in the always scope', () => {
-  // Given a key bound in the items scope
-  // When it is looked up in the always scope
-  // Then it is not found
-  assert.equal(lookup(TABLE, 'delete', 'always'), null);
-});
-
-test('an items-scoped key is found in the items scope', () => {
-  // Given a key bound in the items scope
-  // When it is looked up in the items scope
-  // Then it is found
-  assert.equal(lookup(TABLE, 'delete', 'items').when, 'items');
-});
-
-test('an unbound key is not found', () => {
-  // Given a key that is not bound
-  // When it is looked up
-  // Then it is not found
-  assert.equal(lookup(TABLE, 'nope'), null);
-});
-
-test('an empty key name is not found', () => {
-  // Given an empty string
-  // When it is looked up
-  // Then it is not found
-  assert.equal(lookup(TABLE, ''), null);
+test('a selected binding fires only under the selected scope', () => {
+  // Given a selected binding
+  // When tested under each scope
+  // Then it matches selected and not always
+  assert.equal(scopeMatches('selected', 'selected'), true);
+  assert.equal(scopeMatches('selected', 'always'), false);
 });
 
 // ---------- config ----------

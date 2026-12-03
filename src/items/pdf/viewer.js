@@ -41,6 +41,16 @@ export function themeFor(mode) {
     : { cssTheme: 1, theme: null };
 }
 
+// The page keys: Ctrl+PageDown is the next page, Ctrl+PageUp the previous. Returns the page
+// delta, or 0 for any other keypress. Pure over the event's key and modifier fields, so the
+// unit tier can drive it.
+export function pageKeyDelta(e) {
+  if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return 0;
+  if (e.key === 'PageDown') return 1;
+  if (e.key === 'PageUp') return -1;
+  return 0;
+}
+
 export function connectViewer(frame, item, ctx) {
   const board = ctx.board;
   const listeners = [];
@@ -261,6 +271,17 @@ export function connectViewer(frame, item, ctx) {
     // nothing. A mode change after this point goes through setMode → applyTheme.
     onBus(a.eventBus, 'editingstateschanged', persist);
     onBus(a.eventBus, 'pagechanging', (ev) => { item.page = ev.pageNumber; });
+    // The page keys are the item's own, and they land INSIDE the frame: an interacted PDF
+    // owns the keyboard and the board focuses the frame, so pdf.js's document is where the
+    // keydown fires. pdf.js does not bind Ctrl+PageUp/Down itself; route them through the
+    // board's goToPage so the model moves first, with one history entry, exactly as the
+    // item control bar's page control does.
+    onDom(win.document, 'keydown', (e) => {
+      const delta = pageKeyDelta(e);
+      if (!delta) return;
+      e.preventDefault();
+      board?.goToPage(item, (item.page ?? 1) + delta);
+    });
     // Re-check every page that holds a stored highlight; each retries until its layer exists.
     const pages = new Set((item.highlights ?? []).filter((h) => !h.deleted).map((h) => h.pageIndex));
     for (const p of pages) replayPage(p);

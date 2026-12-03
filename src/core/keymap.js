@@ -58,17 +58,42 @@ export function eventToKey(e) {
   return [...mod, name].join('+');
 }
 
-// True when the event target is a text-entry field and keystrokes must pass through.
+// True when a key or paste event is addressed to a text field: the user is typing, and the
+// event belongs to the field. This is the DOM's own notion (what holds focus), not a special
+// case about item types — the tab-rename field is not an item and still must keep its keys.
 export function isTextInput(target) {
   if (!target || typeof target !== 'object') return false;
   const tag = target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable === true;
 }
 
-// Find the binding entry whose keys include `key`. `scope` filters by `when`.
+// ---------- scopes ----------
+// The key table is about the BOARD. An item that is interacted owns the keyboard outright —
+// the app's capture-phase listener lets every key through to it and consults no binding —
+// so the table never names an item type and never needs a scope per type. What is left is
+// the one question the board asks with nothing interacted: is anything selected?
+//   'selected'  fires while the selection is non-empty (delete, duplicate, nudge, reorder,
+//               spotlight — the verbs that act on items as positioned things)
+//   'always'    fires whatever is selected (undo/redo, ?, tabs, tools, theme)
+export const SCOPES = Object.freeze(['always', 'selected']);
+
+// The scope a key press is resolved against, with nothing interacted: 'selected' while
+// anything is selected, else 'always'. Pure: the rule lives here, the selection is read by
+// the caller.
+export function activeScope(hasSelection) {
+  return hasSelection ? 'selected' : 'always';
+}
+
+// Does a binding with scope `when` fire under `scope`? 'always' fires under both; a
+// 'selected' binding only while something is selected.
+export function scopeMatches(when, scope) {
+  return when === 'always' || when === scope;
+}
+
+// Find the binding whose keys include `key` and whose scope matches `scope`.
 export function lookup(bindings, key, scope = 'always') {
   if (!key) return null;
-  return bindings.find((b) => b.keys.includes(key) && (b.when === 'always' || b.when === scope)) || null;
+  return bindings.find((b) => b.keys.includes(key) && scopeMatches(b.when, scope)) || null;
 }
 
 // Pretty-print a key name for humans: ctrl+shift+z → Ctrl+Shift+Z, arrowleft → ←.

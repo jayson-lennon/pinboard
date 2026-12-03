@@ -1,31 +1,41 @@
 // The shortcuts popup: every keybind the app has, grouped by section, opened with ? and
-// closed with Escape, ? or a click outside. It is built from the assembled key rows at open
-// time (host.rows()), so a row added by any slice appears here without touching this file.
+// closed with Escape, ? or a click outside. It is built from the assembled key bindings at open
+// time (host.bindings()), so a binding added by any slice appears here without touching this file.
 //
 // The grouping is pure (sections) and unit-tested; the DOM half (Help) is screen-only.
 import { prettyKey } from '../core/keymap.js';
 
-// The order the popup shows sections in, and what each row's `slice` tag is called on screen.
-// Slices not listed here (a future item type) are appended after these, titled by name.
-const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'import', 'pdf', 'video'];
-const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', import: 'Add', pdf: 'PDF', video: 'Video' };
+// The order the popup shows the slice sections in, and what each binding's `slice` tag is called
+// on screen. A slice not listed here (a future slice) is appended after these, titled by name.
+const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'import'];
+const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', import: 'Add' };
 
-// Pure. Group assembled rows ({ slice, keys, when, desc }) into display order:
-// [{ title, rows: [{ keys, desc, items }] }]. Empty sections are dropped; a section keeps
-// its rows in the order they were attached; `items` marks a row that only acts with a selection.
-export function sections(rows) {
-  const bySlice = new Map();
-  for (const r of rows) {
-    if (!bySlice.has(r.slice)) bySlice.set(r.slice, []);
-    bySlice.get(r.slice).push({ keys: r.keys, desc: r.desc, items: r.when === 'items' });
+// Pure. Group assembled bindings ({ slice, keys, when, desc }) into display order:
+// [{ title, bindings: [{ keys, desc }] }]). Grouping is by SCOPE:
+//   - an `always` binding goes under its slice's section;
+//   - a `selected` binding goes under "Selected items" (it fires while anything is selected).
+// The table is about the board only — an item's own keys are the item's and never appear here.
+// Empty sections are dropped; a section keeps its bindings in the order they were attached.
+export function sections(bindings) {
+  const byKey = new Map();
+  // `items` marks a binding that only acts with a selection, for the "with an item selected" note.
+  const push = (key, r, items) => {
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push({ keys: r.keys, desc: r.desc, items });
+  };
+  for (const r of bindings) {
+    if (r.when === 'selected') push('\u0000selected', r, true);
+    else push(r.slice, r, false);
   }
-  const known = SECTION_ORDER.filter((s) => bySlice.has(s));
-  const extra = [...bySlice.keys()].filter((s) => !SECTION_ORDER.includes(s));
+  const slices = [...SECTION_ORDER.filter((s) => byKey.has(s)), ...[...byKey.keys()].filter((s) => !SECTION_ORDER.includes(s) && s !== '\u0000selected')];
   const title = (s) => SECTION_TITLE[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
-  return [...known, ...extra].map((s) => ({ title: title(s), rows: bySlice.get(s) }));
+  const out = slices.map((s) => ({ title: title(s), bindings: byKey.get(s) }));
+  // "Selected items" sits after the slice sections: the manipulation verbs read as board-level.
+  if (byKey.has('\u0000selected')) out.push({ title: 'Selected items', bindings: byKey.get('\u0000selected') });
+  return out;
 }
 
-// Pure. The one line of mouse gestures that are not key rows, shown under the key table so
+// Pure. The one line of mouse gestures that are not key bindings, shown under the key table so
 // the popup is the complete reference.
 export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · double-click an item = interact · hold Alt = show every item\'s command bar, and the item under the pointer is interacted while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation.';
 
@@ -51,9 +61,9 @@ export function render(grouped) {
     h.className = 'help-section';
     h.textContent = s.title;
     panel.appendChild(h);
-    for (const r of s.rows) {
-      const row = document.createElement('div');
-      row.className = 'help-row';
+    for (const r of s.bindings) {
+      const binding = document.createElement('div');
+      binding.className = 'help-binding';
       const keys = document.createElement('span');
       keys.className = 'help-keys';
       r.keys.forEach((k, i) => {
@@ -66,15 +76,15 @@ export function render(grouped) {
       const desc = document.createElement('span');
       desc.className = 'help-desc';
       desc.textContent = r.desc;
-      row.appendChild(keys);
-      row.appendChild(desc);
+      binding.appendChild(keys);
+      binding.appendChild(desc);
       if (r.items) {
         const note = document.createElement('span');
         note.className = 'help-note';
         note.textContent = 'with an item selected';
-        row.appendChild(note);
+        binding.appendChild(note);
       }
-      panel.appendChild(row);
+      panel.appendChild(binding);
     }
   }
 
@@ -100,8 +110,8 @@ export class Help {
 
   show() {
     if (this.open) return;
-    // Rebuilt on every open so a row attached since the last open is listed.
-    this.el = render(sections(this.host.rows()));
+    // Rebuilt on every open so a binding attached since the last open is listed.
+    this.el = render(sections(this.host.bindings()));
     this.el.addEventListener('click', (e) => { if (e.target === this.el) this.close(); });
     this.app.appendChild(this.el);
     this.open = true;

@@ -63,15 +63,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive.
 - (items) Drawings are a Konva layer rendered above items. BECAUSE: strokes annotate on top of the items without replacing them.
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
-- (items) Holding the interact modifier, `Alt` by default, shows every item's command bar and puts only the hovered item into INTERACT. BECAUSE: the user wants to see every item's controls on demand while only the hovered one becomes interactive.
-- (items) A double-clicked item drops its shield and takes the amber INTERACT outline for that item only. BECAUSE: interact is per item, so one double-click must not hand the whole board to its content.
+- (items) Holding Alt puts the item under the cursor into INTERACT and shows every item's command bar. BECAUSE: the user wants every item's controls on demand while only the hovered one becomes interactive.
+- (items) A double-clicked item drops its shield and takes the amber INTERACT outline, and stays interacted until click-away. BECAUSE: double-click is the gesture that hands an item to its content.
 - (keys) `Space` is not bound to any action in pinboard. BECAUSE: the user does not want Space used as a modifier, and video uses native controls instead.
 - (keys) `Shift` is the constraint key, and `Ctrl` serves app-wide shortcuts and switches a corner drag to free resize. BECAUSE: a corner drag has no key conflict, so the modifier can serve both roles without ambiguity.
 - (ui) Hide-for-recording collapses the tab rail and the toolbar to the screen edge, and they slide out on pointer approach. BECAUSE: the app window is what gets recorded, so chrome must be out of frame but still reachable.
 - (ui) The tab rail is the show's order: tabs are renamed, dragged to reorder, and navigated with keys. BECAUSE: the user's rundown is the vertical tab bar, not a separate list.
 - (ui) Each tab restores its own camera when entered. BECAUSE: the camera is part of the beat, so switching back must return to the layout the user left.
 - (build) The front end is vanilla JS bundled with esbuild. BECAUSE: no React, no CDN, and no runtime network fetches.
-- (build) The only runtime npm dependencies are `konva`, `shiki`, and `markdown-it`. BECAUSE: Shiki supplies TextMate highlighting offline, and every other dependency would be a fetch or a framework.
+- (build) The only runtime npm dependencies are `konva`, `shiki`, `markdown-it`, and `wavesurfer.js`. BECAUSE: Shiki highlights offline, wavesurfer draws the waveform, and any other dependency would be a fetch or framework.
 - (build) `AGENTS.md` defines the `lint` and `test` roles that gate completion. BECAUSE: the done-gate requires zero-warning lint and test runs.
 - (items) A PDF item is the Zotero fork of pdf.js, vendored under `vendor/pdfjs` at a pinned commit, embedded in an iframe. BECAUSE: the fork recolours page content for dark mode, which the official viewer cannot do.
 - (items) A PDF item stores highlights per item as page-space quad points in schema v3. BECAUSE: highlights belong to the item, not the file, so different tabs can highlight different pages.
@@ -214,7 +214,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A note's height always follows its text. BECAUSE: a text box taller than its text is an empty box on a recorded frame.
 - (items) A note's text is live HTML at its stored font size, never a scaled image or CSS transform. BECAUSE: re-rendering glyphs at the real size is what keeps text crisp.
 - (items) A note's font size, face, colour, bold, and italic are set from a mini toolbar floating above the note. BECAUSE: the user does not want note-only controls in the shared toolbar.
-- (items) The note's mini toolbar shows only while the note is the selected item. BECAUSE: a toolbar over every note at once would cover the board.
+- (items) The note's mini toolbar shows only while the note is interacted. BECAUSE: interact chrome is keyed to interact alone, never to selection.
 - (items) A note's font face is one of three generic families, sans, serif, or mono, stored by name. BECAUSE: every system has them, so a board renders the same on any machine without loading fonts.
 - (ui) A plain mouse-wheel zoom glides from the current camera to its target over a configurable duration, zooming around the cursor. BECAUSE: a wheel notch is one large step that reads as a jump.
 - (ui) `Shift+wheel`, two-finger pan, and trackpad pinch apply at once. BECAUSE: the other wheel paths are gestures that must track the fingers or a pan nobody asked to animate.
@@ -276,3 +276,49 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tests) `just e2e-clean` removes that worktree's `run-*` dirs and kills any `pinboard` server whose command line names that root. BECAUSE: a worker killed without teardown leaves its project and its server behind.
 - (tests) `just e2e-clean` also removes Playwright browser profiles no live process holds. BECAUSE: a killed worker leaves its browser profile behind, and a stale profile is state the next run inherits.
 - (tests) `just e2e-clean` runs before every recipe that starts Playwright. BECAUSE: a leftover from a killed run would otherwise be the state the next run starts from.
+- (keys) Key presses are captured on `document` before anything else sees them. BECAUSE: the app must decide whether a key is the board's or an interacted item's.
+- (keys) A key addressed to a text field is the field's, and the app never acts on it. BECAUSE: the tab-rename field is not an item, and board keys ran over the user's typing.
+- (keys) While an item is interacted the app lets every key through and consults no binding. BECAUSE: an interacted item owns the keyboard, and Delete must never fire over a player.
+- (keys) With nothing interacted the app runs the key's binding and stops the event. BECAUSE: nothing downstream may also act on a key the board has taken.
+- (keys) The key table is about the board only, with two scopes, `selected` and `always`. BECAUSE: items own their own keys, so the table never needs a type.
+- (keys) Each key is bound once, and the host refuses a second binding for the same key. BECAUSE: a flat table has one slot per key, and the popup lists one meaning per key.
+- (keys) `selected` bindings fire while anything is selected, and `always` bindings fire regardless; both need nothing interacted. BECAUSE: selected is the meta-level state for positioning and deletion.
+- (keys) An item's content keys are handled by its own view on its own element, never by the key table. BECAUSE: a video's or audio item's Home and End act on its content, which only it receives while interacted.
+- (keys) An Escape the interacted item does not handle exits INTERACT and clears the selection. BECAUSE: Escape has to be a reliable way out of an item.
+- (keys) With nothing interacted, Escape does nothing. BECAUSE: there is nothing to leave.
+- (keys) An interacted iframe item holds the keyboard, and the board tracks the modifier inside the frame. BECAUSE: key events inside a focused frame never reach the parent document.
+- (keys) A video item's Home, End, and Shift+Home set its marks only while it is interacted. BECAUSE: the marks are the video's own state, so a shielded video ignores them.
+- (ui) The shortcuts popup lists the board's keys only, grouped by slice and under "Selected items". BECAUSE: an item's keys are documented where the item is.
+- (interact) Interact is one per-item enum: NONE, INTERACT, or INTERACT_STICKY. BECAUSE: two fields for how interact was entered let every consumer re-derive it differently.
+- (interact) INTERACT is Alt held over the item; INTERACT_STICKY is a double-click. BECAUSE: the two differ only in whether Alt released drops them.
+- (interact) isInteracted() is the single predicate every surface reads. BECAUSE: one value with one helper is the only shape that cannot drift.
+- (interact) At most one item is INTERACT_STICKY. BECAUSE: a second double-click moves stickiness rather than adding a second sticky item.
+- (interact) Alt released drops every INTERACT and leaves INTERACT_STICKY untouched. BECAUSE: stickiness means do not drop interact when Alt is released.
+- (interact) While Alt is held, the item under the cursor is interacted. BECAUSE: mouse over plus Alt is interact, with no conditions.
+- (interact) While Alt is held, every selected item is interacted. BECAUSE: the user selected it and pressed Alt, and expects to see its toolbar.
+- (interact) A sticky item, a hovered item, and a selected item can all be interacted at once. BECAUSE: the two Alt rules are independent of each other and of the pointer.
+- (interact) An item's hit area is the live union of its rotated box and its mounted toolbar's box. BECAUSE: the toolbar floats outside the item, and leaving the item for it must not drop INTERACT.
+- (interact) Every item bar is shown by isInteracted() and nothing else; selection is never consulted. BECAUSE: INTERACT MODE IS INTERACT MODE, and a bar keyed to selection showed while shielded.
+- (interact) On an interacted item the content gets the press and the wheel, with no modifier or variant check. BECAUSE: a leftover modifier check turned an Alt-held press into a board selection.
+- (interact) The board never drags, selects, or zooms from a pointer over an interacted item. BECAUSE: the wheel reached the board only because iframe focus happened to hide it.
+- (interact) A content press on a frame item moves focus into the frame, and the modifier listeners follow it. BECAUSE: Alt released inside the frame must still clear the hold.
+- (interact) A frame taking focus fires the parent window's blur, which is not the user leaving. BECAUSE: on Firefox it fires before activeElement moves, and reading it cleared the Alt hold.
+- (items) An audio item is a wavesurfer.js waveform over one hidden audio element, with a single region. BECAUSE: the user wants exactly one range per clip.
+- (items) An audio item's region is its start and end marks; a start alone is valid and an end is optional. BECAUSE: the range and the marks must be the same thing.
+- (items) A new audio item is 500 by 80. BECAUSE: a waveform is a strip, and a video-sized box leaves the board mostly empty.
+- (items) An audio item's play is range-blind and runs from wherever the playhead was left. BECAUSE: the presenter scrubs through a clip even with a mark set.
+- (items) An audio item's play button toggles playback. BECAUSE: a play button with no pause path could not stop a clip.
+- (items) An audio item's jump-to-start button moves the playhead to the start mark without changing play state. BECAUSE: a jump that started or stopped playback would be a surprise.
+- (items) An audio item stops at its end mark without rewinding. BECAUSE: the user asked for playback to stop and the playhead to stay.
+- (items) An audio item's range body ignores the pointer, and only its two handles are grabbable. BECAUSE: the range sits above the waveform and swallowed drags that should scrub.
+- (items) Every interactive surface of an audio item is live only while it is interacted. BECAUSE: items are either interactable or not, with no exceptions.
+- (items) An audio item's mini toolbar floats below the item only while it is interacted. BECAUSE: a player's controls belong underneath, and chrome stays out of a recorded frame until asked for.
+- (items) Every audio mark change, by key, button, or handle drag, is one undo entry. BECAUSE: one gesture is one step of history.
+- (items) An audio item falls back to a flat bar with a draggable playhead when the browser cannot decode the file. BECAUSE: a view never throws for a bad file.
+- (items) An audio item's waveform, playhead, and range colours come from the active theme and follow a theme change live. BECAUSE: nothing in an item may hard-code a colour the theme owns.
+- (items) An audio item's playhead is the theme accent. BECAUSE: the playhead is the one line the eye must find instantly.
+- (items) An audio item's range handles are the theme's timer-green. BECAUSE: the handles must never share the playhead's colour, and foreground is too contrasty.
+- (items) An audio item's range is translucent. BECAUSE: an opaque range hides the waveform it describes.
+- (items) An audio item's range shows its length as a dark translucent label at its bottom-right. BECAUSE: the presenter needs the marked span's duration at a glance.
+- (items) An audio item's range label hides when the range is too narrow to hold it. BECAUSE: a label wider than its range would cover waveform it does not describe.
+- (items) A start-only range shows no length label. BECAUSE: an open-ended range has no length to show.

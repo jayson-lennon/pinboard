@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { push, prune, draw, MAX_POINTS, LIFETIME_MS } from './trail.js';
-import { KEY_ROWS } from './keys.js';
+import { KEY_BINDINGS } from './keys.js';
 
 // Records every arc() and every sub-path's vertices (one entry per beginPath()) so a test
 // can read the shape. The gradients are stubs with the same calls a real one takes.
@@ -102,9 +102,9 @@ test('draw paints the trail as one polygon with circles only at the head', () =>
 test('the laser key row is pure and well-formed', () => {
   // Given the laser slice's key rows, imported in Node
   // When they are read
-  const [row] = KEY_ROWS;
+  const [row] = KEY_BINDINGS;
   // Then there is one row bound to k, always in scope, with a description
-  assert.equal(KEY_ROWS.length, 1);
+  assert.equal(KEY_BINDINGS.length, 1);
   assert.deepEqual(row.keys, ['k']);
   assert.equal(row.when, 'always');
   assert.ok(row.desc.length > 3);

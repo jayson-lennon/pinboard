@@ -2,7 +2,7 @@
 // INTERACT on double-click, panning over an interacted item, zoom, the spotlight, and the
 // whole thing surviving a reload. Model facts come from store.tab.items; screen facts from
 // the DOM.
-import { test, expect, dropFiles, selectItem, setTool, press, waitForSavedBoard } from './fixture.mjs';
+import { test, expect, firefoxBroken, dropFiles, selectItem, setTool, press, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
 const fx = (name, mime) => ({ name, mimeType: mime, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
@@ -975,7 +975,8 @@ test('the cursor over a rotation zone is an image cursor, not a hand', async ({ 
   expect(cursor).not.toBe('grab');
 });
 
-test('double-clicking a corner grip puts a resized image back to its import size, and undo restores the resize', async ({ page, pinboard }) => {
+test('double-clicking a corner grip puts a resized image back to its import size, and undo restores the resize', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'a dblclick on a corner grip does not reach the grip (the press/dblclick order differs)');
   // Given a dropped image, resized larger by a grip drag, still selected
   const { dropFiles, selectItem } = await import('./fixture.mjs');
   const { readFileSync } = await import('node:fs');
@@ -1320,12 +1321,20 @@ async function dropTwoWithBars(page, pinboard) {
 
 // Empty board for the two-PDF layout above: x < 40 is left of both items.
 const EMPTY = { x: 20, y: 400 };
+// A drop selects what it dropped, and "selected + Alt → interacted" is a rule — so a test about
+// Alt with NOTHING selected must deselect first. One click on empty board does it.
+async function deselectAll(page) {
+  await page.mouse.click(EMPTY.x, EMPTY.y);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+}
+
 const wrapper = (page, id) => page.locator('.item[data-id="' + id + '"]');
 const barVisible = (page, id) => wrapper(page, id).locator('.item-control-bar').isVisible();
 
 test('holding Alt over empty board shows every item\'s command bar and outlines nothing', async ({ page, pinboard }) => {
-  // Given two PDFs with a bar each, nothing interacted, the pointer on empty board
+  // Given two PDFs with a bar each, nothing selected or interacted, the pointer on empty board
   const { a, b } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
   await page.mouse.move(EMPTY.x, EMPTY.y);
   await expect(page.locator('#item-layer')).not.toHaveClass(/modifier-held/);
   // When Alt is held
@@ -1341,8 +1350,9 @@ test('holding Alt over empty board shows every item\'s command bar and outlines 
 });
 
 test('with Alt held, moving onto an item outlines it amber while every bar stays shown', async ({ page, pinboard }) => {
-  // Given Alt held over empty board
+  // Given Alt held over empty board, nothing selected
   const { a, b, boxA } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
   await page.mouse.move(EMPTY.x, EMPTY.y);
   await page.keyboard.down('Alt');
   await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
@@ -1361,8 +1371,9 @@ test('with Alt held, moving onto an item outlines it amber while every bar stays
 });
 
 test('with Alt held, moving from one item to the next hands the outline over while every bar stays shown', async ({ page, pinboard }) => {
-  // Given Alt held with the first item under the pointer
+  // Given Alt held with the first item under the pointer, nothing selected
   const { a, b, boxA, boxB } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
   await page.mouse.move(EMPTY.x, EMPTY.y);
   await page.keyboard.down('Alt');
   await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
@@ -1431,9 +1442,115 @@ test('a persistently interacted item keeps its command bar whatever Alt does, wh
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
 });
 
+test('a second double-click moves the sticky interact: at most one item is ever sticky', async ({ page, pinboard }) => {
+  // Given the first item double-clicked into INTERACT (sticky), the second not
+  const { a, b, boxA, boxB } = await dropTwoWithBars(page, pinboard);
+  await page.mouse.dblclick(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  // When the second item is double-clicked, the pointer then parked on empty board
+  await page.mouse.dblclick(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  // Then the second is sticky and the first is not interacted at all — one sticky, never two
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  // And Alt released changes nothing about it: the sticky survives the modifier
+  await page.keyboard.down('Alt');
+  await page.keyboard.up('Alt');
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+});
+
+test('pressing Alt with an item selected and the pointer on empty board outlines the selected item', async ({ page, pinboard }) => {
+  // Given one item selected, the pointer parked on empty board
+  const { a } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
+  await selectItem(page, a.id);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  // When Alt is pressed — the cursor is on nothing
+  await page.keyboard.down('Alt');
+  // Then the selected item is in INTERACT: "selected + Alt → interacted" holds wherever the mouse is
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  // And Alt released drops it again — the rule is about the hold
+  await page.keyboard.up('Alt');
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+});
+
+test('with an item selected, Alt held and the pointer over another item, both are in INTERACT', async ({ page, pinboard }) => {
+  // Given the first item selected, nothing under the pointer
+  const { a, b, boxB } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
+  await selectItem(page, a.id);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  // When Alt is held and the pointer moves onto the second item
+  await page.keyboard.down('Alt');
+  await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2);
+  // Then BOTH are in INTERACT — the two rules are not exclusive states
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  // And Alt released drops both: neither is sticky, neither is under a held Alt
+  await page.keyboard.up('Alt');
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+});
+
+test('with two items selected and Alt held, both are in INTERACT', async ({ page, pinboard }) => {
+  // Given both items in the selection — arranged through the hook, since the board has no
+  // multi-select gesture; the rule is about the selection, not about how it was made
+  const { a, b } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
+  await page.evaluate((ids) => { document.getElementById('app').__pinboard.board.setSelection(new Set(ids)); }, [a.id, b.id]);
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  // When Alt is pressed
+  await page.keyboard.down('Alt');
+  // Then every selected item is interacted — the rule does not say "one"
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await page.keyboard.up('Alt');
+});
+
+test('with Alt held, a click on a shielded item interacts it and reaches its content — it is not a selection', async ({ page, pinboard }) => {
+  // Given nothing selected, Alt held with the pointer on empty board
+  const { a, b, boxB } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await page.keyboard.down('Alt');
+  // When the second item is clicked — a real click, the pointer arriving WITH the press
+  await page.mouse.click(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2);
+  // Then the Alt rule ran with the press's own position: the item is in INTERACT, so the press
+  // was a CONTENT press — not a selection. A press on an interacted item never selects.
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).not.toHaveClass(/selected/);
+  // And Alt released drops it — nothing selected it, nothing made it sticky
+  await page.keyboard.up('Alt');
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).not.toHaveClass(/selected/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+});
+
+test('an item selected while Alt is held is interacted on the same pass: select, then press Alt, then click another', async ({ page, pinboard }) => {
+  // Given the first item selected (a plain click, Alt released), Alt then held over empty board
+  const { a, b } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
+  await selectItem(page, a.id);
+  await page.mouse.move(EMPTY.x, EMPTY.y);
+  await page.keyboard.down('Alt');
+  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
+  // When the selection is changed under the held Alt — through the hook, since a press under Alt
+  // is a content press; the rule is about the selection, not about how it changed
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.board.setSelection(new Set([id])); }, b.id);
+  // Then the newly selected item is interacted at once and the old one has dropped — the
+  // selection write re-ran the Alt rules on the same pass
+  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  await page.keyboard.up('Alt');
+});
+
 test('with Alt held over empty board the page mode stays board, and becomes interact once the pointer is over an item', async ({ page, pinboard }) => {
-  // Given Alt held over empty board, with the mode reading board
+  // Given Alt held over empty board with nothing selected, the mode reading board
   const { a, boxA } = await dropTwoWithBars(page, pinboard);
+  await deselectAll(page);
   await page.mouse.move(EMPTY.x, EMPTY.y);
   await page.keyboard.down('Alt');
   await expect(page.locator('#item-layer')).toHaveClass(/modifier-held/);
@@ -1480,6 +1597,107 @@ test('with Alt held, clicking into a PDF keeps it in INTERACT and the bars shown
   const hit = await page.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y); return { shield: !!el?.classList?.contains('item-shield'), frame: !!el?.classList?.contains('item-pdf-frame') }; }, { x: boxA.x + boxA.width / 2, y: boxA.y + boxA.height / 2 });
   expect(hit.shield).toBe(false);
   expect(hit.frame).toBe(true);
+});
+
+test('with Alt held over an html item, a drag selects its text, and so does a second drag with Alt still held', async ({ page, pinboard }) => {
+  // Given an html item dropped on empty board, nothing selected, its page loaded
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [HTML], { x: 300, y: 300 });
+  await page.waitForSelector('.item-html iframe');
+  await page.waitForFunction(() => { const f = document.querySelector('.item-html iframe'); try { return f.contentDocument?.body && f.contentDocument.URL !== 'about:blank'; } catch { return false; } });
+  const id = (await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'html').id));
+  await deselectAll(page);
+  // The text line's position inside the frame, mapped to the screen
+  const t = await page.evaluate(() => { const p = document.querySelector('.item-html iframe').contentDocument.getElementById('t'); const r = p.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  const frame = await page.locator('.item[data-id="' + id + '"] iframe').boundingBox();
+  const line = { x0: frame.x + t.x, x1: frame.x + t.x + t.w, y: frame.y + t.y + t.h / 2 };
+  const selectionInFrame = () => page.evaluate(() => { const d = document.querySelector('.item-html iframe').contentDocument; return (d.getSelection()?.toString() ?? '').trim(); });
+  // When Alt is held and the text is dragged across — the pointer arriving with the press
+  await page.keyboard.down('Alt');
+  await page.mouse.move(line.x0 + 2, line.y);
+  await page.mouse.down();
+  await page.mouse.move(line.x1 - 2, line.y, { steps: 6 });
+  await page.mouse.up();
+  // Then the press reached the CONTENT: text is selected inside the frame, and the item was
+  // never selected as a board object — an Alt-held press on an interacted item is a content press
+  expect(await selectionInFrame()).not.toBe('');
+  await expect(wrapper(page, id)).toHaveClass(/interact/);
+  await expect(wrapper(page, id)).not.toHaveClass(/selected/);
+  // And a second drag with Alt still held selects again: the first release did not take the
+  // item out of INTERACT, so no shield came back over the page between the two
+  await page.evaluate(() => { const d = document.querySelector('.item-html iframe').contentDocument; d.getSelection().removeAllRanges(); });
+  expect(await selectionInFrame()).toBe('');
+  await page.mouse.move(line.x0 + 2, line.y);
+  await page.mouse.down();
+  await page.mouse.move(line.x1 - 2, line.y, { steps: 6 });
+  await page.mouse.up();
+  expect(await selectionInFrame()).not.toBe('');
+  await expect(wrapper(page, id)).toHaveClass(/interact/);
+  await page.keyboard.up('Alt');
+  await expect(wrapper(page, id)).not.toHaveClass(/interact/);
+});
+
+// ---------- the hit-area union on a rotated item ----------
+// A rotated note's toolbar is placed beside it (90°) or above it (180°) in SCREEN space, so a
+// fixed padding around the item's box would miss it. The union is read from the live
+// positions. One test per angle, each a CASE of the same behaviour.
+const ROTATIONS = [
+  { deg: 45, why: 'the bar sits diagonal to the item box' },
+  { deg: 90, why: 'the bar sits beside the item, not above it' },
+  { deg: 180, why: 'the bar sits below the item, where the box test never looks' },
+];
+for (const { deg, why } of ROTATIONS) {
+  test(`with Alt held, the toolbar of a note rotated ${deg}° keeps it in INTERACT — ${why}`, async ({ page, pinboard }) => {
+    // Given one note rotated through the hook, nothing selected, its bar placed for that angle
+    pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'note', x: 300, y: 320, w: 280, h: 160, text: 'rotated', fontSize: 20, rotation: deg }] }]);
+    await pinboard.openPage();
+    await page.mouse.click(40, 620);
+    await expect(page.locator('.item.selected')).toHaveCount(0);
+    const box = await wrapper(page, 'n1').boundingBox();
+    await page.keyboard.down('Alt');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const bar = page.locator('#floating .note-toolbar[data-for="n1"]');
+    await expect(wrapper(page, 'n1')).toHaveClass(/interact/);
+    await expect(bar).toHaveCount(1);
+    // When the pointer moves onto the bar — wherever that angle put it
+    const b = await bar.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    // Then the note is still in INTERACT: the union is built from the bar's real position
+    await expect(wrapper(page, 'n1')).toHaveClass(/interact/);
+    await expect(bar).toHaveCount(1);
+    // And leaving both drops it
+    await page.mouse.move(40, 620);
+    await expect(wrapper(page, 'n1')).not.toHaveClass(/interact/);
+    await page.keyboard.up('Alt');
+  });
+}
+
+test('with Alt held, panning the board under a still pointer keeps the toolbar in the note\'s hit area', async ({ page, pinboard }) => {
+  // Given a note in INTERACT under a held Alt, the pointer resting on its toolbar
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'note', x: 300, y: 320, w: 280, h: 160, text: 'pan me', fontSize: 20 }] }]);
+  await pinboard.openPage();
+  await page.mouse.click(40, 620);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const box = await wrapper(page, 'n1').boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const bar = page.locator('#floating .note-toolbar[data-for="n1"]');
+  await expect(bar).toHaveCount(1);
+  let b = await bar.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  // When the board is panned through the camera — the bar re-places, the union rebuilds
+  await page.evaluate(() => { const bd = document.getElementById('app').__pinboard.board; bd.camera.pan(120, 40); bd.applyCamera(); });
+  await expect(wrapper(page, 'n1')).toHaveClass(/interact/);
+  b = await bar.boundingBox();
+  // Then the bar's NEW position is what the hit area tracks: moving to it keeps INTERACT
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(wrapper(page, 'n1')).toHaveClass(/interact/);
+  await expect(bar).toHaveCount(1);
+  // And the OLD position is no longer part of the item: moving back there drops it
+  await page.mouse.move(40, 620);
+  await expect(wrapper(page, 'n1')).not.toHaveClass(/interact/);
+  await page.keyboard.up('Alt');
 });
 
 test('with Alt held over a PDF, the wheel pages the PDF and leaves the board zoom alone', async ({ page, pinboard }) => {

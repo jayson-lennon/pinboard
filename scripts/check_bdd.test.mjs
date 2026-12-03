@@ -4,7 +4,7 @@
 // other *.test.mjs under scripts/, beside the checker itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkTestSource } from './check_bdd.mjs';
+import { checkTestSource, checkHooksAndScope } from './check_bdd.mjs';
 
 // Two well-formed one-behaviour tests; `filler` is injected into the FIRST body only.
 const wrap = (filler) => `import { test } from 'node:test';
@@ -94,4 +94,22 @@ test('the next behaviour', () => {
   // Then exactly the second test is the one flagged, so attribution is per test
   assert.equal(problems.length, 1);
   assert.match(problems[0], /Then/);
+});
+
+test('a Firefox-only skip with a reason passes the guard', () => {
+  // Given a test that skips itself on Firefox and says why
+  const src = wrap('await firefoxBroken(testInfo, "a dblclick on a grip does not reach it");');
+  // When the guard runs
+  const errs = checkHooksAndScope('x.spec.mjs', src);
+  // Then it has nothing to say
+  assert.deepEqual(errs.filter((e) => e.includes('firefoxBroken')), []);
+});
+
+test('a Firefox-only skip with no reason is rejected', () => {
+  // Given a test that skips itself on Firefox without saying what is broken there
+  const src = wrap('await firefoxBroken(testInfo, "");');
+  // When the guard runs
+  const errs = checkHooksAndScope('x.spec.mjs', src);
+  // Then the guard names the line
+  assert.ok(errs.some((e) => e.includes('firefoxBroken() needs a reason')), errs.join('\n'));
 });

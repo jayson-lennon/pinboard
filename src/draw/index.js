@@ -14,7 +14,7 @@ import Konva from 'konva';
 import { uid } from '../core/ids.js';
 import { CONFIG } from '../core/keys.js';
 import { TOOLS, constrain, tooSmall, strokeHitSegment, isDrawingTool } from './tools.js';
-import { bindRows } from './keys.js';
+import { bindBindings } from './keys.js';
 import { nodeFor, updateNode } from './strokes.js';
 import { mountToolbar } from './toolbar.js';
 
@@ -231,7 +231,7 @@ export class DrawLayer {
 export function activate(host) {
   const draw = new DrawLayer(host);
   // The board publishes its camera as a live { x, y, scale } object; the draw slice reads it.
-  host.attachRows(bindRows((name) => draw.setTool(name)));
+  host.attachBindings(bindBindings((name) => draw.setTool(name)));
   host.registerSlot('draw', (toolbar) => mountToolbar(toolbar, TOOLS, {
     onTool: (name) => draw.setTool(name),
     onColor: (c) => draw.setColor(c),

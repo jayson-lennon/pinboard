@@ -149,6 +149,12 @@ export function checkHooksAndScope(file, src) {
     if (/^let\s/.test(line)) errs.push(`${file}:${i + 1}: module-scope \`let\` — only const is allowed at module scope (shared mutable state)`);
   }
   if (/^\s*(var)\s/.test(src)) errs.push(`${file}: uses \`var\``);
+  // A Firefox-only skip must say WHAT is broken there. A skip with no reason hides a known
+  // engine gap behind a green tier, and the next agent reads it as coverage.
+  for (const [i, line] of src.split('\n').entries()) {
+    const m = /^\s*await firefoxBroken\(testInfo,\s*(.*)\);\s*$/.exec(line);
+    if (m && !/^['"`]\S.+['"`]$/.test(m[1].trim())) errs.push(`${file}:${i + 1}: firefoxBroken() needs a reason saying what is broken on Firefox`);
+  }
   return errs;
 }
 

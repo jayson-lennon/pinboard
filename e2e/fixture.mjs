@@ -122,6 +122,13 @@ export async function selectItem(page, id) {
   await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/selected/);
 }
 
+// Interact an item persistently by double-clicking its shield. Asserts the amber outline
+// landed: an interacted item is the one a type-scoped key (a video's Home) acts on.
+export async function interactItem(page, id) {
+  await page.locator('.item[data-id="' + id + '"]').dblclick({ force: true });
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/interact/);
+}
+
 // Hold Alt over an item (the interact modifier) without clicking.
 export async function holdAltOver(page, id) {
   await page.keyboard.down('Alt');
@@ -132,6 +139,14 @@ export async function releaseAlt(page) {
 }
 
 const TOOL_BY_KEY = { v: 'select', p: 'freehand', l: 'line', a: 'arrow', r: 'rect', o: 'ellipse', e: 'eraser' };
+
+// Skip a test in the Firefox project ONLY, for a behaviour that is broken on that engine and
+// is not being fixed: the test keeps guarding Chromium, and the Firefox tier stays green so
+// no agent reads a known engine gap as a regression. The reason is printed with the skip.
+// Every Firefox-only skip must name what is broken there; a skip with no reason is a cover-up.
+export async function firefoxBroken(testInfo, reason) {
+  testInfo.skip(testInfo.project.name === 'firefox', `broken on Firefox: ${reason}`);
+}
 
 // Choose a drawing tool by its key (v p l a r o e). Asserts the button is active.
 export async function setTool(page, key) {

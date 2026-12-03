@@ -23,7 +23,7 @@ if (!existsSync(new URL('../build/index.html', import.meta.url))) {
 // second build a no-op, so no bundle is rebuilt here.
 const TIERS = [
   ['unit', 'node --test --test-randomize "src/**/*.test.mjs" "scripts/**/*.test.mjs"'],
-  ['e2e', 'node scripts/e2e-scratch.mjs --clean && scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list'],
+  ['e2e', 'node scripts/e2e-scratch.mjs --clean && scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --project=chromium --shuffle --reporter=list'],
   ['rust', 'cargo test --workspace --no-fail-fast'],
 ];
 

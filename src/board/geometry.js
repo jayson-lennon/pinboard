@@ -165,6 +165,43 @@ export function modifierHeld(e, modifier) {
   return (modifier === 'alt' && e.altKey) || (modifier === 'ctrl' && e.ctrlKey) || (modifier === 'shift' && e.shiftKey) || (modifier === 'meta' && e.metaKey);
 }
 
+// ---- screen-space rects, for the interact hit area ----
+// A rect is { x0, y0, x1, y1 } in screen px (DOMRect order: x0 <= x1, y0 <= y1). The board
+// stores one per interacted item: its rotated box united with its mounted toolbar's box,
+// so "the pointer is over this item" is one containment test that includes the bar.
+
+export function rectContains(r, p) {
+  if (!r || !p) return false;
+  return p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
+}
+
+// The smallest rect covering both. Either may be null (an item with no mounted toolbar);
+// a rect with x0 > x1 or y0 > y1 (a box measured before layout) is treated as absent so it
+// can never drag the union out to a bogus far corner.
+const sane = (r) => (r && r.x0 <= r.x1 && r.y0 <= r.y1 ? r : null);
+export function rectsUnion(a, b) {
+  a = sane(a); b = sane(b);
+  if (!a) return b;
+  if (!b) return a;
+  return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+}
+
+// The axis-aligned rect covering a list of screen points (an item's four rotated corners).
+// Null for an empty list, so an item with no geometry has no hit area rather than one at
+// the origin.
+export function rectOfPoints(points) {
+  if (!points || points.length === 0) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of points) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  return { x0, y0, x1, y1 };
+}
+
+// A DOMRect-shaped box (getBoundingClientRect) as a rect, or null when it has no area.
+export function rectOfBox(b) {
+  if (!b || b.width <= 0 || b.height <= 0) return null;
+  return { x0: b.left, y0: b.top, x1: b.right, y1: b.bottom };
+}
+
 // The topmost item whose (possibly rotated) box contains a board-space point, or null.
 // Items are painted in array order (the board sets zIndex = index + 1), so the LAST match
 // wins. Rotation is about the item's centre: the point is un-rotated into the item's own

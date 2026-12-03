@@ -1,5 +1,5 @@
 // Unit tests for the video item's pure contract: type, extensions, MIME rule, default size, the
-// start/end mark normalisation and serialisation, the key rows, and what those key actions do
+// start/end mark normalisation and serialisation, and the mark-key handler
 // with a fake board ctx. `mount` needs a DOM (a <video> element); the visual driver covers it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -226,158 +226,61 @@ test('serialize writes start 0 and end null for a video with no marks', () => {
   assert.deepEqual(out, { start: 0, end: null });
 });
 
-// ---------- key rows ----------
+// ---------- the mark-key handler (pure: a fake event, a recording view, a recording report) ----------
 
-test('the video type binds exactly home, end and shift+home, all in the items scope', () => {
-  // Given the video contract's key rows.
-  const rows = video.keys;
+// A KeyboardEvent-shaped object: what the handler reads, plus a count of preventDefault calls.
+const MARK = (key, shift = false) => ({ key, shiftKey: shift, prevented: 0, preventDefault() { this.prevented++; } });
 
-  // When listing their keys and scopes.
-  const keys = rows.map((r) => r.keys[0]);
-  const scopes = rows.map((r) => r.when);
-
-  // Then there are exactly three rows, in this order, each bound to one key in the items scope.
-  assert.deepEqual(keys, ['home', 'end', 'shift+home']);
-  assert.deepEqual(scopes, ['items', 'items', 'items']);
-});
-
-// ---------- key actions (a plain fake ctx: { selectedItem(), view(id), emit(), toast() }) ----------
-
-// A fake board ctx plus a recording fake view. Nothing here touches the DOM: the key actions
-// only need `mark()` to answer with a playhead time, and record what the board is asked to do.
-const fakeCtx = (item, playhead) => {
+const fakeView = (playhead) => {
   const calls = [];
   const view = {
     mark(which) { calls.push(['mark', which]); return playhead; },
     clearMarks() { calls.push(['clearMarks']); },
   };
-  const ctx = {
-    selectedItem: () => item,
-    view: (id) => { calls.push(['view', id]); return view; },
-    emit: (evt) => calls.push(['emit', evt]),
-    toast: (msg) => calls.push(['toast', msg]),
-  };
-  return { ctx, calls };
+  const report = { changed: () => calls.push(['changed']), toast: (m) => calls.push(['toast', m]) };
+  return { view, report, calls };
 };
 
-test('home sets the START mark of the selected video from the playhead', () => {
-  // Given a selected video whose playhead is at 12.345s, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then the view is asked to set the start mark.
-  assert.deepEqual(calls[0], ['view', 'it_1']);
-  assert.deepEqual(calls[1], ['mark', 'start']);
+test('Home sets the start mark from the playhead, reports the change, and toasts the time', () => {
+  // Given a video view whose playhead is at 12.345s
+  const { view, report, calls } = fakeView(12.345);
+  const e = MARK('Home');
+  // When the handler is given a Home keypress
+  const took = video.handleMarkKey(e, view, report);
+  // Then it took the key, prevented its default, marked the start, changed, and said so
+  assert.equal(took, true);
+  assert.equal(e.prevented, 1);
+  assert.deepEqual(calls, [['mark', 'start'], ['changed'], ['toast', 'start mark: 12.35s']]);
 });
 
-test('home announces the new start mark time, rounded to two decimals', () => {
-  // Given a selected video whose playhead is at 12.345s, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then the toast reads "start mark: 12.35s".
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), [['toast', 'start mark: 12.35s']]);
+test('End sets the end mark from the playhead and toasts the time', () => {
+  // Given a video view whose playhead is at 30s
+  const { view, report, calls } = fakeView(30);
+  // When the handler is given an End keypress
+  const took = video.handleMarkKey(MARK('End'), view, report);
+  // Then it took the key and marked the end
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['mark', 'end'], ['changed'], ['toast', 'end mark: 30.00s']]);
 });
 
-test('home emits a change so the board saves the new start mark', () => {
-  // Given a selected video at any playhead, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then exactly one "change" event is emitted.
-  assert.deepEqual(calls.filter((c) => c[0] === 'emit'), [['emit', 'change']]);
+test('Shift+Home clears both marks, reports the change, and says nothing', () => {
+  // Given a video view
+  const { view, report, calls } = fakeView(30);
+  // When the handler is given Shift+Home
+  const took = video.handleMarkKey(MARK('Home', true), view, report);
+  // Then it took the key, cleared, changed, and toasted nothing
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['clearMarks'], ['changed']]);
 });
 
-test('end sets the END mark of the selected video from the playhead', () => {
-  // Given a selected video whose playhead is at 30s, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
-
-  // When running the end action.
-  video.keys[1].run(ctx);
-
-  // Then the view is asked to set the end mark, and a change is emitted.
-  assert.deepEqual(calls.filter((c) => c[0] !== 'view'), [['mark', 'end'], ['emit', 'change'], ['toast', 'end mark: 30.00s']]);
-});
-
-test('shift+home clears both marks of the selected video', () => {
-  // Given a selected video, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
-
-  // When running the shift+home action.
-  video.keys[2].run(ctx);
-
-  // Then the view is asked to clear its marks.
-  assert.deepEqual(calls.filter((c) => c[0] === 'clearMarks'), [['clearMarks']]);
-});
-
-test('shift+home emits a change so the board saves the cleared marks', () => {
-  // Given a selected video, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
-
-  // When running the shift+home action.
-  video.keys[2].run(ctx);
-
-  // Then exactly one "change" event is emitted.
-  assert.deepEqual(calls.filter((c) => c[0] === 'emit'), [['emit', 'change']]);
-});
-
-test('shift+home toasts nothing — clearing is silent', () => {
-  // Given a selected video, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'video' }, 30);
-
-  // When running the shift+home action.
-  video.keys[2].run(ctx);
-
-  // Then no toast is shown.
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), []);
-});
-
-test('home with nothing selected tells the user to select a video first', () => {
-  // Given no selection, and a recording ctx.
-  const { ctx, calls } = fakeCtx(null, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then the toast says so.
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), [['toast', 'Select a video item first']]);
-});
-
-test('home with nothing selected does not emit a change', () => {
-  // Given no selection, and a recording ctx.
-  const { ctx, calls } = fakeCtx(null, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then nothing is emitted — there is nothing to save.
-  assert.deepEqual(calls.filter((c) => c[0] === 'emit'), []);
-});
-
-test('home when the selected item is not a video tells the user to select a video first', () => {
-  // Given a selected PDF, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'pdf' }, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then the toast says so.
-  assert.deepEqual(calls.filter((c) => c[0] === 'toast'), [['toast', 'Select a video item first']]);
-});
-
-test('home when the selected item is not a video never asks a view to set a mark', () => {
-  // Given a selected PDF, and a recording ctx.
-  const { ctx, calls } = fakeCtx({ id: 'it_1', type: 'pdf' }, 12.345);
-
-  // When running the home action.
-  video.keys[0].run(ctx);
-
-  // Then no view is looked up and no mark is set.
-  assert.deepEqual(calls.filter((c) => c[0] === 'view' || c[0] === 'mark'), []);
+test('a key that is not a mark key is left alone', () => {
+  // Given a video view
+  const { view, report, calls } = fakeView(5);
+  const e = MARK('a');
+  // When the handler is given an unrelated key
+  const took = video.handleMarkKey(e, view, report);
+  // Then it did not take it, prevented nothing, and touched nothing
+  assert.equal(took, false);
+  assert.equal(e.prevented, 0);
+  assert.deepEqual(calls, []);
 });
