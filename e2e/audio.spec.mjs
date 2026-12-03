@@ -171,6 +171,52 @@ test('holding Alt over an audio item shows its mini toolbar', async ({ page, pin
   await releaseAlt(page);
 });
 
+test('with Alt held, moving from the audio item down onto its mini toolbar keeps it in INTERACT', async ({ page, pinboard }) => {
+  // Given an audio item under a held Alt, its toolbar up below it, nothing selected (a drop
+  // selects what it dropped, and "selected + Alt → interacted" would keep it interacted anywhere)
+  const id = await dropClip(page, pinboard);
+  await page.mouse.click(60, 60);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const box = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(toolbar(page)).toHaveCount(1);
+  // When the pointer moves down onto the toolbar — below the item, in the chrome layer
+  const bar = await toolbar(page).boundingBox();
+  expect(bar.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+  await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  // Then the item is still in INTERACT and the toolbar is still up — the bar is in its hit area
+  await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/\binteract\b/);
+  await expect(toolbar(page)).toHaveCount(1);
+  // And moving off both drops it
+  await page.mouse.move(60, 60);
+  await expect(page.locator('.item[data-id="' + id + '"]')).not.toHaveClass(/\binteract\b/);
+  await expect(toolbar(page)).toHaveCount(0);
+  await page.keyboard.up('Alt');
+});
+
+test('with Alt held over an audio item, a press reaches the waveform: the board neither selects nor drags it', async ({ page, pinboard }) => {
+  // Given an audio item, nothing selected, Alt held with the pointer over it (so it is interacted)
+  const id = await dropClip(page, pinboard);
+  await page.mouse.click(60, 60);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const w = page.locator('.item[data-id="' + id + '"]');
+  const before = await w.boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(w).toHaveClass(/\binteract\b/);
+  // When the waveform is pressed and dragged — a scrub, a content gesture on an interacted item
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 80, before.y + before.height / 2, { steps: 4 });
+  await page.mouse.up();
+  // Then the item has not moved and was not selected
+  const after = await w.boundingBox();
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await page.keyboard.up('Alt');
+});
+
 test('releasing Alt over an audio item hides its mini toolbar', async ({ page, pinboard }) => {
   // Given an audio item in INTERACT under a held Alt, its toolbar up
   const id = await dropClip(page, pinboard);

@@ -473,6 +473,52 @@ test('holding Alt over a note shows its mini toolbar', async ({ page, pinboard }
   await page.keyboard.up('Alt');
 });
 
+test('with Alt held, moving from the note onto its mini toolbar keeps the note in INTERACT', async ({ page, pinboard }) => {
+  // Given a note in INTERACT under a held Alt, its toolbar up, nothing selected
+  await openWithNote(page, pinboard);
+  await page.mouse.click(900, 650);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const box = await wrapper(page).boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(tb(page)).toHaveCount(1);
+  // When the pointer moves up onto the toolbar — outside the note's box, in the chrome layer
+  const bar = await tb(page).boundingBox();
+  expect(bar.y + bar.height).toBeLessThanOrEqual(box.y + 1);
+  await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  // Then the note is still in INTERACT and the toolbar is still up: the toolbar is part of
+  // the note's hit area (the live union of the item box and the bar's box)
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+  await expect(tb(page)).toHaveCount(1);
+  // And moving off both — onto empty board — drops it
+  await page.mouse.move(900, 650);
+  await expect(wrapper(page)).not.toHaveClass(/\binteract\b/);
+  await expect(tb(page)).toHaveCount(0);
+  await page.keyboard.up('Alt');
+});
+
+test('with Alt held over a note, a press reaches its textarea: the board neither selects nor drags the note', async ({ page, pinboard }) => {
+  // Given a note, nothing selected, Alt held with the pointer over it (so it is interacted)
+  await openWithNote(page, pinboard);
+  await page.mouse.click(900, 650);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const before = await wrapper(page).boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(before.x + 40, before.y + before.height / 2);   // inside the measured box
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+  // When the note is pressed and dragged across its text — a content gesture on an interacted item
+  await page.mouse.down();
+  await page.mouse.move(before.x + 200, before.y + before.height / 2, { steps: 4 });
+  await page.mouse.up();
+  // Then the note has not moved and was not selected: the press was the content's
+  const after = await wrapper(page).boundingBox();
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+  await expect(wrapper(page)).not.toHaveClass(/\bselected\b/);
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+  await page.keyboard.up('Alt');
+});
+
 test('releasing Alt over a note hides its mini toolbar', async ({ page, pinboard }) => {
   // Given a note in INTERACT under a held Alt, its toolbar up
   await openWithNote(page, pinboard);

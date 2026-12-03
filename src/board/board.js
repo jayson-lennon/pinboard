@@ -21,7 +21,7 @@ import { normalizeItem } from '../core/state.js';
 import { Interact, isInteracted, isSticky, next } from '../core/interact.js';
 import { mountView as mountItem, isFileSrc, types as registeredTypes, byName } from '../items/index.js';
 import * as ops from './items.js';
-import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize, itemAt } from './geometry.js';
+import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize, itemAt, rectContains, rectsUnion, rectOfPoints, rectOfBox } from './geometry.js';
 import { handlesFor, isRotate } from './handles.js';
 import { controlBarState } from './chip.js';
 
@@ -43,7 +43,13 @@ export class Board {
     // sticky; a sticky item and an Alt-hovered item can both be interacted at once.
     this.interact = new Map();  // item.id -> Interact variant
     this.modifierHeld = false;  // the interact modifier is down: every item shows its command bar
-    this.pointerBoard = null;   // last pointer position in BOARD space, so Alt-down can hit-test without a move
+    // The last pointer position, in both spaces: BOARD for the content-box hit-test (so
+    // Alt-down can hit-test without a move), SCREEN for the toolbar-union hit-test.
+    this.pointerBoard = null;
+    this.pointerScreen = null;
+    // Per interacted item: the screen rect of its rotated box united with its mounted toolbar's
+    // box, rebuilt by renderSelection. itemUnderPointer() falls back to it.
+    this.hitAreas = new Map();
     this.spotlight = false;     // screen state, like INTERACT: never written to the store
     this.tool = 'select';
     this.modifier = CONFIG.interactModifier;
@@ -79,8 +85,9 @@ export class Board {
       this.dropZoom();
       this.camera = new Camera(this.store.tab.camera);
       this.setSpotlight(false);
-      this.selected.clear(); this.interact.clear();
-      this.modifierHeld = false; this.pointerBoard = null; this.layer.classList.remove('modifier-held');
+      this.modifierHeld = false; this.pointerBoard = null; this.pointerScreen = null; this.layer.classList.remove('modifier-held');
+      this.interact.clear();
+      this.selected = new Set();
       this.teardown(); this.render(); this.applyCamera();
       this.host.setMode('BOARD');
       return;
@@ -226,7 +233,7 @@ export class Board {
     w.addEventListener('pointerdown', (e) => this.onItemPointerDown(e, item));
     w.addEventListener('dblclick', (e) => this.onItemDblClick(e, item));
     w.addEventListener('pointerenter', (e) => this.onItemEnter(e, item));
-    w.addEventListener('pointerleave', () => this.onItemLeave(item));
+    w.addEventListener('pointerleave', (e) => this.onItemLeave(e, item));
     // Keys addressed to an interacted item arrive here: the wrapper is what setInteract
     // focuses, so this element is the event's target. Two host-side handlers, in order:
     //   1. the view's own keys (a player's mark keys) — `view.onKey(e)` returns true when it
@@ -481,7 +488,7 @@ export class Board {
   // Put `item` into editing: sticky INTERACT (the shield drops, the view's setInteract(true)
   // opens its editor), selected, mode INTERACT.
   enterEdit(item, opts) {
-    this.selected = new Set([item.id]);
+    this.setSelection(new Set([item.id]));
     // Order matters: the view must receive the options with its FIRST setInteract(true) — a
     // view ignores a second "enter" while already editing — so pass them before the state
     // change propagates, by telling the view first and then letting the board's own
@@ -654,6 +661,7 @@ export class Board {
       if (mounted) { view.toolbar(this.toolbarApi(it)); this.placeToolbar(it, mounted); }
       else this.mountToolbar(it, view);
     }
+    this.buildHitAreas(owners);
     if (this.selected.size !== 1) return;
     const item = this.itemById([...this.selected][0]);
     if (!item) return;
@@ -734,17 +742,41 @@ export class Board {
     this.placeToolbar(item, el);
   }
 
+  // The interact hit area, per item: the rotated box (from the live camera) united with the
+  // mounted toolbar's real box (read after placeToolbar has set left/top, so it is where the
+  // user sees it). Live by construction — every pan, zoom, drag frame and rotate re-runs
+  // renderSelection, which re-places the bar and rebuilds this — so a rotated item's bar,
+  // which lands beside it at 90 degrees and above it at 180, is always found where it is.
+  // Called from renderSelection AFTER the bars are placed; owners are this render's
+  // interacted-with-toolbar items, so anything no longer an owner loses its area here.
+  buildHitAreas(owners) {
+    this.hitAreas.clear();
+    for (const it of owners) {
+      const box = rectOfPoints(this.screenCorners(it));
+      const bar = this.floating.querySelector(`${Board.TOOLBARS}[data-for="${it.id}"]`);
+      const barRect = bar ? rectOfBox(bar.getBoundingClientRect()) : null;
+      this.hitAreas.set(it.id, rectsUnion(box, barRect));
+    }
+  }
+
+  // The item's four corners in SCREEN space, rotated about its centre. One definition for
+  // two readers: placeToolbar (which anchors the bar to the top/bottom edge) and the hit
+  // area (which unites the box with the bar). Computed from the live camera every time, so a
+  // pan or a rotate is never stale.
+  screenCorners(item) {
+    const a = (item.rotation || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const cx = item.x + item.w / 2, cy = item.y + item.h / 2;
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([ux, uy]) => this.camera.toScreen(cx + (ux * item.w / 2) * c - (uy * item.h / 2) * s, cy + (ux * item.w / 2) * s + (uy * item.h / 2) * c));
+  }
+
   // Put the toolbar 6px above the item's rotated top edge, left-aligned with the top-left
   // corner of that edge, clamped inside the viewport. The toolbar is upright whatever the
   // item's rotation. When there is no room above — the note sits under the app's own toolbar,
   // which spans the top of the window and sits above the board — flip it below the note. The
   // threshold is the chrome's real bottom edge, not a hard-coded number.
   placeToolbar(item, el) {
-    const cam = this.camera;
     // The item's four corners in screen space; the top edge is the lowest y.
-    const a = (item.rotation || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-    const cx = item.x + item.w / 2, cy = item.y + item.h / 2;
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([ux, uy]) => cam.toScreen(cx + (ux * item.w / 2) * c - (uy * item.h / 2) * s, cy + (ux * item.w / 2) * s + (uy * item.h / 2) * c));
+    const corners = this.screenCorners(item);
     let top = corners[0];
     for (const p of corners) if (p.y < top.y) top = p;
     let bottom = corners[0];
@@ -806,6 +838,24 @@ export class Board {
   // The one predicate. Every surface — the .interact class, the shield, the custom bars,
   // the per-item key gate, focus — asks this and nothing else. Never a variant directly.
   isInteract(item) { return isInteracted(this.interact.get(item.id)); }
+
+  // Which item is the pointer over? Two tests, in order. The content box, in board space
+  // and paint order (itemAt), is the truth whenever it matches. The hit-area union — the
+  // item's rotated box united with its mounted custom toolbar's box, in SCREEN space, rebuilt
+  // by renderSelection — catches the one thing the box test cannot: the toolbar, which lives
+  // outside the item in the chrome layer. Without it, Alt + moving from an item onto its own
+  // toolbar would leave the item and drop INTERACT with the bar. Returns null when the
+  // pointer is over nothing, or when no pointer position is known yet.
+  itemUnderPointer() {
+    if (!this.pointerBoard) return null;
+    const byBox = itemAt(this.store.tab.items, this.pointerBoard);
+    if (byBox) return byBox;
+    if (!this.pointerScreen) return null;
+    for (const [id, r] of this.hitAreas) {
+      if (rectContains(r, this.pointerScreen)) { const it = this.itemById(id); if (it) return it; }
+    }
+    return null;
+  }
   // Every interacted item, sticky or Alt-hovered, in map order.
   interactedIds() { return [...this.interact].filter(([, s]) => isInteracted(s)).map(([id]) => id); }
   anyInteracted() { return this.interactedIds().length > 0; }
@@ -839,21 +889,37 @@ export class Board {
     this.resolveHoverInteract();
   }
 
-  // The Alt rule, as one loop over the transition table: the item under the pointer while
-  // the modifier is held gets 'alt-over'; every OTHER item that is in plain INTERACT (a
-  // non-sticky hover) gets 'alt-up' — which is also what Alt-release and pointer-leave do
-  // to it. A sticky item is never touched here: next(STICKY, 'alt-up') is STICKY. So this
-  // one function covers Alt-down with a still pointer (the hit-test, not a pointerenter),
-  // the pointer moving from one item to another, the pointer leaving for empty board, and
-  // Alt released. Each change goes through setInteract, which is the change signal.
-  resolveHoverInteract() {
-    const want = this.modifierHeld && this.pointerBoard ? itemAt(this.store.tab.items, this.pointerBoard) : null;
+  // The two Alt rules, exactly as stated and with nothing added: while Alt is held, the
+  // item under the cursor is interacted, and every selected item is interacted. They are
+  // not exclusive — a selected item and the item under the cursor are both in the wanted set
+  // — and there is no other condition. This function is the one place a non-sticky INTERACT
+  // is granted or dropped; it runs on every Alt key event, every pointer move, and every
+  // selection change while Alt is held (setSelection). The reconcile is one loop: every
+  // interacted item not wanted gets 'alt-up' (next(STICKY, 'alt-up') is STICKY, so a sticky
+  // item is never touched), every wanted item gets 'alt-over'. With Alt released the wanted
+  // set is empty, which is what drops the hover.
+  //
+  // `entered` is the item a wrapper's pointerenter named. The browser has already hit-tested
+  // that enter, and the chip's hover reach is inside the wrapper where the box hit-test would
+  // miss it — so the enter's item is the cursor's item for this call. The resolver still owns
+  // the decision; the enter only says where the cursor is.
+  resolveHoverInteract(entered = null) {
+    const wanted = new Map();
+    if (this.modifierHeld) {
+      for (const id of this.selected) { const it = this.itemById(id); if (it) wanted.set(it.id, it); }
+      const under = entered ?? this.itemUnderPointer();
+      if (under) wanted.set(under.id, under);
+    }
     for (const id of this.interactedIds()) {
-      if (want && id === want.id) continue;
+      if (wanted.has(id)) continue;
       const it = this.itemById(id);
       if (it) this.setInteract(it, next(this.interact.get(id), 'alt-up'));
     }
-    if (want) this.setInteract(want, next(this.interact.get(want.id), 'alt-over'));
+    for (const it of wanted.values()) this.setInteract(it, next(this.interact.get(it.id), 'alt-over'));
+    // An Alt-hovered frame that took focus from a click kept the modifier listeners in its
+    // document; with it no longer interacted they must not stay there, or Alt-up over the
+    // board still reads a stale hold. The sticky case is re-homed by setInteract itself.
+    if (!this.anyInteracted()) this.rehomeModifierListeners(null);
   }
 
   // Alt released while another window had focus never delivers its keyup, so the window
@@ -867,8 +933,18 @@ export class Board {
   // then also stole the wheel: the shield zooms the board). Only a real loss of focus
   // (another window, the devtools, the address bar) clears the hold.
   clearModifier() {
+    // The window blurred because focus moved INTO one of the board's own frames — a content
+    // press on an interacted PDF or html item does this, under Alt-hover as under sticky.
+    // Follow the keyboard: the modifier listeners move to the frame's document, or Alt
+    // released inside the frame never reaches the parent and the hold sticks. Only a frame
+    // that belongs to an interacted item is followed (a blurred parent with focus elsewhere
+    // in this document is not a frame at all). No variant: the press that focused it was a
+    // content press under either.
+    const el = document.activeElement;
+    const owner = el && el.tagName === 'IFRAME' ? [...this.views].find(([, v]) => v.keyDocument?.() === el.contentDocument) : null;
+    if (owner && this.isInteract(this.itemById(owner[0]))) this.rehomeModifierListeners(el.contentDocument);
     if (document.hasFocus()) return;
-    this.pointerBoard = null;
+    this.pointerBoard = null; this.pointerScreen = null;
     this.setModifierHeld(false);
     this.resolveHoverInteract();
   }
@@ -877,24 +953,34 @@ export class Board {
   // receives. Registered before the drag listeners in bind(), because onPointerMove returns
   // early when nothing is being dragged and this must run always.
   onPointerTrack(e) {
-    this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+    this.trackPointer(e);
     this.resolveHoverInteract();
   }
 
   onItemEnter(e, item) {
-    this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+    this.trackPointer(e);
     this.setModifierHeld(this.held(e));
     // The browser already hit-tested this enter, and the chip's hover reach is part of this
     // wrapper, so the event is authoritative about WHICH item — the box hit-test below the
     // chip would miss it. (Holding Alt and moving up into the chip must keep the pushpin
-    // clickable; see text.spec.) Land on THIS item, not whatever the box hit-test says.
-    if (this.modifierHeld) this.setInteract(item, next(this.interact.get(item.id), 'alt-over'));
+    // clickable; see text.spec.) So THIS item is handed to the resolver as the cursor's
+    // item; the resolver still owns the decision, so the two Alt rules stay in one place.
+    if (this.modifierHeld) this.resolveHoverInteract(item);
   }
-  onItemLeave(item) {
-    // The pointer left this item. Under Alt, a plain INTERACT hover ends with it; a sticky
-    // item stays sticky (next(STICKY, 'pointer-leave') is STICKY). The next item's own
-    // enter, or resolveHoverInteract on Alt-up, lands the next hover.
-    if (this.isInteract(item) && this.modifierHeld) this.setInteract(item, next(this.interact.get(item.id), 'pointer-leave'));
+  onItemLeave(e, item) {
+    // The pointer left this wrapper — for empty board, for another item, or for this item's
+    // own toolbar, which lives in the chrome layer OUTSIDE the wrapper. The resolver decides
+    // which: it reads the cursor's position against the hit-area union, so a cursor that has
+    // crossed onto the bar is still over this item and nothing drops. Leave does not drop
+    // INTERACT itself — there is no second writer of interact.
+    this.trackPointer(e);
+    this.resolveHoverInteract();
+  }
+
+  // Record the cursor in both spaces from one event. The one place that does it.
+  trackPointer(e) {
+    this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+    this.pointerScreen = { x: e.clientX, y: e.clientY };
   }
   onItemDblClick(e, item) {
     e.preventDefault();
@@ -903,8 +989,7 @@ export class Board {
     // already was. setInteract fires the change signal (views, class, bars, mode).
     const was = this.isInteract(item);
     this.setInteract(item, next(this.interact.get(item.id), 'dblclick'));
-    this.selected = new Set([item.id]);
-    this.render();
+    this.setSelection(new Set([item.id]));
     // render() only toggles the CSS class; setInteract() tells the view (native
     // controls, text layer, shield drop). For async mounts the view may not exist
     // yet, so updateInteractClass is also re-run at the end of mountView.
@@ -922,7 +1007,18 @@ export class Board {
   itemById(id) { return this.store.tab.items.find((i) => i.id === id); }
   selectedItem() { return this.selected.size === 1 ? this.itemById([...this.selected][0]) : null; }
   view(id) { return this.views.get(id); }
-  clearSelection() { if (this.selected.size) { this.setSpotlight(false); this.selected.clear(); this.render(); } }
+  clearSelection() { if (this.selected.size) { this.setSpotlight(false); this.setSelection(new Set()); } }
+
+  // The ONE writer of the selection. Every change to it re-renders, and — while Alt is held
+  // — re-runs the two Alt rules, because "selected + Alt → interacted" is a rule about the
+  // selection: an item selected under a held Alt is interacted on the same pass, and an item
+  // that stops being selected drops on that pass too. With Alt released this is only the
+  // assignment and the render.
+  setSelection(next) {
+    this.selected = next;
+    this.render();
+    if (this.modifierHeld) this.resolveHoverInteract();
+  }
 
   // ---------- spotlight ----------
   // The single place the spotlight changes. Screen state only, like INTERACT: nothing is
@@ -942,28 +1038,30 @@ export class Board {
   // ---------- pointer: items ----------
   onItemPointerDown(e, item) {
     if (this.tool !== 'select' || e.button !== 0) return;   // middle/right → board pan
-    // An interacted item (sticky, or Alt over it) gets real events on its content — the
-    // shield is still above the content, so route by toggling CSS pointer-events (see
-    // styles: .item.interact .item-shield { pointer-events: none }). Here: this item is
-    // interacted and the modifier is not held → the content owns the press. The predicate
-    // is isInteract(), never a variant: both interacted states behave the same.
-    if (this.isInteract(item) && !this.held(e)) return;
-    // Modifier held: the press belongs to the item's content. Resolve the hover first so
-    // the item under the pointer is interacted (shield down) even if no pointermove has
-    // landed since Alt went down. A sticky item elsewhere is untouched by this — the two
-    // can be interacted at once, by the enum's rule.
+    // Let the two Alt rules run with THIS press's position before deciding anything: under a
+    // held Alt the item the press is on is interacted — by the hover if the pointer moved
+    // here, else by this resolve — and a press on an interacted item is a content press.
+    // (A sticky item elsewhere is untouched by this — the two can be interacted at once.)
     if (this.held(e)) {
       this.setModifierHeld(true);
-      this.pointerBoard = this.camera.toBoard(e.clientX, e.clientY);
+      this.trackPointer(e);
       this.resolveHoverInteract();
-      return;
     }
+    // An interacted item gets real events on its content — the shield is still above the
+    // content, so route by toggling CSS pointer-events (see styles: .item.interact
+    // .item-shield { pointer-events: none }). THE rule, with nothing added to it: the item
+    // is interacted → the content owns the press. No modifier check — an Alt-held press on
+    // an interacted item IS a content press (selecting text in a web page under Alt); a
+    // modifier check here is the two-field model's "Alt-click means select" fossil. And no
+    // variant check: sticky and Alt-hover behave the same.
+    if (this.isInteract(item)) return;
     e.stopPropagation();
     const id = item.id;
-    // A plain click selects for moving; it is not an interact gesture, so whatever is
-    // interacted stays interacted (a sticky item elsewhere keeps its stickiness — only
+    // The item was not interacted at press time, so this is a board press: it selects for
+    // moving and may start a drag. A plain click is not an interact gesture, so whatever is
+    // interacted elsewhere stays interacted (a sticky item keeps its stickiness — only
     // double-click, Escape, Alt-up or clicking away changes interact).
-    if (!this.selected.has(id)) { this.selected = new Set([id]); this.render(); }
+    if (!this.selected.has(id)) this.setSelection(new Set([id]));
     this.beginDrag(e, item, null);
   }
 
@@ -1122,7 +1220,15 @@ export class Board {
     // returns early when nothing is being dragged.
     this.dom.addEventListener('pointermove', (e) => this.onPointerTrack(e));
     this.dom.addEventListener('pointerdown', (e) => this.onPointerTrack(e));
-    this.dom.addEventListener('pointerleave', () => { this.pointerBoard = null; this.resolveHoverInteract(); });
+    // The pointer left the board's own DOM — but "the board" for interact includes the
+    // chrome layer where the custom toolbars live (#floating is a sibling of this.dom, so
+    // moving from an item onto its bar fires THIS leave). Leaving into a mounted toolbar is
+    // not leaving: the pointer position is kept, so the hit-area union still finds the item.
+    // relatedTarget names where the pointer went.
+    this.dom.addEventListener('pointerleave', (e) => {
+      if (e.relatedTarget && this.floating.contains(e.relatedTarget)) return;
+      this.pointerBoard = null; this.pointerScreen = null; this.resolveHoverInteract();
+    });
     this.dom.addEventListener('pointerdown', (e) => this.onBoardDown(e));
     this.dom.addEventListener('pointermove', (e) => this.onPointerMove(e));
     this.dom.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -1160,9 +1266,7 @@ export class Board {
     if (e.target.closest?.('.item.interact')) return;
     // Empty board click: clear selection, spotlight, and every interact — sticky included.
     this.clearInteract();
-    this.setSpotlight(false);
-    this.selected.clear();
-    this.render();
+    this.clearSelection();
     this.host.setMode('BOARD');
     this.panPointer = e.pointerId; this.panLast = { x: e.clientX, y: e.clientY };
     this.dom.setPointerCapture(e.pointerId);
@@ -1171,6 +1275,14 @@ export class Board {
   // Every wheel path but the last is instant, so each one lands any running zoom glide at
   // its target first: two things must never move the camera at once.
   onWheel(e) {
+    // THE rule, the wheel's half of it: the pointer is over an interacted item → the wheel
+    // is the content's (a PDF page, an html page, a scrollable note scrolls; the board does
+    // not zoom). Return BEFORE preventDefault so the event continues to the content. No
+    // variant check — sticky and Alt-hover behave the same. (For an iframe item the event
+    // is inside the frame and never reaches this listener at all; the gate matters for
+    // non-frame content, and for the board not zooming over a frame item's toolbar.)
+    const over = this.itemUnderPointer();
+    if (over && this.isInteract(over)) return;
     e.preventDefault();
     if (e.shiftKey && !e.ctrlKey) {
       // Shift+wheel: horizontal scroll
@@ -1318,9 +1430,9 @@ export class Board {
     this.host.toast(`${item.src.split('/').pop()} — page ${after} / ${view.numPages}`);
   }
 
-  add(item) { const r = ops.add(this.store, item); this.selected = new Set([r.id]); this.host.emit('change'); return r; }
-  deleteSelected() { ops.remove(this.store, this.selected); this.selected.clear(); this.setSpotlight(false); this.clearInteract(); this.host.emit('change'); }
-  duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.selected = new Set(copies.map((c) => c.id)); this.host.emit('change'); }
+  add(item) { const r = ops.add(this.store, item); this.setSelection(new Set([r.id])); this.host.emit('change'); return r; }
+  deleteSelected() { ops.remove(this.store, this.selected); this.clearInteract(); this.clearSelection(); this.host.emit('change'); }
+  duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.setSelection(new Set(copies.map((c) => c.id))); this.host.emit('change'); }
   nudge(dx, dy) { ops.nudge(this.store, this.selected, dx, dy); this.host.emit('change'); }
   reorder(dir) { ops.reorder(this.store, [...this.selected][0], dir); this.host.emit('change'); }
 }

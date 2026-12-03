@@ -201,6 +201,55 @@ test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
   expect((await videoEl(page)).controls).toBe(false);
 });
 
+test('with Alt held over a video, a press reaches the video: the board neither selects nor drags it', async ({ page, pinboard }) => {
+  // Given a video, nothing selected, Alt held with the pointer over it (so it is interacted)
+  const id = await dropVideo(page, pinboard);
+  await page.mouse.click(60, 700);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const w = page.locator('.item[data-id="' + id + '"]');
+  const before = await w.boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(w).toHaveClass(/\binteract\b/);
+  // When the video is pressed and dragged by 80px — a content gesture on an interacted item
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 80, before.y + before.height / 2 + 60, { steps: 4 });
+  await page.mouse.up();
+  // Then the item has not moved and was not selected
+  const after = await w.boundingBox();
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await page.keyboard.up('Alt');
+});
+
+test('with Alt held over an image, a press does nothing to the board: no selection, no drag — the negative control', async ({ page, pinboard }) => {
+  // Given an image, nothing selected, Alt held with the pointer over it (so it is interacted)
+  const { dropFiles } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [CHECKER], { x: 700, y: 500 });
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.items.some((i) => i.type === 'image'), null, { timeout: 10000 });
+  const id = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'image').id);
+  await page.mouse.click(60, 700);
+  await expect(page.locator('.item.selected')).toHaveCount(0);
+  const w = page.locator('.item[data-id="' + id + '"]');
+  const before = await w.boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(w).toHaveClass(/\binteract\b/);
+  // When the image is pressed and dragged — it has no content gesture, so nothing claims it
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 80, before.y + before.height / 2 + 60, { steps: 4 });
+  await page.mouse.up();
+  // Then the board did not act either: not moved, not selected
+  const after = await w.boundingBox();
+  expect(after.x).toBe(before.x);
+  expect(after.y).toBe(before.y);
+  await expect(w).not.toHaveClass(/\bselected\b/);
+  await page.keyboard.up('Alt');
+});
+
 test('holding Alt over an item outlines it for interaction only while held', async ({ page, pinboard }) => {
   // Given a board with one image, nothing selected
   const { dropFiles } = await import('./fixture.mjs');
