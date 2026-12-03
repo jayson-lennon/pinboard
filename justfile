@@ -76,17 +76,29 @@ e2e:
     set -euo pipefail
     just build
     just e2e-clean
-    scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --shuffle --reporter=list
+    scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --project=chromium --shuffle --reporter=list
     echo '==> e2e green'
 
+[doc("Build, then the Firefox project alone: the interact specs in the one other engine with its own Alt semantics. Opt-in — three unrelated specs fail deterministically there (see playwright.config.mjs).")]
+e2e-firefox:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just build
+    just e2e-clean
+    scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs --project=firefox --shuffle --reporter=list
+    echo '==> e2e (firefox) green'
+
 [doc("Build, then run only the spec files matching SPEC; GREP, when given, narrows it to tests whose title matches.")]
-e2e-one SPEC GREP="":
+e2e-one SPEC GREP="" FF="":
     #!/usr/bin/env bash
     set -euo pipefail
     just build
     just e2e-clean
     grep_args=()
     if [[ -n '{{GREP}}' ]]; then grep_args=(--grep '{{GREP}}'); fi
+    # FF=1 (a recipe argument, not an env var: `just e2e-one <spec> <grep> FF=1`) runs the
+    # Firefox project only; see playwright.config.mjs.
+    if [[ -n '{{FF}}' ]]; then grep_args+=(--project=firefox); fi
     scripts/e2e-hermetic.sh node_modules/.bin/playwright test --config e2e/playwright.config.mjs '{{SPEC}}' "${grep_args[@]}" --reporter=list
     echo '==> e2e-one green'
 

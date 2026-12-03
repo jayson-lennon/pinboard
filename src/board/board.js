@@ -859,6 +859,28 @@ export class Board {
   // Every interacted item, sticky or Alt-hovered, in map order.
   interactedIds() { return [...this.interact].filter(([, s]) => isInteracted(s)).map(([id]) => id); }
   anyInteracted() { return this.interactedIds().length > 0; }
+  anySticky() { for (const [, s] of this.interact) if (isSticky(s)) return true; return false; }
+
+  // Give an interacted item the keyboard, and follow it there for the modifier: focus the
+  // view's own element if it names one (an iframe-based item's frame), else the wrapper when
+  // nothing inside already holds focus; then the Alt listeners live on that document, so Alt
+  // released inside a focused frame still clears the hold. The one body both the sticky and
+  // the (nothing-sticky) Alt-hover case run, so they cannot drift.
+  takeKeyboard(item, view, w) {
+    this.rehomeModifierListeners(null);
+    // The focus() below fires the window's blur SYNCHRONOUSLY, before activeElement has moved
+    // and (on real Firefox) while document.hasFocus() still says false — a blur that, read
+    // cold, is indistinguishable from the user leaving the window. But we know its cause:
+    // this call. While it runs, a blur is focus moving INTO the board, never away from it.
+    this.focusingItem = true;
+    try {
+      if (view?.focus) view.focus();
+      else if (w && !w.contains(document.activeElement)) w.focus({ preventScroll: true });
+    } finally {
+      this.focusingItem = false;
+    }
+    this.rehomeModifierListeners(view?.keyDocument?.() ?? null);
+  }
 
   updateInteractClass(item) {
     const w = this.layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
@@ -940,9 +962,21 @@ export class Board {
     // that belongs to an interacted item is followed (a blurred parent with focus elsewhere
     // in this document is not a frame at all). No variant: the press that focused it was a
     // content press under either.
+    //
+    // And then STOP. This blur is focus moving INTO the board, not away from it, whatever
+    // document.hasFocus() says at this instant: on real Firefox the parent window reports
+    // hasFocus() === false for a moment after an interacted frame takes focus (headless
+    // Firefox does not), so reading it here would clear the Alt flag and drop the interact
+    // the frame was focused FOR — the amber outline vanishes with Alt still held, the
+    // shield comes back over the page, and the next press is a board click. Which frame has
+    // focus is the fact; hasFocus() is a timing.
+    // First: is the board itself moving focus into an item right now? Then this blur is that
+    // move — see takeKeyboard — and nothing about it says the user left. Decide it by cause,
+    // not by what activeElement or hasFocus() happen to read mid-transition.
+    if (this.focusingItem) return;
     const el = document.activeElement;
     const owner = el && el.tagName === 'IFRAME' ? [...this.views].find(([, v]) => v.keyDocument?.() === el.contentDocument) : null;
-    if (owner && this.isInteract(this.itemById(owner[0]))) this.rehomeModifierListeners(el.contentDocument);
+    if (owner && this.isInteract(this.itemById(owner[0]))) { this.rehomeModifierListeners(el.contentDocument); return; }
     if (document.hasFocus()) return;
     this.pointerBoard = null; this.pointerScreen = null;
     this.setModifierHeld(false);
@@ -1088,17 +1122,25 @@ export class Board {
     // gets them); otherwise the item's wrapper (tabindex -1, set in makeWrapper) is focused
     // when nothing inside it already holds focus — keys are then addressed to the item and
     // the board's per-item listener forwards them to the view. A later click into the item's
-    // content (a note's textarea, a player) moves focus to that content. Only the sticky
-    // variant takes focus: an Alt-hover over a second item must not pull the keyboard out
-    // of the item the user double-clicked.
+    // content (a note's textarea, a player) moves focus to that content.
+    //
+    // A sticky item takes the keyboard unconditionally. An Alt-hovered one takes it only when
+    // no item is sticky — the sticky one owns the keyboard, and a hover over a second item
+    // must not pull it out from under the one the user double-clicked. The hover case is
+    // not optional otherwise: Firefox focuses an iframe ON the mousedown, in the middle of
+    // the gesture, and that focus change cancels the text selection the press had started —
+    // so the FIRST drag-select inside a PDF or html page under Alt selects nothing and the
+    // second one works ("it takes two clicks"). Chromium focuses before dispatching the
+    // press and never shows it. The frame must already hold focus when the press arrives,
+    // and the press over an interacted iframe never reaches the parent document at all in
+    // Firefox (not even in capture), so "when it becomes interacted" is the only moment.
     const view = this.views.get(item.id);
     const w = this.wrapperFor(item);
     if (isSticky(variant)) {
-      this.rehomeModifierListeners(null);
-      if (view?.focus) view.focus();
-      else if (w && !w.contains(document.activeElement)) w.focus({ preventScroll: true });
-      this.rehomeModifierListeners(view?.keyDocument?.() ?? null);
-    } else if (!this.isInteract(item)) {
+      this.takeKeyboard(item, view, w);
+    } else if (this.isInteract(item)) {
+      if (!this.anySticky()) this.takeKeyboard(item, view, w);
+    } else {
       this.rehomeModifierListeners(null);
     }
     // The change signal: the custom bars are re-derived from the one predicate, and the
