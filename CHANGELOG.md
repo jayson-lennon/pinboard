@@ -9,6 +9,9 @@
 - Scroll wheel now works while holding ALT.
 - Interact mode highlight now always displays when in interact mode.
 - Add audio support.
+- Importing no longer disconnects the server.
+- Add "Importing N items…" indicator while imports are running.
+- Failed imports now show a toast naming the file and the reason.
 
 ## 2026-12-01 v0.2.0
 

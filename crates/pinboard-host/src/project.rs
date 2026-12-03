@@ -58,23 +58,11 @@ impl Project {
         self.root.join("singlefile.json")
     }
 
-    /// Resolve a request path against the root and ask whether it stays inside. Mirrors
-    /// `server.py`'s `_inside_project` over `realpath`s: a path that does not exist
-    /// resolves lexically (so a not-yet-written file can be tested), one that does is
-    /// canonicalised (so a symlink pointing out is refused). `None` when the path escapes.
-    pub fn resolve_inside(&self, relative: &str) -> Option<PathBuf> {
-        let joined = self.root.join(relative);
-        let canonical = std::fs::canonicalize(&joined).unwrap_or(joined.clone());
-        canonical.starts_with(&self.root).then_some(joined)
-    }
-
-    /// Whether `path` (which must exist) is a regular file inside the project. The Python
-    /// returned 404 for a symlink whose target lay outside the root; this does the same.
-    pub fn is_file_inside(&self, path: &Path) -> bool {
-        match std::fs::canonicalize(path) {
-            Ok(c) => c.is_file() && c.starts_with(&self.root),
-            Err(_) => false,
-        }
+    /// `media/.hashes.json`, the de-dupe lookup's cache of every media file's sha256. A
+    /// dotfile so it reads as infrastructure, not as something the show needs; rebuilt
+    /// from scratch whenever it is missing or unreadable.
+    pub fn hash_index(&self) -> PathBuf {
+        self.media().join(".hashes.json")
     }
 }
 
@@ -112,49 +100,5 @@ mod tests {
 
         // Then it is an error, not a project rooted at a non-existent path.
         assert!(result.is_err());
-    }
-
-    #[rstest::rstest]
-    fn resolve_inside_accepts_a_path_that_stays() {
-        // Given a project and a relative path under it.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let project = Project::open(dir.path()).expect("open");
-
-        // When resolving it.
-        let resolved = project.resolve_inside("media/x.txt");
-
-        // Then it is the joined path, inside the root.
-        assert_eq!(resolved, Some(dir.path().join("media/x.txt")));
-    }
-
-    #[rstest::rstest]
-    fn resolve_inside_refuses_a_path_that_escapes() {
-        // Given a project and a relative path with enough `..` to leave it.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let project = Project::open(dir.path()).expect("open");
-
-        // When resolving it.
-        let resolved = project.resolve_inside("../../etc/passwd");
-
-        // Then it is refused.
-        assert!(resolved.is_none());
-    }
-
-    #[rstest::rstest]
-    fn is_file_inside_refuses_a_symlink_out_of_the_project() {
-        // Given a project whose media/ holds a symlink to a file outside it.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let outside = tempfile::tempdir().expect("tempdir");
-        let project = Project::open(dir.path()).expect("open");
-        std::fs::write(outside.path().join("secret"), b"x").expect("write");
-        std::fs::create_dir_all(project.media()).expect("mkdir");
-        std::os::unix::fs::symlink(outside.path().join("secret"), project.media().join("link"))
-            .expect("symlink");
-
-        // When asking whether the symlink is a file inside the project.
-        let inside = project.is_file_inside(&project.media().join("link"));
-
-        // Then it is not: the target is outside, exactly as the Python's realpath check said.
-        assert!(!inside);
     }
 }

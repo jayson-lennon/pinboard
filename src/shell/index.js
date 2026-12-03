@@ -1,4 +1,4 @@
-// The shell slice: tab rail, hide-for-recording, toasts, the shortcuts popup, the rail's
+// The shell slice: tab rail, hide-for-recording, toasts, the importing indicator, the shortcuts popup, the rail's
 // resize handle, the toolbar container, and the server-offline overlay. It contributes all
 // of it through activate(host) and names no tool, item type, or theme mode — those belong
 // to the slices that register toolbar slots and key bindings.
@@ -15,6 +15,7 @@ import { Tabs } from './tabs.js';
 import { RailResize } from './rail-resize.js';
 import { Hide } from './hide.js';
 import { Toasts } from './toast.js';
+import { Importing } from './importing.js';
 import { Toolbar } from './toolbar.js';
 import { Help } from './help.js';
 import { Offline } from './offline.js';
@@ -32,13 +33,16 @@ export function activate(host) {
   setModeFlag(host.mode);
   const hide = new Hide(host);
   const toasts = new Toasts(host);
+  // After Toasts, beside it: a persistent counter, not a toast. Its cell must exist
+  // before the import slice's first drop reads it.
+  const importing = new Importing(host);
   const toolbar = new Toolbar();
   // Built before the bindings are attached: the help binding's run closes over it.
   const help = new Help(host);
   // The server-offline overlay. Built here so its 'offline' cell exists before app's key
   // dispatcher and the heartbeat (installed later in bootstrap) read it.
   const offline = new Offline(host);
-  const handles = { tabs, railResize, hide, toasts, toolbar, help, offline };
+  const handles = { tabs, railResize, hide, toasts, importing, toolbar, help, offline };
 
   const board = host.store().board;
   host.attachBindings(bindBindings({

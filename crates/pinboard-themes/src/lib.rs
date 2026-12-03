@@ -50,7 +50,13 @@ pub struct Theme {
 }
 
 async fn list_themes(State(state): State<ThemesState>) -> Response {
-    let themes = listing(&state.project);
+    // The listing reads the disk: one read_dir and a few stats per entry. One hop to the
+    // blocking pool for the whole listing, rather than a pool round-trip per stat — the
+    // work is hundreds of microseconds and the hops would cost more than the work.
+    let project = std::sync::Arc::clone(&state.project);
+    let themes = tokio::task::spawn_blocking(move || listing(&project))
+        .await
+        .unwrap_or_default();
     (
         StatusCode::OK,
         axum::Json(serde_json::json!({ "themes": themes })),
@@ -61,6 +67,9 @@ async fn list_themes(State(state): State<ThemesState>) -> Response {
 /// The Python's listing over the union: every theme folder and loose `.css` in
 /// `<project>/themes/`, then every embedded theme whose id the disk did not take, sorted by
 /// id. The embedded set is read from the asset table; the disk is read now.
+///
+/// Synchronous and blocking by design: the handler runs it on the blocking pool in one
+/// hop, and the tests call it directly. Nothing here may await.
 pub fn listing(project: &Project) -> Vec<Theme> {
     let disk = list_dir(&project.root().join("themes"));
     let taken: Vec<String> = disk.iter().map(|t| t.id.clone()).collect();
@@ -81,6 +90,7 @@ pub fn listing(project: &Project) -> Vec<Theme> {
 
 /// The Python's `_themes_listing` body over one directory: folders holding `theme.css`
 /// first, then loose `.css` files whose id no folder took, case-insensitively sorted.
+/// Runs inside [`listing`]'s blocking hop — see the note there.
 fn list_dir(dir: &std::path::Path) -> Vec<Theme> {
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();

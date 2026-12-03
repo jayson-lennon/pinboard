@@ -12,9 +12,11 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 
 use reqwest::StatusCode;
+use sha2::{Digest, Sha256};
 
 /// A running server: the process, the port it was asked for, and its stdout so far.
 struct Running {
@@ -299,4 +301,71 @@ fn help_lists_the_flags_and_exits_0() {
             "help is missing {needle:?}:\n{stdout}"
         );
     }
+}
+
+/// A project whose media/ holds `count` files of `size` bytes of distinct pseudo-random data,
+/// so a de-dupe lookup has real bytes to hash. Distinct, because the scan stops at the first
+/// match and a lookup for a digest that is not there walks every file.
+fn project_with_media(tmp: &tempfile::TempDir, count: usize, size: usize) -> PathBuf {
+    let proj = empty_project(tmp);
+    let media = proj.join("media");
+    std::fs::create_dir_all(&media).expect("mkdir media");
+    for i in 0..count {
+        let mut bytes = vec![0u8; size];
+        // xorshift over the buffer: cheap, deterministic, different per file.
+        let mut state = (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for chunk in bytes.chunks_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state.wrapping_shl(17);
+            for (j, b) in chunk.iter_mut().enumerate() {
+                *b = (state >> (8 * j)) as u8;
+            }
+        }
+        std::fs::write(media.join(format!("old-{i:03}.bin")), &bytes).expect("write media");
+    }
+    proj
+}
+
+#[rstest::rstest]
+fn a_ping_is_answered_while_a_de_dupe_lookup_is_still_scanning() {
+    // Given a running server over a project whose media/ is large enough that a full
+    // de-dupe scan takes real time, and a digest no file has (the lookup must miss).
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // 64 MiB: enough that the first scan takes seconds in a debug build, little enough
+    // that seeding it costs the suite nothing. The index makes every later scan instant.
+    let proj = project_with_media(&tmp, 16, 4 * 1024 * 1024);
+    let port = free_port();
+    let running = launch(&[&port.to_string()], &proj, port);
+    let miss = format!("{:x}", Sha256::digest(b"no media file holds these bytes"));
+    let lookup_url = running.url(&format!("/import?hash={miss}"));
+
+    // When the lookup is fired on its own thread, and a ping is sent the moment it is in
+    // flight. The barrier puts the two requests side by side; the flag records whether the
+    // lookup has replied by the time the ping's reply is in hand.
+    let lookup_replied = Arc::new(AtomicBool::new(false));
+    let both = Arc::new(Barrier::new(2));
+    let lookup = std::thread::spawn({
+        let replied = Arc::clone(&lookup_replied);
+        let both = Arc::clone(&both);
+        move || {
+            both.wait();
+            let status = reqwest::blocking::get(&lookup_url)
+                .expect("GET lookup")
+                .status();
+            replied.store(true, Ordering::SeqCst);
+            status
+        }
+    });
+    both.wait();
+    let ping = reqwest::blocking::get(running.url("/ping")).expect("GET ping");
+
+    // Then the ping answered 204 while the lookup was still outstanding — the heartbeat
+    // was never queued behind the scan — and the lookup itself then completed with a miss.
+    assert_eq!(ping.status(), StatusCode::NO_CONTENT);
+    assert!(
+        !lookup_replied.load(Ordering::SeqCst),
+        "the lookup finished before the ping: the scan still holds the server"
+    );
+    assert_eq!(lookup.join().expect("lookup thread"), StatusCode::OK);
 }

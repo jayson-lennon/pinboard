@@ -11,15 +11,22 @@
 //! Both sanitise the name the same way: path components dropped, anything outside
 //! `[A-Za-z0-9._ -]` replaced by `_`, and leading/trailing spaces and dots stripped. Both
 //! return the project-relative path (`media/<name>`) and the byte count, or `None` when the
-//! name sanitises to nothing.
+//! name sanitises to nothing. Both record what they wrote in the hash index
+//! ([`hash_index`]), so a file just landed is a cache hit on the very next lookup.
+//!
+//! Every function here runs its file work on the blocking pool: the public functions are
+//! `async` and thin, and the `*_blocking` bodies they hop to are synchronous so the tests
+//! can call them without a runtime.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use regex::Regex;
-use sha2::{Digest, Sha256};
 
 use crate::project::Project;
+
+pub mod hash_index;
+pub use hash_index::{Entry, Index, Stamp};
 
 /// The Python's `SAFE_NAME`: every run of characters outside this set becomes one `_`.
 /// Compiled once; a static pattern that fails to compile is a programming error, and the
@@ -44,7 +51,21 @@ pub fn sanitize(name: &str) -> Option<String> {
 
 /// Write `data` under `media/` as `name`, a collision getting `" (n)"`. Returns the
 /// project-relative path and byte count; `None` when the name sanitises to nothing.
-pub fn write_media(project: &Project, name: &str, data: &[u8]) -> Option<(String, usize)> {
+///
+/// The write runs on the blocking pool: a dropped file is hundreds of megabytes and the
+/// request thread must stay free to answer the heartbeat. The closure owns everything it
+/// touches — `Project` is a `PathBuf` inside, cheap to clone — so it is `'static`.
+pub async fn write_media(project: &Project, name: &str, data: Vec<u8>) -> Option<(String, usize)> {
+    let project = project.clone();
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || write_media_blocking(&project, &name, &data))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The body of [`write_media`], synchronous and runtime-free.
+fn write_media_blocking(project: &Project, name: &str, data: &[u8]) -> Option<(String, usize)> {
     let name = sanitize(name)?;
     std::fs::create_dir_all(project.media()).ok()?;
     let (stem, ext) = split_ext(&name);
@@ -55,12 +76,33 @@ pub fn write_media(project: &Project, name: &str, data: &[u8]) -> Option<(String
         i += 1;
     }
     std::fs::write(&candidate, data).ok()?;
+    record_written(project, &candidate, data);
     Some((relative(project, &candidate), data.len()))
 }
 
 /// Write `data` to `media/<name>` under that exact name, overwriting, through a temp file
 /// and a rename with an fsync. `None` when the name sanitises to nothing.
-pub fn write_media_exact(project: &Project, name: &str, data: &[u8]) -> Option<(String, usize)> {
+///
+/// On the blocking pool like [`write_media`]; the fsync alone can be tens of milliseconds.
+pub async fn write_media_exact(
+    project: &Project,
+    name: &str,
+    data: Vec<u8>,
+) -> Option<(String, usize)> {
+    let project = project.clone();
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || write_media_exact_blocking(&project, &name, &data))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The body of [`write_media_exact`], synchronous and runtime-free.
+fn write_media_exact_blocking(
+    project: &Project,
+    name: &str,
+    data: &[u8],
+) -> Option<(String, usize)> {
     let name = sanitize(name)?;
     std::fs::create_dir_all(project.media()).ok()?;
     let final_path = project.media().join(&name);
@@ -72,7 +114,16 @@ pub fn write_media_exact(project: &Project, name: &str, data: &[u8]) -> Option<(
     tmp.write_all(data).ok()?;
     tmp.as_file().sync_all().ok()?;
     tmp.persist(&final_path).ok()?;
+    record_written(project, &final_path, data);
     Some((relative(project, &final_path), data.len()))
+}
+
+/// Note a just-written file in the hash index, so the next lookup finds it without reading
+/// it back. Best-effort: an entry the index cannot take simply costs one re-hash later.
+fn record_written(project: &Project, path: &Path, data: &[u8]) {
+    if let Some((name, entry)) = hash_index::entry_for(path, data) {
+        hash_index::record(project, &name, entry);
+    }
 }
 
 /// `os.path.splitext`: the extension from the last dot, or empty.
@@ -94,33 +145,24 @@ fn relative(project: &Project, path: &Path) -> String {
 }
 
 /// `media/<name>` for the first file under `media/` whose SHA-256 is `digest`, or `None`.
-/// Scans on demand — no index file — in sorted name order, skipping symlinks and anything
-/// that is not a regular file inside `media/`. Never fails for the caller: an unreadable
-/// `media/` is simply a miss.
-pub fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
-    let names = std::fs::read_dir(project.media()).ok()?;
-    let mut paths: Vec<PathBuf> = names.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    paths
-        .into_iter()
-        .find_map(|path| matches_hash(project, &path, digest))
+/// Answers from the hash index in sorted name order, re-hashing only files whose size or
+/// mtime changed, and skipping symlinks and anything that is not a regular file inside
+/// `media/`. Never fails for the caller: an unreadable `media/` is simply a miss.
+///
+/// On the blocking pool: a new file is always a miss, so the scan reads and hashes every
+/// file in the show — seconds per gigabyte — and the request thread must not wait on it.
+pub async fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
+    let project = project.clone();
+    let digest = digest.to_owned();
+    tokio::task::spawn_blocking(move || find_by_hash_blocking(&project, &digest))
+        .await
+        .ok()
+        .flatten()
 }
 
-/// Whether `path` is a regular file inside `media/` whose bytes hash to `digest`.
-fn matches_hash(project: &Project, path: &Path, digest: &str) -> Option<String> {
-    // A symlink is skipped: its target may lie outside media/, and the Python's
-    // `islink` check skipped it before ever opening it.
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let canonical = std::fs::canonicalize(path).ok()?;
-    if !canonical.starts_with(project.media()) {
-        return None;
-    }
-    let data = std::fs::read(path).ok()?;
-    let actual = Sha256::digest(&data);
-    (format!("{actual:x}") == digest).then(|| relative(project, path))
+/// The body of [`find_by_hash`], synchronous and runtime-free: one call into the index.
+fn find_by_hash_blocking(project: &Project, digest: &str) -> Option<String> {
+    hash_index::find_by_hash(project, digest)
 }
 
 #[cfg(test)]
@@ -133,13 +175,40 @@ mod tests {
     use rstest::rstest;
     use sha2::{Digest, Sha256};
 
-    use super::{find_by_hash, sanitize, write_media, write_media_exact};
+    use super::{
+        find_by_hash, find_by_hash_blocking, sanitize, write_media, write_media_blocking,
+        write_media_exact, write_media_exact_blocking,
+    };
     use crate::Project;
 
     fn project() -> (Project, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir");
         let project = Project::open(dir.path()).expect("open");
         (project, dir)
+    }
+
+    /// A file under media/ written outside the writers, so a test can arrange a folder the
+    /// server never produced — a file edited by hand, a corrupt index, a dotfile.
+    fn seed(project: &Project, name: &str, bytes: &[u8]) {
+        std::fs::create_dir_all(project.media()).expect("mkdir");
+        std::fs::write(project.media().join(name), bytes).expect("seed");
+    }
+
+    /// The names under media/ that are media: dotfiles (the hash index, a temp file) excluded.
+    fn media_names(project: &Project) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(project.media())
+            .expect("read_dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The sha256 of `bytes` as lowercase hex — the digest a lookup is asked for.
+    fn digest_of(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
     }
 
     #[rstest]
@@ -164,10 +233,10 @@ mod tests {
     fn write_media_suffixes_a_collision() {
         // Given a project with media/dup.txt already.
         let (project, _dir) = project();
-        write_media(&project, "dup.txt", b"one");
+        write_media_blocking(&project, "dup.txt", b"one");
 
         // When writing another dup.txt.
-        let written = write_media(&project, "dup.txt", b"two");
+        let written = write_media_blocking(&project, "dup.txt", b"two");
 
         // Then it lands as "dup (1).txt" and the first is untouched.
         assert_eq!(written, Some(("media/dup (1).txt".into(), 3)));
@@ -181,10 +250,10 @@ mod tests {
     fn write_media_exact_overwrites_in_place() {
         // Given a project with media/x.txt.
         let (project, _dir) = project();
-        write_media(&project, "x.txt", b"old");
+        write_media_blocking(&project, "x.txt", b"old");
 
         // When writing x.txt exactly.
-        let written = write_media_exact(&project, "x.txt", b"new!");
+        let written = write_media_exact_blocking(&project, "x.txt", b"new!");
 
         // Then it is the same path, with the new bytes, and no sibling.
         assert_eq!(written, Some(("media/x.txt".into(), 4)));
@@ -192,12 +261,8 @@ mod tests {
             std::fs::read(project.media().join("x.txt")).expect("read"),
             b"new!"
         );
-        assert_eq!(
-            std::fs::read_dir(project.media())
-                .expect("read_dir")
-                .count(),
-            1
-        );
+        // And the only media file is x.txt: the hash index is a dotfile, not media.
+        assert_eq!(media_names(&project), vec!["x.txt"]);
     }
 
     #[rstest]
@@ -206,7 +271,7 @@ mod tests {
         let (project, _dir) = project();
 
         // When writing with a name that sanitises to nothing.
-        let written = write_media(&project, "...", b"x");
+        let written = write_media_blocking(&project, "...", b"x");
 
         // Then nothing is written.
         assert!(written.is_none());
@@ -216,12 +281,12 @@ mod tests {
     fn find_by_hash_finds_the_first_match_in_sorted_order() {
         // Given two files with different bytes.
         let (project, _dir) = project();
-        write_media(&project, "collide.bin", b"AAA");
-        write_media(&project, "collide.bin", b"BBB");
+        write_media_blocking(&project, "collide.bin", b"AAA");
+        write_media_blocking(&project, "collide.bin", b"BBB");
 
         // When looking up the hash of AAA.
-        let digest = format!("{:x}", Sha256::digest(b"AAA"));
-        let found = find_by_hash(&project, &digest);
+        let digest = digest_of(b"AAA");
+        let found = find_by_hash_blocking(&project, &digest);
 
         // Then it is the first one.
         assert_eq!(found.as_deref(), Some("media/collide.bin"));
@@ -237,11 +302,74 @@ mod tests {
             .expect("symlink");
 
         // When looking up the board's hash.
-        let digest = format!("{:x}", Sha256::digest(b"sentinel"));
-        let found = find_by_hash(&project, &digest);
+        let digest = digest_of(b"sentinel");
+        let found = find_by_hash_blocking(&project, &digest);
 
         // Then it is a miss: the target is outside media/.
         assert!(found.is_none());
         let _ = dir;
+    }
+
+    // The async wrappers are what the handlers call; each is proven to reach its body.
+
+    #[rstest]
+    #[tokio::test]
+    async fn write_media_awaits_the_blocking_write() {
+        // Given a project.
+        let (project, _dir) = project();
+
+        // When writing through the async wrapper.
+        let written = write_media(&project, "a.txt", b"body".to_vec()).await;
+
+        // Then the file is on disk with its bytes and the path is the one returned.
+        assert_eq!(written, Some(("media/a.txt".into(), 4)));
+        assert_eq!(
+            std::fs::read(project.media().join("a.txt")).expect("read"),
+            b"body"
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn write_media_exact_awaits_the_blocking_write() {
+        // Given a project.
+        let (project, _dir) = project();
+
+        // When writing through the async wrapper.
+        let written = write_media_exact(&project, "b.txt", b"new".to_vec()).await;
+
+        // Then the file is on disk under that exact name.
+        assert_eq!(written, Some(("media/b.txt".into(), 3)));
+        assert_eq!(
+            std::fs::read(project.media().join("b.txt")).expect("read"),
+            b"new"
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn find_by_hash_awaits_the_blocking_scan() {
+        // Given a file under media/.
+        let (project, _dir) = project();
+        seed(&project, "c.txt", b"find me");
+
+        // When looking up its hash through the async wrapper.
+        let found = find_by_hash(&project, &digest_of(b"find me")).await;
+
+        // Then it is found at its media/ path.
+        assert_eq!(found.as_deref(), Some("media/c.txt"));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn find_by_hash_answers_a_miss_for_an_empty_media() {
+        // Given a project with no media/ at all.
+        let (project, _dir) = project();
+
+        // When looking up any digest.
+        let found = find_by_hash(&project, &digest_of(b"nothing")).await;
+
+        // Then it is a miss, never an error.
+        assert!(found.is_none());
     }
 }

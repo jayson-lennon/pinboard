@@ -589,6 +589,16 @@ async function dropPdf(page, pinboard) {
   return byType(page, 'pdf');
 }
 
+// The vendored pdf.js viewer has an internal race under load: a grip drag re-flows its
+// iframe, the viewer cancels the in-flight page render and re-renders, and the text layer
+// of the cancelled page can still resolve and ask for its link annotations, which the
+// viewer refuses with `render method must be called before injectLinkAnnotations`. That is
+// the viewer's own cancelled-render path, logged by the viewer itself (viewer.mjs) and
+// harmless to the drag — these tests' own assertions pass. Vendor is pinned, so the race
+// is named here rather than patched there.
+test.describe('a PDF grip drag', () => {
+  test.use({ allowConsoleError: ['injectLinkAnnotations'] });
+
 test('a plain grip drag on a PDF keeps its proportions', async ({ page, pinboard }) => {
   // Given a dropped PDF, selected so its grips are rendered
   const pdf = await dropPdf(page, pinboard);
@@ -661,6 +671,7 @@ test('tapping Ctrl mid-drag flips a PDF between proportional and free on success
   // And the whole thing is one undo step
   const canUndo = await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo);
   expect(canUndo).toBe(true);
+});
 });
 
 // ---------- spotlight ----------
@@ -1620,8 +1631,9 @@ test('with Alt held over an html item, a drag selects its text, and so does a se
   await page.mouse.move(line.x1 - 2, line.y, { steps: 6 });
   await page.mouse.up();
   // Then the press reached the CONTENT: text is selected inside the frame, and the item was
-  // never selected as a board object — an Alt-held press on an interacted item is a content press
-  expect(await selectionInFrame()).not.toBe('');
+  // never selected as a board object — an Alt-held press on an interacted item is a content press.
+  // Polled: the frame's selection can settle a frame after mouse.up() resolves under load.
+  await expect.poll(() => selectionInFrame()).not.toBe('');
   await expect(wrapper(page, id)).toHaveClass(/interact/);
   await expect(wrapper(page, id)).not.toHaveClass(/selected/);
   // And a second drag with Alt still held selects again: the first release did not take the
@@ -1632,7 +1644,7 @@ test('with Alt held over an html item, a drag selects its text, and so does a se
   await page.mouse.down();
   await page.mouse.move(line.x1 - 2, line.y, { steps: 6 });
   await page.mouse.up();
-  expect(await selectionInFrame()).not.toBe('');
+  await expect.poll(() => selectionInFrame()).not.toBe('');
   await expect(wrapper(page, id)).toHaveClass(/interact/);
   await page.keyboard.up('Alt');
   await expect(wrapper(page, id)).not.toHaveClass(/interact/);

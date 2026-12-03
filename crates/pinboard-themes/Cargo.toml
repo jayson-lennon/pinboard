@@ -12,6 +12,8 @@ axum = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+# The handler runs the disk listing on the blocking pool.
+tokio = { workspace = true }
 
 [dev-dependencies]
 pinboard-static = { workspace = true }
@@ -19,7 +21,6 @@ rstest = { workspace = true }
 tempfile = { workspace = true }
 http-body-util = { workspace = true }
 tower = { workspace = true, features = ["util"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [lints]
 workspace = true
