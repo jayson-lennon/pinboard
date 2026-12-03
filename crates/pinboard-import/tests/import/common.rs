@@ -6,6 +6,7 @@
 //! no process), the runner is injected through `activate_with`, and only the fake remote —
 //! which the probe and the download must actually reach over TCP — is a real listener.
 
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +43,12 @@ impl Serve {
     /// A scratch project with the slice mounted over a [`FakeRunner`], and the handles to
     /// read that runner's calls, steer its answer, and hand its request log to the web.
     pub fn fake() -> (Self, Handles) {
+        Self::with_probe_path(None)
+    }
+
+    /// A scratch project with the frame-rate probe searching `probe_path` for `ffprobe`
+    /// (`None` is the process's own). Mounted over a [`FakeRunner`] exactly as [`Serve::fake`].
+    pub fn with_probe_path(probe_path: Option<Arc<OsStr>>) -> (Self, Handles) {
         let dir = tempfile::tempdir().expect("tempdir");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
         let calls = Arc::default();
@@ -54,7 +61,7 @@ impl Serve {
         let mut host = SliceHost::new(project);
         pinboard_static::activate(&mut host);
         pinboard_board::activate(&mut host);
-        pinboard_import::activate_with(&mut host, runner);
+        pinboard_import::activate_with_probe(&mut host, runner, probe_path);
         let serve = Self {
             dir,
             router: host.finish(),

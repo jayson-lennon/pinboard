@@ -31,13 +31,14 @@ export async function importFiles(files) {
   for (const file of files) {
     const type = forFile(file);
     if (!type) continue;
-    let src;
-    try { src = await upload(file); } catch { continue; }
+    let src, fps;
+    try { ({ path: src, fps } = await upload(file)); } catch { continue; }
     let size;
     try { size = await type.create(src); } catch { size = { w: 480, h: 320 }; }
     // The size the item is created at IS its import size: the one a corner-grip double-click
-    // restores. The fallback counts too — it is what this item had at import.
-    const item = normalizeItem({ type: type.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
+    // restores. The fallback counts too — it is what this item had at import. The frame rate
+    // the server measured rides along; a type that has no use for it drops it in normalize.
+    const item = normalizeItem({ type: type.type, src, fps, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
     if (item) out.push(item);
   }
   return out;
@@ -67,13 +68,13 @@ export function activate(host) {
   // HTML); null asks `forFile` from the stored file's name, exactly as for a drop.
   // Returns the item the board placed — the object its `add` history entry closes over, which
   // a capture then rewrites in place.
-  async function place(type, src) {
+  async function place(type, src, fps = null) {
     const name = src.slice(src.lastIndexOf('/') + 1);
     const chosen = type || forFile({ name, type: '' });
     if (!chosen) return null;
     let size;
     try { size = await chosen.create(src); } catch { size = { w: 480, h: 320 }; }
-    const item = normalizeItem({ type: chosen.type, src, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
+    const item = normalizeItem({ type: chosen.type, src, fps, x: 0, y: 0, w: size.w, h: size.h, rotation: 0, importSize: { w: size.w, h: size.h } });
     const placed = item ? host.cell('add')({ ...item }, null) : null;
     host.emit('change');
     return placed;
@@ -123,7 +124,7 @@ export function activate(host) {
       if (!hit) return;                               // HTML with no image: not ours
       e.preventDefault();
       let src;
-      try { src = await importByUrl(hit.value); } catch { host.toast('Could not fetch image'); return; }
+      try { ({ path: src } = await importByUrl(hit.value)); } catch { host.toast('Could not fetch image'); return; }
       await place(hit.type, src);
       return;
     }
@@ -140,9 +141,9 @@ export function activate(host) {
     const path = form.text.trim();
     if (!mightBePath(path)) return;                   // not a path: leave it to the browser
     e.preventDefault();
-    let src;
-    try { src = await importByPath(path); } catch { return; }   // missing file: nothing
-    await place(null, src);
+    let imported;
+    try { imported = await importByPath(path); } catch { return; }   // missing file: nothing
+    await place(null, imported.path, imported.fps);
   }
 
   function onPick() {

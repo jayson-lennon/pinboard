@@ -1,5 +1,6 @@
-// Video items: the playhead and the start/end marks (this type's own keys), range playback
-// that stops at the end mark, and the marks persisting. Every test drops its own video.
+// Video items: the seek strip and its range handles (the marks), this type's own keys, range
+// playback that stops AT the end mark without rewinding, the toolbar below the item, and the
+// marks persisting. Every test drops its own video.
 import { test, expect, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -51,6 +52,25 @@ async function play(page) {
   // rejection there is a pageerror, which fails the test for a reason that is not the app's.
   await page.evaluate(() => { document.querySelector('video').play().catch(() => {}); });
   await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused; }, null, { timeout: 6000 });
+}
+
+const toolbar = (page) => page.locator('#floating .video-toolbar');
+const strip = (page) => page.locator('.item-video-strip');
+// Wait until the element reports paused (a stop or the file's end).
+const waitPaused = (page) => page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 6000 });
+// Press the strip at a fraction of its width — a real pointer event on the real timeline —
+// and wait until the playhead lands there.
+async function scrubTo(page, frac) {
+  const b = await strip(page).boundingBox();
+  await page.mouse.click(b.x + b.width * frac, b.y + b.height / 2);
+  await page.waitForFunction((f) => { const v = document.querySelector('video'); return v && Math.abs(v.currentTime / v.duration - f) < 0.08; }, frac, { timeout: 5000 });
+}
+// Set a closed range by scrubbing to two fractions and pressing the mark keys.
+async function setRange(page, fromFrac, toFrac) {
+  await scrubTo(page, fromFrac);
+  await page.keyboard.press('Home');
+  await scrubTo(page, toFrac);
+  await page.keyboard.press('End');
 }
 
 // Seek the video to t seconds and wait until the seek lands.
@@ -108,30 +128,44 @@ test('Home on a merely selected video does nothing — no mark, no toast', async
   expect(said).toEqual([]);
 });
 
-test('playing inside a marked range stops at the end mark and returns to the start', async ({ page, pinboard }) => {
+test('playing inside a marked range stops at the end mark and stays there', async ({ page, pinboard }) => {
   // Given an interacted video with marks 2..4, playing from the start mark
   await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
   await seek(page, 2);
-  await page.keyboard.press('Home');
-  await seek(page, 4);
-  await page.keyboard.press('End');
-  await seek(page, 2);
-  await play(page);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
   // When the playhead reaches the end mark while playing. The playhead is moved there by a
-  // seek rather than by waiting for the media clock to run two seconds: the stop is driven
-  // by timeupdate/seeked/requestAnimationFrame on the ELEMENT (video/index.js), so a seek to
-  // just before the mark is the same event to the app as playing up to it — and it costs no
-  // wall time, which a headless media thread under contention does not reliably provide.
+  // seek rather than by waiting for the media clock to run two seconds: the stop is
+  // driven by requestAnimationFrame on the ELEMENT (video/index.js), so a seek to just before
+  // the mark is the same event to the app as playing up to it — and it costs no wall time,
+  // which a headless media thread under contention does not reliably provide.
   const during = await videoEl(page);
   await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
-  await page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 5000 });
-  // Then it was playing inside the range, then paused back at the start mark
+  await waitPaused(page);
+  // Then it was playing inside the range, then paused AT the end mark — not rewound
   expect(during.paused).toBe(false);
   expect(during.t).toBeGreaterThanOrEqual(2);
   expect(during.t).toBeLessThan(4);
   const after = await videoEl(page);
   expect(after.paused).toBe(true);
-  expect(Math.abs(after.t - 2)).toBeLessThan(0.05);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.1);
+});
+
+test('a playhead that reaches the end mark from BEFORE the range also stops there', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, playing from 0
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  await seek(page, 0);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
+  // When the playhead reaches the end mark
+  await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
+  await waitPaused(page);
+  // Then it paused AT the end mark — the end mark stops every playhead, from anywhere
+  const after = await videoEl(page);
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.1);
 });
 
 test('playing with no end mark does not stop early', async ({ page, pinboard }) => {
@@ -150,42 +184,24 @@ test('playing with no end mark does not stop early', async ({ page, pinboard }) 
   await page.evaluate(() => document.querySelector('video').pause());
 });
 
-test('the video shows a replay button while paused', async ({ page, pinboard }) => {
-  // Given a selected video
-  await dropVideo(page, pinboard);
-  // When the item's DOM is read
-  // Then a replay control titled "Replay from start mark" is visible
-  await expect(page.locator('.item-video-replay')).toBeVisible();
-  await expect(page.locator('.item-video-replay')).toHaveAttribute('title', 'Replay from start mark');
-});
-
-test('clicking replay seeks to the start mark and plays', async ({ page, pinboard }) => {
-  // Given an interacted video with a start mark at 3, paused
-  await dropInteractedVideo(page, pinboard);
-  await seek(page, 3);
-  await page.keyboard.press('Home');
-  // When the replay button is clicked
-  await page.locator('.item-video-replay').click({ force: true });
-  await page.waitForTimeout(400);
-  // Then it is playing from near the start mark
-  const v = await videoEl(page);
-  expect(v.paused).toBe(false);
-  expect(v.t).toBeGreaterThanOrEqual(3);
-  expect(v.t).toBeLessThan(3.6);
-  await page.evaluate(() => document.querySelector('video').pause());
-});
-
-test('double-clicking a video enters INTERACT and shows native controls', async ({ page, pinboard }) => {
+test('double-clicking a video enters INTERACT and shows the seek strip', async ({ page, pinboard }) => {
   // Given a selected video in BOARD mode
   const id = await dropVideo(page, pinboard);
   // When it is double-clicked
   const b = await page.locator('.item[data-id="' + id + '"]').boundingBox();
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
-  // Then the page mode is interact, the item is outlined, and the video has native controls
+  // Then the page mode is interact, the item is outlined, the video has no native controls,
+  // and the seek strip is shown — spanning the frame's bottom edge edge to edge
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'interact');
   await expect(page.locator('.item[data-id="' + id + '"]')).toHaveClass(/interact/);
-  expect((await videoEl(page)).controls).toBe(true);
+  expect((await videoEl(page)).controls).toBe(false);
+  await expect(strip(page)).toBeVisible();
+  const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  const bar = await strip(page).boundingBox();
+  expect(Math.abs(bar.x - item.x)).toBeLessThan(1);
+  expect(Math.abs(bar.x + bar.width - (item.x + item.width))).toBeLessThan(1);
+  expect(Math.abs(bar.y + bar.height - (item.y + item.height))).toBeLessThan(1);
 });
 
 test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
@@ -196,9 +212,9 @@ test('an empty-board click leaves INTERACT', async ({ page, pinboard }) => {
   await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
   // When empty board is clicked
   await page.mouse.click(60, 700);
-  // Then the page mode is board and the video has no native controls
+  // Then the page mode is board and the seek strip is hidden
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'board');
-  expect((await videoEl(page)).controls).toBe(false);
+  await expect(strip(page)).toBeHidden();
 });
 
 test('with Alt held over a video, a press reaches the video: the board neither selects nor drags it', async ({ page, pinboard }) => {
@@ -398,4 +414,290 @@ test('Escape with nothing interacted changes nothing', async ({ page, pinboard }
   const after = await page.evaluate(() => ({ items: document.getElementById('app').__pinboard.store.tab.items.length, mode: document.getElementById('app').dataset.mode }));
   expect(after).toEqual(before);
   await expect(page.locator('video.item-video')).toHaveCount(1);
+});
+
+// ---------- the seek strip: interact-only, and inert outside INTERACT ----------
+
+test('a merely selected video shows no seek strip', async ({ page, pinboard }) => {
+  // Given a video that is selected but not interacted
+  await dropVideo(page, pinboard);
+  // When the item's DOM is read
+  // Then the strip is hidden — the timeline is a player surface, and players live in INTERACT
+  await expect(strip(page)).toBeHidden();
+  await expect(page.locator('.item-video-wrap.live')).toHaveCount(0);
+});
+
+test('outside INTERACT a press on the strip area does not move the playhead', async ({ page, pinboard }) => {
+  // Given a selected, not interacted video
+  const id = await dropVideo(page, pinboard);
+  const b = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  // When the bottom edge is pressed where the strip would be
+  await page.mouse.click(b.x + b.width * 0.5, b.y + b.height - 4);
+  // Then the playhead did not move and nothing played
+  const v = await videoEl(page);
+  expect(v.t).toBeLessThan(0.05);
+  expect(v.paused).toBe(true);
+});
+
+test('a press on the strip seeks the playhead across the whole file', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When the strip is pressed at its midpoint
+  await scrubTo(page, 0.5);
+  // Then the playhead is at half the file, paused — a scrub never plays
+  const v = await videoEl(page);
+  expect(Math.abs(v.t / 6 - 0.5)).toBeLessThan(0.08);
+  expect(v.paused).toBe(true);
+});
+
+test('a range never cages the playhead: a press outside it seeks there', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a third..two thirds
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  // When the strip is pressed before the range
+  await scrubTo(page, 0.1);
+  // Then the playhead is there, outside the range
+  const v = await videoEl(page);
+  expect(Math.abs(v.t / 6 - 0.1)).toBeLessThan(0.08);
+});
+
+test('a drag that starts inside the range moves the playhead and leaves the marks alone', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a third..two thirds
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  const before = await model(page);
+  // When a drag starts inside the range and ends near its end
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.45, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.6, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.up();
+  // Then the playhead moved and the marks are exactly what they were
+  const v = await videoEl(page);
+  expect(v.t / 6).toBeGreaterThan(0.55);
+  const after = await model(page);
+  expect(after.start).toBe(before.start);
+  expect(after.end).toBe(before.end);
+});
+
+// ---------- the range handles: the marks ARE the handles ----------
+
+test('a video with no end mark shows a start handle and no end handle — an open range', async ({ page, pinboard }) => {
+  // Given an interacted video with no marks
+  await dropInteractedVideo(page, pinboard);
+  // When the strip's DOM is read
+  // Then the start handle is on the strip and there is no end handle
+  await expect(page.locator('.item-video-handle-start')).toBeVisible();
+  await expect(page.locator('.item-video-handle-end')).toBeHidden();
+});
+
+test('setting an end mark shows the end handle', async ({ page, pinboard }) => {
+  // Given an interacted video with no marks
+  await dropInteractedVideo(page, pinboard);
+  // When an end mark is set from the playhead at half the file
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('End');
+  // Then the end handle appears on the strip
+  await expect(page.locator('.item-video-handle-end')).toBeVisible();
+});
+
+test('dragging the end handle sets the end mark, and one undo restores it', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  const before = await model(page);
+  // When the end handle is dragged right, to about three quarters
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.75, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // Then the end mark moved to about three quarters
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeGreaterThan(4.2);
+  const after = await model(page);
+  expect(after.start).toBe(before.start);
+  expect(after.end).toBeLessThan(4.8);
+  // And one undo restores the mark the drag replaced — the drag is ONE history entry.
+  // (Leave INTERACT first: an interacted item owns the keyboard, so the app's undo binding
+  // never sees a key until the item releases it — the same arrangement audio's drag test uses.)
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeCloseTo(before.end, 1);
+});
+
+test('dragging the start handle sets the start mark and it persists across a reload', async ({ page, pinboard }) => {
+  // Given an interacted video with no marks, and the saved board as it is now
+  const id = await dropInteractedVideo(page, pinboard);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
+  // When the start handle is dragged to a third of the file
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-start').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.33, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await model(page)).start, { timeout: 4000 }).toBeGreaterThan(1.8);
+  // Then it is on disk, and back after a reload
+  await waitForSavedBoard(pinboard, beforeSave);
+  expect(pinboard.savedBoard().tabs[0].items.find((i) => i.id === id).start).toBeGreaterThan(1.8);
+  await page.reload();
+  await page.waitForSelector('video', { timeout: 10000 });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  expect((await model(page)).start).toBeGreaterThan(1.8);
+});
+
+test('the end handle cannot be dragged before the start mark', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at half..three quarters
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.5, 0.75);
+  const before = await model(page);
+  // When the end handle is dragged far left, before the start mark
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.1, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // Then the end mark sits at the start mark — collapsed, which is "no end" ��� never before it
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeNull();
+  expect((await model(page)).start).toBe(before.start);
+});
+
+test('a handle drag is one undo step: one undo skips the whole drag', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  const before = await model(page);
+  // When the end handle is dragged to three quarters, then undone ONCE
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.75, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(async () => (await model(page)).end, { timeout: 4000 }).toBeGreaterThan(4.2);
+  // Leave INTERACT so the app's undo binding receives the key (the item owns it while interacted).
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  // Then the marks are exactly what they were before the drag — no partial steps in between
+  await expect.poll(async () => JSON.stringify(await model(page)), { timeout: 4000 }).toBe(JSON.stringify(before));
+});
+
+// ---------- the toolbar below the item ----------
+
+test("an interacted video floats a toolbar below the item with audio's controls", async ({ page, pinboard }) => {
+  // Given an interacted video
+  const id = await dropInteractedVideo(page, pinboard);
+  // When the toolbar's DOM is read
+  // Then it is below the item's bottom edge, with the five buttons and their titles
+  const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
+  const bar = await toolbar(page).boundingBox();
+  expect(bar.y).toBeGreaterThanOrEqual(item.y + item.height - 1);
+  await expect(toolbar(page).locator('button')).toHaveText(['▶', '⟨[', ']⟩', '✕', '⟳']);
+  await expect(toolbar(page).locator('[title="Play"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Mark start at the playhead"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Mark end at the playhead"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Clear the range"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Jump to the start mark"]')).toHaveCount(1);
+  // And there is no frame-step control — `,` and `.` are keys only
+  await expect(toolbar(page).locator('button')).toHaveCount(5);
+});
+
+test('the video toolbar is hidden outside INTERACT', async ({ page, pinboard }) => {
+  // Given a selected, not interacted video
+  await dropVideo(page, pinboard);
+  // When the toolbar's DOM is read
+  // Then it is not shown
+  await expect(toolbar(page)).toBeHidden();
+});
+
+test('the play button plays from wherever the playhead is', async ({ page, pinboard }) => {
+  // Given an interacted video with the playhead at 3 seconds, paused
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  // When the play button is pressed
+  await toolbar(page).locator('.video-tb-play').click();
+  // Then it plays from 3 — not from the start mark
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return !v.paused && v.currentTime >= 3; }, null, { timeout: 6000 });
+  expect((await videoEl(page)).t).toBeLessThan(3.6);
+  await page.evaluate(() => document.querySelector('video').pause());
+});
+
+test('the jump button moves the playhead to the start mark and never changes play state', async ({ page, pinboard }) => {
+  // Given an interacted video with a start mark at 3, paused, the playhead elsewhere
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  await page.keyboard.press('Home');
+  await seek(page, 5);
+  // When the jump button is pressed
+  await toolbar(page).locator('.video-tb-jump').click();
+  // Then the playhead is at the start mark and the video is still paused
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 3) < 0.1, null, { timeout: 4000 });
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('the jump button while playing keeps playing from the start mark', async ({ page, pinboard }) => {
+  // Given an interacted video with a start mark at 3, playing
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  await page.keyboard.press('Home');
+  await seek(page, 4);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
+  // When the jump button is pressed
+  await toolbar(page).locator('.video-tb-jump').click();
+  // Then it is still playing, from the start mark
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeGreaterThanOrEqual(2.9);
+  expect((await videoEl(page)).paused).toBe(false);
+  await page.evaluate(() => document.querySelector('video').pause());
+});
+
+// ---------- frame stepping ----------
+
+test('pressing . steps one frame forward without playing', async ({ page, pinboard }) => {
+  // Given an interacted, paused video whose file is 25 fps
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 1);
+  const before = await videoEl(page);
+  // When `.` is pressed
+  await page.keyboard.press('.');
+  // Then the playhead advanced by one frame — a 25th of a second — and it is still paused
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeCloseTo(before.t + 1 / 25, 2);
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('pressing , steps one frame back without playing', async ({ page, pinboard }) => {
+  // Given an interacted, paused video
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 1);
+  const before = await videoEl(page);
+  // When `,` is pressed
+  await page.keyboard.press(',');
+  // Then the playhead went back by one frame and it is still paused
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeCloseTo(before.t - 1 / 25, 2);
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('a video with no frame rate steps a thirtieth of a second', async ({ page, pinboard }) => {
+  // Given an interacted, paused video whose item has no stored rate
+  await dropInteractedVideo(page, pinboard);
+  await page.evaluate(() => { const app = document.getElementById('app').__pinboard; const it = app.store.tab.items.find((i) => i.type === 'video'); it.fps = null; });
+  await seek(page, 1);
+  const before = await videoEl(page);
+  // When `.` is pressed
+  await page.keyboard.press('.');
+  // Then the playhead advanced by a 30th
+  await expect.poll(async () => (await videoEl(page)).t, { timeout: 4000 }).toBeCloseTo(before.t + 1 / 30, 2);
+});
+
+// ---------- the retired chrome ----------
+
+test('an interacted video has no replay button and no native controls', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  // When its DOM is read
+  // Then there is no floating replay button, and native controls are off
+  await expect(page.locator('.item-video-replay')).toHaveCount(0);
+  expect((await videoEl(page)).controls).toBe(false);
 });

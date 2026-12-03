@@ -3,7 +3,7 @@
 // loop runs without a clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importByJob } from './upload.js';
+import { imported, importByJob, importByPath, upload } from './upload.js';
 
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 
@@ -99,4 +99,60 @@ test('importByJob asks for scripts when told to', async () => {
   // Then only the first start carries the flag
   assert.match(calls[0], /&scripts=1$/);
   assert.doesNotMatch(calls[2], /scripts/);
+});
+
+// ---------- the import reply's shape: { path, fps } ----------
+
+// Swap `fetchFn` in for the global for the duration of `run`, restoring it after: the three
+// import functions read the global, and no test may leave a stub behind for the next one.
+function withFetch(fetchFn, run) {
+  const real = globalThis.fetch;
+  globalThis.fetch = fetchFn;
+  return run().finally(() => { globalThis.fetch = real; });
+}
+
+test('imported reads the path and the frame rate from a reply that has both', () => {
+  // Given a reply for a video the server could probe
+  // When it is read
+  const r = imported({ path: 'media/clip.mp4', bytes: 7, fps: 29.97 });
+  // Then both come through
+  assert.deepEqual(r, { path: 'media/clip.mp4', fps: 29.97 });
+});
+
+test('imported reads a missing frame rate as null', () => {
+  // Given a reply with no fps (a non-video, or a video ffprobe could not read)
+  // When it is read
+  const r = imported({ path: 'media/song.mp3', bytes: 3 });
+  // Then there is no rate
+  assert.deepEqual(r, { path: 'media/song.mp3', fps: null });
+});
+
+const emptyVideo = { name: 'clip.mp4', arrayBuffer: async () => new ArrayBuffer(0) };
+
+test('upload answers a miss then an upload with the path and the rate', async () => {
+  // Given a server that misses the hash lookup and then answers the upload with a rate
+  const replies = [ok({ path: null }), ok({ path: 'media/clip.mp4', bytes: 7, fps: 25 })];
+  // When a video file is uploaded
+  const r = await withFetch(async () => replies.shift(), () => upload(emptyVideo));
+  // Then the result is the uploaded path with its rate
+  assert.deepEqual(r, { path: 'media/clip.mp4', fps: 25 });
+});
+
+test('upload answers a de-dupe hit with the lookup reply, rate included', async () => {
+  // Given a server whose hash lookup hits: the same bytes are already in media/
+  const calls = [];
+  const fetchFn = async (url, init) => { calls.push(init?.method || 'GET'); return ok({ path: 'media/clip.mp4', fps: 29.97 }); };
+  // When the same file is uploaded again
+  const r = await withFetch(fetchFn, () => upload(emptyVideo));
+  // Then no bytes were posted, and the hit carried the rate
+  assert.deepEqual(r, { path: 'media/clip.mp4', fps: 29.97 });
+  assert.deepEqual(calls, ['GET']);
+});
+
+test('importByPath returns the copied path and its rate', async () => {
+  // Given a server that copied a video in by its path and probed it
+  // When the path is imported
+  const r = await withFetch(async () => ok({ path: 'media/clip.webm', bytes: 9, fps: 24 }), () => importByPath('/tmp/clip.webm'));
+  // Then the result carries both
+  assert.deepEqual(r, { path: 'media/clip.webm', fps: 24 });
 });

@@ -189,6 +189,7 @@ Skills refer to commands by **role**; the table below resolves each role to this
 ## 8. Misc
 
 - `Space` is not bound anywhere. `Shift` is a constraint key only; `Ctrl` is for app-wide shortcuts and switches a corner drag to free (non-proportional) resize; `Alt` is the interact modifier.
+- Video items use an in-item seek strip and a mini toolbar below the item, both live only while interacted. The strip's two handles are the start/end marks; `,` and `.` step one frame (the rate is measured by `ffprobe` at import, a thirtieth of a second when unknown).
 - Strokes render above items; items above the board background.
 - Dropped files are copied into `media/`; items reference `media/...` paths.
 - The server is a Rust binary (`crates/`, an axum workspace at the repo root) with the front-end build output embedded at compile time: `pinboard-assets`'s `build.rs` runs `node scripts/build.mjs` into `OUT_DIR`, so `cargo build` is the artifact and nothing reads a `build/` folder at runtime. A project folder holds only `board.json`, `media/`, and optionally `themes/` and `singlefile.json`.

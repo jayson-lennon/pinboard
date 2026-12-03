@@ -1,6 +1,10 @@
 //! `POST /import?name=` and `GET /import?hash=`, ported test for test from
 //! `test/test_server.py`'s `ImportTest`.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+use std::{ffi::OsStr, sync::Arc};
+
 use super::common::{Serve, encode, error_of, json_of, path_of, sha};
 use axum::http::StatusCode;
 
@@ -267,4 +271,108 @@ async fn hash_lookup_ignores_symlink_outside_media() {
             .get("path")
             .is_some_and(serde_json::Value::is_null)
     );
+}
+
+// ---------- the frame-rate probe ----------
+
+/// A directory holding a fake `ffprobe`: a shell script that records it ran (a sentinel
+/// beside itself) and answers with the JSON the real tool would for a 29.97 fps file.
+fn fake_ffprobe() -> (tempfile::TempDir, Arc<OsStr>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("ffprobe");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\nprintf '%s' '{\"streams\":[{\"avg_frame_rate\":\"30000/1001\",\"r_frame_rate\":\"600/1\"}]}'\n",
+    )
+    .expect("write fake");
+    let mut mode = std::fs::metadata(&script).expect("metadata").permissions();
+    mode.set_mode(0o755);
+    std::fs::set_permissions(&script, mode).expect("chmod");
+    let path: Arc<OsStr> = Arc::from(dir.path().as_os_str());
+    (dir, path)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_upload_carries_its_frame_rate() {
+    // Given a scratch project whose probe finds a fake ffprobe answering 30000/1001.
+    let (_tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_probe_path(Some(probe_path));
+
+    // When uploading "clip.mp4".
+    let (status, body) = serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+
+    // Then the file is in media/ as before, and the reply carries the rate.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.mp4");
+    let fps = json_of(&body)
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .expect("fps");
+    assert!((fps - 29.97).abs() < 0.01);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_upload_without_ffprobe_still_succeeds() {
+    // Given a scratch project whose probe searches an empty path: no ffprobe anywhere.
+    let empty: Arc<OsStr> = Arc::from(std::ffi::OsString::new());
+    let (serve, _handles) = Serve::with_probe_path(Some(empty));
+
+    // When uploading "clip.webm".
+    let (status, body) = serve
+        .post("/import?name=clip.webm", b"not really a video")
+        .await;
+
+    // Then the import succeeded exactly as it would have, with no rate to carry.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.webm");
+    assert!(json_of(&body).get("fps").is_none());
+    assert_eq!(serve.read("media/clip.webm"), b"not really a video");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hash_lookup_hit_carries_the_frame_rate() {
+    // Given a scratch project whose probe finds a fake ffprobe, with a video already imported.
+    let (_tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_probe_path(Some(probe_path));
+    serve
+        .post("/import?name=clip.mp4", b"same-video-bytes")
+        .await;
+
+    // When the client looks the same bytes up — the path a second drop of the file takes.
+    let (status, body) = serve
+        .get(&format!("/import?hash={}", sha(b"same-video-bytes")))
+        .await;
+
+    // Then the hit names the file and carries the rate, so a de-duplicated drop learns it.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.mp4");
+    let fps = json_of(&body)
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .expect("fps");
+    assert!((fps - 29.97).abs() < 0.01);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_non_video_upload_never_runs_the_probe() {
+    // Given a scratch project whose probe would find a fake ffprobe that leaves a sentinel.
+    let (tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_probe_path(Some(probe_path));
+
+    // When uploading "song.mp3".
+    let (status, body) = serve
+        .post("/import?name=song.mp3", b"not really audio")
+        .await;
+
+    // Then the import succeeded with no rate, and ffprobe was never run.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/song.mp3");
+    assert!(json_of(&body).get("fps").is_none());
+    assert!(!tool_dir.path().join("ran").exists());
 }

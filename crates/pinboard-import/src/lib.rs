@@ -21,7 +21,9 @@
 
 pub mod capture;
 mod fetch;
+mod probe;
 
+use std::ffi::OsStr;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -31,12 +33,42 @@ use axum::response::{IntoResponse, Response};
 use pinboard_host::{Project, SliceHost, find_by_hash, json_error, write_media};
 use serde::Deserialize;
 
-/// The slice's handler state: the project, the job table, and the capture runner.
+/// The slice's handler state: the project, the job table, the capture runner, and where
+/// the frame-rate probe looks for `ffprobe`.
 #[derive(Clone)]
 pub struct ImportState {
     project: Arc<Project>,
     jobs: Arc<capture::Jobs>,
     runner: Arc<dyn capture::CaptureRunner>,
+    /// The `PATH` the frame-rate probe searches for `ffprobe`. `None` is the process's own,
+    /// which is what production wants; the tests pass a directory holding a fake, because
+    /// `std::env::set_var` is `unsafe` on this edition and the crate forbids it.
+    probe_path: Option<Arc<OsStr>>,
+}
+
+impl ImportState {
+    /// The rate of a video file just landed in `media/` — `None` for anything else, or
+    /// when `ffprobe` cannot answer. One place decides what a "video file" is: by
+    /// extension, the same way the front end's registry matches one.
+    async fn frame_rate_of(&self, path: &str) -> Option<probe::FrameRate> {
+        if !is_video_file(path) {
+            return None;
+        }
+        let file = self.project.root().join(path);
+        probe::probe_fps(&file, self.probe_path.as_deref()).await
+    }
+}
+
+/// The extensions the front end's video item claims. The server has no registry to ask —
+/// it must not import the client's — so the list is repeated here, and only here.
+const VIDEO_EXTS: [&str; 5] = ["mp4", "webm", "mov", "m4v", "ogv"];
+
+/// Whether a `media/` path ends in one of [`VIDEO_EXTS`], case-insensitively.
+fn is_video_file(path: &str) -> bool {
+    let ext = path
+        .rsplit_once('.')
+        .map_or_else(String::new, |(_, e)| e.to_ascii_lowercase());
+    VIDEO_EXTS.contains(&ext.as_str())
 }
 
 /// Mount `/import` for both methods, capturing through the real `single-file` CLI —
@@ -49,10 +81,22 @@ pub fn activate(host: &mut SliceHost) {
 /// Mount `/import` with a capture runner of the caller's choosing. The composition root
 /// passes the real one; the tests pass a fake so no browser runs.
 pub fn activate_with(host: &mut SliceHost, runner: Arc<dyn capture::CaptureRunner>) {
+    activate_with_probe(host, runner, None);
+}
+
+/// Mount `/import` with a capture runner and the `PATH` the frame-rate probe searches for
+/// `ffprobe`. `None` is the process's own `PATH`. Only the tests pass a directory — one
+/// holding a fake `ffprobe` — since `std::env::set_var` is `unsafe` and the crate forbids it.
+pub fn activate_with_probe(
+    host: &mut SliceHost,
+    runner: Arc<dyn capture::CaptureRunner>,
+    probe_path: Option<Arc<OsStr>>,
+) {
     let state = ImportState {
         project: Arc::clone(host.project()),
         jobs: Arc::new(capture::Jobs::default()),
         runner,
+        probe_path,
     };
     host.mount(
         axum::Router::new()
@@ -94,9 +138,22 @@ fn error(status: StatusCode, error: &str, detail: Option<String>) -> Response {
     json_error(status, &body)
 }
 
-/// The one `{"path": …, "bytes": …}` success shape.
-fn written(path: &str, bytes: usize) -> Response {
-    axum::Json(serde_json::json!({ "path": path, "bytes": bytes })).into_response()
+/// The one `{"path": …, "bytes": …}` success shape, plus `"fps"` when the file is a video
+/// `ffprobe` could read. The Python's reply had two keys; the third is the one deliberate
+/// addition of the port, and it is present only when there is a rate to carry.
+fn written(path: &str, bytes: usize, fps: Option<probe::FrameRate>) -> Response {
+    let mut body = serde_json::Map::new();
+    body.insert("path".into(), serde_json::json!(path));
+    body.insert("bytes".into(), serde_json::json!(bytes));
+    add_rate(&mut body, fps);
+    axum::Json(body).into_response()
+}
+
+/// Put the frame rate on a reply, under `"fps"`, only when there is one.
+fn add_rate(body: &mut serde_json::Map<String, serde_json::Value>, fps: Option<probe::FrameRate>) {
+    if let Some(rate) = fps {
+        body.insert("fps".into(), serde_json::json!(rate.per_second()));
+    }
 }
 
 /// `GET /import`: the hash lookup, or a job's status when `job` is present. Never reads a
@@ -105,7 +162,7 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
     if q.job.is_some() {
         return capture::job_status(&state.jobs, &q);
     }
-    hash_lookup(&state, &q)
+    hash_lookup(&state, &q).await
 }
 
 /// `POST /import`: the Python's dispatch order.
@@ -126,7 +183,7 @@ async fn post_import(
     }
     let name = q.name.as_deref().unwrap_or("");
     match write_media(&state.project, name, &body) {
-        Some((path, bytes)) => written(&path, bytes),
+        Some((path, bytes)) => written(&path, bytes, state.frame_rate_of(&path).await),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
     .into_response()
@@ -135,13 +192,23 @@ async fn post_import(
 /// `GET /import?hash=<sha256>`: the de-dupe lookup. A bad digest is 400; a miss is 200 with
 /// a null path, never a 404 — Chromium logs every 404 as a console error, and a first-time
 /// import is always a miss.
-fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
+///
+/// A hit carries the file's frame rate too, exactly as a fresh upload would: the client
+/// never uploads the bytes again for a file already in `media/`, so this reply is the only
+/// place a second drop of the same video can learn its rate.
+async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
     if !is_sha256(&digest) {
         return error(StatusCode::BAD_REQUEST, "bad hash", None);
     }
-    let path = find_by_hash(&state.project, &digest);
-    axum::Json(serde_json::json!({ "path": path })).into_response()
+    let Some(path) = find_by_hash(&state.project, &digest) else {
+        return axum::Json(serde_json::json!({ "path": serde_json::Value::Null })).into_response();
+    };
+    let fps = state.frame_rate_of(&path).await;
+    let mut body = serde_json::Map::new();
+    body.insert("path".into(), serde_json::json!(path));
+    add_rate(&mut body, fps);
+    axum::Json(body).into_response()
 }
 
 /// Exactly 64 hex characters, the Python's `HASH_RE`.
@@ -175,7 +242,7 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     match write_media(&state.project, &name, &data) {
-        Some((path, bytes)) => written(&path, bytes),
+        Some((path, bytes)) => written(&path, bytes, state.frame_rate_of(&path).await),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
 }
@@ -221,8 +288,9 @@ async fn import_url(state: &ImportState, url: &str) -> Response {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image", None);
     }
     let name = url_filename(url, &ctype, None);
+    // A fetched URL is an image or nothing (above), so there is never a frame rate to probe.
     match write_media(&state.project, &name, &data) {
-        Some((path, bytes)) => written(&path, bytes),
+        Some((path, bytes)) => written(&path, bytes, None),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
 }
