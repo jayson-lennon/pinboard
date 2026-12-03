@@ -9,6 +9,13 @@
 - Scroll wheel now works while holding ALT.
 - Interact mode highlight now always displays when in interact mode.
 - Add audio support.
+- Add video player with custom controls: seek bar, draggable start/end marks, and a toolbar below the item.
+- `,` and `.` step one frame in a video; the frame rate is read from the file at import.
+- Videos now stop at the end mark without rewinding.
+- Videos now import at their actual dimensions, so portrait videos have no black bars.
+- Videos now show a thumbnail preview while hovering the seek bar.
+- Video controls now follow the item and close when leaving interact mode.
+- Seek bar is taller and updates in realtime while dragging.
 - Importing no longer disconnects the server.
 - Add "Importing N items…" indicator while imports are running.
 - Failed imports now show a toast naming the file and the reason.
