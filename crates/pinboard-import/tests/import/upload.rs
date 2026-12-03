@@ -300,9 +300,18 @@ fn fake_tools(with_ffmpeg: bool) -> (tempfile::TempDir, Arc<OsStr>) {
     std::fs::set_permissions(&script, mode).expect("chmod");
     if with_ffmpeg {
         let script = dir.path().join("ffmpeg");
+        // The fake writes a REAL sheet — the 10×2 fixture of 160×90 cells, the geometry a
+        // six-second 1920×1080 file renders — because the render reads the cell height from
+        // the sheet it produced, and refuses one it cannot read.
+        let sheet = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/fixtures/sheet-10x2.jpg"
+        );
         std::fs::write(
             &script,
-            "#!/bin/sh\necho run >> \"$(dirname \"$0\")/ffmpeg-ran\"\nfor last; do :; done\nprintf 'JPEG' > \"$last\"\n",
+            format!(
+                "#!/bin/sh\necho run >> \"$(dirname \"$0\")/ffmpeg-ran\"\nfor last; do :; done\ncp \"{sheet}\" \"$last\"\n"
+            ),
         )
         .expect("write fake ffmpeg");
         let mut mode = std::fs::metadata(&script).expect("metadata").permissions();

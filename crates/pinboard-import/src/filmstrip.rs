@@ -141,8 +141,14 @@ impl Strips {
         }
         let path = sidecar_path(root, media_path);
         match read_sidecar(&path).await {
-            Some(geometry) => StripStatus::Done(geometry),
-            None => StripStatus::None,
+            // A sidecar is a cache, and an old one can disagree with the sheet beside it
+            // (an earlier render wrote a 16:9 cell for a portrait file). Only a sidecar
+            // that describes the real pixels counts; anything else is `none`, so the next
+            // import renders the sheet again.
+            Some(geometry) if agrees_with_sheet(&geometry, &sheet_path(root, media_path)).await => {
+                StripStatus::Done(geometry)
+            }
+            _ => StripStatus::None,
         }
     }
 }
@@ -232,9 +238,22 @@ pub async fn render(
     let Ok(bin) = find_ffmpeg(tool_path) else {
         return StripStatus::None;
     };
-    if !run_ffmpeg(&bin, &file, &geometry, &sheet_path(root, media_path)).await {
+    let sheet = sheet_path(root, media_path);
+    if !run_ffmpeg(&bin, &file, &geometry, &sheet).await {
         return StripStatus::None;
     }
+    // The rendered JPEG is the authority on the cell height, never the probe's arithmetic:
+    // `scale=160:-2` keeps the file's own aspect, and the probe's dimensions can be absent
+    // (a stream ffprobe reads no size from) while the sheet is still right. A sheet whose
+    // height is not a whole number of rows is unusable — the card could not step it.
+    let Some(geometry) = measured(geometry, &sheet).await else {
+        tracing::warn!(
+            media = media_path,
+            "thumbnail sheet has an unreadable size; sheet removed"
+        );
+        let _ = tokio::fs::remove_file(&sheet).await;
+        return StripStatus::None;
+    };
     write_sidecar(&sidecar_path(root, media_path), &geometry).await;
     tracing::info!(
         media = media_path,
@@ -242,6 +261,27 @@ pub async fn render(
         "thumbnail sheet rendered"
     );
     StripStatus::Done(geometry)
+}
+
+/// Whether a sidecar's geometry describes the sheet beside it: `rows` cells of `h` pixels
+/// is the sheet's exact height. Read off the blocking pool.
+async fn agrees_with_sheet(geometry: &Geometry, sheet: &Path) -> bool {
+    match jpeg_size(sheet).await {
+        // Pixel counts, each bounded by a u16, so the widening is lossless.
+        Some((w, height)) => {
+            usize::from(w) == geometry.cols as usize * geometry.w as usize
+                && usize::from(height) == geometry.rows as usize * geometry.h as usize
+        }
+        None => false,
+    }
+}
+
+/// The geometry with its cell height read from the rendered sheet: the JPEG's own height,
+/// whole rows. `None` when the sheet cannot be read or is not whole rows tall.
+async fn measured(base: Geometry, sheet: &Path) -> Option<Geometry> {
+    let height = u32::from(jpeg_size(sheet).await?.1);
+    let h = height / base.rows;
+    (h > 0 && height % base.rows == 0).then_some(Geometry { h, ..base })
 }
 
 /// Find `ffmpeg` on `tool_path` (`None` is the process `PATH`), warning once when absent.
@@ -258,6 +298,42 @@ fn find_ffmpeg(tool_path: Option<&OsStr>) -> Result<PathBuf, ()> {
             tracing::warn!(%error, "ffmpeg lookup failed; video imported without thumbnails");
             Err(())
         }
+    }
+}
+
+/// A JPEG's pixel `(width, height)` from its `SOF` marker — the one fact the sheet needs
+/// about itself, read without an image crate. `None` for anything that is not a JPEG
+/// carrying a baseline or progressive frame header.
+async fn jpeg_size(path: &Path) -> Option<(u16, u16)> {
+    let bytes = tokio::fs::read(path).await.ok()?;
+    jpeg_size_of(&bytes)
+}
+
+/// [`jpeg_size`] over the file's bytes. Pure, so the marker walk is tested without a file.
+///
+/// A marker segment is `FF`, the marker code, then a two-byte length that counts itself
+/// and the payload but not the `FF` and the code. The frame header (`SOF`) carries the
+/// height and width in that order, at a fixed offset inside its payload.
+fn jpeg_size_of(bytes: &[u8]) -> Option<(u16, u16)> {
+    let mut rest = bytes.strip_prefix(&[0xFF, 0xD8][..])?;
+    loop {
+        // `FF` then the code; any number of fill `FF`s may precede the code.
+        let after_ff = rest.strip_prefix(&[0xFF])?;
+        let fills = after_ff.iter().take_while(|b| **b == 0xFF).count();
+        let code = *after_ff.get(fills)?;
+        // Past the fill bytes and the code: the length field starts here.
+        rest = after_ff.get(fills + 1..)?;
+        // `SOF0..SOF15` carry the frame, minus the two that do not (DHT, JPG).
+        let is_sof = (0xC0..=0xCF).contains(&code) && code != 0xC4 && code != 0xC8;
+        let len = usize::from(u16::from_be_bytes([*rest.first()?, *rest.get(1)?]));
+        if is_sof {
+            // After the length: precision (1), then height, then width.
+            let h = u16::from_be_bytes([*rest.get(3)?, *rest.get(4)?]);
+            let w = u16::from_be_bytes([*rest.get(5)?, *rest.get(6)?]);
+            return (h > 0 && w > 0).then_some((w, h));
+        }
+        // The length counts itself, so the next marker starts `len` bytes on.
+        rest = rest.get(len..)?;
     }
 }
 
@@ -339,6 +415,10 @@ mod tests {
         clippy::expect_used,
         reason = "arranging a test fixture is the test's own claim"
     )]
+    #![allow(
+        clippy::panic,
+        reason = "a real render that produced no sheet is a failed arrangement, not a result"
+    )]
 
     use rstest::rstest;
 
@@ -346,8 +426,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        COLS, Duration, StripStatus, Strips, THUMB_W, VideoFacts, geometry_of, parse_sidecar,
-        read_sidecar, strip_interval, thumb_count,
+        COLS, Duration, Geometry, StripStatus, Strips, THUMB_W, VideoFacts, geometry_of,
+        jpeg_size_of, parse_sidecar, read_sidecar, render, strip_interval, thumb_count,
     };
 
     fn facts(duration_s: f64) -> VideoFacts {
@@ -430,7 +510,114 @@ mod tests {
     }
 
     #[rstest]
-    #[test]
+    #[rstest]
+    #[tokio::test]
+    async fn a_real_portrait_render_reports_the_cell_height_the_sheet_actually_has() {
+        // Given a portrait file and a probe that read no dimensions from it — the case the
+        // probe's 16:9 fallback gets wrong — rendered with the real ffmpeg.
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test/fixtures/portrait.mp4"
+            ),
+            dir.path().join("media/p.mp4"),
+        )
+        .expect("copy");
+        let video = VideoFacts {
+            duration_s: 2.0,
+            height_px: 0,
+            width_px: 0,
+        };
+
+        // When the sheet is rendered.
+        let geometry = match render(dir.path(), "media/p.mp4", None, video).await {
+            StripStatus::Done(geometry) => geometry,
+            status => panic!("the real render did not produce a sheet: {status:?}"),
+        };
+
+        // Then the cell height is the sheet's own — 284 for a 720×1280 file at 160 wide —
+        // not the probe's fallback of 90.
+        assert_eq!(geometry.h, 284);
+        // And the sidecar beside it carries the same height.
+        assert_eq!(
+            read_sidecar(&dir.path().join("media/p.mp4-strip.json")).await,
+            Some(geometry)
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_stale_sidecar_that_contradicts_its_sheet_is_not_trusted() {
+        // Given a sheet of 160×284 cells (the portrait fixture rendered for real) with a
+        // sidecar from an earlier render that claims 160×90 cells.
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test/fixtures/portrait.mp4"
+            ),
+            dir.path().join("media/p.mp4"),
+        )
+        .expect("copy");
+        let facts = VideoFacts {
+            duration_s: 2.0,
+            height_px: 1280,
+            width_px: 720,
+        };
+        let true_geometry = match render(dir.path(), "media/p.mp4", None, facts).await {
+            StripStatus::Done(geometry) => geometry,
+            status => panic!("the real render did not produce a sheet: {status:?}"),
+        };
+        let stale = Geometry {
+            h: 90,
+            ..true_geometry
+        };
+        std::fs::write(
+            dir.path().join("media/p.mp4-strip.json"),
+            serde_json::to_string(&stale).expect("json"),
+        )
+        .expect("write");
+        let strips = Strips::default();
+
+        // When the sheet is looked up by path.
+        let status = strips.lookup(dir.path(), "media/p.mp4").await;
+
+        // Then it is none — the sidecar is not the sheet — so the next import renders again.
+        assert_eq!(status, StripStatus::None);
+    }
+
+    #[rstest]
+    fn jpeg_size_reads_the_frame_header_of_a_real_sheet() {
+        // Given the portrait sheet fixture: 10×2 cells of 160×284, so 1600×568.
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/fixtures/sheet-portrait-10x2.jpg"
+        ))
+        .expect("read");
+
+        // When its size is read from the marker walk.
+        let size = jpeg_size_of(&bytes);
+
+        // Then it is the sheet's pixel size.
+        assert_eq!(size, Some((1600, 568)));
+    }
+
+    #[rstest]
+    fn jpeg_size_refuses_what_is_not_a_jpeg() {
+        // Given bytes with no JPEG start marker.
+        let bytes = b"not a jpeg at all";
+
+        // When its size is read.
+        let size = jpeg_size_of(bytes);
+
+        // Then there is none.
+        assert_eq!(size, None);
+    }
+
+    #[rstest]
     fn thumb_height_falls_back_to_sixteen_nine_for_an_unknown_stream() {
         // Given a probe that reported no dimensions.
         let video = VideoFacts {
@@ -479,14 +666,22 @@ mod tests {
     }
 
     #[rstest]
-    #[rstest]
     #[tokio::test]
     async fn lookup_falls_back_to_the_sidecar_of_a_previous_process() {
-        // Given a sheet a previous process rendered, so the table is empty.
+        // Given a sheet a previous process rendered, so the table is empty: the 10×2
+        // fixture of 160×90 cells and the sidecar that describes it.
         let dir = tempfile::tempdir().expect("tempdir");
         let strips = Strips::default();
         let geometry = geometry_of(facts(6.0));
         std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test/fixtures/sheet-10x2.jpg"
+            ),
+            dir.path().join("media/clip.mp4-strip.jpg"),
+        )
+        .expect("copy sheet");
         std::fs::write(
             dir.path().join("media/clip.mp4-strip.json"),
             serde_json::to_string(&geometry).expect("json"),
@@ -516,13 +711,21 @@ mod tests {
     }
 
     /// A directory holding a fake `ffmpeg`: a shell script that records it ran and writes a
-    /// tiny black JPEG to the path in its last argument, so a render ends with a sheet.
+    /// REAL sheet — the 10×2 fixture of 160×90 cells, the geometry a six-second file renders
+    /// — to the path in its last argument. The render reads the cell height from the sheet
+    /// it produced, so a stand-in has to produce a real JPEG.
     fn fake_ffmpeg() -> (tempfile::TempDir, std::ffi::OsString) {
         let dir = tempfile::tempdir().expect("tempdir");
         let script = dir.path().join("ffmpeg");
+        let sheet = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/fixtures/sheet-10x2.jpg"
+        );
         std::fs::write(
             &script,
-            "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\nfor last; do :; done\nprintf 'JPEG' > \"$last\"\n",
+            format!(
+                "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\nfor last; do :; done\ncp \"{sheet}\" \"$last\"\n"
+            ),
         )
         .expect("write fake");
         let mut mode = std::fs::metadata(&script).expect("metadata").permissions();

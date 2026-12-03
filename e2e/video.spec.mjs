@@ -12,6 +12,10 @@ const PORTRAIT = { name: 'portrait.mp4', mimeType: 'video/mp4', buffer: readFile
 // shape the server renders (160 wide, 120 thumbs at most). Seeded beside a video, it lets the
 // hover card be tested without a render.
 const SHEET = { name: 'six-seconds.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-10x2.jpg', import.meta.url)) };
+// A portrait video's sheet: 10 × 2 cells of 160×284 — the 720×1280 fixture's own aspect at the
+// sheet's width. The card must take THIS aspect, never a landscape cell's.
+const SHEET_PORTRAIT = { name: 'portrait.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-portrait-10x2.jpg', import.meta.url)) };
+const SHEET_PORTRAIT_FIELDS = { strip: 'media/portrait.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 4, stripW: 160, stripH: 284 };
 // The sheet's geometry as the server writes it for a 6 s file at 0.5 s per thumb.
 const SHEET_FIELDS = { strip: 'media/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
@@ -1000,6 +1004,79 @@ test('a board with a seeded sheet loads with the card ready and no poll', async 
 // sheet can ever render, so the one test that needs a real render is skipped, by name.
 const FFMPEG = (() => { try { return execFileSync('which', ['ffmpeg'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
 
+test('a dropped portrait video gets a portrait sheet: the cell is the file\'s own aspect', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given a real PORTRAIT video dropped — the case a 16:9 cell gets wrong
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const { dropFiles, interactItem } = await import('./fixture.mjs');
+  await dropFiles(page, [PORTRAIT], { x: 200, y: 150 });
+  await page.waitForSelector('video');
+  const id = (await model(page)).id;
+  // When the background render has landed and the view has adopted it
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  // Then the item carries the SHEET's cell height — 284 for a 720×1280 file at 160 wide,
+  // read from the rendered JPEG, never the probe's 16:9 fallback of 90
+  const m = await model(page);
+  expect(m.stripCols).toBe(10);
+  expect(m.stripH).toBe(284);
+  // And the sheet on disk is whole rows of that cell
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const bytes = readFileSync(join(pinboard.root, m.strip));
+  let sof = -1;
+  for (let i = 2; i < bytes.length && sof < 0;) {
+    if (bytes[i] !== 0xFF) break;
+    const code = bytes[i + 1], len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (code >= 0xC0 && code <= 0xCF && code !== 0xC4 && code !== 0xC8) sof = i; else i += 2 + len;
+  }
+  const sheetH = (bytes[sof + 5] << 8) | bytes[sof + 6];
+  expect(sheetH).toBe(m.stripRows * 284);
+  // And the card shows a portrait cell: the video's own aspect, never a landscape one.
+  // The item is arranged to fit the 800px viewport (a 720×1280 import's band would be off
+  // screen) — arrangement, not the assertion; the card's shape comes from the sheet.
+  await page.evaluate((id) => {
+    const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === id);
+    it.w = 450; it.h = 800; it.y = 0; it.x = 200;
+    document.getElementById('app').__pinboard.host.emit('change');
+  }, id);
+  await interactItem(page, id);
+  const box = await strip(page).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(card(page)).toBeVisible();
+  const box2 = await card(page).boundingBox();
+  expect(Math.abs(box2.height / box2.width - 1280 / 720)).toBeLessThan(0.02);
+});
+
+test('a stale sidecar that contradicts its sheet is re-rendered, not trusted', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given a portrait video already in media/ with a REAL portrait sheet beside a sidecar
+  // from an earlier render that claims 16:9 cells — the stale cache a board can carry
+  const { writeFileSync, mkdirSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/portrait.mp4'), PORTRAIT.buffer);
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  const { dropFiles } = await import('./fixture.mjs');
+  // A first drop renders the real sheet; then the sidecar is replaced with a stale one
+  await dropFiles(page, [PORTRAIT], { x: 200, y: 150 });
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  const m = await model(page);
+  const sheetBytes = readFileSync(join(pinboard.root, m.strip));
+  writeFileSync(join(pinboard.root, 'media/portrait.mp4-strip.json'), JSON.stringify({ ...m, strip: undefined, cols: 10, rows: m.stripRows, interval: 500, count: m.stripCount, w: 160, h: 90 }));
+  // When the same file is dropped again — the de-dupe path, which trusts a sidecar
+  await dropFiles(page, [PORTRAIT], { x: 200, y: 600 });
+  // Then the stale sidecar is not what the board carries: the server found it contradicted
+  // the sheet, answered none, rendered again, and the item's cell height is the sheet's
+  await page.waitForFunction(() => {
+    const items = document.getElementById('app').__pinboard.store.tab.items.filter((i) => i.type === 'video');
+    return items.length === 2 && items[1].strip === items[0].strip && items[1].stripH === 284;
+  }, null, { timeout: 15000 });
+  // And the sheet itself was not touched — only the sidecar was wrong
+  expect(readFileSync(join(pinboard.root, m.strip)).equals(sheetBytes)).toBe(true);
+});
+
 test('a dropped video adopts the sheet the server renders in the background', async ({ page, pinboard }) => {
   test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
   // Given a real video dropped — the item is on the board at once, with the render off the
@@ -1052,6 +1129,31 @@ test('the card draws the sheet at its natural size, so a cell fills it', async (
   expect(facts.size).toBe('auto');
   expect(facts.w).toBe(160);
   expect(facts.h).toBe(90);
+});
+
+test('a portrait video shows a portrait card: the cell carries the video\'s own aspect', async ({ page, pinboard }) => {
+  // Given a portrait (720×1280) video whose sheet has 160×284 cells, with the band hovered
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/portrait.mp4'), PORTRAIT.buffer);
+  writeFileSync(join(pinboard.root, SHEET_PORTRAIT_FIELDS.strip), SHEET_PORTRAIT.buffer);
+  const { interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'media/portrait.mp4', x: 200, y: 150, w: 450, h: 800, rotation: 0, ...SHEET_PORTRAIT_FIELDS }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('video');
+  await interactItem(page, 'v1');
+  const box = await strip(page).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(card(page)).toBeVisible();
+  // When the card's box is read
+  const facts = await card(page).evaluate((el) => ({ w: el.offsetWidth, h: el.offsetHeight, video: document.querySelector('video').videoWidth + 'x' + document.querySelector('video').videoHeight }));
+  // Then the card is the cell's shape — 160 wide, 284 tall, the video's own 9:16 — never a
+  // landscape 16:9 cell stretched over a portrait frame
+  expect(facts.video).toBe('720x1280');
+  expect(facts.w).toBe(160);
+  expect(facts.h).toBe(284);
+  expect(Math.abs(facts.h / facts.w - 1280 / 720)).toBeLessThan(0.02);
 });
 
 test('at a zoomed-out camera the card stays centred on the cursor across the whole band', async ({ page, pinboard }) => {
