@@ -3,7 +3,7 @@
 // — nothing is shared, so the randomized order cannot matter, and nothing leaks on red.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -28,6 +28,27 @@ function rootWith(base, slug, names) {
 
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+// Resolve once `ps` lists `pid` with `marker` in its argv. A freshly spawned child can be
+// mid-exec when the sweep's one `ps` runs — listed, but without its argv — so a test that
+// sweeps the instant after spawn is racing the kernel. This waits on the condition the
+// sweep actually depends on, bounded, so the test asserts the sweep, not the spawn.
+function visibleToPs(pid, marker) {
+  const deadline = Date.now() + 10000;
+  return new Promise((resolve, reject) => {
+    const poll = () => {
+      let seen = false;
+      try {
+        const out = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        seen = out.split('\n').some((line) => { const m = line.trim().match(/^(\d+)\s+(.*)$/); return m && Number(m[1]) === pid && m[2].includes(marker); });
+      } catch { /* ps unavailable: let the sweep's own null path handle it */ }
+      if (seen) return resolve();
+      if (Date.now() > deadline) return reject(new Error(`ps never listed ${pid} with ${marker}`));
+      setTimeout(poll, 20);
+    };
+    poll();
+  });
 }
 
 test('scratchRoot is <tmpdir>/pinboard-e2e/<basename of the repo root> when git cannot name a worktree', (t) => {
@@ -86,6 +107,7 @@ test('clean kills a server whose argv names this root with -d and leaves a sibli
   // event: a killed-but-unreaped child still answers signal 0 and would read as alive.
   t.after(() => { for (const p of [stray, bystander]) { try { p.kill('SIGKILL'); } catch { /* already gone */ } } });
   const strayExited = new Promise((r) => stray.once('exit', r));
+  await visibleToPs(stray.pid, MARKER);
 
   // When the sweep runs, matching the marker as the binary name
   const result = clean('/nonexistent-repo', { root, processToken: MARKER });

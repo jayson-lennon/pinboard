@@ -26,13 +26,13 @@ import { bindBindings } from './keys.js';
 
 // An item record for each file that imported OK. A file no type wants, or that failed to
 // upload, is skipped. Items come back at the origin; the board places them.
-export async function importFiles(files) {
+export async function importFiles(files, put = upload) {
   const out = [];
   for (const file of files) {
     const type = forFile(file);
     if (!type) continue;
-    let src;
-    try { src = await upload(file); } catch { continue; }
+    // An upload that fails is reported by the caller (see importOne), so it propagates.
+    const src = await put(file);
     let size;
     try { size = await type.create(src); } catch { size = { w: 480, h: 320 }; }
     // The size the item is created at IS its import size: the one a corner-grip double-click
@@ -47,22 +47,49 @@ export async function importFiles(files) {
 // from `~`. Anything else is prose and is never sent to the server.
 const mightBePath = (text) => text.startsWith('/') || text.startsWith('~');
 
+// Import one file and place what it makes. The one place a file import is counted: begin()
+// is taken only after the registry has said a type wants the file, so a skipped file never
+// ticks the counter, and released in finally, so a failure can never leak a count. A
+// failure is a toast naming the file and the reason, never a silent skip.
+//
+// Dependencies are injected — the same seam startCapture uses — so the unit tier drives
+// this with fakes and no document.
+export async function importOne(file, { upload: put, importing, toast, add, at }) {
+  if (!forFile(file)) return;
+  const done = importing.begin();
+  try {
+    const items = await importFiles([file], put);
+    for (const it of items) add({ ...it }, at);
+  } catch (error) {
+    toast(`Couldn't import \`${file.name}\`: ${error?.message || error}`);
+  } finally {
+    done();
+  }
+}
+
 export function activate(host) {
   const picker = document.getElementById('file-input');
   const app = document.getElementById('app');
+  const importing = host.cell('importing');
 
   // Each file imports on its own (one upload, one item), then the board places it: at
   // the pointer for a drop, at the viewport centre for paste and the picker.
   async function addFiles(files, at) {
-    const add = host.cell('add');
     for (const f of files) {
-      const items = await importFiles([f]);
-      for (const it of items) add({ ...it }, at);
+      await importOne(f, { upload, importing, toast: (t) => host.toast(t), add: host.cell('add'), at });
     }
     host.emit('change');
   }
 
   // Place a file that is ALREADY in media/ (its `media/` path) as a new item at the viewport
+  // Run one download under the importing indicator: counted from before the first byte
+  // until the await settles, released in finally, so a failed fetch never leaks a count.
+  // The failure message is the caller's — each paste branch says what it could not fetch.
+  async function withImport(run) {
+    const done = importing.begin();
+    try { return await run(); } finally { done(); }
+  }
+
   // centre. `type` is the registry's choice when it already made one (the image in pasted
   // HTML); null asks `forFile` from the stored file's name, exactly as for a drop.
   // Returns the item the board placed — the object its `add` history entry closes over, which
@@ -123,7 +150,7 @@ export function activate(host) {
       if (!hit) return;                               // HTML with no image: not ours
       e.preventDefault();
       let src;
-      try { src = await importByUrl(hit.value); } catch { host.toast('Could not fetch image'); return; }
+      try { src = await withImport(() => importByUrl(hit.value)); } catch { host.toast('Could not fetch image'); return; }
       await place(hit.type, src);
       return;
     }
@@ -141,7 +168,7 @@ export function activate(host) {
     if (!mightBePath(path)) return;                   // not a path: leave it to the browser
     e.preventDefault();
     let src;
-    try { src = await importByPath(path); } catch { return; }   // missing file: nothing
+    try { src = await withImport(() => importByPath(path)); } catch { return; }   // missing file: nothing
     await place(null, src);
   }
 

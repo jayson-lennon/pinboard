@@ -45,6 +45,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 rstest = { workspace = true }
+sha2 = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

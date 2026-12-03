@@ -50,7 +50,11 @@ pub fn run(words: &[String]) -> ExitCode {
 
     init_logging(parsed.verbosity);
 
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+    // Multi-threaded on purpose. Handlers do file work, and a single-threaded runtime would
+    // park the one thread on a long read or hash — and with it the heartbeat's `/ping`,
+    // which the browser reads as "server offline". With a worker per core, a handler that
+    // blocks pins only its own worker; `lint-blocking-fs` keeps that from becoming a habit.
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     {

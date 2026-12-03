@@ -105,7 +105,7 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
     if q.job.is_some() {
         return capture::job_status(&state.jobs, &q);
     }
-    hash_lookup(&state, &q)
+    hash_lookup(&state, &q).await
 }
 
 /// `POST /import`: the Python's dispatch order.
@@ -125,7 +125,8 @@ async fn post_import(
         return import_url(&state, url).await;
     }
     let name = q.name.as_deref().unwrap_or("");
-    match write_media(&state.project, name, &body) {
+    // The body IS the dropped file and it is moved onto the blocking pool, not copied.
+    match write_media(&state.project, name, body.to_vec()).await {
         Some((path, bytes)) => written(&path, bytes),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
@@ -134,13 +135,13 @@ async fn post_import(
 
 /// `GET /import?hash=<sha256>`: the de-dupe lookup. A bad digest is 400; a miss is 200 with
 /// a null path, never a 404 — Chromium logs every 404 as a console error, and a first-time
-/// import is always a miss.
-fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
+/// import is always a miss. The scan itself is off the request thread (see `find_by_hash`).
+async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
     if !is_sha256(&digest) {
         return error(StatusCode::BAD_REQUEST, "bad hash", None);
     }
-    let path = find_by_hash(&state.project, &digest);
+    let path = find_by_hash(&state.project, &digest).await;
     axum::Json(serde_json::json!({ "path": path })).into_response()
 }
 
@@ -168,16 +169,25 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
     if !meta.is_file() {
         return error(StatusCode::BAD_REQUEST, "not a regular file", None);
     }
-    let Ok(data) = tokio::fs::read(&full).await else {
+    // A pasted path can be any size of file; the read is a whole-file blocking read and
+    // belongs on the pool, not on a worker. The name is taken first: the closure consumes
+    // the path.
+    let name = data_name(&full);
+    let read = tokio::task::spawn_blocking(move || std::fs::read(&full)).await;
+    let Ok(Ok(data)) = read else {
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
-    let name = full
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    match write_media(&state.project, &name, &data) {
+    match write_media(&state.project, &name, data).await {
         Some((path, bytes)) => written(&path, bytes),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
+}
+
+/// The pasted path's file name — what the file is called under media/. Read before the path
+/// is moved into the blocking closure, since the closure consumes it.
+fn data_name(full: &std::path::Path) -> String {
+    full.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 /// `os.path.expanduser` for a leading `~`: the home directory replaces it. No `~user`
@@ -221,7 +231,7 @@ async fn import_url(state: &ImportState, url: &str) -> Response {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image", None);
     }
     let name = url_filename(url, &ctype, None);
-    match write_media(&state.project, &name, &data) {
+    match write_media(&state.project, &name, data).await {
         Some((path, bytes)) => written(&path, bytes),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
