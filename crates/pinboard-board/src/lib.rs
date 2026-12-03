@@ -17,6 +17,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use pinboard_host::{Project, SliceHost, json_error};
 use std::io::Write as _;
+use tracing::instrument;
 
 /// The slice's handler state.
 #[derive(Clone)]
@@ -37,6 +38,11 @@ pub fn activate(host: &mut SliceHost) {
 }
 
 /// `POST /save`: validate, write atomically, answer `{"ok": true}`.
+///
+/// One `debug` line with the board's size and how long the write took. Debug, not info:
+/// the client debounces, but a drag still saves on every settle, and a default log full of
+/// saves would bury everything else. The body is never logged — it is the user's board.
+#[instrument(level = "debug", skip_all)]
 async fn save(State(state): State<BoardState>, body: Body) -> Response {
     // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
     // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
@@ -44,6 +50,7 @@ async fn save(State(state): State<BoardState>, body: Body) -> Response {
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
         Err(error) => {
+            tracing::debug!(%error, "body could not be read");
             return json_error(
                 StatusCode::BAD_REQUEST,
                 &serde_json::json!({ "error": "could not read the body", "detail": error.to_string() }),
@@ -52,15 +59,25 @@ async fn save(State(state): State<BoardState>, body: Body) -> Response {
     };
     // Any JSON is accepted; the server never reads the board, it only keeps it.
     if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+        tracing::debug!(bytes = bytes.len(), "not JSON; refused");
         return json_error(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "invalid JSON" }),
         );
     }
     let project = state.project.clone();
+    let size = bytes.len();
+    let before = std::time::Instant::now();
     let write = tokio::task::spawn_blocking(move || write_board_atomically(&project, &bytes));
     match write.await {
-        Ok(Ok(())) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok(Ok(())) => {
+            tracing::debug!(
+                bytes = size,
+                elapsed_ms = before.elapsed().as_millis() as u64,
+                "board.json written",
+            );
+            axum::Json(serde_json::json!({ "ok": true })).into_response()
+        }
         Ok(Err(error)) => json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &serde_json::json!({ "error": "could not write board.json", "detail": error.to_string() }),

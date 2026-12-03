@@ -26,6 +26,7 @@ use axum::response::IntoResponse as _;
 use axum::response::Response;
 use pinboard_host::{Project, json_error, write_media_exact};
 use serde_json::json;
+use tracing::Instrument as _;
 
 pub use options::{default_capture, load_capture_options, resolve_chromium};
 pub use probe::{Kind, probe};
@@ -157,28 +158,54 @@ pub fn start_job(state: &crate::ImportState, q: &ImportQuery) -> Response {
     let task_log = logged.clone();
     let task_url = url.clone();
     let task_id = id.clone();
-    tokio::spawn(async move {
-        let job = run_job(
-            &task_log,
-            &project,
-            runner.as_ref(),
-            &task_url,
-            name.as_deref(),
-            scripts,
-        )
-        .await;
-        jobs.finish(&task_id, job);
-    });
+    // The job's own span, named for the job, so every phase line beneath it prints under
+    // one heading at -v. It is detached from the request's span on purpose: the request
+    // ends at the 200, and the work outlives it.
+    let job_span = tracing::debug_span!(
+        target: "pinboard_import::capture::job",
+        parent: None,
+        "capture job",
+        job = logged.id(),
+        url,
+        name = name.as_deref().unwrap_or(""),
+        scripts,
+    );
+    tokio::spawn(
+        async move {
+            let job = run_job(
+                &task_log,
+                &project,
+                runner.as_ref(),
+                &task_url,
+                name.as_deref(),
+                scripts,
+            )
+            .await;
+            jobs.finish(&task_id, job);
+        }
+        .instrument(job_span),
+    );
     tracing::info!(job = logged.id(), url, "capture start");
     axum::Json(json!({ "job": id })).into_response()
 }
 
 /// `GET /import?job=<id>`: what became of it. A finished job is answered once, then 404.
-pub fn job_status(jobs: &Arc<Jobs>, q: &ImportQuery) -> Response {
+/// Also the `"status"` the reply carries, for the caller's log line.
+pub fn job_status(jobs: &Arc<Jobs>, q: &ImportQuery) -> (Response, &'static str) {
     let id = q.job.as_deref().unwrap_or("").trim();
     match jobs.take(id) {
-        Some(job) => axum::Json(job.to_json()).into_response(),
-        None => json_error(StatusCode::NOT_FOUND, &json!({ "error": "unknown job" })),
+        Some(job) => {
+            let status = match &job {
+                Job::Running => "running",
+                Job::Done { .. } => "done",
+                Job::Error(_) => "error",
+            };
+            (axum::Json(job.to_json()).into_response(), status)
+        }
+        None => (
+            json_error(StatusCode::NOT_FOUND, &json!({ "error": "unknown job" })),
+            "unknown",
+        ),
     }
 }
 
@@ -268,7 +295,19 @@ async fn run_job_inner(
                 scripts = if block_scripts { "blocked" } else { "kept" },
                 "capture running single-file"
             );
+            tracing::debug!(
+                job = log.id(),
+                chromium = executable.as_deref().unwrap_or(""),
+                "single-file starting",
+            );
+            let before = std::time::Instant::now();
             let html = runner.capture(url, &opts, executable.as_deref()).await?;
+            tracing::debug!(
+                job = log.id(),
+                bytes = html.len(),
+                elapsed_ms = before.elapsed().as_millis() as u64,
+                "single-file returned",
+            );
             if html.trim().is_empty() {
                 return Err("empty capture".into());
             }

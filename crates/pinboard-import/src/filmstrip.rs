@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tracing::instrument;
 
 /// How wide every thumbnail is, in pixels. YouTube's width, and the width the hover card
 /// shows: a sheet is stored per video, so the width is a real trade against disk.
@@ -62,7 +63,7 @@ pub struct Geometry {
     pub cols: u32,
     /// Rows in the sheet, rounded up so every thumbnail has a cell.
     pub rows: u32,
-    /// Seconds between two thumbnails.
+    /// Milliseconds between two thumbnails — the unit the client's player steps in.
     pub interval: u64,
     /// Thumbnails the sheet holds — the player clamps its index to this.
     pub count: u32,
@@ -113,11 +114,22 @@ impl Strips {
         video: VideoFacts,
     ) {
         let mut table = self.lock();
-        if matches!(
-            table.get(media_path),
-            Some(StripStatus::Running | StripStatus::Done(_))
-        ) {
-            return;
+        match table.get(media_path) {
+            Some(StripStatus::Running) => {
+                tracing::debug!(
+                    media = media_path,
+                    "sheet already rendering; not started again"
+                );
+                return;
+            }
+            Some(StripStatus::Done(_)) => {
+                tracing::debug!(
+                    media = media_path,
+                    "sheet already rendered; not started again"
+                );
+                return;
+            }
+            _ => {}
         }
         table.insert(media_path.to_owned(), StripStatus::Running);
         drop(table);
@@ -125,6 +137,10 @@ impl Strips {
         let root = root.to_path_buf();
         let media_path = media_path.to_owned();
         let tool_path = tool_path.map(OsStr::to_os_string);
+        tracing::debug!(
+            media = media_path,
+            "thumbnail render started in the background"
+        );
         tokio::spawn(async move {
             let status = render(&root, &media_path, tool_path.as_deref(), video).await;
             strips.lock().insert(media_path, status);
@@ -227,6 +243,7 @@ pub fn parse_sidecar(text: &str) -> Option<Geometry> {
 /// `Some` with the sheet's geometry once the JPEG and its sidecar are on disk. Every failure
 /// is `None` with one warning — the tool absent, the spawn refused, the render timing out or
 /// exiting non-zero, the sheet missing afterwards. Nothing here fails an import.
+#[instrument(level = "debug", skip_all, fields(media = media_path))]
 pub async fn render(
     root: &Path,
     media_path: &str,
@@ -239,6 +256,15 @@ pub async fn render(
         return StripStatus::None;
     };
     let sheet = sheet_path(root, media_path);
+    tracing::debug!(
+        ffmpeg = %bin.display(),
+        duration_s = video.duration_s,
+        interval_ms = geometry.interval,
+        cols = geometry.cols,
+        rows = geometry.rows,
+        "rendering the sheet",
+    );
+    let before = std::time::Instant::now();
     if !run_ffmpeg(&bin, &file, &geometry, &sheet).await {
         return StripStatus::None;
     }
@@ -258,6 +284,7 @@ pub async fn render(
     tracing::info!(
         media = media_path,
         thumbs = geometry.count,
+        elapsed_ms = before.elapsed().as_millis() as u64,
         "thumbnail sheet rendered"
     );
     StripStatus::Done(geometry)

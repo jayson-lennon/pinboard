@@ -17,11 +17,18 @@
 //! Every function here runs its file work on the blocking pool: the public functions are
 //! `async` and thin, and the `*_blocking` bodies they hop to are synchronous so the tests
 //! can call them without a runtime.
+//!
+//! Logging: each public function is one `debug` span carrying its arguments (never the
+//! bytes), and each `*_blocking` body emits its outcome as one event inside that span — the
+//! path it chose, the collision it stepped around, the hash hit or miss. A span does not
+//! follow a future across `spawn_blocking`, so the body logs through `in_scope` on the
+//! span the caller entered.
 
 use std::io::Write as _;
 use std::path::Path;
 
 use regex::Regex;
+use tracing::instrument;
 
 use crate::project::Project;
 
@@ -55,18 +62,25 @@ pub fn sanitize(name: &str) -> Option<String> {
 /// The write runs on the blocking pool: a dropped file is hundreds of megabytes and the
 /// request thread must stay free to answer the heartbeat. The closure owns everything it
 /// touches — `Project` is a `PathBuf` inside, cheap to clone — so it is `'static`.
+#[instrument(level = "debug", skip_all, fields(bytes = data.len()))]
 pub async fn write_media(project: &Project, name: &str, data: Vec<u8>) -> Option<(String, usize)> {
+    let span = tracing::Span::current();
     let project = project.clone();
     let name = name.to_owned();
-    tokio::task::spawn_blocking(move || write_media_blocking(&project, &name, &data))
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || {
+        span.in_scope(|| write_media_blocking(&project, &name, &data))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The body of [`write_media`], synchronous and runtime-free.
 fn write_media_blocking(project: &Project, name: &str, data: &[u8]) -> Option<(String, usize)> {
-    let name = sanitize(name)?;
+    let Some(name) = sanitize(name) else {
+        tracing::debug!("name sanitises to nothing; nothing written");
+        return None;
+    };
     std::fs::create_dir_all(project.media()).ok()?;
     let (stem, ext) = split_ext(&name);
     let mut candidate = project.media().join(&name);
@@ -75,26 +89,36 @@ fn write_media_blocking(project: &Project, name: &str, data: &[u8]) -> Option<(S
         candidate = project.media().join(format!("{stem} ({i}){ext}"));
         i += 1;
     }
+    let written = relative(project, &candidate);
+    if i > 1 {
+        tracing::debug!(path = %written, attempts = i - 1, "name taken; stepped to the next free one");
+    }
+    let before = std::time::Instant::now();
     std::fs::write(&candidate, data).ok()?;
+    tracing::debug!(path = %written, bytes = data.len(), elapsed_ms = before.elapsed().as_millis() as u64, "media written");
     record_written(project, &candidate, data);
-    Some((relative(project, &candidate), data.len()))
+    Some((written, data.len()))
 }
 
 /// Write `data` to `media/<name>` under that exact name, overwriting, through a temp file
 /// and a rename with an fsync. `None` when the name sanitises to nothing.
 ///
 /// On the blocking pool like [`write_media`]; the fsync alone can be tens of milliseconds.
+#[instrument(level = "debug", skip_all, fields(bytes = data.len()))]
 pub async fn write_media_exact(
     project: &Project,
     name: &str,
     data: Vec<u8>,
 ) -> Option<(String, usize)> {
+    let span = tracing::Span::current();
     let project = project.clone();
     let name = name.to_owned();
-    tokio::task::spawn_blocking(move || write_media_exact_blocking(&project, &name, &data))
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || {
+        span.in_scope(|| write_media_exact_blocking(&project, &name, &data))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The body of [`write_media_exact`], synchronous and runtime-free.
@@ -103,19 +127,32 @@ fn write_media_exact_blocking(
     name: &str,
     data: &[u8],
 ) -> Option<(String, usize)> {
-    let name = sanitize(name)?;
+    let Some(name) = sanitize(name) else {
+        tracing::debug!("name sanitises to nothing; nothing written");
+        return None;
+    };
     std::fs::create_dir_all(project.media()).ok()?;
     let final_path = project.media().join(&name);
+    let target = relative(project, &final_path);
+    let replacing = final_path.exists();
     let mut tmp = tempfile::Builder::new()
         .prefix(".media.")
         .suffix(".tmp")
         .tempfile_in(project.media())
         .ok()?;
+    let before = std::time::Instant::now();
     tmp.write_all(data).ok()?;
     tmp.as_file().sync_all().ok()?;
     tmp.persist(&final_path).ok()?;
+    tracing::debug!(
+        path = %target,
+        bytes = data.len(),
+        replacing,
+        elapsed_ms = before.elapsed().as_millis() as u64,
+        "media written atomically",
+    );
     record_written(project, &final_path, data);
-    Some((relative(project, &final_path), data.len()))
+    Some((target, data.len()))
 }
 
 /// Note a just-written file in the hash index, so the next lookup finds it without reading
@@ -151,13 +188,30 @@ fn relative(project: &Project, path: &Path) -> String {
 ///
 /// On the blocking pool: a new file is always a miss, so the scan reads and hashes every
 /// file in the show — seconds per gigabyte — and the request thread must not wait on it.
+#[instrument(
+    level = "debug",
+    skip_all,
+    fields(digest = &digest.chars().take(12).collect::<String>(), hit = tracing::field::Empty)
+)]
 pub async fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
+    let span = tracing::Span::current();
     let project = project.clone();
     let digest = digest.to_owned();
-    tokio::task::spawn_blocking(move || find_by_hash_blocking(&project, &digest))
-        .await
-        .ok()
-        .flatten()
+    let before = std::time::Instant::now();
+    let inner = span.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        inner.in_scope(|| find_by_hash_blocking(&project, &digest))
+    })
+    .await
+    .ok()
+    .flatten();
+    let elapsed = before.elapsed();
+    span.record("hit", found.is_some());
+    match &found {
+        Some(path) => tracing::debug!(path, elapsed_ms = elapsed.as_millis() as u64, "de-dupe hit"),
+        None => tracing::debug!(elapsed_ms = elapsed.as_millis() as u64, "de-dupe miss"),
+    }
+    found
 }
 
 /// The body of [`find_by_hash`], synchronous and runtime-free: one call into the index.

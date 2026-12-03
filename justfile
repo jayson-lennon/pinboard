@@ -26,6 +26,19 @@ serve DIR="." PORT="8765": build
     mkdir -p '{{DIR}}'
     cd '{{DIR}}' && exec "$bin" {{PORT}}
 
+# The same server at -v: one line per request without the poll spam, and beneath each one
+# the span tree of what it did — the media write, the de-dupe lookup, the probe, the
+# thumbnail render. The way to watch the backend while using the board. `-vv` adds the
+# polls; `RUST_LOG=…` overrides both (the binary reads it verbatim).
+[doc("Build if needed, then serve DIR at PORT with debug logging: what the server does per request, without the poll spam. Pass V=2 for trace.")]
+serve-debug DIR="." PORT="8765" V="1": build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin="{{ absolute_path('target/debug/pinboard') }}"
+    flags="$(printf 'v%.0s' $(seq 1 '{{V}}'))"
+    mkdir -p '{{DIR}}'
+    cd '{{DIR}}' && exec "$bin" {{PORT}} "-$flags"
+
 # ---- lint ----
 
 [doc("The static guards: slice architecture and test shape. Zero errors, zero warnings.")]

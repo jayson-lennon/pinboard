@@ -15,6 +15,11 @@
 //! | POST   | (otherwise)              | an upload: the body is the bytes          |
 //!
 //! Every writer lands in `media/` through the host's writers, never anywhere else.
+//!
+//! Logging: each handler is one `debug` span naming the branch it took and what the branch
+//! produced — the path written, the bytes, whether a file was already in the show. The
+//! de-dupe lookup and the thumbnail-sheet start log beneath it. A status poll logs one
+//! `trace` line with its answer, so at -vv a capture can be watched as the client sees it.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -33,6 +38,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use pinboard_host::{Project, SliceHost, find_by_hash, json_error, write_media};
 use serde::Deserialize;
+use tracing::instrument;
 
 /// The slice's handler state: the project, the job table, the capture runner, the
 /// thumbnail-sheet table, and where the server looks for `ffprobe` and `ffmpeg`.
@@ -53,8 +59,10 @@ impl ImportState {
     /// What `ffprobe` learned about a video file just landed in `media/` — `None` for
     /// anything else, or when it cannot answer. One place decides what a "video file" is:
     /// by extension, the same way the front end's registry matches one.
+    #[instrument(level = "debug", skip_all)]
     async fn video_of(&self, path: &str) -> Option<probe::VideoStream> {
         if !is_video_file(path) {
+            tracing::debug!("not a video extension; no probe");
             return None;
         }
         let file = self.project.root().join(path);
@@ -66,6 +74,7 @@ impl ImportState {
     /// The sheet is rendered off the request's path, so this answers at once. A file with no
     /// duration to spread thumbnails over gets no sheet and no job: there is nothing to
     /// render, and the reply must not promise one.
+    #[instrument(level = "debug", skip_all)]
     async fn start_strip(
         &self,
         path: &str,
@@ -75,11 +84,16 @@ impl ImportState {
             return None;
         }
         let Some(video) = video.filter(|v| v.duration_s.is_some()) else {
+            tracing::debug!("no duration to spread thumbnails over; no sheet");
             return Some(serde_json::json!({ "status": "none" }));
         };
         if let filmstrip::StripStatus::Done(geometry) =
             self.strips.lookup(self.project.root(), path).await
         {
+            tracing::debug!(
+                thumbs = geometry.count,
+                "sheet already rendered; reusing it"
+            );
             return Some(strip_done(path, &geometry));
         }
         self.strips.start(
@@ -222,11 +236,17 @@ fn add_rate(body: &mut serde_json::Map<String, serde_json::Value>, fps: Option<p
 /// `GET /import`: the hash lookup, or a job's status when `job` is present. Never reads a
 /// body — a POST with an empty body sends no `Content-Length` and would deadlock on one.
 async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuery>) -> Response {
-    if q.job.is_some() {
-        return capture::job_status(&state.jobs, &q);
+    // The status reads are polls (their access-log line is trace), so their one line of
+    // substance is trace too: at -vv a capture can be followed as the client sees it.
+    if let Some(job) = &q.job {
+        let (response, status) = capture::job_status(&state.jobs, &q);
+        tracing::trace!(job = job.trim(), status, "job status");
+        return response;
     }
     if let Some(path) = &q.strip {
-        return strip_status(&state, path).await;
+        let (response, status) = strip_status(&state, path).await;
+        tracing::trace!(strip = path, status, "strip status");
+        return response;
     }
     hash_lookup(&state, &q).await
 }
@@ -235,22 +255,31 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
 /// path and never by a job id, so a reload, a remount, or a second drop of the same file all
 /// learn it the same way. A path that is not a video in `media/` is `none`, never an error:
 /// the client stops asking, exactly as it does for a render that failed.
-async fn strip_status(state: &ImportState, path: &str) -> Response {
+/// Also the `"status"` the reply carries, for the log line.
+async fn strip_status(state: &ImportState, path: &str) -> (Response, &'static str) {
     let inside_media = path.starts_with("media/") && !path.contains("..");
     let status = if inside_media && is_video_file(path) {
         state.strips.lookup(state.project.root(), path).await
     } else {
         filmstrip::StripStatus::None
     };
-    let strip = match status {
-        filmstrip::StripStatus::Running => serde_json::json!({ "status": "running" }),
-        filmstrip::StripStatus::Done(geometry) => strip_done(path, &geometry),
-        filmstrip::StripStatus::None => serde_json::json!({ "status": "none" }),
+    let (strip, status) = match status {
+        filmstrip::StripStatus::Running => (serde_json::json!({ "status": "running" }), "running"),
+        filmstrip::StripStatus::Done(geometry) => (strip_done(path, &geometry), "done"),
+        filmstrip::StripStatus::None => (serde_json::json!({ "status": "none" }), "none"),
     };
-    axum::Json(serde_json::json!({ "strip": strip })).into_response()
+    (
+        axum::Json(serde_json::json!({ "strip": strip })).into_response(),
+        status,
+    )
 }
 
 /// `POST /import`: the Python's dispatch order.
+#[instrument(
+    level = "debug",
+    skip_all,
+    fields(body_bytes = body.len(), by = tracing::field::Empty)
+)]
 async fn post_import(
     State(state): State<ImportState>,
     Query(q): Query<ImportQuery>,
@@ -258,15 +287,23 @@ async fn post_import(
 ) -> Response {
     // The hash on a POST is ignored: a POST is an upload.
     if let Some(path) = &q.path {
+        tracing::Span::current().record("by", "path");
+        tracing::debug!("import by path");
         return import_path(&state, path).await;
     }
     if q.url.is_some() && q.job.is_some() {
+        tracing::Span::current().record("by", "capture job");
+        tracing::debug!("import by capture job");
         return capture::start_job(&state, &q);
     }
     if let Some(url) = &q.url {
+        tracing::Span::current().record("by", "image url");
+        tracing::debug!("import by image url");
         return import_url(&state, url).await;
     }
     let name = q.name.as_deref().unwrap_or("");
+    tracing::Span::current().record("by", "upload");
+    tracing::debug!(name, "import by upload");
     // The body IS the dropped file and it is moved onto the blocking pool, not copied.
     match write_media(&state.project, name, body.to_vec()).await {
         Some((path, bytes)) => written_with_strip(&state, &path, bytes).await,
@@ -282,9 +319,11 @@ async fn post_import(
 /// A hit carries the file's frame rate and the state of its thumbnail sheet too, exactly as
 /// a fresh upload would: the client never uploads the bytes again for a file already in
 /// `media/`, so this reply is the only place a second drop of the same video can learn them.
+#[instrument(level = "debug", skip_all)]
 async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
     if !is_sha256(&digest) {
+        tracing::debug!("not a sha256 digest");
         return error(StatusCode::BAD_REQUEST, "bad hash", None);
     }
     let Some(path) = find_by_hash(&state.project, &digest).await else {
@@ -310,21 +349,26 @@ fn is_sha256(digest: &str) -> bool {
 /// which the browser cannot read. Only a regular file is taken: a missing path is 404 and
 /// anything else — a directory, a relative path — is 400, so the browser treats a failed
 /// path as plain text and never shows an item for it. A leading `~` expands.
+#[instrument(level = "debug", skip_all)]
 async fn import_path(state: &ImportState, path: &str) -> Response {
     if path.is_empty() {
         return error(StatusCode::BAD_REQUEST, "missing path", None);
     }
     let full = expand_user(path, std::env::var("HOME").ok().as_deref());
     if !full.is_absolute() {
+        tracing::debug!("relative path refused");
         return error(StatusCode::BAD_REQUEST, "path must be absolute", None);
     }
     // stat, not read: a directory answers 400 before any bytes are touched.
     let Ok(meta) = tokio::fs::metadata(&full).await else {
+        tracing::debug!(path = %full.display(), "no such file");
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
     if !meta.is_file() {
+        tracing::debug!(path = %full.display(), "not a regular file");
         return error(StatusCode::BAD_REQUEST, "not a regular file", None);
     }
+    tracing::debug!(path = %full.display(), bytes = meta.len(), "reading local file");
     // A pasted path can be any size of file; the read is a whole-file blocking read and
     // belongs on the pool, not on a worker. The name is taken first: the closure consumes
     // the path.
@@ -341,6 +385,7 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
 
 /// The reply for a file just landed in `media/`: its rate and, for a video, where its
 /// thumbnail sheet stands. The sheet's render is started here and runs off the request.
+#[instrument(level = "debug", skip_all)]
 async fn written_with_strip(state: &ImportState, path: &str, bytes: usize) -> Response {
     let video = state.video_of(path).await;
     let strip = state.start_strip(path, video).await;
@@ -383,8 +428,10 @@ pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10
 /// never needs the network again. Only http(s) is fetched, only an image reply is kept, and
 /// the reply's status is the Python's: 400 for a scheme, 415 for a non-image, 502 for a
 /// fetch that failed (with the status or the error as `detail`), 413 over the limit.
+#[instrument(level = "debug", skip_all)]
 async fn import_url(state: &ImportState, url: &str) -> Response {
     if !is_http(url) {
+        tracing::debug!("not http(s); not fetched");
         return error(StatusCode::BAD_REQUEST, "unsupported scheme", None);
     }
     let (ctype, data) = match fetch::fetch(url, "image/*").await.into_image_result() {
@@ -392,6 +439,7 @@ async fn import_url(state: &ImportState, url: &str) -> Response {
         Err((status, body)) => return json_error(status, &body),
     };
     if !ctype.starts_with("image/") {
+        tracing::debug!(%ctype, "reply is not an image; dropped");
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image", None);
     }
     let name = url_filename(url, &ctype, None);

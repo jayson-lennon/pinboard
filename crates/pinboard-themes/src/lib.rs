@@ -19,6 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use pinboard_host::{Project, SliceHost};
 use serde::Serialize;
+use tracing::instrument;
 
 /// The slice's handler state.
 #[derive(Clone)]
@@ -49,6 +50,7 @@ pub struct Theme {
     pub palette: Option<String>,
 }
 
+#[instrument(level = "debug", skip_all)]
 async fn list_themes(State(state): State<ThemesState>) -> Response {
     // The listing reads the disk: one read_dir and a few stats per entry. One hop to the
     // blocking pool for the whole listing, rather than a pool round-trip per stat — the
@@ -57,6 +59,15 @@ async fn list_themes(State(state): State<ThemesState>) -> Response {
     let themes = tokio::task::spawn_blocking(move || listing(&project))
         .await
         .unwrap_or_default();
+    tracing::debug!(
+        count = themes.len(),
+        ids = %themes
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
+        "themes listed",
+    );
     (
         StatusCode::OK,
         axum::Json(serde_json::json!({ "themes": themes })),

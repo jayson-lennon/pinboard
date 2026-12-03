@@ -83,8 +83,19 @@ impl Stamp {
 /// one is too — the caller is told it was `dirty` so the first scan rewrites it.
 pub fn load(project: &Project) -> (Index, bool) {
     let path = project.hash_index();
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return (Index::default(), true);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A first lookup in a project, or a deleted cache: the scan that follows
+            // hashes everything once and writes it. Worth a line — it explains why the
+            // first de-dupe lookup of a session is the slow one.
+            tracing::debug!("no hash index yet; this lookup hashes every file in media/");
+            return (Index::default(), true);
+        }
+        Err(error) => {
+            tracing::debug!(%error, path = %path.display(), "hash index unreadable; rebuilding");
+            return (Index::default(), true);
+        }
     };
     match serde_json::from_str::<Index>(&text) {
         Ok(index) => (index, false),
@@ -164,6 +175,13 @@ pub fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
     // with nothing else touched leaves the index otherwise identical, and its stale entry
     // must still go.
     drop_missing(&mut index, &seen);
+    if dirty {
+        tracing::debug!(
+            files = seen.len(),
+            indexed = index.entries.len(),
+            "hash index changed; writing it back",
+        );
+    }
     save(project, &index);
     found
 }
@@ -231,8 +249,15 @@ fn hash_of(
         && entry.size == meta.len()
         && entry.mtime == stamp
     {
+        // Trace: a hit per file is the common case, and a dozen lines per lookup would
+        // bury the one that had to read.
+        tracing::trace!(name, "hash from index");
         return Some(entry.hash.clone());
     }
+    // The slow path — this is the read that costs. Debug, with the size, so a slow
+    // lookup's log shows exactly which file was hashed and why it was not cached.
+    let indexed = index.entries.contains_key(name);
+    let before = std::time::Instant::now();
     let data = std::fs::read(path).ok()?;
     let entry = Entry {
         hash: format!("{:x}", Sha256::digest(&data)),
@@ -242,6 +267,17 @@ fn hash_of(
     let hash = entry.hash.clone();
     index.entries.insert(name.to_owned(), entry);
     *dirty = true;
+    tracing::debug!(
+        name,
+        bytes = meta.len(),
+        reason = if indexed {
+            "size or mtime changed"
+        } else {
+            "new to the index"
+        },
+        elapsed_ms = before.elapsed().as_millis() as u64,
+        "file hashed",
+    );
     Some(hash)
 }
 

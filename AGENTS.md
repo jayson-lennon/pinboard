@@ -180,6 +180,7 @@ Skills refer to commands by **role**; the table below resolves each role to this
 | `e2e-one`        | `just e2e-one <spec> [grep]`   | Build, then one spec (optionally narrowed by title), in the same namespace.                                               |
 | `e2e-clean`      | `just e2e-clean`               | Remove this worktree's leftover e2e scratch projects and kill their stray servers. Runs before every e2e recipe.       |
 | `serve`          | `just serve [dir] [port]`      | Build, then run the server over `dir` (default `.`) at `http://localhost:<port>` (default 8765). The way to run pinboard.         |
+| `serve-debug`    | `just serve-debug [dir] [port] [v]` | The same server at `-v`: one line per real request and the span tree of what it did beneath, with the client's polls at trace. `v=2` for trace. |
 | `rust-test`      | `just rust-test`               | The Rust server's tests: `cargo test --workspace`, every test under the global timeout.                                      |
 | `rust-test-one`  | `just rust-test-one <filter>`  | Only Rust tests matching the filter. The Rust inner loop.                                                                    |
 | `rust-lint`      | `just rust-lint`               | `cargo fmt --check`, `cargo clippy -D warnings`, and the every-test-is-`#[rstest]` guard.                                    |

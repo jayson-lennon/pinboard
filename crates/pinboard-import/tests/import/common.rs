@@ -369,6 +369,17 @@ impl tracing::field::Visit for LineVisitor {
 }
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
+    /// Only what the real subscriber shows by default: `info` and above. The phases these
+    /// tests assert on are the Python's console lines, and a job's `debug`/`trace` detail
+    /// (the status polls, single-file's timing) is the `-v` log, not the default one.
+    fn enabled(
+        &self,
+        metadata: &tracing::Metadata<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) -> bool {
+        *metadata.level() <= tracing::Level::INFO
+    }
+
     fn on_event(
         &self,
         event: &tracing::Event<'_>,
