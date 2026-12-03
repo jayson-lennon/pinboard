@@ -35,7 +35,15 @@ async function dropInteractedClip(page, pinboard) {
 }
 // Seek by clicking the waveform at a fraction of its width (a real click, so autoplay is
 // allowed afterwards), and wait for the element to land there.
+// The click only seeks once wavesurfer is ready: it is created with `interact: false` and the
+// view turns that on in its `ready` handler, where it also tags the shadow host
+// `part="wave"`. Ready comes after the peaks decode — a later event than the element's
+// metadata `dropClip` waits on, and under load (a capture spawning Chromium on the next
+// worker) later than the toolbar's visibility too — so a click issued before it lands on a
+// waveform that is not listening and the seek never happens. The attribute is the fact the
+// click depends on, so wait on it, never on a clock.
 async function scrubTo(page, frac) {
+  await page.waitForFunction(() => !!document.querySelector('.item-audio-wrap [part="wave"]'), null, { timeout: 8000 });
   const b = await page.locator('.item-audio-wrap').boundingBox();
   await page.mouse.click(b.x + b.width * frac, b.y + b.height / 2);
   await page.waitForFunction((f) => { const a = document.querySelector('audio.item-audio-media'); return a && Math.abs(a.currentTime / a.duration - f) < 0.08; }, frac, { timeout: 5000 });
