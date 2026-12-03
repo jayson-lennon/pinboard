@@ -79,12 +79,68 @@ test('mime tolerates a file with no MIME type', () => {
 
 // ---------- size / defaults ----------
 
-test('a new video is sized 640×360', () => {
-  // Given the video contract.
-  // When asking for the initial size of a video item.
-  const size = video.initialSize();
+test('a video whose dimensions are unknown gets the 16:9 default', () => {
+  // Given a file whose pixel dimensions could not be read.
+  // When asking for the initial size.
+  const size = video.initialSize(0, 0);
 
-  // Then it is 16:9 at 640×360 (import/ never sizes a video from the file).
+  // Then it is 640×360 — the fallback, never an error.
+  assert.deepEqual(size, { w: 640, h: 360 });
+});
+
+// ---------- import size: the file's own aspect, the longer side at most 1280 ----------
+
+test('a landscape 1080p file imports at 1280×720', () => {
+  // Given a 1920×1080 file.
+  // When it is sized for import.
+  const size = video.initialSize(1920, 1080);
+
+  // Then the longer side is capped at 1280 and the aspect is kept.
+  assert.deepEqual(size, { w: 1280, h: 720 });
+});
+
+test('a portrait 1080p file imports at 720×1280', () => {
+  // Given a 1080×1920 file.
+  // When it is sized for import.
+  const size = video.initialSize(1080, 1920);
+
+  // Then it is taller than wide, the longer side capped at 1280 — no bars.
+  assert.deepEqual(size, { w: 720, h: 1280 });
+});
+
+test('a 4K file imports at 1280×720', () => {
+  // Given a 3840×2160 file.
+  // When it is sized for import.
+  const size = video.initialSize(3840, 2160);
+
+  // Then it is scaled down to the cap.
+  assert.deepEqual(size, { w: 1280, h: 720 });
+});
+
+test('a small file is never upscaled', () => {
+  // Given a 640×480 file, under the cap on both sides.
+  // When it is sized for import.
+  const size = video.initialSize(640, 480);
+
+  // Then it imports at its own pixels.
+  assert.deepEqual(size, { w: 640, h: 480 });
+});
+
+test('a file at exactly the cap imports unchanged', () => {
+  // Given a 1000×1000 file.
+  // When it is sized for import.
+  const size = video.initialSize(1000, 1000);
+
+  // Then it is 1000×1000.
+  assert.deepEqual(size, { w: 1000, h: 1000 });
+});
+
+test('a file with one unreadable dimension gets the default', () => {
+  // Given a NaN width and a real height.
+  // When it is sized for import.
+  const size = video.initialSize(NaN, 5);
+
+  // Then the default: one bad dimension makes the aspect unknowable.
   assert.deepEqual(size, { w: 640, h: 360 });
 });
 

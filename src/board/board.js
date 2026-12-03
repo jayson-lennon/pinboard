@@ -640,7 +640,7 @@ export class Board {
   // resize), which is all the stylesheet needs — nothing here names a colour or a shape.
   // Every mini toolbar class the board sweeps. A view's toolbar is built by its type, so the
   // board learns the class from the element it is handed; this list is only the sweep.
-  static TOOLBARS = '.note-toolbar, .audio-toolbar';
+  static TOOLBARS = '.note-toolbar, .audio-toolbar, .video-toolbar';
 
   renderSelection() {
     this.layer.querySelectorAll('.item-handles').forEach((n) => n.remove());

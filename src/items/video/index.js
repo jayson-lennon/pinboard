@@ -1,5 +1,7 @@
-// Video item. A <video> frame fills the box and a seek strip along its bottom edge — edge to
-// edge, live only while the item is interacted — is the timeline. The strip holds ONE range
+// Video item. A <video> frame fills the box and a tall seek strip over its bottom edge —
+// edge to edge, live only while the item is interacted — is the timeline. A new video is
+// sized from its file: the real dimensions, the longer side at most MAX_EDGE, so the box is
+// the picture and a portrait file gets no bars. The strip holds ONE range
 // whose two handles ARE the item's start/end marks (drag them to set the marks). Play is from
 // wherever the playhead is; when an end mark is set and playback reaches it, it STOPS without
 // rewinding. The jump button only moves the playhead to the start mark — it never starts or
@@ -13,6 +15,7 @@
 import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
+import { makeScrubQueue } from './scrub.js';
 
 export const type = 'video';
 export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv'];
@@ -46,11 +49,41 @@ export const serialize = fields.serialize;
 export const copy = fields.copy;
 export const controls = CAPTURE_CONTROLS;
 
-export const initialSize = () => ({ w: 640, h: 360 });
+// The longest side a new video is imported at: a larger file is scaled down to it, so a 4K
+// recording does not cover the whole board, while a small one is never scaled up.
+export const MAX_EDGE = 1280;
 
-// A new item of this type from an imported file: a fixed size. The model's normalize fills
-// in every other default, so import never learns them.
-export const create = () => initialSize();
+// A new video's size from the file's pixel dimensions: the file's own aspect, with the longer
+// side at most MAX_EDGE. A landscape file comes out wide, a portrait one tall — the box is the
+// picture, so there are no bars. Dimensions that are missing or unreadable get a 16:9 default.
+export function initialSize(videoWidth, videoHeight) {
+  const w = videoWidth || 0, h = videoHeight || 0;
+  if (!(w > 0 && h > 0)) return { w: 640, h: 360 };
+  const k = Math.min(1, MAX_EDGE / Math.max(w, h));
+  return { w: Math.round(w * k), h: Math.round(h * k) };
+}
+
+// Read a video file's pixel dimensions once, from a throwaway element that loads only the
+// metadata (the moov atom; the server serves media with Range, so a tail moov still works).
+// Resolves null when the file cannot be read — the caller falls back, never throws.
+function probeDimensions(src) {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    const done = (dims) => { v.removeAttribute('src'); v.load(); resolve(dims); };
+    v.addEventListener('loadedmetadata', () => done({ w: v.videoWidth, h: v.videoHeight }), { once: true });
+    v.addEventListener('error', () => done(null), { once: true });
+    v.src = mediaUrl(src);
+  });
+}
+
+// A new item of this type from an imported file: the file's real dimensions, fitted to
+// MAX_EDGE. This is the size import records as the item's importSize, so the corner-grip
+// double-click restores it, exactly as it does for an image.
+export async function create(src) {
+  const dims = await probeDimensions(src);
+  return initialSize(dims?.w, dims?.h);
+}
 
 // A new video starts at 0 and has no end mark.
 export const defaults = () => ({ start: 0, end: null });
@@ -224,6 +257,9 @@ export function mount(item, ctx = {}) {
   function drawStrip() {
     const d = duration();
     if (!d) return;
+    // During a scrub the pointer owns the thumb: it tracks the cursor exactly, while the
+    // element's currentTime is one decode behind. Letting this run would snap it back.
+    if (scrub.target != null) return;
     strip.style.setProperty('--p', pct(video.currentTime / d));
     const b = video.buffered;
     strip.style.setProperty('--b', pct(b && b.length ? b.end(b.length - 1) / d : 0));
@@ -306,16 +342,28 @@ export function mount(item, ctx = {}) {
   };
   // Press/drag on the track seeks, mapped by x over the whole file — the range is a stop
   // marker, never a cage. Play state is untouched, so a scrub during play keeps the stop armed.
+  // The scrub's seek queue: the pointer names a target, the queue paces the seeks (at most
+  // one per 50 ms, never one on top of another — see scrub.js), and the thumb tracks the
+  // pointer itself so it never lags the cursor.
+  const scrub = makeScrubQueue({ seek: (t) => seekTo(t) });
+  // Move the thumb to a fraction of the file, from the pointer: the one writer of --p while
+  // a scrub is active.
+  const thumbTo = (frac) => { const d = duration(); if (d) strip.style.setProperty('--p', pct(frac)); };
   track.addEventListener('pointerdown', (e) => {
     if (!interact) return;
     e.stopPropagation();
     track.setPointerCapture(e.pointerId);
-    seekTo(fractionOf(e.clientX) * duration());
-    const move = (ev) => seekTo(fractionOf(ev.clientX) * duration());
+    const f0 = fractionOf(e.clientX);
+    thumbTo(f0);
+    scrub.start(f0 * duration());
+    const move = (ev) => { const f = fractionOf(ev.clientX); thumbTo(f); scrub.move(f * duration()); };
     const up = () => {
       track.removeEventListener('pointermove', move);
       track.removeEventListener('pointerup', up);
       track.removeEventListener('pointercancel', up);
+      // Land exactly on the final position, then let the element drive the thumb again.
+      scrub.release();
+      drawStrip();
       tb.sync();
     };
     track.addEventListener('pointermove', move);
@@ -382,7 +430,14 @@ export function mount(item, ctx = {}) {
   video.addEventListener('durationchange', () => { drawStrip(); applyMarks(); });
   video.addEventListener('timeupdate', drawStrip);
   video.addEventListener('progress', drawStrip);
-  video.addEventListener('seeked', () => { drawStrip(); checkEnd(); });
+  video.addEventListener('seeked', () => {
+    // A scrub's seek completed: the decoder is free, so the queue takes the freshest target
+    // now. Guarded, because every seek fires this — a frame step's or a jump's must not drain
+    // a scrub that is not happening.
+    if (scrub.target != null) scrub.settled();
+    drawStrip();
+    checkEnd();
+  });
   video.addEventListener('play', () => tb.sync());
   video.addEventListener('pause', () => { stopArmed = false; tb.sync(); });
   video.addEventListener('ended', () => { stopArmed = false; tb.sync(); });
@@ -415,6 +470,7 @@ export function mount(item, ctx = {}) {
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
       if (stopTimer) cancelAnimationFrame(stopTimer);
+      scrub.release();
       offTheme?.();
       tb.destroy();
       video.pause();

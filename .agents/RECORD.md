@@ -323,7 +323,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) An audio item's range shows its length as a dark translucent label at its bottom-right. BECAUSE: the presenter needs the marked span's duration at a glance.
 - (items) An audio item's range label hides when the range is too narrow to hold it. BECAUSE: a label wider than its range would cover waveform it does not describe.
 - (items) A start-only range shows no length label. BECAUSE: an open-ended range has no length to show.
-- (items) A video item's seek strip spans its bottom edge edge to edge and is live only while interacted. BECAUSE: a player's timeline belongs on the frame, and chrome stays off a recorded frame.
+- (items) A video item's seek strip is a tall band over its bottom edge, live only while interacted. BECAUSE: a player's timeline belongs on the frame, and chrome stays off a recorded frame.
 - (items) A video item's seek strip holds one range whose two handles are its start and end marks. BECAUSE: the range and the marks must be the same thing, as on audio.
 - (items) A video item's playhead always stops at the end mark, never rewinding. BECAUSE: the user wants playback to stop and the playhead to stay.
 - (items) A video item's mini toolbar floats below the item with audio's controls, shown only while interacted. BECAUSE: video and audio are both players and must read alike.
@@ -333,3 +333,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A video item with no stored frame rate steps a thirtieth of a second. BECAUSE: a missing tool must never block an import.
 - (server) The server runs ffprobe on an imported video and never fails the import when it cannot. BECAUSE: the frame rate is a nicety, not a precondition for the item.
 - (items) Video and audio keep separate range implementations: video's on a seek strip, audio's on a waveform. BECAUSE: the two differ enough to warrant separate versions.
+- (items) A new video imports at its file's aspect, with the longer side at most 1280. BECAUSE: a fixed landscape box puts black bars on a portrait video.
+- (items) A video scrub seeks at most every fifty milliseconds and never stacks a seek. BECAUSE: a queue of seeks leaves the picture seconds behind the thumb.

@@ -117,33 +117,42 @@
 /* z-index 4: above .item-handles (z 3), whose 32px corner grips sit exactly where the start
    and end handles are at 0% and 100% — under the grips, a mark at the file's start could
    never be grabbed. The strip is shown only while interacted, and a grip's painted circle
-   is 16px inside a 32px hit area, so each corner grip keeps its upper half reachable. */
-.item-video-strip { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 18px; z-index: 4; cursor: ew-resize; }
+   is 16px inside a 32px hit area, so each corner grip keeps its upper half reachable.
+   The strip is a tall band over the frame's bottom edge (it overlays the picture only while
+   interacted), with the plain pointer cursor everywhere on it: it is a surface to press and
+   drag, not an edge to resize. */
+.item-video-strip { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: 4; cursor: default; }
 .item-video-wrap.live .item-video-strip { display: block; }
-.item-video-track { position: absolute; inset: 0; }
-.item-video-buffer, .item-video-fill, .item-video-range, .item-video-thumb { position: absolute; top: 50%; height: 4px; transform: translateY(-50%); pointer-events: none; }
+.item-video-track { position: absolute; inset: 0; cursor: default; }
+/* The bar sits at the band's vertical centre; the band's upper and lower halves are grab
+   room, so the handles can be a comfortable height without the bar itself being thick. */
+.item-video-buffer, .item-video-fill, .item-video-range, .item-video-thumb { position: absolute; top: 50%; height: 8px; transform: translateY(-50%); pointer-events: none; }
 .item-video-buffer { left: 0; width: var(--b, 0%); background: var(--fg-dim); opacity: 0.45; }
 .item-video-fill { left: 0; width: var(--p, 0%); background: var(--accent); }
 .item-video-range { left: var(--rs, 0%); width: calc(var(--re, 0%) - var(--rs, 0%)); background: var(--video-region, rgba(128, 128, 128, 0.2)); }
 /* A start-only mark (no end) has an open end: no tinted span and no end handle. */
 .item-video-strip.open .item-video-range, .item-video-strip.open .item-video-handle-end { display: none; }
-.item-video-thumb { left: var(--p, 0%); width: 3px; margin-left: -1.5px; background: var(--accent); }
-/* The two handles: the theme's timer-green grips (the playhead keeps the accent), tall enough
-   to grab on a 4px track. pointer-events is set explicitly because the range is none. */
+/* The playhead: a full-height accent line, so it reads across the whole band. */
+.item-video-thumb { left: var(--p, 0%); top: 0; height: 100%; transform: none; width: 4px; margin-left: -2px; background: var(--accent); }
+/* The two handles: the theme's timer-green grips (the playhead keeps the accent), the full
+   band's height with a painted line inset from the ends. pointer-events is set explicitly
+   because the range is none. */
 .item-video-handle-start, .item-video-handle-end {
   position: absolute; top: 0; bottom: 0; width: 10px; margin-left: -5px; padding: 0; border: 0;
-  background: transparent; cursor: ew-resize; pointer-events: auto; touch-action: none;
+  background: transparent; cursor: default; pointer-events: auto; touch-action: none;
 }
 .item-video-handle-start::before, .item-video-handle-end::before {
-  content: ''; position: absolute; left: 4px; top: 3px; bottom: 3px; width: 2px;
+  content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px;
   background: var(--video-handle, #9ed072); border-radius: 1px;
 }
 .item-video-handle-start { left: var(--rs, 0%); }
 .item-video-handle-end { left: var(--re, 0%); }
-/* The range's length: a small dark translucent pill at its bottom-right, as on audio. The
-   view hides it when the range is too narrow. pointer-events:none so a press is a scrub. */
+/* The range's length: a small dark translucent pill in the band's lower half, under the bar,
+   as on audio. It is positioned from the range (the bar) downward, so it stays inside the
+   band. The view hides it when the range is too narrow. pointer-events:none so a press is a
+   scrub. */
 .item-video-range-len {
-  position: absolute; right: 4px; bottom: -16px; padding: 1px 5px;
+  position: absolute; right: 4px; top: calc(50% + 8px); padding: 1px 5px;
   font: 600 10px/14px var(--font); color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: 3px;
   pointer-events: none; white-space: nowrap;
 }
