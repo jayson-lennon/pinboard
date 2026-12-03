@@ -13,12 +13,12 @@ const PORTRAIT = { name: 'portrait.mp4', mimeType: 'video/mp4', buffer: readFile
 // hover card be tested without a render.
 const SHEET = { name: 'six-seconds.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-10x2.jpg', import.meta.url)) };
 // The sheet's geometry as the server writes it for a 6 s file at 0.5 s per thumb.
-const SHEET_FIELDS = { strip: 'media/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripH: 90 };
+const SHEET_FIELDS = { strip: 'media/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
 
 const model = (page) => page.evaluate(() => {
   const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video');
-  return it ? { start: it.start, end: it.end, id: it.id, w: it.w, h: it.h, strip: it.strip ?? null, stripCols: it.stripCols, stripRows: it.stripRows, stripSecs: it.stripSecs, stripCount: it.stripCount, stripH: it.stripH } : null;
+  return it ? { start: it.start, end: it.end, id: it.id, w: it.w, h: it.h, strip: it.strip ?? null, stripCols: it.stripCols, stripRows: it.stripRows, stripSecs: it.stripSecs, stripCount: it.stripCount, stripW: it.stripW, stripH: it.stripH } : null;
 });
 const videoEl = (page) => page.evaluate(() => { const v = document.querySelector('video'); return v ? { t: v.currentTime, d: v.duration, paused: v.paused, controls: v.controls, ready: v.readyState, vw: v.videoWidth, vh: v.videoHeight } : null; });
 // Wait for a toast matching `re` (the boot toast "pinboard ready" is still showing at first).
@@ -901,10 +901,10 @@ test('the card snaps between thumbnails as the pointer crosses their boundaries'
   // When the pointer is at the start, then at the end of the file
   const first = await posAt(0.02);
   const last = await posAt(0.98);
-  // Then two different cells of the sheet are shown: the first, and the twelfth — index 11 of a
-  // 10-column grid, which is the second cell of the second row
-  expect(first).toBe('0% 0%');
-  expect(last).toBe('-100% -100%');
+  // Then two different cells of the sheet are shown, stepping by whole cells in pixels: the
+  // first, and the twelfth — index 11 of a 10-column grid, the second cell of the second row
+  expect(first).toBe('0px 0px');
+  expect(last).toBe('-160px -90px');
 });
 
 test('two positions inside one thumbnail show the same cell', async ({ page, pinboard }) => {
@@ -1027,4 +1027,54 @@ test('a dropped video adopts the sheet the server renders in the background', as
   await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
   await expect(card(page)).toBeVisible();
   await expect(card(page)).toHaveCSS('background-image', /six-seconds\.mp4-strip\.jpg/);
+});
+
+// ---------- the card shows real pixels, and sits under the cursor at any zoom ----------
+
+test('the card draws the sheet at its natural size, so a cell fills it', async ({ page, pinboard }) => {
+  // Given an interacted video with a sheet whose cells are exactly the card's size
+  await dropVideoWithSheet(page, pinboard);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  // When the card's background is read
+  const facts = await card(page).evaluate((el) => new Promise((resolve) => {
+    const i = new Image();
+    i.onload = () => resolve({ size: getComputedStyle(el).backgroundSize, w: el.offsetWidth, h: el.offsetHeight, nat: i.naturalWidth + 'x' + i.naturalHeight });
+    i.onerror = () => resolve({ error: true });
+    i.src = el.style.backgroundImage.slice(5, -2);
+  }));
+  // Then the sheet image actually loads (1600×180 — this was the blank box: no test looked),
+  // it is drawn at its natural size (`auto`, never stretched to cols× the card), and the card
+  // is exactly one cell (160×90) so a cell fills it
+  expect(facts.error).toBeUndefined();
+  expect(facts.nat).toBe('1600x180');
+  expect(facts.size).toBe('auto');
+  expect(facts.w).toBe(160);
+  expect(facts.h).toBe(90);
+});
+
+test('at a zoomed-out camera the card stays centred on the cursor across the whole band', async ({ page, pinboard }) => {
+  // Given a sheet-bearing video on a board zoomed to half — where a screen-pixel mix-up
+  // drifts the furthest — interacted
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/six-seconds.mp4'), VIDEO.buffer);
+  writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
+  const { interactItem } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 0.5 }, items: [{ id: 'v1', type: 'video', src: 'media/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
+  await pinboard.openPage();
+  await page.waitForSelector('video');
+  await interactItem(page, 'v1');
+  // When the pointer visits three positions along the band
+  const b = await strip(page).boundingBox();
+  for (const frac of [0.1, 0.5, 0.9]) {
+    const cx = b.x + b.width * frac, cy = b.y + b.height / 2;
+    await page.mouse.move(cx, cy);
+    // Then the card is centred on the cursor, within the clamp at the ends, in SCREEN pixels
+    const cb = await card(page).boundingBox();
+    const clamped = Math.min(Math.max(cx, b.x + cb.width / 2), b.x + b.width - cb.width / 2);
+    expect(Math.abs(cb.x + cb.width / 2 - clamped)).toBeLessThan(2);
+  }
 });

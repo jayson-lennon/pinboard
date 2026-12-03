@@ -163,7 +163,7 @@
    decode. Shown only while interacted, the pointer is over the band, and the item has a
    sheet; nothing stands in for it before then. Its height is the thumbnail's own. */
 .item-video-card {
-  display: none; position: absolute; bottom: 56px; width: 160px; height: var(--card-h, 90px);
+  display: none; position: absolute; bottom: 56px; width: var(--card-w, 160px); height: var(--card-h, 90px);
   border-radius: 4px; background-repeat: no-repeat; background-color: var(--bg);
   box-shadow: 0 2px 8px var(--shadow); pointer-events: none; z-index: 4;
 }

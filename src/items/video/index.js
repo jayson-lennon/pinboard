@@ -31,7 +31,7 @@ frameStep.fps = (fps) => { const n = Number(fps); return Number.isFinite(n) && n
 // The thumbnail sheet's geometry as the item stores it: the `media/` path of the sheet, and
 // the numbers the player needs to cut one cell out of it. `interval` is the server's, in
 // milliseconds, so it round-trips as a whole number.
-const STRIP_KEYS = ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripH'];
+const STRIP_KEYS = ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripW', 'stripH'];
 
 // The sheet's fields off a raw record, or null when any one of them is missing or unsane.
 // All-or-nothing: a half-described sheet is no sheet, since a wrong count or a missing path
@@ -40,9 +40,9 @@ function stripOf(v) {
   const path = typeof v?.strip === 'string' && v.strip ? v.strip : null;
   const pos = (x) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : null; };
   const cols = pos(v?.stripCols), rows = pos(v?.stripRows), secs = pos(v?.stripSecs);
-  const count = pos(v?.stripCount), h = pos(v?.stripH);
-  if (!path || !cols || !rows || !secs || !count || !h) return null;
-  return { strip: path, stripCols: cols, stripRows: rows, stripSecs: secs, stripCount: count, stripH: h };
+  const count = pos(v?.stripCount), w = pos(v?.stripW), h = pos(v?.stripH);
+  if (!path || !cols || !rows || !secs || !count || !w || !h) return null;
+  return { strip: path, stripCols: cols, stripRows: rows, stripSecs: secs, stripCount: count, stripW: w, stripH: h };
 }
 
 // Seconds, never negative, never NaN — the audio item's exact shape. `end` is null when
@@ -479,8 +479,8 @@ export function mount(item, ctx = {}) {
   function adoptStrip(geometry) {
     if (!geometry?.path || disposed) return;
     const cols = Number(geometry.cols), rows = Number(geometry.rows), interval = Number(geometry.interval);
-    const count = Number(geometry.count), h = Number(geometry.h); // the card's width is the sheet's, fixed in CSS
-    Object.assign(item, { strip: geometry.path, stripCols: cols, stripRows: rows, stripSecs: interval / 1000, stripCount: count, stripH: h });
+    const count = Number(geometry.count), w = Number(geometry.w), h = Number(geometry.h);
+    Object.assign(item, { strip: geometry.path, stripCols: cols, stripRows: rows, stripSecs: interval / 1000, stripCount: count, stripW: w, stripH: h });
     delete item._stripJob;
     emitChange();
     applyStrip();
@@ -490,20 +490,28 @@ export function mount(item, ctx = {}) {
     const sheet = stripOf(item);
     if (!sheet) { card.style.backgroundImage = ''; card.style.removeProperty('--card-h'); hideCard(); return; }
     card.style.backgroundImage = `url("${mediaUrl(sheet.strip)}")`;
-    card.style.backgroundSize = `${sheet.stripCols * 100}% ${sheet.stripRows * 100}%`;
+    // The sheet is a grid of cells already the card's size (160 wide, stripH tall), so it is
+    // drawn at its NATURAL size and one cell fills the card. The position then steps by whole
+    // cells: -col * 160px, -row * stripH. (Sizing it cols×100% would stretch the whole sheet
+    // to cols× the CARD — cells off-image, a blank box.)
+    card.style.backgroundSize = 'auto';
     card.style.setProperty('--card-h', `${sheet.stripH}px`);
+    card.style.setProperty('--card-w', `${sheet.stripW}px`);
   }
   function showCardAt(frac) {
     const sheet = stripOf(item);
     if (!interact || !sheet) return;
     const i = thumbIndex(frac * duration(), sheet.stripSecs, sheet.stripCount);
     const col = i % sheet.stripCols, row = Math.floor(i / sheet.stripCols);
-    card.style.backgroundPosition = `${-col * 100}% ${-row * 100}%`;
+    card.style.backgroundPosition = `${-col * sheet.stripW}px ${-row * sheet.stripH}px`;
+    // getBoundingClientRect reports SCREEN pixels, already multiplied by the camera zoom;
+    // `left` is written in the wrap's OWN (unzoomed) pixels. Divide the screen width by the
+    // layout width to recover that zoom, or the card lands zoom× away from the cursor —
+    // zero error at the item's left edge, growing to the right, exactly the reported drift.
     const wr = wrap.getBoundingClientRect(), tr = track.getBoundingClientRect();
-    // The card's width is the thumbnail's, scaled to the item (a thumbnail is a fraction of
-    // the item's width); its left is clamped inside the item, centred on the cursor.
-    const cardW = Math.min(sheet.stripCols && 160, tr.width);
-    card.style.left = `${cardLeft(tr.left - wr.left + frac * tr.width, 0, wr.width, cardW)}px`;
+    const zoom = wr.width / wrap.offsetWidth || 1;
+    const cursorX = (tr.left - wr.left + frac * tr.width) / zoom;
+    card.style.left = `${cardLeft(cursorX, 0, wrap.offsetWidth, sheet.stripW)}px`;
     card.classList.add('show');
   }
   function hideCard() { card.classList.remove('show'); }

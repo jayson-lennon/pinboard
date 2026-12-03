@@ -433,7 +433,7 @@ test('serialize writes no fps key for an unknown rate, so an older board round-t
 
 // ---------- the thumbnail sheet's contract ----------
 
-const SHEET = { strip: 'media/c.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripH: 90 };
+const SHEET = { strip: 'media/c.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
 
 test('normalize keeps a complete thumbnail sheet', () => {
   // Given a video item with all six sheet fields, sane
@@ -479,7 +479,7 @@ test('serialize writes the six sheet fields, in order, only when there is a shee
   // When serialising
   const out = video.serialize({ type: 'video', src: 'media/c.mp4', start: 0, end: null, ...SHEET });
   // Then the six follow the marks, in the order the item stores them
-  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripH']);
+  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripW', 'stripH']);
 });
 
 test('serialize writes no sheet field for a video without one', () => {
