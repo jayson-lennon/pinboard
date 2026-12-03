@@ -71,7 +71,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The tab rail is the show's order: tabs are renamed, dragged to reorder, and navigated with keys. BECAUSE: the user's rundown is the vertical tab bar, not a separate list.
 - (ui) Each tab restores its own camera when entered. BECAUSE: the camera is part of the beat, so switching back must return to the layout the user left.
 - (build) The front end is vanilla JS bundled with esbuild. BECAUSE: no React, no CDN, and no runtime network fetches.
-- (build) The only runtime npm dependencies are `konva`, `shiki`, `markdown-it`, and `wavesurfer.js`. BECAUSE: Shiki supplies TextMate highlighting offline, and wavesurfer draws the audio waveform.
+- (build) The only runtime npm dependencies are `konva`, `shiki`, `markdown-it`, and `wavesurfer.js`. BECAUSE: Shiki highlights offline, wavesurfer draws the waveform, and any other dependency would be a fetch or framework.
 - (build) `AGENTS.md` defines the `lint` and `test` roles that gate completion. BECAUSE: the done-gate requires zero-warning lint and test runs.
 - (items) A PDF item is the Zotero fork of pdf.js, vendored under `vendor/pdfjs` at a pinned commit, embedded in an iframe. BECAUSE: the fork recolours page content for dark mode, which the official viewer cannot do.
 - (items) A PDF item stores highlights per item as page-space quad points in schema v3. BECAUSE: highlights belong to the item, not the file, so different tabs can highlight different pages.
