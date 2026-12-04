@@ -13,6 +13,7 @@ use pinboard_assets::Asset;
 use pinboard_host::range::{ByteRange, RangeError};
 use pinboard_host::{Project, json_error};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tracing::instrument;
 
 use crate::StaticState;
 
@@ -83,19 +84,34 @@ enum Resolved {
 /// The Python's lookup order: the 204 for a missing board, a project file, an embedded
 /// asset, else nothing. A symlink whose target leaves the project is nothing, as the
 /// Python's realpath check made it.
+///
+/// One `debug` line naming the source that answered: a page load asks for dozens of
+/// assets, so the line says only which of the three it was and whether it came from disk
+/// — the embedded bundle is the same on every request and says no more than its name.
+#[instrument(level = "debug", skip_all)]
 async fn resolve(project: &Project, path: &str) -> Resolved {
     if path == "board.json"
         && !tokio::fs::metadata(project.board())
             .await
             .is_ok_and(|meta| meta.is_file())
     {
+        tracing::debug!("no board.json yet; 204");
         return Resolved::NoBoard;
     }
     let local = project.root().join(path);
     if let Some(resolved) = project_file(project, &local).await {
+        if let Resolved::ProjectFile { size, .. } = &resolved {
+            tracing::debug!(bytes = size, "serving a project file");
+        }
         return resolved;
     }
-    pinboard_assets::find(path).map_or(Resolved::Missing, Resolved::Embedded)
+    match pinboard_assets::find(path) {
+        Some(asset) => Resolved::Embedded(asset),
+        None => {
+            tracing::debug!("nothing by that name; 404");
+            Resolved::Missing
+        }
+    }
 }
 
 /// A project file at `local` when it is a regular file inside the project.
@@ -165,11 +181,16 @@ async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response 
     };
     let (status, content_range, len) = match range {
         ByteRange::Whole => (StatusCode::OK, None, size),
-        ByteRange::Partial { start, end } => (
-            StatusCode::PARTIAL_CONTENT,
-            Some(format!("bytes {start}-{end}/{size}")),
-            end - start + 1,
-        ),
+        ByteRange::Partial { start, end } => {
+            // A media item scrubbing asks for many small ranges; trace, so they are there
+            // when a range bug is being chased and never in the way otherwise.
+            tracing::trace!(start, end, total = size, "range");
+            (
+                StatusCode::PARTIAL_CONTENT,
+                Some(format!("bytes {start}-{end}/{size}")),
+                end - start + 1,
+            )
+        }
     };
     // A HEAD carries the headers and no body, as the Python's `if self.command == "HEAD"` did.
     if head {

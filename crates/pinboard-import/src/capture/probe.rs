@@ -7,6 +7,8 @@
 //! answers is asked with a GET whose body is abandoned unread. Any other status is the
 //! server's answer on both attempts and is raised: there is nothing to classify.
 
+use tracing::instrument;
+
 use crate::{PROBE_TIMEOUT, USER_AGENT};
 
 /// What the server at a URL serves.
@@ -26,19 +28,28 @@ pub enum Kind {
 /// Every failure is the Python's one line: `fetch failed (HTTP <code>)` for a status the
 /// server refused with on both attempts, `fetch failed (<error>)` for a transport that never
 /// completed.
+#[instrument(level = "debug", skip_all)]
 pub async fn probe(url: &str) -> Result<(Kind, String), String> {
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(PROBE_TIMEOUT)
         .build()
         .map_err(|e| format!("fetch failed ({e})"))?;
+    let before = std::time::Instant::now();
     let ctype = match content_type(&client, url, reqwest::Method::HEAD).await {
         Ok(ctype) => ctype,
         // A HEAD refused outright (405/501) or never answered is retried as a GET. Any
         // other status is the answer on both attempts.
-        Err(refused) if refused.retry_as_get() => content_type(&client, url, reqwest::Method::GET)
-            .await
-            .map_err(status_to_error)?,
+        Err(refused) if refused.retry_as_get() => {
+            let why = match &refused {
+                ProbeError::Status(code) => format!("HTTP {code}"),
+                ProbeError::Transport(detail) => detail.clone(),
+            };
+            tracing::debug!(%why, "HEAD refused; asking again with GET");
+            content_type(&client, url, reqwest::Method::GET)
+                .await
+                .map_err(status_to_error)?
+        }
         Err(answer) => return Err(status_to_error(answer)),
     };
     let ctype = ctype
@@ -47,7 +58,9 @@ pub async fn probe(url: &str) -> Result<(Kind, String), String> {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
+    tracing::debug!(%ctype, elapsed_ms = before.elapsed().as_millis() as u64, "HEAD answered");
     if is_pdf_path(url) {
+        tracing::debug!("path ends in .pdf; a PDF however the server labels it");
         return Ok((Kind::File, "application/pdf".into()));
     }
     if ctype == "text/html" || ctype == "application/xhtml+xml" {

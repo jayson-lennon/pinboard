@@ -18,13 +18,22 @@ build:
 
 # A debug build, over any folder (empty is fine). The binary's path is resolved absolutely
 # before the cd so DIR can be anywhere.
-[doc("Build if needed, then serve DIR (default: the current folder) at http://localhost:PORT (default 8765).")]
-serve DIR="." PORT="8765": build
+#
+# Debug logging is the default: one line per real request (the client's polls are at trace),
+# and beneath each one the span tree of what it did — the media write, the de-dupe lookup,
+# the probe, the thumbnail render. That is what you want while using the board, which is
+# what this recipe is for. V=2 adds the polls at trace; V=0 is the binary's own default
+# (info), for when you only want the access log. RUST_LOG=… overrides all of it (the binary
+# reads it verbatim).
+[doc("Build if needed, then serve DIR (default: the current folder) at http://localhost:PORT (default 8765), with debug logging. V=2 for trace, V=0 for info.")]
+serve DIR="." PORT="8765" V="1": build
     #!/usr/bin/env bash
     set -euo pipefail
     bin="{{ absolute_path('target/debug/pinboard') }}"
+    flags=""
+    if [[ '{{V}}' -gt 0 ]]; then flags="$(printf 'v%.0s' $(seq 1 '{{V}}'))"; fi
     mkdir -p '{{DIR}}'
-    cd '{{DIR}}' && exec "$bin" {{PORT}}
+    cd '{{DIR}}' && exec "$bin" {{PORT}} ${flags:+"-$flags"}
 
 # ---- lint ----
 

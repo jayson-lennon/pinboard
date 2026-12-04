@@ -19,6 +19,9 @@
 - Importing no longer disconnects the server.
 - Add "Importing N items…" indicator while imports are running.
 - Failed imports now show a toast naming the file and the reason.
+- The server log now shows what the backend does for each action: imports, saves, de-dupe lookups, video probing and thumbnail rendering, each with its timing.
+- `just serve` defaults to this debug logging; pass `0` as the third argument for the quiet log.
+- The server's poll requests (`/ping`, status and de-dupe checks) no longer clutter the log.
 
 ## 2026-12-01 v0.2.0
 

@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 
+use tracing::instrument;
+
 /// How long `ffprobe` may run before it is killed. A metadata probe on a local file is
 /// milliseconds; a broken file can make it hang, and a request must never wait on that.
 const FFMETADATA_TIMEOUT: Duration = Duration::from_secs(10);
@@ -121,17 +123,31 @@ pub fn stream_from_probe(json: &str) -> Option<VideoStream> {
 /// Every failure is `None` with one warning, exactly as [`probe_fps`]. The fields asked for
 /// are a superset of that probe's, so one call serves both the frame rate on the reply and
 /// the geometry of the thumbnail sheet.
+#[instrument(level = "debug", skip_all, fields(file = %file.display()))]
 pub async fn probe_stream(file: &Path, search_path: Option<&OsStr>) -> Option<VideoStream> {
     let bin = find_ffprobe(search_path)?;
+    let before = std::time::Instant::now();
     let output = run_ffprobe(&bin, file).await?;
+    let elapsed_ms = before.elapsed().as_millis() as u64;
     if !output.status.success() {
         tracing::warn!(code = ?output.status.code(), "ffprobe failed; video imported without a frame rate");
         return None;
     }
-    stream_from_probe(&String::from_utf8_lossy(&output.stdout)).or_else(|| {
-        tracing::warn!("ffprobe reported no video stream; video imported without one");
-        None
-    })
+    stream_from_probe(&String::from_utf8_lossy(&output.stdout))
+        .inspect(|stream| {
+            tracing::debug!(
+                fps = stream.rate.map(FrameRate::per_second),
+                duration_s = stream.duration_s,
+                width = stream.width_px,
+                height = stream.height_px,
+                elapsed_ms,
+                "ffprobe read the stream",
+            );
+        })
+        .or_else(|| {
+            tracing::warn!("ffprobe reported no video stream; video imported without one");
+            None
+        })
 }
 
 /// Resolve `ffprobe` on `search_path`, warning once when it is not there.

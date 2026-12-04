@@ -7,6 +7,7 @@
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde_json::json;
+use tracing::instrument;
 
 use crate::{MAX_DOWNLOAD, PROBE_TIMEOUT};
 
@@ -23,6 +24,7 @@ pub enum Fetched {
 }
 
 /// GET `url` with `accept`, under the probe's timeout, reading at most the limit + 1.
+#[instrument(level = "debug", skip_all, fields(outcome = tracing::field::Empty))]
 pub async fn fetch(url: &str, accept: &str) -> Fetched {
     let client = match reqwest::Client::builder()
         .user_agent(USER_AGENT.as_str())
@@ -32,12 +34,19 @@ pub async fn fetch(url: &str, accept: &str) -> Fetched {
         Ok(client) => client,
         Err(error) => return Fetched::Transport(error.to_string()),
     };
+    tracing::debug!(%accept, timeout_s = PROBE_TIMEOUT.as_secs(), "fetching");
+    let before = std::time::Instant::now();
     let response = match client.get(url).header(ACCEPT, accept).send().await {
         Ok(response) => response,
-        Err(error) => return Fetched::Transport(error.without_url().to_string()),
+        Err(error) => {
+            let detail = error.without_url().to_string();
+            tracing::debug!(%detail, "fetch refused");
+            return Fetched::Transport(detail);
+        }
     };
     let status = response.status();
     if !status.is_success() {
+        tracing::debug!(status = status.as_u16(), "fetch answered");
         return Fetched::Status(status.as_u16());
     }
     let ctype = response
@@ -57,13 +66,19 @@ pub async fn fetch(url: &str, accept: &str) -> Fetched {
             Ok(chunk) => {
                 // Stop the moment the limit is passed: the rest of the reply is never read.
                 if data.len() + chunk.len() > MAX_DOWNLOAD {
+                    tracing::debug!(limit = MAX_DOWNLOAD, "fetch over the limit; abandoned");
                     return Fetched::TooLarge;
                 }
                 data.extend_from_slice(&chunk);
             }
-            Err(error) => return Fetched::Transport(error.without_url().to_string()),
+            Err(error) => {
+                let detail = error.without_url().to_string();
+                tracing::debug!(%detail, "fetch failed mid-body");
+                return Fetched::Transport(detail);
+            }
         }
     }
+    tracing::debug!(%ctype, bytes = data.len(), elapsed_ms = before.elapsed().as_millis() as u64, "fetched");
     Fetched::Ok { ctype, data }
 }
 
