@@ -32,6 +32,7 @@ pub fn content_type_for(path: &str) -> String {
         "webm" => "video/webm",
         "ogv" => "video/ogg",
         "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
         "mp3" => "audio/mpeg",
         "ogg" => "audio/ogg",
         "wav" => "audio/x-wav",

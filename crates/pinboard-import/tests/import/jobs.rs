@@ -135,6 +135,46 @@ async fn a_video_url_is_downloaded_as_a_file() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_matroska_url_is_downloaded_as_a_file_under_the_url_s_name() {
+    // Given a web serving a Matroska video.
+    let (serve, _handles, web) = arranged().await;
+
+    // When starting a job on it.
+    let job = serve.start(&web.url("/clip.mkv"), None, false).await;
+    let reply = serve.wait(&job).await;
+
+    // Then it is a file of that type under the URL's own name, and — as for every captured
+    // video — the reply is the capture's {path, kind, type}: no fps and no strip.
+    assert_eq!(reply["status"], "done");
+    assert_eq!(reply["kind"], "file");
+    assert_eq!(reply["type"], "video/x-matroska");
+    assert_eq!(reply["path"], "media/clip.mkv");
+    assert!(reply.get("fps").is_none(), "no fps on a capture reply");
+    assert!(reply.get("strip").is_none(), "no strip on a capture reply");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_matroska_url_with_no_extension_lands_with_the_mkv_name() {
+    // Given a web serving a Matroska video at an address with no extension in its path.
+    let (serve, _handles, web) = arranged().await;
+
+    // When starting a job on it.
+    let job = serve.start(&web.url("/nomkv?id=7"), None, false).await;
+    let reply = serve.wait(&job).await;
+
+    // Then the file gets the MIME type's extension — .mkv, which the registry claims — rather
+    // than the fallback .img that no type could place.
+    assert_eq!(reply["status"], "done");
+    assert_eq!(reply["path"], "media/nomkv.mkv");
+    assert!(
+        serve.path("media/nomkv.mkv").is_file(),
+        "the file is on disk"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn a_pdf_suffix_forces_a_pdf_download_even_when_the_server_says_html() {
     // Given a web that labels /x.pdf as HTML.
     let (serve, handles, web) = arranged().await;

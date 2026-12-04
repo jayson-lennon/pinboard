@@ -18,7 +18,7 @@ import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
 
 export const type = 'video';
-export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv'];
+export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
 export const mime = (file) => !!file?.type?.startsWith('video/');
 
 // One frame's duration in seconds: a thirtieth when the rate is unknown. The `,` and `.` keys

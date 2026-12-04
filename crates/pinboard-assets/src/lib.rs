@@ -179,6 +179,8 @@ mod tests {
     #[case::svg("x.svg", "image/svg+xml")]
     #[case::mp4("clip.mp4", "video/mp4")]
     #[case::webm("clip.webm", "video/webm")]
+    #[case::mkv("clip.mkv", "video/x-matroska")]
+    #[case::mkv_upper("clip.MKV", "video/x-matroska")]
     #[case::unknown("x.zzz", "application/octet-stream")]
     fn content_type_matches_the_python_server(#[case] path: &str, #[case] expected: &str) {
         // Given a path the Python server served.
