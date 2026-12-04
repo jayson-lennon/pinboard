@@ -625,20 +625,24 @@ test("an interacted video floats a toolbar below the item with audio's controls"
   // Given an interacted video
   const id = await dropInteractedVideo(page, pinboard);
   // When the toolbar's DOM is read
-  // Then it is below the item's bottom edge, with the five buttons and their titles. (The
+  // Then it is below the item's bottom edge, with the six buttons and their titles. (The
   // captions button is in the DOM and hidden when the video has no sidecar, so the count is
   // of the controls a user can press, not of every button element.)
   const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
   const bar = await toolbar(page).boundingBox();
   expect(bar.y).toBeGreaterThanOrEqual(item.y + item.height - 1);
-  await expect(toolbar(page).locator('button:visible')).toHaveText(['▶', '⟨[', ']⟩', '✕', '⟳']);
+  // The speaker is spelled with its text-presentation selector (\u{FE0E}), exactly as the
+  // toolbar writes it, so the glyph never drifts between the spec and the code on an
+  // invisible codepoint.
+  await expect(toolbar(page).locator('button:visible')).toHaveText(['▶', '⟨[', ']⟩', '✕', '⟳', '\u{1F50A}\u{FE0E}']);
   await expect(toolbar(page).locator('[title="Play"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Mark start at the playhead"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Mark end at the playhead"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Clear the range"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Jump to the start mark"]')).toHaveCount(1);
+  await expect(toolbar(page).locator('[title="Mute (M)"]')).toHaveCount(1);
   // And there is no frame-step control — `,` and `.` are keys only
-  await expect(toolbar(page).locator('button:visible')).toHaveCount(5);
+  await expect(toolbar(page).locator('button:visible')).toHaveCount(6);
 });
 
 test('the video toolbar is hidden outside INTERACT', async ({ page, pinboard }) => {
@@ -1251,4 +1255,212 @@ test('at a zoomed-out camera the card stays centred on the cursor across the who
     const clamped = Math.min(Math.max(cx, b.x + cb.width / 2), b.x + b.width - cb.width / 2);
     expect(Math.abs(cb.x + cb.width / 2 - clamped)).toBeLessThan(2);
   }
+});
+
+// ---------- volume: the speaker button that IS the mute button, the slider, M, and the wheel ----------
+
+const volumeEl = (page) => page.evaluate(() => { const v = document.querySelector('video'); return { volume: v.volume, muted: v.muted }; });
+const volIcon = (page) => page.locator('#floating .video-tb-vol-icon');
+const volTrack = (page) => page.locator('#floating .video-tb-vol-track');
+const historyLen = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.history.stack.length);
+const cameraOf = (page) => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
+// The slider's level as the screen shows it: the --v custom property the group's sync writes.
+const sliderLevel = (page) => volTrack(page).evaluate((el) => parseFloat(el.style.getPropertyValue('--v')) / 100);
+
+test('an interacted video shows a speaker button and a slider in its toolbar', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  await expect(toolbar(page)).toBeVisible();
+  // When its toolbar is read
+  // Then it holds the speaker button, not pressed, and a slider at full
+  await expect(volIcon(page)).toBeVisible();
+  await expect(volIcon(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(volIcon(page)).toHaveAttribute('aria-label', 'Mute (M)');
+  await expect(volTrack(page)).toBeVisible();
+  expect(await sliderLevel(page)).toBeCloseTo(1, 5);
+});
+
+test('a merely selected video shows no volume controls', async ({ page, pinboard }) => {
+  // Given a selected — not interacted — video
+  await dropVideo(page, pinboard);
+  // When the floating layer is read
+  // Then there is no toolbar, so no volume group
+  await expect(toolbar(page)).toHaveCount(0);
+  await expect(page.locator('#floating .video-tb-vol')).toHaveCount(0);
+});
+
+test('clicking the speaker button mutes the element and flips the button, and the slider stays where it was', async ({ page, pinboard }) => {
+  // Given an interacted video at 60% volume, dragged there by the slider
+  await dropInteractedVideo(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.move(tb.x + tb.width * 0.6, tb.y + tb.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.6, 2);
+  // When the speaker button is clicked
+  await volIcon(page).click();
+  // Then the element is muted, the button reads pressed, and the slider still shows 60%
+  expect((await volumeEl(page)).muted).toBe(true);
+  await expect(volIcon(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(volIcon(page)).toHaveAttribute('aria-label', 'Unmute (M)');
+  await expect(volIcon(page)).toHaveClass(/muted/);
+  expect(await sliderLevel(page)).toBeCloseTo(0.6, 2);
+});
+
+test('clicking the speaker button again unmutes and keeps the level', async ({ page, pinboard }) => {
+  // Given a muted video at 60%
+  await dropInteractedVideo(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.click(tb.x + tb.width * 0.6, tb.y + tb.height / 2);
+  await volIcon(page).click();
+  await expect(volIcon(page)).toHaveAttribute('aria-pressed', 'true');
+  // When the button is clicked again
+  await volIcon(page).click();
+  // Then the element is unmuted at the same level
+  const v = await volumeEl(page);
+  expect(v.muted).toBe(false);
+  expect(v.volume).toBeCloseTo(0.6, 2);
+});
+
+test('dragging the slider to the far left sets the element to volume 0 without muting', async ({ page, pinboard }) => {
+  // Given an interacted video
+  await dropInteractedVideo(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  // When the slider is dragged to its left end, well past it
+  await page.mouse.move(tb.x + tb.width * 0.5, tb.y + tb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tb.x - 30, tb.y + tb.height / 2, { steps: 4 });
+  // Then the element follows live, at 0 and not muted
+  const live = await volumeEl(page);
+  expect(live.volume).toBe(0);
+  expect(live.muted).toBe(false);
+  await page.mouse.up();
+  await expect(volIcon(page)).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('the element follows the slider live while the pointer is still down', async ({ page, pinboard }) => {
+  // Given a press on the slider's middle
+  await dropInteractedVideo(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.move(tb.x + tb.width * 0.5, tb.y + tb.height / 2);
+  await page.mouse.down();
+  // When the pointer moves to a quarter, without release
+  await page.mouse.move(tb.x + tb.width * 0.25, tb.y + tb.height / 2);
+  // Then the element is already at a quarter
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.25, 2);
+  await page.mouse.up();
+});
+
+test('the volume persists across a reload', async ({ page, pinboard }) => {
+  // Given an interacted video dragged to 30% by the slider
+  const id = await dropInteractedVideo(page, pinboard);
+  const before = JSON.stringify(pinboard.savedBoard());
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.click(tb.x + tb.width * 0.3, tb.y + tb.height / 2);
+  // When the board is saved and reloaded
+  await waitForSavedBoard(pinboard, before);
+  await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.items?.find((i) => i.id === id)?.volume, { timeout: 8000 }).toBeCloseTo(0.3, 2);
+  await page.reload();
+  await page.waitForSelector('video', { timeout: 10000 });
+  // Then the element comes back at that level
+  await expect.poll(() => volumeEl(page).then((v) => v.volume), { timeout: 8000 }).toBeCloseTo(0.3, 2);
+});
+
+test('a duplicate carries the volume', async ({ page, pinboard }) => {
+  // Given an interacted video at 30%, then left and selected
+  const id = await dropInteractedVideo(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.click(tb.x + tb.width * 0.3, tb.y + tb.height / 2);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.3, 2);
+  await page.keyboard.press('Escape');
+  const { selectItem } = await import('./fixture.mjs');
+  await selectItem(page, id);
+  // When it is duplicated
+  await page.keyboard.press('Control+d');
+  await expect.poll(() => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.length), { timeout: 5000 }).toBe(2);
+  // Then the copy carries the level, and its element is at it too
+  const copied = await page.evaluate((i) => document.getElementById('app').__pinboard.store.tab.items.filter((x) => x.type === 'video' && x.id !== i).map((x) => x.volume), id);
+  expect(copied.length).toBe(1);
+  expect(copied[0]).toBeCloseTo(0.3, 2);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('video')].map((v) => v.volume).filter((x) => Math.abs(x - 0.3) < 0.01).length), { timeout: 5000 }).toBe(2);
+});
+
+test('M on an interacted video toggles mute', async ({ page, pinboard }) => {
+  // Given an interacted video, unmuted
+  await dropInteractedVideo(page, pinboard);
+  // When M is pressed
+  await page.keyboard.press('m');
+  // Then the element is muted and the button reads pressed
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
+  await expect(volIcon(page)).toHaveAttribute('aria-pressed', 'true');
+  // And a second M unmutes it
+  await page.keyboard.press('m');
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(false);
+});
+
+test('M on a merely selected video does nothing', async ({ page, pinboard }) => {
+  // Given a selected — not interacted — video
+  await dropVideo(page, pinboard);
+  // When M is pressed
+  await page.keyboard.press('m');
+  // Then the element is not muted
+  expect((await volumeEl(page)).muted).toBe(false);
+});
+
+test('the wheel over an interacted video lowers the volume and leaves the camera alone', async ({ page, pinboard }) => {
+  // Given an interacted video with the pointer over its picture
+  const id = await dropInteractedVideo(page, pinboard);
+  const before = await cameraOf(page);
+  await page.locator('.item[data-id="' + id + '"] video').hover({ force: true });
+  // When the wheel turns down one notch
+  await page.mouse.wheel(0, 100);
+  // Then the element dropped by a fifth, the camera did not move, and the slider followed
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  expect(await cameraOf(page)).toEqual(before);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.8, 3);
+});
+
+test('the wheel over the seek strip lowers the volume too', async ({ page, pinboard }) => {
+  // Given an interacted video with the pointer over its seek strip, not dragging
+  await dropInteractedVideo(page, pinboard);
+  await strip(page).hover({ force: true });
+  // When the wheel turns down one notch
+  await page.mouse.wheel(0, 100);
+  // Then the element dropped by a fifth
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+});
+
+test('the wheel over the video toolbar lowers the volume too', async ({ page, pinboard }) => {
+  // Given an interacted video with the pointer over its toolbar's play button
+  await dropInteractedVideo(page, pinboard);
+  await toolbar(page).locator('.video-tb-play').hover();
+  // When the wheel turns down one notch
+  await page.mouse.wheel(0, 100);
+  // Then the element dropped by a fifth
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+});
+
+test('the wheel outside interact leaves the volume alone and zooms the board', async ({ page, pinboard }) => {
+  // Given a selected — not interacted — video with the pointer over it
+  const id = await dropVideo(page, pinboard);
+  const before = await cameraOf(page);
+  await page.locator('.item[data-id="' + id + '"]').hover({ force: true });
+  // When the wheel turns one notch
+  await page.mouse.wheel(0, -100);
+  // Then the camera glides to a zoom — waited on, never a clock — and the volume is untouched
+  await expect.poll(() => cameraOf(page)).not.toEqual(before);
+  expect((await volumeEl(page)).volume).toBe(1);
+});
+
+test('adjusting the volume pushes no undo entry', async ({ page, pinboard }) => {
+  // Given an interacted video and its history length
+  const id = await dropInteractedVideo(page, pinboard);
+  const before = await historyLen(page);
+  // When the wheel lowers the volume and M mutes
+  await page.locator('.item[data-id="' + id + '"] video').hover({ force: true });
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  await page.keyboard.press('m');
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
+  // Then the history is no longer
+  expect(await historyLen(page)).toBe(before);
 });

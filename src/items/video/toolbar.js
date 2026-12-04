@@ -1,5 +1,5 @@
 // The video item's mini toolbar: play/pause, the time, mark start, mark end, clear range,
-// jump-to-start, and captions. It floats BELOW the video item while that item is interacted (the
+// jump-to-start, captions, and volume. It floats BELOW the video item while that item is interacted (the
 // board mounts it in #floating, the chrome band above strokes, and places it in screen coordinates so
 // it stays upright), never in the shared toolbar.
 //
@@ -7,13 +7,16 @@
 // re-appending the same element keeps a focused control's focus.
 //
 // The api is the view's own surface: { get(): item, video, play(), pause(), toggle(), mark(which),
-// clearMarks(), jumpToStart(), subsAvailable(), subsOn(), toggleSubs() }. `mark`/`clearMarks` are
-// the very functions the mark keys call, so a button press and a key press share one history
-// path. This module never touches the model.
+// clearMarks(), jumpToStart(), subsAvailable(), subsOn(), toggleSubs(), toggleMute(),
+// previewVolume(f), commitVolume(f) }. `mark`/`clearMarks` are the very functions the mark keys
+// call, so a button press and a key press share one history path. The volume callbacks are the
+// view's too: `toggleMute` flips the flag, `previewVolume` makes the ELEMENT follow a drag, and
+// `commitVolume` writes the model once on release. This module never touches the model.
 //
 // There are deliberately no frame-step buttons: `,` and `.` step one frame, and that is the
 // only way. Pure at import: nothing here touches the DOM until mountVideoToolbar() is called.
 import { fmt } from './format.js';
+import { mountVolumeGroup } from '../volume.js';
 
 export function mountVideoToolbar(api) {
   const el = document.createElement('div');
@@ -54,7 +57,16 @@ export function mountVideoToolbar(api) {
   // video with no subtitles never shows a control that could do nothing; it is `.active`
   // while the captions are on. The label is the CC badge every player uses.
   const cc = btn('CC', 'video-tb-btn video-tb-cc', 'Captions', () => api.toggleSubs?.());
-  group.append(play, time, mStart, mEnd, clear, jump, cc);
+  // The volume group: the speaker button that IS the mute button, and the slider. Built by
+  // the one shared builder so the slider's gestures are written once for both players; its
+  // nodes carry this toolbar's class prefix so its own stylesheet rules style them.
+  const vol = mountVolumeGroup({
+    cls: 'video-tb',
+    toggleMute: () => api.toggleMute(),
+    preview: (f) => api.previewVolume(f),
+    commit: (f) => api.commitVolume(f),
+  });
+  group.append(play, time, mStart, mEnd, clear, jump, cc, vol.el);
   el.appendChild(group);
 
   function sync() {
@@ -74,6 +86,8 @@ export function mountVideoToolbar(api) {
     cc.classList.toggle('active', on);
     cc.title = on ? 'Hide captions' : 'Captions';
     cc.setAttribute('aria-pressed', on ? 'true' : 'false');
+    // The icon follows the mute flag alone; the slider follows the level alone.
+    vol.sync(it ? it.muted === true : false, it ? it.volume : 1);
   }
 
   return { el, sync, destroy() { el.remove(); } };

@@ -14,6 +14,7 @@
 import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 import { mountAudioToolbar } from './toolbar.js';
 import { fmt } from './format.js';
+import { clampVolume, stepVolume, handleMuteKey, makeVolumeBurst } from '../volume.js';
 
 export const type = 'audio';
 export const extensions = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'weba'];
@@ -21,16 +22,30 @@ export const mime = (file) => !!file?.type?.startsWith('audio/');
 
 // Seconds, never negative, never NaN — the video's exact shape. `end` is null when absent,
 // empty, or not after `start`: a start mark alone is valid, the end mark is optional.
+// The volume is the two players' shared shape: a level in 0..1 (absent is 1, a non-number
+// is 1, a number outside the range clamps to the nearer end) and a mute flag that is true
+// only for a literal true. Both are saved settings, never undo steps.
 function normalizeOwn(v) {
   const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
   const start = Math.max(0, num(v?.start, 0));
   let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
   if (end != null && end <= start) end = null;
-  return { start, end };
+  const out = { start, end, volume: clampVolume(v?.volume) };
+  if (v?.muted === true) out.muted = true;
+  return out;
 }
 // The capture field (`url`) rides along after the range: an audio file fetched from a web
 // address can be re-downloaded from the chip row, like a video's or an image's.
-const fields = withCaptureFields({ normalize: normalizeOwn, serialize: (it) => ({ start: it.start ?? 0, end: it.end ?? null }) });
+// `volume` and `muted` are written only when non-default, so a board saved before they were
+// stored round-trips byte-identically (the same rule `fps` and `subs` follow).
+const serializeOwn = (it) => {
+  const out = { start: it.start ?? 0, end: it.end ?? null };
+  const volume = clampVolume(it.volume);
+  if (volume !== 1) out.volume = volume;
+  if (it.muted === true) out.muted = true;
+  return out;
+};
+const fields = withCaptureFields({ normalize: normalizeOwn, serialize: serializeOwn });
 export const normalize = fields.normalize;
 export const serialize = fields.serialize;
 export const copy = fields.copy;
@@ -129,6 +144,10 @@ export async function mount(item, ctx = {}) {
   audio.className = 'item-audio-media';
   audio.preload = 'metadata';
   audio.src = mediaUrl(item.src);
+  // The saved level and mute, applied before anything plays: the element's two properties
+  // are set independently — mute is never volume 0 — so unmuting returns to the level.
+  audio.volume = clampVolume(item.volume);
+  audio.muted = item.muted === true;
   const bar = document.createElement('div');
   bar.className = 'item-audio-bar';
   const head = document.createElement('div');
@@ -161,7 +180,68 @@ export async function mount(item, ctx = {}) {
   // The toolbar's one play button: pause if playing, else play. The icon follows the
   // element's own play/pause events (which re-sync the toolbar), never the click.
   function toggle() { if (audio.paused) play(); else pause(); }
-  const tb = mountAudioToolbar({ get: () => item, audio, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart });
+  const tb = mountAudioToolbar({
+    get: () => item, audio, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart,
+    toggleMute, previewVolume, commitVolume,
+  });
+
+  // ---------- volume: a saved setting, written through ONE funnel, never an undo step ----------
+  // The element from the model: the one writer of audio.volume / audio.muted, run at mount,
+  // after undo/redo, and after a duplicate. Mute is the flag and the level is the level.
+  function applyVolume() {
+    audio.volume = clampVolume(item.volume);
+    audio.muted = item.muted === true;
+    tb.sync();
+  }
+  // The wheel's write coalescer: the element follows every event at once, the model write and
+  // the change it emits land ONCE per burst, after BURST_MS of quiet. Flushed when the item
+  // leaves interact or is destroyed, so a level is never lost; cancelled on destroy so a
+  // gone view never writes.
+  const burst = makeVolumeBurst({ commit: () => emitChange() });
+  // The level changed (wheel or slider): the model holds it, the element follows now, the
+  // toolbar repaints, and the change is owed to the coalescer. A wheel event that lands on
+  // the level it already had — a notch up at full, a notch down at zero — asks for nothing:
+  // no write, no window restart, no emit. (An owed write from earlier in the burst still
+  // lands on its own timer.)
+  function setVolume(next) {
+    const v = clampVolume(next);
+    if (v === clampVolume(item.volume)) return;
+    item.volume = v;
+    audio.volume = v;
+    tb.sync();
+    burst.feed();
+  }
+  // A slider drag's two halves: the element follows the pointer live (the model is not
+  // touched while dragging), and the level is committed ONCE on release — the same rule every
+  // handle drag on the board follows. A drag never mutes: the far left is volume 0, not mute.
+  function previewVolume(f) { audio.volume = clampVolume(f); }
+  function commitVolume(f) {
+    audio.volume = clampVolume(f);
+    if (clampVolume(f) === clampVolume(item.volume)) return;
+    item.volume = clampVolume(f);
+    emitChange();
+  }
+  // Mute: a SAVED SETTING, not an undo step, like a video's captions. The flag flips and the
+  // level is untouched; one emit persists it. Ctrl+Z must never unmute a clip.
+  function toggleMute() {
+    if (item.muted === true) delete item.muted; else item.muted = true;
+    audio.muted = item.muted === true;
+    tb.sync();
+    emitChange();
+  }
+  // The wheel adjusts the volume anywhere over the item, and over its toolbar too. The board
+  // already hands the wheel to an interacted item's content and never zooms; this is the
+  // content's half. Gated on interact — a shielded item's wheel is the board's zoom — and
+  // non-passive so preventDefault sticks. Only the element the pointer is ON receives it, so
+  // under Alt, with the item under the cursor and a selected one both interacted, only the
+  // one under the pointer changes.
+  function onWheel(e) {
+    if (!interact) return;
+    e.preventDefault();
+    setVolume(stepVolume(item.volume, e.deltaY, e.deltaMode));
+  }
+  wrap.addEventListener('wheel', onWheel, { passive: false });
+  tb.el.addEventListener('wheel', onWheel, { passive: false });
 
   // ---------- marks: every path funnels here, one history entry per gesture ----------
   // `start`/`end` are the item's persisted marks. A zero-length range is "no end".
@@ -292,9 +372,12 @@ export async function mount(item, ctx = {}) {
   }
 
   // ---------- interaction is live only while interacted ----------
+  // Leaving interact flushes an owed wheel write: the level must not be lost because the user
+  // wheeled and let go of Alt inside the burst window.
   function applyInteract() {
     if (ws && ready) ws.setOptions({ interact: interact, dragToSeek: interact });
     bar.classList.toggle('live', interact);
+    if (!interact) burst.flush();
   }
 
   // ---------- the flat-bar fallback ----------
@@ -399,21 +482,32 @@ export async function mount(item, ctx = {}) {
     setMarks,
     markFromPlayhead,
     clearMarks,
+    // The volume surface, for the toolbar's api and the test hook.
+    toggleMute,
+    setVolume,
     currentTime() { return audio.currentTime; },
     // The item's own keys. The board forwards each keydown addressed to the interacted item
     // here (see its per-item listener); true means the key was taken and the event stops.
+    // M toggles mute; the rest are the mark keys.
     onKey(e) {
+      if (handleMuteKey(e, view)) return true;
       return handleMarkKey(e, view, { toast: (m) => ctx.toast?.(m) });
     },
     // Enter the flat-bar fallback now. A decode failure reaches it through wavesurfer's own
     // `error`; this is the same door, exposed so a test can walk through it without a file
     // no browser can decode.
     fail,
-    // After undo/redo the model is restored but the view is not re-mounted: follow it.
-    refresh() { applyMarks(); tb.sync(); },
+    // After undo/redo the model is restored but the view is not re-mounted: follow it. The
+    // volume too — an undo that restores a duplicate's source re-applies its level.
+    refresh() { applyMarks(); applyVolume(); },
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
       if (stopTimer) cancelAnimationFrame(stopTimer);
+      // An owed wheel write is dropped, not flushed: the view is going away, and a write
+      // from a destroyed view would emit into a board that has moved on.
+      burst.cancel();
+      wrap.removeEventListener('wheel', onWheel);
+      tb.el.removeEventListener('wheel', onWheel);
       offTheme?.();
       tb.destroy();
       try { ws?.destroy(); } catch { /* ignore */ }

@@ -355,3 +355,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) A video's subtitle sidecar is `<video>.srt` beside it in `media/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
 - (server) A video's first embedded subtitle track is extracted to its sidecar when none exists. BECAUSE: the user chose no button, so extraction runs unasked the first time the video is asked about.
 - (server) A video's subtitles are looked up by media path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.
+- (items) Video and audio volume is a saved setting on the item, written only when non-default. BECAUSE: a level is a choice about the item, like captions, not board content.
+- (items) A player's volume and mute are not undo steps. BECAUSE: one gesture on a slider is a setting, and undo must skip it.
+- (items) The volume icon is the mute button and has a muted and an unmuted state. BECAUSE: the user asked for one control to show and toggle mute.
+- (items) Mute is a separate flag: the slider keeps its level and unmuting restores it. BECAUSE: unmute must return to the level the presenter set, not to full.
+- (keys) M toggles mute on an interacted player while it is interacted. BECAUSE: an interacted item owns the keyboard, so the key is the item's own.
+- (interact) The wheel adjusts volume anywhere in an interacted player's hit area, item box or toolbar. BECAUSE: the user asked for the wheel to work without aiming at the slider.
+- (interact) Over an interacted player the wheel never zooms the board. BECAUSE: the board's wheel rule hands the wheel to the content, and the player takes it.

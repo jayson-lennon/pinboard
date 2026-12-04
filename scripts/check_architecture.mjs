@@ -8,10 +8,10 @@
 //   - app   : composition. The ONLY slice allowed to import every other slice's activate.
 //   - laser : the trailing pointer. A view-only overlay; reads the store only to rescan frames.
 //   - items : contracts. A type directory (items/<type>/) may import items/common.js,
-//             items/docframe.js, items/lang.js, items/index.js and its own files — nothing
-//             else under items/. core may import items/index.js (and through it the pure
-//             type contracts) for the type list: that is the ONE sanctioned core→items edge,
-//             because the contracts are data, not a slice implementation.
+//             items/docframe.js, items/lang.js, items/volume.js, items/index.js and its own
+//             files — nothing else under items/. core may import items/index.js (and through
+//             it the pure type contracts) for the type list: that is the ONE sanctioned
+//             core→items edge, because the contracts are data, not a slice implementation.
 //   - every other slice: imports core/, its own files, and npm packages only.
 //   - a slice never imports another slice's implementation (rule 5).
 //   - every slice except core has index.js exporting activate (rule 2).
@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(root, 'src');
 const SLICES = ['app', 'core', 'shell', 'board', 'draw', 'laser', 'import', 'themes', 'items'];
-const SHARED_ITEMS = ['common.js', 'docframe.js', 'lang.js', 'index.js'];
+const SHARED_ITEMS = ['common.js', 'docframe.js', 'lang.js', 'index.js', 'volume.js'];
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;

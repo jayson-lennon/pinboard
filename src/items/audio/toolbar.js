@@ -1,16 +1,20 @@
 // The audio item's mini toolbar: play/pause, the time, mark start, mark end, clear range,
-// jump-to-start. It floats BELOW the audio item while that item is interacted (the board mounts it
-// in #floating, the chrome band above strokes, and places it in screen coordinates so it stays
-// upright), never in the shared toolbar.
+// jump-to-start, and volume. It floats BELOW the audio item while that item is interacted (the
+// board mounts it in #floating, the chrome band above strokes, and places it in screen
+// coordinates so it stays upright), never in the shared toolbar.
 //
 // Built ONCE per mount and reused: the board rebuilds its overlay on every drag frame, and
 // re-appending the same element keeps a focused control's focus.
 //
-// The api is the view's own surface: { get(): item, play(), pause(), toggle(), mark(which),
-// clearMarks(), jumpToStart() }. `mark`/`clearMarks` are the very functions the mark keys call, so a button press
-// and a key press share one history path. This module never touches the model itself.
+// The api is the view's own surface: { get(): item, audio, play(), pause(), toggle(), mark(which),
+// clearMarks(), jumpToStart(), toggleMute(), previewVolume(f), commitVolume(f) }. `mark`/`clearMarks`
+// are the very functions the mark keys call, so a button press and a key press share one history
+// path. The volume callbacks are the view's too: `toggleMute` flips the flag, `previewVolume`
+// makes the ELEMENT follow a drag, and `commitVolume` writes the model once on release. This
+// module never touches the model itself.
 // Pure at import: nothing here touches the DOM until mountAudioToolbar() is called.
 import { fmt } from './format.js';
+import { mountVolumeGroup } from '../volume.js';
 
 export function mountAudioToolbar(api) {
   const el = document.createElement('div');
@@ -47,7 +51,16 @@ export function mountAudioToolbar(api) {
   const mEnd = btn(']\u27E9', 'audio-tb-btn', 'Mark end at the playhead', () => api.mark('end'));
   const clear = btn('\u2715', 'audio-tb-btn audio-tb-clear', 'Clear the range', () => api.clearMarks());
   const jump = btn('\u27F3', 'audio-tb-btn audio-tb-jump', 'Jump to the start mark', () => api.jumpToStart());
-  group.append(play, time, mStart, mEnd, clear, jump);
+  // The volume group: the speaker button that IS the mute button, and the slider. Built by
+  // the one shared builder so the slider's gestures are written once for both players; its
+  // nodes carry this toolbar's class prefix so its own stylesheet rules style them.
+  const vol = mountVolumeGroup({
+    cls: 'audio-tb',
+    toggleMute: () => api.toggleMute(),
+    preview: (f) => api.previewVolume(f),
+    commit: (f) => api.commitVolume(f),
+  });
+  group.append(play, time, mStart, mEnd, clear, jump, vol.el);
   el.appendChild(group);
 
   function sync() {
@@ -60,6 +73,8 @@ export function mountAudioToolbar(api) {
     time.textContent = a ? `${fmt(a.currentTime)} / ${fmt(a.duration)}` : '0:00.0 / 0:00.0';
     const none = !it || ((it.start ?? 0) === 0 && it.end == null);
     clear.classList.toggle('disabled', none);
+    // The icon follows the mute flag alone; the slider follows the level alone.
+    vol.sync(it ? it.muted === true : false, it ? it.volume : 1);
   }
 
   return { el, sync, destroy() { el.remove(); } };
