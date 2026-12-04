@@ -127,7 +127,7 @@ fn strip_done(path: &str, geometry: &filmstrip::Geometry) -> serde_json::Value {
 
 /// The extensions the front end's video item claims. The server has no registry to ask —
 /// it must not import the client's — so the list is repeated here, and only here.
-const VIDEO_EXTS: [&str; 5] = ["mp4", "webm", "mov", "m4v", "ogv"];
+const VIDEO_EXTS: [&str; 6] = ["mp4", "webm", "mov", "m4v", "ogv", "mkv"];
 
 /// Whether a `media/` path ends in one of [`VIDEO_EXTS`], case-insensitively.
 fn is_video_file(path: &str) -> bool {

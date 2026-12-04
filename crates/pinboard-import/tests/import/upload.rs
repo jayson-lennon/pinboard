@@ -322,6 +322,35 @@ fn fake_tools(with_ffmpeg: bool) -> (tempfile::TempDir, Arc<OsStr>) {
     (dir, path)
 }
 
+/// Like [`fake_tools`], but the fake `ffprobe` answers a stream with no duration and no rate:
+/// what the real tool says about a file it cannot read a length from. The server must still
+/// answer for it — `none`, never nothing.
+fn fake_tools_no_duration(with_ffmpeg: bool) -> (tempfile::TempDir, Arc<OsStr>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("ffprobe");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho run >> \"$(dirname \"$0\")/probe-ran\"\nprintf '%s' '{\"streams\":[{\"width\":\"640\",\"height\":\"360\"}],\"format\":{}}'\n",
+    )
+    .expect("write fake");
+    let mut mode = std::fs::metadata(&script).expect("metadata").permissions();
+    mode.set_mode(0o755);
+    std::fs::set_permissions(&script, mode).expect("chmod");
+    if with_ffmpeg {
+        let script = dir.path().join("ffmpeg");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho run >> \"$(dirname \"$0\")/ffmpeg-ran\"\nexit 1\n",
+        )
+        .expect("write fake ffmpeg");
+        let mut mode = std::fs::metadata(&script).expect("metadata").permissions();
+        mode.set_mode(0o755);
+        std::fs::set_permissions(&script, mode).expect("chmod");
+    }
+    let path: Arc<OsStr> = Arc::from(dir.path().as_os_str());
+    (dir, path)
+}
+
 /// The `strip` object of an import reply.
 fn strip_of(body: &[u8]) -> serde_json::Value {
     json_of(body)
@@ -333,7 +362,8 @@ fn strip_of(body: &[u8]) -> serde_json::Value {
 /// Poll `GET /import?strip=<path>` until the sheet is done, and return its status object.
 async fn await_strip(serve: &Serve, path: &str) -> serde_json::Value {
     for _ in 0..100 {
-        let (status, body) = serve.get(&format!("/import?strip={path}")).await;
+        // The path is encoded as a real client encodes it: a collision-suffixed name has a space.
+        let (status, body) = serve.get(&format!("/import?strip={}", encode(path))).await;
         assert_eq!(status, StatusCode::OK, "the strip lookup always answers");
         let strip = json_of(&body).get("strip").cloned().expect("strip");
         if strip.get("status").and_then(|s| s.as_str()) != Some("running") {
@@ -427,6 +457,220 @@ async fn a_non_video_upload_never_runs_the_probe() {
     assert_eq!(path_of(&body), "media/song.mp3");
     assert!(json_of(&body).get("fps").is_none());
     assert!(!tool_dir.path().join("ran").exists());
+}
+
+// ---------- .mkv: a registered video on the server, exactly as .mp4 and .webm are ----------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_mkv_upload_runs_the_probe_and_carries_its_frame_rate() {
+    // Given a scratch project whose probe finds a fake ffprobe answering 30000/1001.
+    let (tool_dir, probe_path) = fake_ffprobe();
+    let (serve, _handles) = Serve::with_tool_path(Some(probe_path));
+
+    // When uploading "clip.mkv".
+    let (status, body) = serve
+        .post("/import?name=clip.mkv", b"not really a matroska")
+        .await;
+
+    // Then the file lands under media/ as before, the reply carries the rate, and the probe ran.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.mkv");
+    let fps = json_of(&body)
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .expect("fps on an .mkv reply");
+    assert!((fps - 29.97).abs() < 0.01);
+    assert_eq!(
+        std::fs::read_to_string(tool_dir.path().join("probe-ran"))
+            .expect("sentinel")
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_mkv_upload_starts_its_sheet_and_it_is_looked_up_done_by_media_path() {
+    // Given a scratch project whose tools are fakes, ffmpeg beside ffprobe.
+    let (_tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading "clip.mkv" and then asking for its sheet by media path.
+    let (status, body) = serve
+        .post("/import?name=clip.mkv", b"not really a matroska")
+        .await;
+    assert_eq!(
+        strip_of(&body)["status"],
+        "running",
+        "the sheet is where the test expects it"
+    );
+    let strip = await_strip(&serve, "media/clip.mkv").await;
+
+    // Then the reply said running at once, the lookup answers done with the sheet's geometry
+    // under the .mkv's own name, and the sheet and its sidecar are on disk.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path_of(&body), "media/clip.mkv");
+    assert_eq!(
+        strip["status"], "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip["path"], "media/clip.mkv-strip.jpg",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(strip["cols"], 10, "the sheet is where the test expects it");
+    assert_eq!(strip["rows"], 2, "the sheet is where the test expects it");
+    assert_eq!(strip["count"], 12, "the sheet is where the test expects it");
+    assert_eq!(strip["w"], 160, "the sheet is where the test expects it");
+    assert_eq!(strip["h"], 90, "the sheet is where the test expects it");
+    assert!(
+        serve.path("media/clip.mkv-strip.jpg").is_file(),
+        "the sheet is on disk"
+    );
+    assert!(
+        serve.path("media/clip.mkv-strip.json").is_file(),
+        "the sidecar is on disk"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hash_lookup_hit_for_an_mkv_carries_the_frame_rate_and_the_sheet_done() {
+    // Given an .mkv uploaded and its sheet rendered.
+    let (tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    serve
+        .post("/import?name=clip.mkv", b"same-matroska-bytes")
+        .await;
+    await_strip(&serve, "media/clip.mkv").await;
+    let digest = sha(b"same-matroska-bytes");
+
+    // When the same bytes are dropped again and the client asks the de-dupe lookup, which
+    // builds its own reply rather than going through the upload's.
+    let (status, body) = serve.get(&format!("/import?hash={digest}")).await;
+
+    // Then the hit names the file, carries the rate, and carries the sheet done — with no
+    // second render.
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        path_of(&body),
+        "media/clip.mkv",
+        "the sheet is where the test expects it"
+    );
+    let fps = json_of(&body)
+        .get("fps")
+        .and_then(serde_json::Value::as_f64)
+        .expect("fps on a de-dupe hit");
+    assert!((fps - 29.97).abs() < 0.01);
+    assert_eq!(
+        strip_of(&body)["status"],
+        "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool_dir.path().join("ffmpeg-ran"))
+            .expect("sentinel")
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[case::upper("clip.MKV")]
+#[case::mixed("clip.Mkv")]
+#[tokio::test]
+async fn an_mkv_in_any_letter_case_is_a_video_to_the_server(#[case] name: &str) {
+    // Given a scratch project whose tools are fakes.
+    let (_tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading under an upper- or mixed-case .mkv name, then asking for its sheet by
+    // the exact path it landed at.
+    let (status, body) = serve
+        .post(&format!("/import?name={name}"), b"not really a matroska")
+        .await;
+    let path = path_of(&body);
+    let strip = await_strip(&serve, &path).await;
+
+    // Then the probe ran, the sheet was started and rendered — a video to the server, which
+    // lower-cases before it asks the list — and the lookup answers done under that same name.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path, format!("media/{name}"));
+    assert_eq!(
+        strip_of(&body)["status"],
+        "running",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip["status"], "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip["path"],
+        format!("{path}-strip.jpg"),
+        "the sheet is where the test expects it"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_collision_suffixed_mkv_keeps_being_a_video() {
+    // Given media/clip.mkv already uploaded.
+    let (_tool_dir, tool_path) = fake_tools(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    serve.post("/import?name=clip.mkv", b"first clip").await;
+
+    // When a second clip.mkv with different bytes is uploaded, which lands as "clip (1).mkv".
+    let (status, body) = serve.post("/import?name=clip.mkv", b"second clip").await;
+    let path = path_of(&body);
+    let strip = await_strip(&serve, &path).await;
+
+    // Then the suffixed file is still a video: its sheet started on upload and is found done
+    // by its own path, because the gate splits on the last dot.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(path, "media/clip (1).mkv");
+    assert_eq!(
+        strip_of(&body)["status"],
+        "running",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip["status"], "done",
+        "the sheet is where the test expects it"
+    );
+    assert_eq!(
+        strip["path"], "media/clip (1).mkv-strip.jpg",
+        "the sheet is where the test expects it"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_mkv_without_a_duration_answers_none_not_nothing() {
+    // Given a fake ffprobe that answers no duration at all, beside a fake ffmpeg.
+    let (_tool_dir, tool_path) = fake_tools_no_duration(true);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading "clip.mkv" — a Matroska file ffprobe cannot read a duration from.
+    let (status, body) = serve
+        .post("/import?name=clip.mkv", b"not really a matroska")
+        .await;
+
+    // Then the reply carries a strip object that says none — the client stops asking, exactly
+    // as an unreadable .mp4 does — rather than no strip object at all.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        strip_of(&body)["status"],
+        "none",
+        "the sheet is where the test expects it"
+    );
 }
 
 // ---------- the thumbnail sheet ----------

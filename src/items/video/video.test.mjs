@@ -18,7 +18,7 @@ test('the video type is named "video"', () => {
   assert.equal(name, 'video');
 });
 
-const EXTENSIONS = ['mp4', 'webm', 'mov', 'm4v', 'ogv'];
+const EXTENSIONS = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
 
 for (const ext of EXTENSIONS) {
   test(`the video type lists the .${ext} extension`, () => {
