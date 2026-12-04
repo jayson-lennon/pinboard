@@ -625,18 +625,20 @@ test("an interacted video floats a toolbar below the item with audio's controls"
   // Given an interacted video
   const id = await dropInteractedVideo(page, pinboard);
   // When the toolbar's DOM is read
-  // Then it is below the item's bottom edge, with the five buttons and their titles
+  // Then it is below the item's bottom edge, with the five buttons and their titles. (The
+  // captions button is in the DOM and hidden when the video has no sidecar, so the count is
+  // of the controls a user can press, not of every button element.)
   const item = await page.locator('.item[data-id="' + id + '"]').boundingBox();
   const bar = await toolbar(page).boundingBox();
   expect(bar.y).toBeGreaterThanOrEqual(item.y + item.height - 1);
-  await expect(toolbar(page).locator('button')).toHaveText(['▶', '⟨[', ']⟩', '✕', '⟳']);
+  await expect(toolbar(page).locator('button:visible')).toHaveText(['▶', '⟨[', ']⟩', '✕', '⟳']);
   await expect(toolbar(page).locator('[title="Play"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Mark start at the playhead"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Mark end at the playhead"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Clear the range"]')).toHaveCount(1);
   await expect(toolbar(page).locator('[title="Jump to the start mark"]')).toHaveCount(1);
   // And there is no frame-step control — `,` and `.` are keys only
-  await expect(toolbar(page).locator('button')).toHaveCount(5);
+  await expect(toolbar(page).locator('button:visible')).toHaveCount(5);
 });
 
 test('the video toolbar is hidden outside INTERACT', async ({ page, pinboard }) => {

@@ -5,7 +5,10 @@
 // ONLY cross-slice edge (scripts/check_architecture.mjs fails the build on any other).
 //
 // What a slice can contribute, and nothing else:
-//   registerCell(key, value) / cell(key)   private storage: written by its owner, read by others
+//   registerCell(key, value) / cell(key, onReady?)   private storage: written by its owner,
+//                                          read by others; `onReady` is called with the value
+//                                          if the owner has not activated yet (a board that
+//                                          mounts restored views during its own activate)
 //   attachBindings(bindings)                       keybinds as data ({ slice, keys, desc, when, run })
 //   registerSlot(name, mount)              a toolbar slot the shell renders; mount(toolbarEl)
 //   setMode(mode, tool) / onMode(fn)       BOARD | INTERACT | DRAW, with the active tool
@@ -24,6 +27,7 @@ export class Host {
   constructor(store) {
     this._store = store;
     this._cells = new Map();
+    this._cellWaiters = new Map(); // key -> [fn(value)]: consumers that asked before the owner activated
     this._bindings = [];
     this._slots = new Map();      // name -> mount(toolbarEl)
     this._modeListeners = new Set();
@@ -43,9 +47,21 @@ export class Host {
   registerCell(key, value) {
     if (this._cells.has(key)) throw new Error(`host: cell "${key}" is already registered`);
     this._cells.set(key, value);
+    // A consumer that asked before the owner activated — the board mounts a restored board
+    // during its own activate, and the import slice registers its lookups after it — is
+    // answered now, once, the way onTheme replays to a late subscriber.
+    for (const fn of this._cellWaiters.get(key) ?? []) fn(value);
+    this._cellWaiters.delete(key);
     return value;
   }
-  cell(key) { return this._cells.get(key); }
+  cell(key, onReady) {
+    const value = this._cells.get(key);
+    if (value !== undefined || !onReady) return value;
+    let waiters = this._cellWaiters.get(key);
+    if (!waiters) this._cellWaiters.set(key, (waiters = []));
+    waiters.push(onReady);
+    return undefined;
+  }
 
   // ---------- keybinds as data ----------
   // A key is bound once, across the whole table. The table is about the board, and an

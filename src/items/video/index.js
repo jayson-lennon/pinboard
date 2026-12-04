@@ -16,6 +16,7 @@ import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../c
 import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
+import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, parseSubs, activeCue } from './subs.js';
 
 export const type = 'video';
 export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
@@ -49,22 +50,32 @@ function stripOf(v) {
 // absent, empty, or not after `start`: a start mark alone is valid, the end mark is optional.
 // `fps` is the frame rate the server measured with ffprobe at import, null when it could not.
 // The thumbnail sheet's six fields are present together or absent together.
+// `subs` is true only when the captions are switched on (absent, false and junk all read as
+// off), and `subBox` — where the captions sit, as fractions of the picture — is present only
+// when it is a usable box; absent means the default position.
 function normalizeOwn(v) {
   const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
   const start = Math.max(0, num(v?.start, 0));
   let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
   if (end != null && end <= start) end = null;
-  return { start, end, fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
+  const out = { start, end, fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
+  if (v?.subs === true) out.subs = true;
+  const box = subBoxOf(v?.subBox);
+  if (box) out.subBox = box;
+  return out;
 }
 // The capture field (`url`) rides along after the range: a video fetched from a web address
 // can be re-downloaded from the chip row.
-// `fps` and the sheet's fields are written only when known: a board saved before they were
-// stored round-trips byte-identically (the same rule `importSize` follows).
+// `fps`, the sheet's fields, `subs` and `subBox` are written only when set: a board saved
+// before they were stored round-trips byte-identically (the same rule `importSize` follows).
 const serializeOwn = (it) => {
   const out = { start: it.start ?? 0, end: it.end ?? null };
   if (it.fps != null) out.fps = it.fps;
   const sheet = stripOf(it);
   if (sheet) for (const k of STRIP_KEYS) out[k] = sheet[k];
+  if (it.subs === true) out.subs = true;
+  const box = subBoxOf(it.subBox);
+  if (box && !isDefaultSubBox(box)) out.subBox = box;
   return out;
 };
 const fields = withCaptureFields({ normalize: normalizeOwn, serialize: serializeOwn });
@@ -255,7 +266,31 @@ export function mount(item, ctx = {}) {
   // placeholder for a feature that may never arrive (no ffmpeg) would read as broken.
   const card = document.createElement('div');
   card.className = 'item-video-card';
-  wrap.append(video, strip, card);
+  // ---------- captions: the cue text, over the picture, inside a box the user can drag ----------
+  // The layer is sized to the PICTURE (the contain fit of the video inside the box), so a
+  // Ctrl-stretched item keeps captions on the picture and out of the black bars. The box is
+  // the caption's place, in fractions of the picture; its frame and corner grips are chrome
+  // that shows only while the item is interacted AND the captions are on. The cues
+  // themselves are content: they show whenever the toggle is on, shielded or not.
+  const subs = document.createElement('div');
+  subs.className = 'item-video-subs';
+  const subBox = document.createElement('div');
+  subBox.className = 'item-video-sub-box';
+  const sub = document.createElement('span');
+  sub.className = 'item-video-sub';
+  subBox.appendChild(sub);
+  const grip = (corner) => {
+    const g = document.createElement('button');
+    g.type = 'button';
+    g.className = `item-video-sub-grip item-video-sub-grip-${corner}`;
+    g.title = 'Resize captions';
+    g.setAttribute('aria-label', 'Resize captions');
+    return g;
+  };
+  const grips = ['nw', 'ne', 'sw', 'se'].map(grip);
+  subBox.append(...grips);
+  subs.appendChild(subBox);
+  wrap.append(video, subs, strip, card);
 
   let interact = false;
   // The end-stop watch, armed by every play and cleared the moment playback stops for any
@@ -263,6 +298,10 @@ export function mount(item, ctx = {}) {
   let stopArmed = false;
   let stopTimer = null;
   let colors = themeColors();
+  // The caption cues, once the sidecar is read; null until then. `hasSubs` is the one fact
+  // the toolbar's CC button reads: it exists only when a sidecar is on disk.
+  let cues = null;
+  let active = null;
   // The range's fill and its handles are painted by board.css through these variables.
   wrap.style.setProperty('--video-region', colors.region);
   wrap.style.setProperty('--video-handle', colors.handle);
@@ -271,7 +310,10 @@ export function mount(item, ctx = {}) {
   // Built before the functions it calls are declared: they are hoisted, and the toolbar only
   // invokes them from a click long after this mount has returned.
   function toggle() { if (video.paused) play(); else pause(); }
-  const tb = mountVideoToolbar({ get: () => item, video, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart });
+  const tb = mountVideoToolbar({
+    get: () => item, video, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart,
+    subsAvailable: () => cues != null, subsOn: () => item.subs === true, toggleSubs,
+  });
 
   // ---------- marks: every path funnels here, one history entry per gesture ----------
   function setMarks(start, end, label_) {
@@ -292,6 +334,169 @@ export function mount(item, ctx = {}) {
     return t;
   }
   function clearMarks() { setMarks(0, null, 'clear video marks'); }
+
+  // ---------- captions: the box is a normalisation-free model fact, moved through ONE funnel ----------
+  // The box the view paints: the item's, or the default when it has none.
+  const boxOf = () => subBoxOf(item.subBox) || { ...DEFAULT_SUB_BOX };
+  // The picture's rectangle inside the wrap, in its own layout pixels, from the live video
+  // size and the wrap's live box. Re-read on every paint: a grip-resize, an undo that
+  // restores geometry, a camera zoom, and the metadata arriving all change it, and the board
+  // calls no view method on some of those paths — so the paint reads the DOM, never a cache.
+  function fit() {
+    return pictureFit(wrap.clientWidth, wrap.clientHeight, video.videoWidth, video.videoHeight);
+  }
+  // Lay the caption layer and its box out from the model: the layer IS the picture, and the
+  // box is its anchor and width in picture fractions. The font is the box's width fraction
+  // times the picture's height, so a cue re-wraps at the same words at every video size.
+  function applySubs() {
+    const pic = fit();
+    const on = item.subs === true;
+    subs.style.left = `${pic.x}px`;
+    subs.style.top = `${pic.y}px`;
+    subs.style.width = `${pic.w}px`;
+    subs.style.height = `${pic.h}px`;
+    subs.classList.toggle('on', on);
+    const box = boxOf();
+    subBox.style.left = `${box.x * 100}%`;
+    subBox.style.bottom = `${(1 - box.y) * 100}%`;
+    subBox.style.width = `${box.w * 100}%`;
+    subBox.style.fontSize = `${subFontPx(box, pic.h)}px`;
+    tb.sync();
+  }
+  // Show the cue on screen at the playhead, or none. The text is written only when the active
+  // cue changes: `timeupdate` fires several times a second and a write per event would
+  // re-lay the box out each time for no visible change.
+  function applyCue() {
+    const c = item.subs === true ? activeCue(cues ?? [], video.currentTime) : null;
+    if (c === active) return;
+    active = c;
+    sub.textContent = c ? c.text : '';
+    subBox.classList.toggle('speaking', !!c);
+  }
+  // The caption toggle: a SAVED SETTING, not an undo step. It emits so the choice persists,
+  // and pushes no history entry — Ctrl+Z must never switch a video's captions off.
+  function toggleSubs() {
+    if (cues == null) return;
+    if (item.subs === true) delete item.subs; else item.subs = true;
+    applySubs();
+    applyCue();
+    emitChange();
+  }
+  // Every box change funnels here, one history entry per gesture, exactly as setMarks does:
+  // a drag writes the model ONCE on release, and undo/redo repaint through `write` because the
+  // board calls no view method after restoring the model.
+  function setBox(next, label_) {
+    const before = boxOf();
+    if (before.x === next.x && before.y === next.y && before.w === next.w) return;
+    const write = (box) => {
+      if (isDefaultSubBox(box)) delete item.subBox; else item.subBox = { ...box };
+      applySubs();
+    };
+    pushHistory({ label: label_, undo: () => write(before), redo: () => write(next) });
+    write(next);
+    emitChange();
+  }
+
+  // ---------- the picture's fractions from the pointer ----------
+  // A pointer position as (x, y) in picture fractions, from the layer's live rectangle.
+  const fracOf = (clientX, clientY) => {
+    const r = subs.getBoundingClientRect();
+    return { x: r.width ? (clientX - r.left) / r.width : 0, y: r.height ? (clientY - r.top) / r.height : 0 };
+  };
+  // The frame's drag: the box follows the pointer, the model is written ONCE on release. A
+  // press on the frame must not reach the wrapper, or the board starts an item drag and a
+  // double-click toggles INTERACT under the gesture.
+  function dragBox(e) {
+    if (!interact || item.subs !== true) return;
+    e.stopPropagation();
+    e.preventDefault();
+    subBox.setPointerCapture(e.pointerId);
+    const start = boxOf();
+    const p0 = fracOf(e.clientX, e.clientY);
+    const origin = { x: e.clientX, y: e.clientY };
+    let moved = false;
+    // The box follows the pointer while it moves; the model is not touched.
+    const follow = (ev) => {
+      const p = fracOf(ev.clientX, ev.clientY);
+      const box = moveBox(start, start.x + p.x - p0.x, start.y + p.y - p0.y);
+      subBox.style.left = `${box.x * 100}%`;
+      subBox.style.bottom = `${(1 - box.y) * 100}%`;
+    };
+    const move = (ev) => {
+      // A threshold in SCREEN pixels, so a click that jitters a hair is not a move.
+      if (!moved && Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < 3) return;
+      moved = true;
+      follow(ev);
+    };
+    const up = (ev) => {
+      subBox.removeEventListener('pointermove', move);
+      subBox.removeEventListener('pointerup', up);
+      subBox.removeEventListener('pointercancel', up);
+      if (!moved) return;
+      const p = fracOf(ev.clientX, ev.clientY);
+      setBox(moveBox(start, start.x + p.x - p0.x, start.y + p.y - p0.y), 'move captions');
+    };
+    subBox.addEventListener('pointermove', move);
+    subBox.addEventListener('pointerup', up);
+    subBox.addEventListener('pointercancel', up);
+  }
+  subBox.addEventListener('pointerdown', dragBox);
+  subBox.addEventListener('dblclick', (e) => e.stopPropagation());
+
+  // A corner grip's drag scales the box about its anchor by how far the pointer has travelled
+  // horizontally from the anchor, relative to the grip's starting distance. Width and text
+  // size change together; the anchor stays put. The grips sit above the seek strip in the
+  // stacking order, because the default box is at the bottom centre, exactly where the strip
+  // lies while the item is interacted — without that, the default box could never be resized.
+  function dragGrip(g, corner) {
+    g.addEventListener('pointerdown', (e) => {
+      if (!interact || item.subs !== true) return;
+      e.stopPropagation();
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      const start = boxOf();
+      const r = subs.getBoundingClientRect();
+      const anchorX = r.left + start.x * r.width;
+      const side = corner.endsWith('w') ? -1 : 1;
+      const d0 = Math.max(8, side * (e.clientX - anchorX));
+      const move = (ev) => {
+        const d = side * (ev.clientX - anchorX);
+        const box = scaleBox(start, d / d0);
+        subBox.style.left = `${box.x * 100}%`;
+        subBox.style.width = `${box.w * 100}%`;
+        const pic = fit();
+        subBox.style.fontSize = `${subFontPx(box, pic.h)}px`;
+      };
+      const up = (ev) => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', up);
+        g.removeEventListener('pointercancel', up);
+        setBox(scaleBox(start, (side * (ev.clientX - anchorX)) / d0), 'resize captions');
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+      g.addEventListener('pointercancel', up);
+    });
+    g.addEventListener('dblclick', (e) => e.stopPropagation());
+  }
+  grips.forEach((g, i) => dragGrip(g, ['nw', 'ne', 'sw', 'se'][i]));
+
+  // ---------- the sidecar: ask the server, read it, never throw ----------
+  // The lookup is the import slice's, handed in by the board. The first ask is what starts
+  // an extraction of an embedded track, so a video dropped a moment ago answers `running`
+  // until the sidecar lands and `done` after it; `null` is no sidecar and none coming. Every
+  // step is guarded by `disposed`: the mount is async, and the tab can switch first.
+  function loadSubs() {
+    ctx.lookupSubs?.(item.src).then((s) => {
+      if (!s?.path || disposed) return null;
+      return fetch(mediaUrl(s.path)).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+    }).then((text) => {
+      if (disposed || text == null) return;
+      cues = parseSubs(text);
+      applySubs();
+      applyCue();
+    }).catch(() => { /* no sidecar, an unreadable one, a tab that switched: captions stay off */ });
+  }
 
   // ---------- geometry: everything on the strip is a percentage of the duration ----------
   const pct = (t) => `${(Math.max(0, Math.min(1, t)) * 100).toFixed(4)}%`;
@@ -523,17 +728,23 @@ export function mount(item, ctx = {}) {
   else if (item._stripJob?.status === 'done') adoptStrip(item._stripJob);
   // The lookup is the import slice's, handed in by the board — a type never imports a slice.
   else ctx.lookupStrip?.(item.src).then((g) => { if (g) adoptStrip(g); });
+  // The captions' sidecar is asked for the same way, and for the same reason: the first ask
+  // is what starts an extraction, so a fresh drop and a reload both find their sidecar here.
+  loadSubs();
 
   // ---------- the element's own events ----------
   video.addEventListener('loadedmetadata', () => {
     drawStrip();
     applyMarks();
+    // The picture's size is known now, so the caption layer can be fitted to it.
+    applySubs();
+    applyCue();
     // With preload="metadata" a paused video at 0 shows black; a tiny seek decodes the first
     // frame so the item shows its poster-like frame after reload.
     if (video.currentTime < 0.01) { try { video.currentTime = 0.001; } catch { /* ignore */ } }
   });
   video.addEventListener('durationchange', () => { drawStrip(); applyMarks(); });
-  video.addEventListener('timeupdate', drawStrip);
+  video.addEventListener('timeupdate', () => { drawStrip(); applyCue(); });
   video.addEventListener('progress', drawStrip);
   video.addEventListener('seeked', () => {
     // A scrub's seek completed: the decoder is free, so the queue takes the freshest target
@@ -541,6 +752,7 @@ export function mount(item, ctx = {}) {
     // a scrub that is not happening.
     if (scrub.target != null) scrub.settled();
     drawStrip();
+    applyCue();
     checkEnd();
   });
   video.addEventListener('play', () => tb.sync());
@@ -571,13 +783,18 @@ export function mount(item, ctx = {}) {
       return handleMarkKey(e, view, { changed: () => emitChange(), toast: (m) => ctx.toast?.(m) });
     },
     // After undo/redo the model is restored but the view is not re-mounted: follow it.
-    refresh() { applyMarks(); applyStrip(); tb.sync(); },
+    refresh() { applyMarks(); applyStrip(); applySubs(); tb.sync(); },
+    // The board calls this after a grip-resize and on camera changes: the caption layer is
+    // laid out in layout pixels, so it must follow the wrap's new box. (A ResizeObserver below
+    // covers the paths the board does not call — an undo that restores geometry.)
+    resize() { applySubs(); },
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
       disposed = true;
       if (stopTimer) cancelAnimationFrame(stopTimer);
       scrub.release();
       hideCard();
+      offResize?.();
       offTheme?.();
       tb.destroy();
       video.pause();
@@ -594,7 +811,15 @@ export function mount(item, ctx = {}) {
     wrap.style.setProperty('--video-handle', colors.handle);
   }) : null;
 
+  // The caption layer's size is the wrap's, so it follows every change to the wrap: a
+  // grip-resize, an undo or redo that restores geometry (which calls no view method), a
+  // duplicate, a camera zoom. One observer covers them all, and fires only on a real change.
+  const offResize = typeof ResizeObserver === 'function'
+    ? (() => { const ro = new ResizeObserver(() => applySubs()); ro.observe(wrap); return () => ro.disconnect(); })()
+    : null;
+
   applyInteract();
   applyMarks();
+  applySubs();
   return view;
 }

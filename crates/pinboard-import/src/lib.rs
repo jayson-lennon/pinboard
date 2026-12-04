@@ -9,6 +9,8 @@
 //! | ------ | ------------------------ | ---------------------------------------- |
 //! | GET    | `hash=<sha256>`          | the de-dupe lookup (a miss is 200/null)  |
 //! | GET    | `job=<id>`               | a job's status ([`capture`])              |
+//! | GET    | `strip=<media path>`     | where a video's thumbnail sheet stands    |
+//! | GET    | `subs=<media path>`      | where a video's subtitles stand           |
 //! | POST   | `path=<local path>`      | copy a local file in by its path          |
 //! | POST   | `url=<addr>&job=1`       | start a capture job ([`capture`])         |
 //! | POST   | `url=<addr>`             | download a remote image                   |
@@ -28,6 +30,7 @@ pub mod capture;
 mod fetch;
 pub mod filmstrip;
 mod probe;
+pub mod subtitles;
 
 use std::ffi::OsStr;
 use std::sync::Arc;
@@ -53,6 +56,8 @@ pub struct ImportState {
     tool_path: Option<Arc<OsStr>>,
     /// Every video's thumbnail sheet, by media path.
     strips: filmstrip::Strips,
+    /// Every video's subtitles, by media path.
+    subs: subtitles::Subs,
 }
 
 impl ImportState {
@@ -164,6 +169,7 @@ pub fn activate_with_probe(
         runner,
         tool_path: probe_path,
         strips: filmstrip::Strips::default(),
+        subs: subtitles::Subs::default(),
     };
     host.mount(
         axum::Router::new()
@@ -196,6 +202,8 @@ pub struct ImportQuery {
     pub scripts: Option<String>,
     /// `strip=<media path>` (GET): where that video's thumbnail sheet stands.
     pub strip: Option<String>,
+    /// `subs=<media path>` (GET): where that video's subtitles stand.
+    pub subs: Option<String>,
 }
 
 /// The one `{"error": …}` shape with a detail, as the Python's `_json` sent it.
@@ -248,7 +256,42 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
         tracing::trace!(strip = path, status, "strip status");
         return response;
     }
+    if let Some(path) = &q.subs {
+        let (response, status) = subs_status(&state, path).await;
+        tracing::trace!(subs = path, status, "subs status");
+        return response;
+    }
     hash_lookup(&state, &q).await
+}
+
+/// `GET /import?subs=<media path>`: where that video's subtitles stand, by media path and
+/// never by a job id, so a reload, a remount, or a second drop of the same file all learn it
+/// the same way. The first ask is what starts the extraction, so a video dropped before this
+/// existed and a de-duplicated re-drop are covered with no button. A path that is not a video
+/// in `media/` is `none`, never an error: the client stops asking.
+/// Also the `"status"` the reply carries, for the log line.
+async fn subs_status(state: &ImportState, path: &str) -> (Response, &'static str) {
+    let inside_media = path.starts_with("media/") && !path.contains("..");
+    let status = if inside_media && is_video_file(path) {
+        state
+            .subs
+            .status(state.project.root(), path, state.tool_path.as_deref())
+            .await
+    } else {
+        subtitles::SubsStatus::None
+    };
+    let (subs, status) = match status {
+        subtitles::SubsStatus::Running => (serde_json::json!({ "status": "running" }), "running"),
+        subtitles::SubsStatus::Done(path) => (
+            serde_json::json!({ "status": "done", "path": path }),
+            "done",
+        ),
+        subtitles::SubsStatus::None => (serde_json::json!({ "status": "none" }), "none"),
+    };
+    (
+        axum::Json(serde_json::json!({ "subs": subs })).into_response(),
+        status,
+    )
 }
 
 /// `GET /import?strip=<media path>`: where that video's thumbnail sheet stands, by media

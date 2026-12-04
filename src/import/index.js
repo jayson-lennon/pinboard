@@ -18,7 +18,7 @@
 // Key binding it owns: i (open the file picker).
 import { byName, forFile, forHtml, forText } from '../items/index.js';
 import { normalizeItem } from '../core/state.js';
-import { upload, importByPath, importByUrl, importByJob, lookupStrip } from './upload.js';
+import { upload, importByPath, importByUrl, importByJob, lookupStrip, lookupSubs } from './upload.js';
 import { startCapture } from './capture.js';
 import { classify } from './clipboard.js';
 import { isTextInput } from '../core/keymap.js';
@@ -203,6 +203,10 @@ export function activate(host) {
   // Where a video's thumbnail sheet stands, by media path — the one door a view has to the
   // sheet. It resolves the sheet's geometry once rendered, or null when there is none.
   host.registerCell('strip', (src) => lookupStrip(src));
+  // Where a video's subtitles stand, by media path — the one door a view has to the sidecar.
+  // The first ask is what starts the extraction of an embedded track, so there is no button:
+  // a view asks at mount. Resolves { status, path } once the sidecar is there, or null.
+  host.registerCell('subs', (src) => lookupSubs(src));
 
   host.attachBindings(bindBindings(() => picker.click()));
   return { importFiles };

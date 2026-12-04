@@ -3,7 +3,7 @@
 // loop runs without a clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { imported, importByJob, importByPath, lookupStrip, upload } from './upload.js';
+import { imported, importByJob, importByPath, lookupStrip, lookupSubs, upload } from './upload.js';
 
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 
@@ -175,6 +175,48 @@ test('lookupStrip resolves null when the lookup itself is refused', async () => 
   const g = await lookupStrip('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait on an error'); } } });
   // Then it is null — a refused lookup is no sheet, never a loop on an error
   assert.equal(g, null);
+});
+
+test('lookupSubs resolves the sidecar path once the extraction is done', async () => {
+  // Given a server that says running once — the first ask started the extraction — then done
+  const calls = [];
+  let waits = 0;
+  const fetch = async (url) => { calls.push(url); return ok({ subs: calls.length === 1 ? { status: 'running' } : { status: 'done', path: 'media/c.mp4.srt' } }); };
+  // When the subtitles are looked up by media path
+  const s = await lookupSubs('media/c.mp4', { deps: { fetch, setTimeout: () => { waits++; return Promise.resolve(); } } });
+  // Then it resolves the sidecar's path, after exactly one wait and by the media path
+  assert.deepEqual(s, { status: 'done', path: 'media/c.mp4.srt' });
+  assert.equal(waits, 1);
+  assert.deepEqual(calls, ['import?subs=media%2Fc.mp4', 'import?subs=media%2Fc.mp4']);
+});
+
+test('lookupSubs resolves null, with one request, when there are no subtitles', async () => {
+  // Given a server that says none — no track, no ffmpeg, or an extraction that failed
+  const calls = [];
+  const fetch = async (url) => { calls.push(url); return ok({ subs: { status: 'none' } }); };
+  // When the subtitles are looked up
+  const s = await lookupSubs('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait for a none'); } } });
+  // Then it is null, and the client stops asking
+  assert.equal(s, null);
+  assert.equal(calls.length, 1);
+});
+
+test('lookupSubs does not wait when the sidecar is already there', async () => {
+  // Given a server that answers done at once — a sidecar already on disk
+  const fetch = async () => ok({ subs: { status: 'done', path: 'media/c.mp4.vtt' } });
+  // When the subtitles are looked up
+  const s = await lookupSubs('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait for a done'); } } });
+  // Then it resolves the path without a single wait, under whatever name the sidecar has
+  assert.equal(s.path, 'media/c.mp4.vtt');
+});
+
+test('lookupSubs resolves null when the lookup itself is refused', async () => {
+  // Given a server that refuses the lookup outright
+  const fetch = async () => ({ ok: false, status: 500 });
+  // When the subtitles are looked up
+  const s = await lookupSubs('media/c.mp4', { deps: { fetch, setTimeout: () => { assert.fail('no wait on an error'); } } });
+  // Then it is null — a refused lookup is no sidecar, never a loop on an error
+  assert.equal(s, null);
 });
 
 const emptyVideo = { name: 'clip.mp4', arrayBuffer: async () => new ArrayBuffer(0) };

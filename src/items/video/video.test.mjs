@@ -282,6 +282,111 @@ test('serialize writes start 0 and end null for a video with no marks', () => {
   assert.deepEqual(out, { start: 0, end: null });
 });
 
+// ---------- subtitles: the caption toggle and the caption box ----------
+
+test('normalize reads a video with no subtitle fields as captions off, with no keys written', () => {
+  // Given a video saved before subtitles existed.
+  const raw = { start: 0, end: null };
+
+  // When it is normalised and serialised back.
+  const out = video.serialize(video.normalize(raw));
+
+  // Then no subtitle key appears: an old board round-trips byte-identically.
+  assert.deepEqual(out, { start: 0, end: null });
+});
+
+test('normalize keeps captions on only for a literal true', () => {
+  // Given a video saved with subs: true.
+  const raw = { subs: true };
+
+  // When it is normalised.
+  const out = video.normalize(raw);
+
+  // Then captions are on, and they serialise back as true.
+  assert.equal(out.subs, true);
+  assert.equal(video.serialize(out).subs, true);
+});
+
+for (const [label, value] of [['false', false], ['the string "yes"', 'yes'], ['the number 1', 1], ['null', null]]) {
+  test(`normalize reads subs saved as ${label} as captions off, writing no key`, () => {
+    // Given a video saved with a subs value that is not the literal true.
+    const raw = { subs: value };
+
+    // When it is normalised and serialised back.
+    const out = video.serialize(video.normalize(raw));
+
+    // Then there is no subs key: anything but true is off.
+    assert.equal('subs' in out, false);
+  });
+}
+
+test('a non-default caption box round-trips unchanged', () => {
+  // Given a video whose captions were moved and resized.
+  const raw = { subBox: { x: 0.3, y: 0.5, w: 0.4 } };
+
+  // When it is normalised and serialised back.
+  const out = video.serialize(video.normalize(raw));
+
+  // Then the box is written as it was saved.
+  assert.deepEqual(out.subBox, { x: 0.3, y: 0.5, w: 0.4 });
+});
+
+test('the default caption box is not written', () => {
+  // Given a video whose box sits exactly at the default position.
+  const item = { subBox: { x: 0.5, y: 0.9, w: 0.8 } };
+
+  // When it is serialised.
+  const out = video.serialize(item);
+
+  // Then there is no subBox key: absent means the default.
+  assert.equal('subBox' in out, false);
+});
+
+test('a box with a member that is not a number loads as no box at all', () => {
+  // Given a video saved with a box whose y is NaN.
+  const raw = { subBox: { x: 0.3, y: NaN, w: 0.4 } };
+
+  // When it is normalised.
+  const out = video.normalize(raw);
+
+  // Then there is no box — the default position is used, never a half-read one.
+  assert.equal('subBox' in out, false);
+});
+
+test('a box with a missing member loads as no box at all', () => {
+  // Given a video saved with a box that has no width.
+  const raw = { subBox: { x: 0.3, y: 0.5 } };
+
+  // When it is normalised.
+  const out = video.normalize(raw);
+
+  // Then there is no box.
+  assert.equal('subBox' in out, false);
+});
+
+test('a box member out of range is clamped, not refused', () => {
+  // Given a box saved by hand with its centre past the right edge, its bottom above the top,
+  // and a width wider than the picture.
+  const raw = { subBox: { x: 1.4, y: -0.2, w: 1.5 } };
+
+  // When it is normalised.
+  const out = video.normalize(raw);
+
+  // Then every member is pulled into range: x and y into 0..1, the width to at most 1.
+  assert.deepEqual(out.subBox, { x: 1, y: 0, w: 1 });
+});
+
+test('a box narrower than the minimum is widened to it', () => {
+  // Given a box saved with a width below the narrowest a drag allows.
+  const raw = { subBox: { x: 0.5, y: 0.9, w: 0.01 } };
+
+  // When it is normalised.
+  const out = video.normalize(raw);
+
+  // Then the width is the minimum, not the unusable saved value.
+  assert.equal(out.subBox.w, 0.1);
+});
+
 // ---------- the mark-key handler (pure: a fake event, a recording view, a recording report) ----------
 
 // A KeyboardEvent-shaped object: what the handler reads, plus a count of preventDefault calls.

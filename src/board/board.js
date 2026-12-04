@@ -379,6 +379,16 @@ export class Board {
       // The import slice's thumbnail-sheet lookup, by media path (a video adopts its sheet at
       // mount). Read per mount, not at construction: import activates after the board.
       lookupStrip: (src) => this.host.cell('strip')?.(src) ?? Promise.resolve(null),
+      // The import slice's subtitle lookup, by media path, for the same reason: a video asks
+      // at mount, and the ask is what starts an extraction. A board restored from board.json
+      // mounts its views during the board's own activate, BEFORE import registers the cell,
+      // so a lookup made then waits for the cell rather than resolving "no sidecar" — the one
+      // difference from the strip above, whose result is persisted on the item and so
+      // survives a mount that ran too early.
+      lookupSubs: (src) => {
+        const lookup = this.host.cell('subs');
+        return lookup ? lookup(src) : new Promise((resolve) => this.host.cell('subs', (late) => resolve(late(src))));
+      },
     });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';

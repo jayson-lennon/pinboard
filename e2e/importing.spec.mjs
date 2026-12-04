@@ -32,7 +32,14 @@ async function holdLookups(page) {
     await wait;
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{"path":null}' });
   });
-  return { arrived, release: () => held.splice(0).forEach((h) => h.go()) };
+  // `release()` answers everything held; `releaseOne()` answers just the oldest, so a test
+  // can leave one import held — a state that stays — instead of reading a count in the
+  // window between two imports that were released together and may land in the same instant.
+  return {
+    arrived,
+    releaseOne: () => { held.shift()?.go(); },
+    release: () => held.splice(0).forEach((h) => h.go()),
+  };
 }
 
 test('a drop shows the importing indicator while the import is in flight', async ({ page, pinboard }) => {
@@ -85,7 +92,7 @@ test('two drops in flight read the plural count', async ({ page, pinboard }) => 
 });
 
 test('the count ticks down as one of two held drops lands', async ({ page, pinboard }) => {
-  // Given two drops in flight, the count reading two.
+  // Given two drops in flight — two lookups held — the count reading two.
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const hold = await holdLookups(page);
@@ -94,12 +101,14 @@ test('the count ticks down as one of two held drops lands', async ({ page, pinbo
   await dropFiles(page, [PNG], { x: 300, y: 300 });
   await expect(indicator(page)).toHaveText('Importing 2 items…', { timeout: 5000 });
 
-  // When the lookups are released and the first item has landed.
-  hold.release();
+  // When ONE lookup is released and its item has landed. The other is still held, so "one
+  // in flight" is a state that stays rather than a window between two landings.
+  hold.releaseOne();
   await itemCount(page, 1);
 
   // Then the count is one — the second import is still in flight.
   await expect(indicator(page)).toHaveText('Importing 1 item…');
+  hold.release();
 });
 
 test('an import over a large media folder never raises the offline overlay', async ({ page, pinboard }) => {
