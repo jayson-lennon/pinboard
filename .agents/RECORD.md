@@ -344,3 +344,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A video's thumbnail strip arrives after import, by a background job, and is absent until then. BECAUSE: the video must reach the board before its thumbnails exist.
 - (server) A video's thumbnail sheet is looked up by media path, never by job id. BECAUSE: a reload or a de-duplicated drop must find a finished sheet as done.
 - (items) A video adopts its thumbnail strip as a normalisation, never as an undo entry. BECAUSE: undo must not strip the previews off a video the user did not touch.
+- (server) The server gates its ffprobe and ffmpeg runs on its own copy of the video type's extensions. BECAUSE: the server has no registry to ask and must not import the client's.
+- (server) A `.mkv` file is served as video/x-matroska, matching what the Python server's MIME table answers. BECAUSE: the Rust table reproduces the Python server's MIME answers exactly, and it never had a `.mkv` to serve.
+- (items) A `.mkv` file is a video item, claimed by extension rather than by the browser's MIME guess. BECAUSE: a MIME-guessed item is never probed, so it has no measured frame rate and no thumbnails.

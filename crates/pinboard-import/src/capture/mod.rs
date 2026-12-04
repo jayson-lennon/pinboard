@@ -373,6 +373,7 @@ pub fn file_ext(ctype: &str) -> &'static str {
         "video/webm" => ".webm",
         "video/ogg" => ".ogv",
         "video/quicktime" => ".mov",
+        "video/x-matroska" => ".mkv",
         "audio/mpeg" => ".mp3",
         "audio/ogg" => ".ogg",
         "audio/wav" | "audio/x-wav" => ".wav",
@@ -428,5 +429,27 @@ fn host_of(url: &str) -> String {
         "page".into()
     } else {
         host.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::file_ext;
+
+    #[rstest]
+    #[case::matroska("video/x-matroska", ".mkv")]
+    #[case::unknown("video/x-nothing", ".img")]
+    fn file_ext_names_the_extension_for_the_type_or_falls_back_to_img(
+        #[case] ctype: &str,
+        #[case] expected: &str,
+    ) {
+        // Given a downloaded file whose address carries no extension, reported with this type.
+        // When naming the extension it is saved under.
+        let ext = file_ext(ctype);
+
+        // Then it is the table's answer for the type, or `.img` for a type it does not know.
+        assert_eq!(ext, expected);
     }
 }

@@ -8,6 +8,10 @@ import { execFileSync } from 'node:child_process';
 const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds.mp4', import.meta.url)) };
 // A portrait file (720×1280, 25 fps, 2 s): a new video must import at its real aspect.
 const PORTRAIT = { name: 'portrait.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/portrait.mp4', import.meta.url)) };
+// The six-second H.264 fixture, losslessly remuxed into a Matroska container (`ffmpeg -c copy`): the
+// same bytes of picture in the container the registry did not claim. Under 700 KB, because every
+// e2e worker copies the whole fixture set.
+const MKV = { name: 'six-seconds.mkv', mimeType: 'video/x-matroska', buffer: readFileSync(new URL('../test/fixtures/six-seconds.mkv', import.meta.url)) };
 // A thumbnail sheet: 10 columns × 2 rows of 160×90 cells, each a distinct colour, exactly the
 // shape the server renders (160 wide, 120 thumbs at most). Seeded beside a video, it lets the
 // hover card be tested without a render.
@@ -1104,6 +1108,72 @@ test('a dropped video adopts the sheet the server renders in the background', as
   await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
   await expect(card(page)).toBeVisible();
   await expect(card(page)).toHaveCSS('background-image', /six-seconds\.mp4-strip\.jpg/);
+});
+
+// Drop a file and wait until Chromium has DECODED a frame from it — readyState 2 and a real
+// videoWidth — so a registered-but-black item can never pass as a video.
+async function dropDecodedVideo(page, pinboard, file) {
+  const { dropFiles } = await import('./fixture.mjs');
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropFiles(page, [file], { x: 200, y: 150 });
+  await page.waitForSelector('video', { timeout: 10000 });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 2 && v.videoWidth > 0; }, null, { timeout: 8000 });
+  return (await model(page)).id;
+}
+
+test('a dropped .mkv the browser has no MIME type for is a video by extension, and Chromium decodes a real frame', async ({ page, pinboard }) => {
+  // Given an .mkv the browser reports an EMPTY MIME type for, so the registry's video/*
+  // fallback cannot claim it and only the extension can
+  const untyped = { ...MKV, mimeType: '' };
+  // When it is dropped on an empty board, and Chromium has decoded a frame from it
+  await dropDecodedVideo(page, pinboard, untyped);
+  // Then exactly one item is on the board and it is a video whose element has decoded the
+  // fixture's real 640×360 frame from the Matroska container
+  const items = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.type));
+  expect(items).toEqual(['video']);
+  const v = await videoEl(page);
+  expect(`${v.vw}x${v.vh}`).toBe('640x360');
+});
+
+test('a dropped .mkv adopts the sheet the server renders in the background, and the hover card shows it', async ({ page, pinboard }) => {
+  test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
+  // Given an .mkv the browser has no MIME type for, dropped and decoded — the reported
+  // defect: an .mkv whose hover card never appears
+  const id = await dropDecodedVideo(page, pinboard, { ...MKV, mimeType: '' });
+  // When the background render has landed and the view has adopted it
+  await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
+  // Then the item carries the sheet — the .mkv's own, with the six-second 16:9 file's geometry —
+  // the file is in media/, and the hover card shows it once the strip is hovered
+  const m = await model(page);
+  expect(m.strip).toBe('media/six-seconds.mkv-strip.jpg');
+  expect(m.stripCols).toBe(10);
+  expect(m.stripCount).toBe(12);
+  expect(m.stripH).toBe(90);
+  const { existsSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  expect(existsSync(join(pinboard.root, m.strip))).toBe(true);
+  const { interactItem } = await import('./fixture.mjs');
+  await interactItem(page, id);
+  const b = await strip(page).boundingBox();
+  await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2);
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toHaveCSS('background-image', /six-seconds\.mkv-strip\.jpg/);
+});
+
+test('an .mkv in media/ is served as video/x-matroska', async ({ page, pinboard }) => {
+  // Given a Matroska file already in media/, and a page over the project
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media/six-seconds.mkv'), MKV.buffer);
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  // When the file is fetched as the video element fetches it
+  const res = await page.request.get(new URL('media/six-seconds.mkv', pinboard.baseUrl).href);
+  // Then it is served as video/x-matroska — the Python server's own answer for .mkv
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toBe('video/x-matroska');
 });
 
 // ---------- the card shows real pixels, and sits under the cursor at any zoom ----------

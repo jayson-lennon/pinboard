@@ -88,7 +88,7 @@ const CASES = [
   ['h.toml', 'text'], ['i.ini', 'text'], ['j.cfg', 'text'], ['k.conf', 'text'], ['q.sql', 'text'],
   ['Dockerfile', 'text'], ['Makefile', 'text'], ['makefile', 'text'], ['GNUmakefile', 'text'],
   ['page.html', 'html'], ['page.htm', 'html'],
-  ['doc.pdf', 'pdf'], ['pic.png', 'image'], ['clip.mp4', 'video'],
+  ['doc.pdf', 'pdf'], ['pic.png', 'image'], ['clip.mp4', 'video'], ['clip.mkv', 'video'], ['Clip.MKV', 'video'],
   ['song.mp3', 'audio'], ['beep.wav', 'audio'], ['tone.ogg', 'audio'], ['clip.ogv', 'video'],
   ['voice.m4a', 'audio'], ['chime.aac', 'audio'], ['bass.flac', 'audio'], ['note.weba', 'audio'],
 ];
@@ -126,6 +126,17 @@ test('forFile: extensions are case-insensitive', () => {
 
   // Then it is a text item.
   assert.equal(t?.type, 'text');
+});
+
+test('forFile: a .mkv the browser reports as video/x-matroska is a video item', () => {
+  // Given a dropped file named clip.mkv, whose MIME the browser reports as video/x-matroska.
+  const file = F('clip.mkv', 'video/x-matroska');
+
+  // When asking the registry.
+  const t = forFile(file);
+
+  // Then it is the video type — the extension is found first, and the file is claimed either way.
+  assert.equal(t?.type, 'video');
 });
 
 // ---------- forFile: MIME fallback ----------

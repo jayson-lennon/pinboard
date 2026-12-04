@@ -228,7 +228,8 @@ impl pinboard_import::capture::CaptureRunner for FakeRunner {
 /// The fake "web", replies chosen by path, as the Python's `Web` handler:
 /// `/page` HTML with a title; `/noext` a JPEG with no extension in its path; `/x.pdf`
 /// claims to be HTML (a mislabelling site); `/nohead` refuses HEAD with 405; `/doc.pdf`
-/// a real PDF; `/clip.mp4` a video; anything else 404. Every request is recorded.
+/// a real PDF; `/clip.mp4` a video; `/clip.mkv` a Matroska video, `/nomkv` the same type at
+/// an address with no extension; anything else 404. Every request is recorded.
 pub struct Web {
     pub port: u16,
 }
@@ -292,6 +293,12 @@ fn reply(path: &str) -> Option<(&'static str, Vec<u8>)> {
         _ if path.starts_with("/nohead") => Some(("text/html", PAGE.to_vec())),
         _ if path.starts_with("/doc.pdf") => Some(("application/pdf", b"%PDF-1.4 fake".to_vec())),
         _ if path.starts_with("/clip.mp4") => Some(("video/mp4", b"\x00\x00 fake mp4".to_vec())),
+        _ if path.starts_with("/clip.mkv") => {
+            Some(("video/x-matroska", b"\x1a\x45\xdf\xa3 fake mkv".to_vec()))
+        }
+        _ if path.starts_with("/nomkv") => {
+            Some(("video/x-matroska", b"\x1a\x45\xdf\xa3 fake mkv".to_vec()))
+        }
         _ if path.starts_with("/pic.png") => Some(("image/png", PAGE_PNG.to_vec())),
         _ if path.starts_with("/big.png") => {
             Some(("image/png", vec![0u8; pinboard_import::MAX_DOWNLOAD + 10]))
