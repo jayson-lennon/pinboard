@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-03 v0.3.0
+
 - Add dark/light mode toggle to PDFs
 - Holding ALT enters interact mode for the item under the mouse.
 - Holding ALT shows the command bar for all items.
