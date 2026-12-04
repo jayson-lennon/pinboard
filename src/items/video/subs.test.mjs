@@ -4,8 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_SUB_BOX, MIN_SUB_WIDTH, SUB_FONT_PER_WIDTH,
-  subBoxOf, isDefaultSubBox, moveBox, scaleBox, pictureFit, subFontPx,
+  DEFAULT_SUB_BOX, MIN_SUB_WIDTH, SUB_FONT_PER_WIDTH, SUB_HEIGHT_PER_WIDTH,
+  subBoxOf, isDefaultSubBox, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, boxHeight,
   parseSubs, activeCue,
 } from './subs.js';
 
@@ -40,8 +40,12 @@ test('subBoxOf clamps a box saved out of range', () => {
   // When it is read.
   const box = subBoxOf(raw);
 
-  // Then every member is pulled into range.
-  assert.deepEqual(box, { x: 1, y: 0, w: 1 });
+  // Then every member is pulled into range. The bottom is lifted to the box's height — a
+  // picture-wide box is about a quarter of the picture tall — rather than left at the top
+  // edge, where the whole box would hang above the picture.
+  assert.equal(box.x, 1);
+  assert.equal(box.w, 1);
+  assert.ok(Math.abs(box.y - boxHeight(box)) < 1e-12, `y ${box.y}`);
 });
 
 test('subBoxOf widens a box narrower than the minimum', () => {
@@ -53,6 +57,31 @@ test('subBoxOf widens a box narrower than the minimum', () => {
 
   // Then its width is the minimum.
   assert.equal(box.w, MIN_SUB_WIDTH);
+});
+
+test('subBoxOf raises a box saved with its bottom at the picture\'s top so its top is on the edge', () => {
+  // Given a box saved by hand with its bottom on the picture's top edge — where the caption
+  // would hang entirely above the picture and be clipped away on load.
+  const raw = { x: 0.5, y: 0, w: 0.8 };
+
+  // When it is read.
+  const box = subBoxOf(raw);
+
+  // Then its bottom is lifted to the box's height, so the whole box is on the picture.
+  assert.equal(box.w, 0.8);
+  assert.ok(Math.abs(box.y - boxHeight(box)) < 1e-12, `y ${box.y}`);
+});
+
+test('boxHeight is the box width times a height that fits a two-line cue', () => {
+  // Given the default box, 0.8 wide, whose font over a 360px picture is about 23px.
+  // When its height is read as a fraction of the picture, and in pixels.
+  const h = boxHeight(DEFAULT_SUB_BOX);
+  const px = h * 360;
+
+  // Then it holds two lines at 1.3 plus the 0.3em padding — about 68px — and scales with width.
+  assert.equal(SUB_HEIGHT_PER_WIDTH, SUB_FONT_PER_WIDTH * (2 * 1.3 + 0.3));
+  assert.ok(px > 66 && px < 70, `px ${px}`);
+  assert.ok(Math.abs(boxHeight({ w: 0.4 }) - h / 2) < 1e-12);
 });
 
 test('isDefaultSubBox is true only for the default, member for member', () => {
@@ -85,16 +114,32 @@ test('moveBox keeps a box dragged past the edge inside the picture', () => {
   const box = moveBox(DEFAULT_SUB_BOX, 2, 1.5);
 
   // Then the anchor is clamped so the box still fits: 1 − 0.4 across, and the bottom on the edge.
-  assert.deepEqual(box, { x: 0.6, y: 1, w: 0.8 });
+  assert.equal(box.x, 0.6);
+  assert.equal(box.y, 1);
+  assert.equal(box.w, 0.8);
 });
 
-test('moveBox keeps a box dragged past the LEFT edge inside the picture', () => {
-  // Given the default box.
-  // When it is dragged far past the left edge and above the top.
+test('moveBox keeps a box dragged far above the picture entirely on it', () => {
+  // Given the default box, which is `h` tall — its top reaches `h` above its bottom anchor.
+  // When it is dragged far past the top edge: the bottom anchor asked to go above the picture.
+  const h = boxHeight(DEFAULT_SUB_BOX);
   const box = moveBox(DEFAULT_SUB_BOX, -2, -1);
 
-  // Then the anchor is clamped to half the box's width, and the bottom on the top edge.
-  assert.deepEqual(box, { x: 0.4, y: 0, w: 0.8 });
+  // Then the anchor stops one box-height below the top, so the box's TOP is on the top edge
+  // and nothing is left above the picture to be clipped away.
+  assert.equal(box.x, 0.4);
+  assert.equal(box.y, h);
+  assert.equal(box.w, 0.8);
+  assert.ok(Math.abs(box.y - h) < 1e-12 && box.y > 0.18 && box.y < 0.2, `y ${box.y}`);
+});
+
+test('moveBox keeps the top of a box on the picture at every height it can be dragged to', () => {
+  // Given the default box dragged to a series of heights, each above the last.
+  // When each is clamped.
+  const tops = [0.5, 0.3, 0.15, 0.05, 0, -1].map((y) => moveBox(DEFAULT_SUB_BOX, 0.5, y).y - boxHeight(DEFAULT_SUB_BOX));
+
+  // Then the box's top is never above the picture's top edge.
+  assert.ok(tops.every((t) => t >= -1e-12), `tops ${tops.join(', ')}`);
 });
 
 test('moveBox ignores a y that is not a number, keeping the old one', () => {
@@ -136,6 +181,30 @@ test('scaleBox clamps the width at the minimum', () => {
 
   // Then it is the minimum wide, and its anchor has not moved.
   assert.deepEqual(scaled, { x: 0.5, y: DEFAULT_SUB_BOX.y, w: MIN_SUB_WIDTH });
+});
+
+test('scaleBox pulls a box near the top down when a taller one would rise above it', () => {
+  // Given a narrow box, 0.2 wide, with its bottom at 0.15 — its top is well inside a picture
+  // while it is this small.
+  const box = { x: 0.5, y: 0.15, w: 0.2 };
+
+  // When it is scaled by 4 — 0.8 wide, and as tall as the default box.
+  const scaled = scaleBox(box, 4);
+
+  // Then the bottom is pulled down to the new height, so the top is on the picture's top edge.
+  assert.equal(scaled.w, 0.8);
+  assert.ok(Math.abs(scaled.y - boxHeight(scaled)) < 1e-9, `y ${scaled.y}`);
+  assert.equal(scaled.x, 0.5);
+});
+
+test('scaleBox leaves the bottom alone when a taller box still fits below the top', () => {
+  // Given the default box, whose bottom sits at 0.9.
+  // When it is scaled up to the whole picture wide.
+  const scaled = scaleBox(DEFAULT_SUB_BOX, 1.25);
+
+  // Then the bottom has not moved: only a box that would spill is pulled.
+  assert.equal(scaled.w, 1);
+  assert.equal(scaled.y, DEFAULT_SUB_BOX.y);
 });
 
 test('scaleBox pulls an off-centre box inward when a wider one would spill', () => {
@@ -219,6 +288,80 @@ test('subFontPx grows with the picture height and the box width', () => {
   // Then a taller picture and a wider box both give larger text.
   assert.ok(tall > small);
   assert.ok(wide > small);
+});
+
+// ---------- deltaFrac: a screen travel as a picture travel ----------
+
+// A 640×360 picture, the six-seconds fixture at its natural size.
+const PIC = { picW: 640, picH: 360 };
+const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
+
+test('deltaFrac on an upright picture at 1x divides the travel by the picture\'s size', () => {
+  // Given a pointer that travelled 160px right and 36px up over an unturned, unzoomed picture.
+  // When the travel is converted.
+  const d = deltaFrac(160, -36, { ...PIC, rotation: 0, zoom: 1 });
+
+  // Then it is the travel as fractions of the picture, with no axis mixed into the other.
+  assert.ok(near(d.dx, 0.25), `dx ${d.dx}`);
+  assert.ok(near(d.dy, -0.1), `dy ${d.dy}`);
+});
+
+test('deltaFrac on a picture turned 90 degrees reads a downward drag as travel along the box', () => {
+  // Given a picture the board has turned 90 degrees clockwise: its own x axis now runs DOWN
+  // the screen and its own y axis runs LEFT. A pointer dragged 80px straight down has travelled
+  // along the picture's width.
+  // When the travel is converted.
+  const d = deltaFrac(0, 80, { ...PIC, rotation: 90, zoom: 1 });
+
+  // Then it is +dx — the picture's width — and no dy, so a turned caption box is dragged the
+  // way the pointer goes rather than at right angles to it.
+  assert.ok(near(d.dx, 80 / 640, 1e-9), `dx ${d.dx}`);
+  assert.ok(near(d.dy, 0, 1e-9), `dy ${d.dy}`);
+});
+
+test('deltaFrac on a picture turned 30 degrees keeps a straight-up drag going straight up', () => {
+  // Given a picture turned 30 degrees, and a pointer dragged 80px straight up the screen.
+  // When the travel is converted back into the picture's own axes.
+  const d = deltaFrac(0, -80, { ...PIC, rotation: 30, zoom: 1 });
+
+  // Then the picture's travel, turned FORWARD again by the board's own maths, is the screen
+  // travel it started as — the conversion is the board's exact inverse, so the caption follows
+  // the pointer instead of sliding off sideways.
+  const a = 30 * Math.PI / 180;
+  const localX = d.dx * PIC.picW, localY = d.dy * PIC.picH;
+  const screenX = localX * Math.cos(a) - localY * Math.sin(a);
+  const screenY = localX * Math.sin(a) + localY * Math.cos(a);
+  assert.ok(near(screenX, 0, 1e-9), `screen x ${screenX}`);
+  assert.ok(near(screenY, -80, 1e-9), `screen y ${screenY}`);
+});
+
+test('deltaFrac at 2x zoom counts a screen travel at half its picture size', () => {
+  // Given a picture zoomed to twice its size, so 80 screen pixels are 40 of the picture's.
+  // When a pointer dragged 80px right is converted.
+  const d = deltaFrac(80, 0, { ...PIC, rotation: 0, zoom: 2 });
+
+  // Then it is 40 picture pixels: a quarter of the way along a 160px picture-wide travel.
+  assert.ok(near(d.dx, 40 / 640, 1e-9), `dx ${d.dx}`);
+  assert.ok(near(d.dy, 0, 1e-9), `dy ${d.dy}`);
+});
+
+test('deltaFrac answers zero for a picture with no size, rather than infinity', () => {
+  // Given a picture whose size is not known yet, as before the video's metadata loads.
+  // When a travel is converted.
+  const d = deltaFrac(100, 100, { picW: 0, picH: 0 });
+
+  // Then both fractions are zero, and never NaN or Infinity.
+  assert.deepEqual(d, { dx: 0, dy: 0 });
+});
+
+test('deltaFrac treats a zoom that is not a positive number as 1', () => {
+  // Given no zoom passed at all.
+  // When a travel is converted.
+  const d = deltaFrac(64, 36, { ...PIC, zoom: undefined });
+
+  // Then the travel is taken at face value.
+  assert.ok(near(d.dx, 0.1), `dx ${d.dx}`);
+  assert.ok(near(d.dy, 0.1), `dy ${d.dy}`);
 });
 
 // ---------- parseSubs: SubRip ----------

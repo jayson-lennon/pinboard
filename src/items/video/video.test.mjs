@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as video from './index.js';
+import { boxHeight } from './subs.js';
 
 const F = (name, type = '') => ({ name, type });
 
@@ -372,8 +373,12 @@ test('a box member out of range is clamped, not refused', () => {
   // When it is normalised.
   const out = video.normalize(raw);
 
-  // Then every member is pulled into range: x and y into 0..1, the width to at most 1.
-  assert.deepEqual(out.subBox, { x: 1, y: 0, w: 1 });
+  // Then every member is pulled into range: x and y into 0..1, the width to at most 1. The
+  // bottom is lifted to the box's own height rather than left on the top edge, so a box saved
+  // above the picture does not load with its caption clipped away.
+  assert.equal(out.subBox.x, 1);
+  assert.equal(out.subBox.w, 1);
+  assert.ok(Math.abs(out.subBox.y - boxHeight(out.subBox)) < 1e-12, `y ${out.subBox.y}`);
 });
 
 test('a box narrower than the minimum is widened to it', () => {

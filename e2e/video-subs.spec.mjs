@@ -25,7 +25,7 @@ const model = (page) => page.evaluate(() => {
 });
 // The caption's on-screen box, the video's picture box, and the layer's: all in screen px.
 const boxes = (page) => page.evaluate(() => {
-  const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, cx: b.x + b.width / 2, bottom: b.y + b.height }; };
+  const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, cx: b.x + b.width / 2, cy: b.y + b.height / 2, bottom: b.y + b.height }; };
   const layer = document.querySelector('.item-video-subs');
   return { sub: r(document.querySelector('.item-video-sub')), box: r(document.querySelector('.item-video-sub-box')), layer: r(layer), wrap: r(document.querySelector('.item-video-wrap')), font: layer ? parseFloat(getComputedStyle(document.querySelector('.item-video-sub-box')).fontSize) : null };
 });
@@ -69,12 +69,12 @@ async function seedSidecar(pinboard, videoName, bytes, ext = 'srt') {
 // The item is NOT interacted on return: the caller decides. Resolves the item id once the
 // video's metadata is in.
 async function dropWithSidecar(page, pinboard, { video = VIDEO, sidecar = SRT, ext = 'srt' } = {}) {
+  pinboard.seedBoard([{ name: 'T' }]);
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
   mkdirSync(join(pinboard.root, 'media'), { recursive: true });
   writeFileSync(join(pinboard.root, 'media', video.name), video.buffer);
   writeFileSync(join(pinboard.root, 'media', `${video.name}.${ext}`), sidecar);
-  pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const { dropFiles } = await import('./fixture.mjs');
   await dropFiles(page, [video], { x: 200, y: 150 });
@@ -91,6 +91,38 @@ async function dropInteractedWithSidecar(page, pinboard, opts) {
   await interactItem(page, id);
   await expect(cc(page)).toBeVisible({ timeout: 8000 });
   return id;
+}
+
+// Seed a video ALREADY on the board with its captions on, beside its sidecar, and interact
+// it — the arrangement for a test that needs the item to start turned or the camera zoomed,
+// which a drop cannot give. `item` and `camera` are the board's own fields; the id is 'v1'.
+async function seedCaptioned(page, pinboard, { item = {}, camera } = {}) {
+  pinboard.seedBoard([{
+    name: 'T',
+    ...(camera ? { camera } : {}),
+    items: [{ id: 'v1', type: 'video', src: `media/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0, subs: true, ...item }],
+  }]);
+  // A seeded board has to put the video in media/ itself: a drop would have copied it there.
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'media', VIDEO.name), VIDEO.buffer);
+  await seedSidecar(pinboard, VIDEO.name, SRT);
+  await pinboard.openPage();
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  const { interactItem } = await import('./fixture.mjs');
+  await interactItem(page, 'v1');
+  await expect(cc(page)).toBeVisible({ timeout: 8000 });
+  await seek(page, 1);
+  await expect(sub(page)).toHaveText('Hello there.');
+}
+
+// Drag from (x0, y0) by (dx, dy) screen pixels in a few steps, as a pointer drag does.
+async function dragBy(page, x0, y0, dx, dy) {
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x0 + dx, y0 + dy, { steps: 8 });
+  await page.mouse.up();
 }
 
 // Turn the captions on through the toolbar — the user's one way in. Waits on the layer's
@@ -465,6 +497,78 @@ test('a rotated video carries its caption with it: the caption turns by the pict
   const { layer, box } = await measure();
   expect(Math.abs(layer.w - turnedWidth(layer.ow, layer.oh, 30))).toBeLessThan(1.5);
   expect(Math.abs(box.w - turnedWidth(box.ow, box.oh, 30))).toBeLessThan(1.5);
+});
+
+test('dragging the caption frame on a turned video moves it the way the pointer goes', async ({ page, pinboard }) => {
+  // Given captions on, on a video turned 30 degrees, the frame's centre under the pointer
+  await seedCaptioned(page, pinboard, { item: { rotation: 30 } });
+  const before = await boxes(page);
+
+  // When the frame is dragged 80px straight up the screen
+  await dragBy(page, before.box.cx, before.box.cy, 0, -80);
+
+  // Then the caption moved 80px straight up and not sideways: the drag is read in the
+  // picture's own axes, so a turned video's captions follow the pointer instead of sliding
+  // off at an angle. (Measured by the frame's centre, which the pointer was on.)
+  const after = await boxes(page);
+  expect(near(after.box.cx, before.box.cx, 3)).toBe(true);
+  expect(near(after.box.cy, before.box.cy - 80, 3)).toBe(true);
+});
+
+test('dragging a corner grip on a video turned 90 degrees grows the box along its own width', async ({ page, pinboard }) => {
+  // Given captions on, on a video turned 90 degrees clockwise, so its width runs DOWN the
+  // screen; the south-east grip is the one at the end of the box's width.
+  await seedCaptioned(page, pinboard, { item: { rotation: 90 } });
+  const before = await boxes(page);
+  const grip = await page.locator('.item-video-sub-grip-se').boundingBox();
+
+  // When that grip is dragged 60px straight down — away from the anchor, along the width
+  await dragBy(page, grip.x + grip.width / 2, grip.y + grip.height / 2, 0, 60);
+
+  // Then the box grew along its width, about its anchor: the grip's end followed the pointer
+  // 60px and the far end grew to match, so the box's length along the screen's vertical (the
+  // turned width) is 120px longer, and the anchor kept its place. (The old maths measured the
+  // pointer's SCREEN x, which on a 90-degree item is the box's height: the grip barely moved
+  // whatever the drag.)
+  const after = await boxes(page);
+  expect(near(after.box.h, before.box.h + 120, 4)).toBe(true);
+  expect(near(after.box.cy, before.box.cy, 2)).toBe(true);
+  const saved = await model(page);
+  expect(saved.subBox.w).toBeGreaterThan(0.85);
+});
+
+test('dragging the caption frame at 2x zoom moves it as far as the pointer', async ({ page, pinboard }) => {
+  // Given captions on, the camera zoomed to twice, the item placed so it fills the view
+  await seedCaptioned(page, pinboard, { item: { x: 70, y: 0 }, camera: { x: 0, y: 80, scale: 2 } });
+  const before = await boxes(page);
+
+  // When the frame is dragged 40px right and 40px up
+  await dragBy(page, before.box.cx, before.box.cy, 40, -40);
+
+  // Then the caption moved exactly that far on screen: the zoom is undone before the travel is
+  // measured in picture fractions, so the caption keeps pace with the pointer at any zoom.
+  const after = await boxes(page);
+  expect(near(after.box.cx, before.box.cx + 40, 3)).toBe(true);
+  expect(near(after.box.cy, before.box.cy - 40, 3)).toBe(true);
+});
+
+test('a caption dragged far above the picture stays on it, frame and all', async ({ page, pinboard }) => {
+  // Given captions on, on an upright video 360px tall
+  await seedCaptioned(page, pinboard);
+  const before = await boxes(page);
+
+  // When the frame is dragged 400px straight up — more than the picture's whole height
+  await dragBy(page, before.box.cx, before.box.cy, 0, -400);
+
+  // Then the caption is still on the picture: its top is not above the picture's top, the frame
+  // is still there to be dragged back, and what was saved is a box whose top is on the edge —
+  // not one hanging off the picture, clipped away with its frame and its grips.
+  const after = await boxes(page);
+  expect(after.sub.y).toBeGreaterThanOrEqual(after.layer.y - 1);
+  await expect(page.locator('.item-video-sub-box')).toBeVisible();
+  const saved = await model(page);
+  expect(saved.subBox.y).toBeGreaterThan(0.18);
+  expect(saved.subBox.y).toBeLessThan(0.2);
 });
 
 test('Ctrl+D duplicates a video with its captions, in the same relative place and still on', async ({ page, pinboard }) => {

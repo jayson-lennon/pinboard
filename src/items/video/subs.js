@@ -15,21 +15,42 @@ export const DEFAULT_SUB_BOX = Object.freeze({ x: 0.5, y: 0.9, w: 0.8 });
 // cue would be one word per line.
 export const MIN_SUB_WIDTH = 0.1;
 
+// The caption font in px for a box over a picture `picH` tall. The font is the box's width
+// fraction times a constant times the picture's HEIGHT — not its width — so the text scales
+// with how large the picture actually is on screen, and a portrait file, which is tall, gets
+// larger text than a landscape one of the same box. At the default box (0.8 wide) over a
+// 360px-tall picture this is 0.8 × 0.08125 × 360 ≈ 23px, a comfortable reading size.
+export const SUB_FONT_PER_WIDTH = 0.08125;
+
 // A number in 0..1 for a coordinate, or `fallback` for anything that is not a finite number.
 const unit = (value, fallback) => { const n = Number(value); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback; };
+
+// The caption box's height as a fraction of the picture's HEIGHT, from its width the same way
+// the font is (box.w × SUB_FONT_PER_WIDTH × picH). The box is a two-line cue: its CSS is
+// line-height 1.3 with 0.15em of padding above and below, so two lines are 2 × 1.3 + 0.3
+// font-sizes tall. (The 1px frame is left out: it is under a pixel of the picture's height.)
+// The box is bottom-anchored, so this is how far its top reaches ABOVE its `y` — the number
+// the clamps need to keep the whole box on the picture.
+export const SUB_HEIGHT_PER_WIDTH = SUB_FONT_PER_WIDTH * (2 * 1.3 + 0.3);
+export function boxHeight(box) {
+  return box.w * SUB_HEIGHT_PER_WIDTH;
+}
 
 // The caption box off a raw record: { x, y, w } with every member clamped into range, or null
 // when there is no usable box at all. Like the thumbnail sheet's fields, a box is read whole:
 // one member that is junk makes the whole thing absent, so the default is used rather than a
-// box that is half where the user left it.
+// box that is half where the user left it. `y` is floored at the box's height, like moveBox,
+// so a box saved with its bottom at the picture's top — where the caption would hang above
+// the picture and be clipped away — loads with its top on the top edge instead.
 export function subBoxOf(v) {
   if (!v || typeof v !== 'object') return null;
   const has = (k) => v[k] != null && Number.isFinite(Number(v[k]));
   if (!has('x') || !has('y') || !has('w')) return null;
+  const w = Math.min(1, Math.max(MIN_SUB_WIDTH, Number(v.w)));
   return {
     x: unit(v.x, DEFAULT_SUB_BOX.x),
-    y: unit(v.y, DEFAULT_SUB_BOX.y),
-    w: Math.min(1, Math.max(MIN_SUB_WIDTH, Number(v.w))),
+    y: Math.max(boxHeight({ w }), unit(v.y, DEFAULT_SUB_BOX.y)),
+    w,
   };
 }
 
@@ -39,13 +60,16 @@ export function isDefaultSubBox(box) {
 }
 
 // Move the box so its bottom-centre anchor sits at (x, y) in picture fractions, clamped so
-// the box stays inside the picture: the anchor cannot pass half the box's width from either
-// side edge, nor its bottom below the bottom edge.
+// the WHOLE box stays inside the picture: the anchor cannot pass half the box's width from
+// either side edge, its bottom cannot go below the bottom edge, and its bottom cannot rise
+// above the top edge by more than the box is tall — so the top of the box never leaves the
+// picture. (A box above the picture would be clipped away by the caption layer's overflow,
+// frame and grips with it, leaving nothing on screen to drag back.)
 export function moveBox(box, x, y) {
-  const half = box.w / 2;
+  const half = box.w / 2, h = boxHeight(box);
   return {
     x: Math.min(1 - half, Math.max(half, x)),
-    y: unit(y, box.y),
+    y: Math.min(1, Math.max(h, unit(y, box.y))),
     w: box.w,
   };
 }
@@ -53,15 +77,16 @@ export function moveBox(box, x, y) {
 // Scale the box about its anchor by `factor`, keeping the anchor where it is: width and text
 // size change together, so the same cue wraps at the same words at every size. Width is
 // clamped to MIN_SUB_WIDTH..1, and the anchor is pulled inward ONLY when the wider box would
-// spill past an edge. The spill is judged against the box's EDGES with a tolerance, because
-// the width is a product and a centred box's half-width can carry float error — without it a
-// size drag would nudge the position by 5e-17, and the anchor would not be "kept".
+// spill past an edge — horizontally past a side, vertically when a taller box would carry its
+// top above the picture. The spill is judged against the box's EDGES with a tolerance,
+// because the width is a product and a centred box's half-width can carry float error —
+// without it a size drag would nudge the position by 5e-17, and the anchor would not be "kept".
 export function scaleBox(box, factor) {
   const w = Math.min(1, Math.max(MIN_SUB_WIDTH, box.w * factor));
   const half = w / 2;
   const eps = 1e-9;
   const x = box.x - half < -eps ? half : (box.x + half > 1 + eps ? 1 - half : box.x);
-  return { x, y: box.y, w };
+  return { x, y: Math.max(boxHeight({ w }) - eps, box.y), w };
 }
 
 // The picture's rectangle inside an item box, for `object-fit: contain`: the video's own
@@ -78,14 +103,29 @@ export function pictureFit(boxW, boxH, videoW, videoH) {
   return { x: (boxW - w) / 2, y: (boxH - h) / 2, w, h };
 }
 
-// The caption font in px for a box over a picture `picH` tall. The font is the box's width
-// fraction times a constant times the picture's HEIGHT — not its width — so the text scales
-// with how large the picture actually is on screen, and a portrait file, which is tall, gets
-// larger text than a landscape one of the same box. At the default box (0.8 wide) over a
-// 360px-tall picture this is 0.8 × 0.08125 × 360 ≈ 23px, a comfortable reading size.
-export const SUB_FONT_PER_WIDTH = 0.08125;
+// The caption font in px for a box over a picture `picH` tall.
 export function subFontPx(box, picH) {
   return box.w * SUB_FONT_PER_WIDTH * picH;
+}
+
+
+// A pointer's travel in SCREEN pixels as a travel in PICTURE fractions — the one conversion
+// both caption drags use. The board rotates an item by `rotation` degrees and scales the whole
+// layer by the camera's zoom (board.js: `rotate(${item.rotation}deg)` on the wrapper,
+// `scale(${camera.scale})` on the layer), so a screen delta is un-rotated and un-scaled before
+// it is measured against the picture's LAYOUT size. The inverse of the board's own
+// screenCorners, with the same angle and the same screen-y-down convention.
+//
+// Deliberately a DELTA and never a position: a delta needs no client rect. The rect of a
+// turned element is its axis-aligned screen box — for a 640×360 picture turned 30° it is
+// ~734×632 — and dividing by that squashes and mixes the two axes, so a drag straight up
+// moves the caption sideways.
+export function deltaFrac(dxScreen, dyScreen, { rotation = 0, zoom = 1, picW = 0, picH = 0 } = {}) {
+  const a = (Number(rotation) || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const z = Number(zoom) > 0 ? Number(zoom) : 1;
+  const dx = (dxScreen * c + dyScreen * s) / z;
+  const dy = (dyScreen * c - dxScreen * s) / z;
+  return { dx: picW > 0 ? dx / picW : 0, dy: picH > 0 ? dy / picH : 0 };
 }
 
 // ---------- cues ----------

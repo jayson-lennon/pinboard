@@ -16,7 +16,7 @@ import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../c
 import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
-import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, parseSubs, activeCue } from './subs.js';
+import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue } from './subs.js';
 
 export const type = 'video';
 export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
@@ -398,10 +398,12 @@ export function mount(item, ctx = {}) {
   }
 
   // ---------- the picture's fractions from the pointer ----------
-  // A pointer position as (x, y) in picture fractions, from the layer's live rectangle.
-  const fracOf = (clientX, clientY) => {
-    const r = subs.getBoundingClientRect();
-    return { x: r.width ? (clientX - r.left) / r.width : 0, y: r.height ? (clientY - r.top) / r.height : 0 };
+  // A pointer's travel in screen pixels as a travel in picture fractions, from the item's live
+  // angle and the camera's live zoom. The same conversion for both caption drags, so a turned
+  // or zoomed video drags its captions the way the pointer goes.
+  const travel = (dxScreen, dyScreen) => {
+    const pic = fit();
+    return deltaFrac(dxScreen, dyScreen, { rotation: item.rotation, zoom: ctx.board?.camera?.scale, picW: pic.w, picH: pic.h });
   };
   // The frame's drag: the box follows the pointer, the model is written ONCE on release. A
   // press on the frame must not reach the wrapper, or the board starts an item drag and a
@@ -412,13 +414,15 @@ export function mount(item, ctx = {}) {
     e.preventDefault();
     subBox.setPointerCapture(e.pointerId);
     const start = boxOf();
-    const p0 = fracOf(e.clientX, e.clientY);
     const origin = { x: e.clientX, y: e.clientY };
+    const at = (ev) => {
+      const d = travel(ev.clientX - origin.x, ev.clientY - origin.y);
+      return moveBox(start, start.x + d.dx, start.y + d.dy);
+    };
     let moved = false;
     // The box follows the pointer while it moves; the model is not touched.
     const follow = (ev) => {
-      const p = fracOf(ev.clientX, ev.clientY);
-      const box = moveBox(start, start.x + p.x - p0.x, start.y + p.y - p0.y);
+      const box = at(ev);
       subBox.style.left = `${box.x * 100}%`;
       subBox.style.bottom = `${(1 - box.y) * 100}%`;
     };
@@ -432,9 +436,7 @@ export function mount(item, ctx = {}) {
       subBox.removeEventListener('pointermove', move);
       subBox.removeEventListener('pointerup', up);
       subBox.removeEventListener('pointercancel', up);
-      if (!moved) return;
-      const p = fracOf(ev.clientX, ev.clientY);
-      setBox(moveBox(start, start.x + p.x - p0.x, start.y + p.y - p0.y), 'move captions');
+      if (moved) setBox(at(ev), 'move captions');
     };
     subBox.addEventListener('pointermove', move);
     subBox.addEventListener('pointerup', up);
@@ -444,10 +446,13 @@ export function mount(item, ctx = {}) {
   subBox.addEventListener('dblclick', (e) => e.stopPropagation());
 
   // A corner grip's drag scales the box about its anchor by how far the pointer has travelled
-  // horizontally from the anchor, relative to the grip's starting distance. Width and text
-  // size change together; the anchor stays put. The grips sit above the seek strip in the
-  // stacking order, because the default box is at the bottom centre, exactly where the strip
-  // lies while the item is interacted — without that, the default box could never be resized.
+  // ALONG THE BOX'S WIDTH, relative to the grip's starting distance from the anchor. Width and
+  // text size change together; the anchor stays put. The travel is measured in the picture's
+  // own axes — the board's angle is already undone — so an east grip grows when dragged toward
+  // its own edge and a west grip when dragged toward its, whatever way the item is turned. The
+  // grips sit above the seek strip in the stacking order, because the default box is at the
+  // bottom centre, exactly where the strip lies while the item is interacted — without that,
+  // the default box could never be resized.
   function dragGrip(g, corner) {
     g.addEventListener('pointerdown', (e) => {
       if (!interact || item.subs !== true) return;
@@ -455,23 +460,26 @@ export function mount(item, ctx = {}) {
       e.preventDefault();
       g.setPointerCapture(e.pointerId);
       const start = boxOf();
-      const r = subs.getBoundingClientRect();
-      const anchorX = r.left + start.x * r.width;
+      const origin = { x: e.clientX, y: e.clientY };
+      // The grip sits half the box's width from the anchor: a positive distance in picture px.
       const side = corner.endsWith('w') ? -1 : 1;
-      const d0 = Math.max(8, side * (e.clientX - anchorX));
+      const d0 = Math.max(1, (start.w / 2) * fit().w);
+      const at = (ev) => {
+        const along = travel(ev.clientX - origin.x, ev.clientY - origin.y).dx * fit().w;
+        return scaleBox(start, (d0 + side * along) / d0);
+      };
+      // The box follows the pointer while it moves; the model is not touched.
       const move = (ev) => {
-        const d = side * (ev.clientX - anchorX);
-        const box = scaleBox(start, d / d0);
+        const box = at(ev);
         subBox.style.left = `${box.x * 100}%`;
         subBox.style.width = `${box.w * 100}%`;
-        const pic = fit();
-        subBox.style.fontSize = `${subFontPx(box, pic.h)}px`;
+        subBox.style.fontSize = `${subFontPx(box, fit().h)}px`;
       };
       const up = (ev) => {
         g.removeEventListener('pointermove', move);
         g.removeEventListener('pointerup', up);
         g.removeEventListener('pointercancel', up);
-        setBox(scaleBox(start, (side * (ev.clientX - anchorX)) / d0), 'resize captions');
+        setBox(at(ev), 'resize captions');
       };
       g.addEventListener('pointermove', move);
       g.addEventListener('pointerup', up);
