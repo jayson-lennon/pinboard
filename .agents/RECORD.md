@@ -347,3 +347,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) The server gates its ffprobe and ffmpeg runs on its own copy of the video type's extensions. BECAUSE: the server has no registry to ask and must not import the client's.
 - (server) A `.mkv` file is served as video/x-matroska, matching what the Python server's MIME table answers. BECAUSE: the Rust table reproduces the Python server's MIME answers exactly, and it never had a `.mkv` to serve.
 - (items) A `.mkv` file is a video item, claimed by extension rather than by the browser's MIME guess. BECAUSE: a MIME-guessed item is never probed, so it has no measured frame rate and no thumbnails.
+- (items) A video's subtitles are fields on the video item, not an item of their own. BECAUSE: they must follow the video through move, resize, and duplicate with no link to maintain.
+- (items) A video's subtitle box is stored as fractions of the picture's width and height. BECAUSE: resizing the video must carry the box and its text with it.
+- (items) A video's subtitles are off until the item's caption toggle turns them on. BECAUSE: a file having subtitles does not mean the user wants them on screen.
+- (items) A video's caption toggle is a saved setting and not an undo step. BECAUSE: it is a choice about the item, like the capture scripts checkbox, not board content.
+- (items) Every subtitle box move or resize on a video is one undo entry. BECAUSE: one gesture is one step of history.
+- (server) A video's subtitle sidecar is `<video>.srt` beside it in `media/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
+- (server) A video's first embedded subtitle track is extracted to its sidecar when none exists. BECAUSE: the user chose no button, so extraction runs unasked the first time the video is asked about.
+- (server) A video's subtitles are looked up by media path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.

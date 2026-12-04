@@ -905,3 +905,229 @@ async fn a_sheet_looked_up_for_a_path_outside_media_is_none() {
         "the sheet is where the test expects it"
     );
 }
+
+// ---------- subtitles ----------
+
+/// A directory of fake tools for the subtitle path: an `ffprobe` that answers by which
+/// streams it was asked for — the video shape for `v:0`, exactly as [`fake_tools`] does, and
+/// `track`'s shape for `s:0` — and, with `ffmpeg_body`, an `ffmpeg` that runs it. Each
+/// records its runs as a line in `probe-ran` / `ffmpeg-ran`. The subtitle probe asks a
+/// different question than the import's own, so one canned answer cannot serve both.
+fn subtitle_tools(track: &str, ffmpeg_body: Option<&str>) -> (tempfile::TempDir, Arc<OsStr>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("ffprobe");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho run >> \"$(dirname \"$0\")/probe-ran\"\ncase \" $* \" in\n  *\" -select_streams s:0 \"*) printf '%s' '{{\"streams\":[{track}]}}' ;;\n  *) printf '%s' '{{\"streams\":[{{\"avg_frame_rate\":\"30000/1001\",\"r_frame_rate\":\"600/1\",\"width\":\"1920\",\"height\":\"1080\"}}],\"format\":{{\"duration\":\"6.000000\"}}}}' ;;\nesac\n"
+        ),
+    )
+    .expect("write fake");
+    let mut mode = std::fs::metadata(&script).expect("metadata").permissions();
+    mode.set_mode(0o755);
+    std::fs::set_permissions(&script, mode).expect("chmod");
+    if let Some(body) = ffmpeg_body {
+        std::fs::write(
+            dir.path().join("ffmpeg"),
+            format!(
+                "#!/bin/sh\ncase \" $*\" in *\" -map 0:s:0 \"*) echo run >> \"$(dirname \"$0\")/subs-ran\" ;; esac\n{body}\n"
+            ),
+        )
+        .expect("write fake ffmpeg");
+        let mut mode = std::fs::metadata(dir.path().join("ffmpeg"))
+            .expect("metadata")
+            .permissions();
+        mode.set_mode(0o755);
+        std::fs::set_permissions(dir.path().join("ffmpeg"), mode).expect("chmod");
+    }
+    let path: Arc<OsStr> = Arc::from(dir.path().as_os_str());
+    (dir, path)
+}
+
+/// The subtitle stream's codec the fake probe reports for a text track.
+const TEXT_TRACK: &str = r#"{"codec_name":"subrip"}"#;
+
+/// A fake `ffmpeg` body for the subtitle path that writes a one-cue sidecar to its last argument.
+const WRITES_SUBS: &str =
+    "for last; do :; done\nprintf '1\\n00:00:00,500 --> 00:00:02,000\\nHello.\\n' > \"$last\"";
+
+/// The `subs` object of a `GET /import?subs=` reply.
+fn subs_of(body: &[u8]) -> serde_json::Value {
+    json_of(body)
+        .get("subs")
+        .cloned()
+        .expect("subs on the reply")
+}
+
+/// Poll `GET /import?subs=<path>` until it stops answering `running`, and return its status object.
+async fn await_subs(serve: &Serve, path: &str) -> serde_json::Value {
+    for _ in 0..100 {
+        let (status, body) = serve.get(&format!("/import?subs={}", encode(path))).await;
+        assert_eq!(status, StatusCode::OK, "the subs lookup always answers");
+        let subs = subs_of(&body);
+        if subs.get("status").and_then(|s| s.as_str()) != Some("running") {
+            return subs;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the subtitles never settled");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_with_a_text_track_gets_its_subs_extracted_and_looked_up_done_by_media_path() {
+    // Given a scratch project whose tools are fakes answering a text subtitle track.
+    let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When uploading "clip.mp4" — which runs the import's own probe — and then asking for the
+    // video's subtitles by media path, the way a mounting video item does.
+    serve
+        .post("/import?name=clip.mp4", b"not really a video")
+        .await;
+    let first = await_subs(&serve, "media/clip.mp4").await;
+    let again = await_subs(&serve, "media/clip.mp4").await;
+
+    // Then it is done under the .srt name, the sidecar is on disk with what the tool wrote,
+    // a second ask is answered the same with no second extraction, and the file is still there.
+    assert_eq!(first["status"], "done");
+    assert_eq!(first["path"], "media/clip.mp4.srt");
+    assert_eq!(
+        serve.read("media/clip.mp4.srt"),
+        b"1\n00:00:00,500 --> 00:00:02,000\nHello.\n"
+    );
+    assert_eq!(again["status"], "done");
+    assert_eq!(
+        std::fs::read_to_string(tool_dir.path().join("subs-ran"))
+            .expect("sentinel")
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_video_with_no_subtitle_stream_answers_none() {
+    // Given a scratch project whose fake probe finds no subtitle stream at all.
+    let (tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When the video is asked about and the status settles.
+    let subs = await_subs(&serve, "media/clip.mp4").await;
+
+    // Then it is none, the probe ran exactly once for the file, and ffmpeg never ran.
+    assert_eq!(subs["status"], "none");
+    assert_eq!(
+        std::fs::read_to_string(tool_dir.path().join("probe-ran"))
+            .expect("sentinel")
+            .lines()
+            .count(),
+        1
+    );
+    assert!(!tool_dir.path().join("subs-ran").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_seeded_srt_sidecar_is_answered_done_with_no_probe() {
+    // Given a `.srt` already beside the video in media/ — one the user copied in by hand.
+    let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    std::fs::create_dir_all(serve.path("media")).expect("mkdir media");
+    std::fs::write(serve.path("media/clip.mp4.srt"), b"hand written").expect("write");
+
+    // When the video is asked about.
+    let (status, body) = serve.get("/import?subs=media/clip.mp4").await;
+    let subs = subs_of(&body);
+
+    // Then it is done under that name at once, no tool ran, and the file is untouched.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(subs["status"], "done");
+    assert_eq!(subs["path"], "media/clip.mp4.srt");
+    assert!(!tool_dir.path().join("probe-ran").exists());
+    assert_eq!(serve.read("media/clip.mp4.srt"), b"hand written");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_seeded_vtt_sidecar_is_answered_done_under_the_vtt_name() {
+    // Given a `.vtt` beside the video and no `.srt`.
+    let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    std::fs::create_dir_all(serve.path("media")).expect("mkdir media");
+    std::fs::write(serve.path("media/clip.mp4.vtt"), b"WEBVTT\n").expect("write");
+
+    // When the video is asked about.
+    let (status, body) = serve.get("/import?subs=media/clip.mp4").await;
+
+    // Then it is 200, done under the .vtt's own name, and no tool ran.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(subs_of(&body)["status"], "done");
+    assert_eq!(subs_of(&body)["path"], "media/clip.mp4.vtt");
+    assert!(!tool_dir.path().join("probe-ran").exists());
+    assert!(!tool_dir.path().join("subs-ran").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_subs_lookup_for_a_path_outside_media_is_none() {
+    // Given a scratch project whose tools are fakes.
+    let (_tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When subtitles are asked for a path that is not under media/.
+    let (status, body) = serve.get("/import?subs=etc/passwd.mp4").await;
+
+    // Then it is 200 none, never an error: the client stops asking.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(subs_of(&body)["status"], "none");
+}
+
+#[rstest::rstest]
+#[case::dotdot("media/../board.json")]
+#[case::no_extension("media/clip")]
+#[tokio::test]
+async fn a_subs_lookup_for_a_traversing_or_non_video_path_is_none(#[case] path: &str) {
+    // Given a scratch project whose tools are fakes.
+    let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When subtitles are asked for a path that climbs out of media/ or names no video.
+    let (status, body) = serve.get(&format!("/import?subs={}", encode(path))).await;
+
+    // Then it is 200 none, and no tool ran: the gate refuses before any probe.
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(subs_of(&body)["status"], "none", "{path}");
+    assert!(!tool_dir.path().join("probe-ran").exists(), "{path}");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_subs_lookup_without_ffmpeg_answers_none() {
+    // Given a fake ffprobe that finds a text track, but no ffmpeg anywhere on the search path.
+    let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, None);
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When the video is asked about and the status settles.
+    let subs = await_subs(&serve, "media/clip.mp4").await;
+
+    // Then it is none, and the client stops asking. The module resolves ffmpeg before it
+    // probes, so a file there is no tool to extract from is never probed at all.
+    assert_eq!(subs["status"], "none");
+    assert!(!tool_dir.path().join("probe-ran").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_subs_lookup_without_ffprobe_answers_none() {
+    // Given no ffprobe anywhere on the search path: nothing can be asked about the file.
+    let empty: Arc<OsStr> = Arc::from(std::ffi::OsString::new());
+    let (serve, _handles) = Serve::with_tool_path(Some(empty));
+
+    // When the video is asked about and the status settles.
+    let subs = await_subs(&serve, "media/clip.mp4").await;
+
+    // Then it is none.
+    assert_eq!(subs["status"], "none");
+}

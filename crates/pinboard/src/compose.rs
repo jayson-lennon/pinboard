@@ -113,8 +113,8 @@ struct Poll;
 
 /// Whether a request is the client talking to itself on a timer, rather than the user
 /// asking for something. The heartbeat by path; the import slice's status and de-dupe
-/// reads by the query key they carry — `job`, `strip`, `hash` — since they share one path
-/// with the `POST` that does real work. The method decides: `POST /import?url=…&job=1`
+/// reads by the query key they carry — `job`, `strip`, `subs`, `hash` — since they share one
+/// path with the `POST` that does real work. The method decides: `POST /import?url=…&job=1`
 /// *starts* a capture and is the user's act, while `GET /import?job=1` only asks how it is
 /// going. Pure, so the classification is unit-tested.
 #[must_use]
@@ -124,7 +124,7 @@ pub fn is_poll(method: &str, path: &str, query: &str) -> bool {
     }
     method == "GET"
         && path == "/import"
-        && ["job=", "strip=", "hash="]
+        && ["job=", "strip=", "subs=", "hash="]
             .iter()
             .any(|key| query.split('&').any(|pair| pair.starts_with(key)))
 }
@@ -140,6 +140,7 @@ mod tests {
     #[case::heartbeat_head("HEAD", "/ping", "", true)]
     #[case::job_status("GET", "/import", "job=3", true)]
     #[case::strip_status("GET", "/import", "strip=media/a.mp4", true)]
+    #[case::subs_status("GET", "/import", "subs=media/a.mp4", true)]
     #[case::hash_lookup("GET", "/import", "hash=abc", true)]
     #[case::hash_among_others("GET", "/import", "x=1&hash=abc", true)]
     #[case::board_save("POST", "/save", "", false)]

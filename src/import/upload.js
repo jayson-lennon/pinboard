@@ -71,6 +71,28 @@ export async function lookupStrip(path, { deps = {} } = {}) {
   }
 }
 
+// Ask the server where a video's subtitles stand, by `media/` path, until they are settled.
+// The FIRST ask is what starts an extraction of the file's embedded track, so a video mounted
+// with no sidecar yet is not a miss — it is `running`. Resolves `{ status, path }` once the
+// sidecar is `done`, and null when there is `none` — no track, no ffmpeg, an image track, or
+// an extraction that failed — so the caller stops asking. `running` waits one poll and asks
+// again. Looked up by path, never by a job id, for the sheet's reason: a reload and a second
+// drop learn it exactly as the first drop would.
+//
+// `deps` is { fetch, setTimeout } so the unit tests drive the poll without a clock.
+export async function lookupSubs(path, { deps = {} } = {}) {
+  const f = deps.fetch || fetch;
+  const wait = deps.setTimeout || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  for (;;) {
+    const r = await f(`import?subs=${encodeURIComponent(path)}`);
+    if (!r.ok) return null; // a refused lookup is no sidecar; never a loop on an error
+    const { subs } = await r.json();
+    if (subs?.status === 'done') return subs;
+    if (subs?.status !== 'running') return null;
+    await wait(POLL_MS);
+  }
+}
+
 // Fetch a web address through the server's capture job: the server decides what the URL is
 // (a page to capture, a file to download) and this resolves once the file is in media/.
 // `name` is the exact media/ file to write — a re-download passes the item's current file so

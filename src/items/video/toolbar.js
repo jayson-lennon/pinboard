@@ -1,14 +1,15 @@
 // The video item's mini toolbar: play/pause, the time, mark start, mark end, clear range,
-// jump-to-start. It floats BELOW the video item while that item is interacted (the board
-// mounts it in #floating, the chrome band above strokes, and places it in screen coordinates so
+// jump-to-start, and captions. It floats BELOW the video item while that item is interacted (the
+// board mounts it in #floating, the chrome band above strokes, and places it in screen coordinates so
 // it stays upright), never in the shared toolbar.
 //
 // Built ONCE per mount and reused: the board rebuilds its overlay on every drag frame, and
 // re-appending the same element keeps a focused control's focus.
 //
 // The api is the view's own surface: { get(): item, video, play(), pause(), toggle(), mark(which),
-// clearMarks(), jumpToStart() }. `mark`/`clearMarks` are the very functions the mark keys call, so
-// a button press and a key press share one history path. This module never touches the model.
+// clearMarks(), jumpToStart(), subsAvailable(), subsOn(), toggleSubs() }. `mark`/`clearMarks` are
+// the very functions the mark keys call, so a button press and a key press share one history
+// path. This module never touches the model.
 //
 // There are deliberately no frame-step buttons: `,` and `.` step one frame, and that is the
 // only way. Pure at import: nothing here touches the DOM until mountVideoToolbar() is called.
@@ -49,7 +50,11 @@ export function mountVideoToolbar(api) {
   const mEnd = btn(']\u27E9', 'video-tb-btn', 'Mark end at the playhead', () => api.mark('end'));
   const clear = btn('\u2715', 'video-tb-btn video-tb-clear', 'Clear the range', () => api.clearMarks());
   const jump = btn('\u27F3', 'video-tb-btn video-tb-jump', 'Jump to the start mark', () => api.jumpToStart());
-  group.append(play, time, mStart, mEnd, clear, jump);
+  // Captions. The button EXISTS only while the video has a sidecar (subsAvailable), so a
+  // video with no subtitles never shows a control that could do nothing; it is `.active`
+  // while the captions are on. The label is the CC badge every player uses.
+  const cc = btn('CC', 'video-tb-btn video-tb-cc', 'Captions', () => api.toggleSubs?.());
+  group.append(play, time, mStart, mEnd, clear, jump, cc);
   el.appendChild(group);
 
   function sync() {
@@ -63,6 +68,12 @@ export function mountVideoToolbar(api) {
     time.textContent = v ? `${fmt(v.currentTime)} / ${fmt(v.duration)}` : '0:00.0 / 0:00.0';
     const none = !it || ((it.start ?? 0) === 0 && it.end == null);
     clear.classList.toggle('disabled', none);
+    const available = !!it && !!api.subsAvailable?.();
+    cc.hidden = !available;
+    const on = available && !!api.subsOn?.();
+    cc.classList.toggle('active', on);
+    cc.title = on ? 'Hide captions' : 'Captions';
+    cc.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 
   return { el, sync, destroy() { el.remove(); } };

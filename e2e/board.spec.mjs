@@ -1624,27 +1624,43 @@ test('with Alt held over an html item, a drag selects its text, and so does a se
   const frame = await page.locator('.item[data-id="' + id + '"] iframe').boundingBox();
   const line = { x0: frame.x + t.x, x1: frame.x + t.x + t.w, y: frame.y + t.y + t.h / 2 };
   const selectionInFrame = () => page.evaluate(() => { const d = document.querySelector('.item-html iframe').contentDocument; return (d.getSelection()?.toString() ?? '').trim(); });
+  // The fixture's own script rewrites this paragraph every 300 ms, and replacing its text
+  // node collapses a selection anchored in it — so the selection a drag makes is erased on
+  // the next tick, before a poll under load may have read it. The frame latches the fact
+  // when it happens: the first non-empty selection after a drag is proof of the drag, and
+  // is read whenever the test gets to it.
+  const armLatch = () => page.evaluate(() => {
+    const d = document.querySelector('.item-html iframe').contentDocument;
+    d.defaultView.__latched = null;
+    d.defaultView.__onSelection = () => { const s = d.getSelection()?.toString() ?? ''; if (s.trim() && !d.defaultView.__latched) d.defaultView.__latched = s.trim(); };
+    d.addEventListener('selectionchange', d.defaultView.__onSelection);
+  });
+  const latched = () => page.evaluate(() => document.querySelector('.item-html iframe').contentWindow.__latched);
+  const disarm = () => page.evaluate(() => { const d = document.querySelector('.item-html iframe').contentDocument; d.removeEventListener('selectionchange', d.defaultView.__onSelection); });
   // When Alt is held and the text is dragged across — the pointer arriving with the press
   await page.keyboard.down('Alt');
+  await armLatch();
   await page.mouse.move(line.x0 + 2, line.y);
   await page.mouse.down();
   await page.mouse.move(line.x1 - 2, line.y, { steps: 6 });
   await page.mouse.up();
-  // Then the press reached the CONTENT: text is selected inside the frame, and the item was
+  // Then the press reached the CONTENT: text was selected inside the frame, and the item was
   // never selected as a board object — an Alt-held press on an interacted item is a content press.
-  // Polled: the frame's selection can settle a frame after mouse.up() resolves under load.
-  await expect.poll(() => selectionInFrame()).not.toBe('');
+  await expect.poll(latched).not.toBeNull();
+  await disarm();
   await expect(wrapper(page, id)).toHaveClass(/interact/);
   await expect(wrapper(page, id)).not.toHaveClass(/selected/);
   // And a second drag with Alt still held selects again: the first release did not take the
   // item out of INTERACT, so no shield came back over the page between the two
   await page.evaluate(() => { const d = document.querySelector('.item-html iframe').contentDocument; d.getSelection().removeAllRanges(); });
   expect(await selectionInFrame()).toBe('');
+  await armLatch();
   await page.mouse.move(line.x0 + 2, line.y);
   await page.mouse.down();
   await page.mouse.move(line.x1 - 2, line.y, { steps: 6 });
   await page.mouse.up();
-  await expect.poll(() => selectionInFrame()).not.toBe('');
+  await expect.poll(latched).not.toBeNull();
+  await disarm();
   await expect(wrapper(page, id)).toHaveClass(/interact/);
   await page.keyboard.up('Alt');
   await expect(wrapper(page, id)).not.toHaveClass(/interact/);
