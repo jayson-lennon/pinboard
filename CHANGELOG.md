@@ -16,6 +16,11 @@
 - Videos now show a thumbnail preview while hovering the seek bar.
 - Video controls now follow the item and close when leaving interact mode.
 - Seek bar is taller and updates in realtime while dragging.
+- Videos now have captions. A `CC` button on the video's toolbar shows them; they are off until it is pressed, and the choice is saved.
+- A video's captions come from a subtitle file beside it in `media/` (`<video>.srt` or `.vtt`). If the video has an embedded subtitle track, the first one is extracted to that file automatically the first time the video is opened — no button to press — and a file that is already there is never overwritten.
+- Captions sit at the bottom centre of the picture. While the video is interacted, drag the frame to move them or a corner to resize them; each drag is one undo step, and the position is saved with the video.
+- Captions follow the video through resize, rotation, duplication and reload, and a drag keeps them on the picture.
+- A subtitle file copied into `media/` later is picked up on the next reload (F5).
 - Importing no longer disconnects the server.
 - Add "Importing N items…" indicator while imports are running.
 - Failed imports now show a toast naming the file and the reason.
