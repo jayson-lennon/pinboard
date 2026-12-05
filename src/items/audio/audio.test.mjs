@@ -161,8 +161,8 @@ test('normalize reads junk as the defaults', () => {
   // When normalising.
   const out = audio.normalize({ start: 'x', end: '' });
 
-  // Then start is 0 and end is null.
-  assert.deepEqual(out, { start: 0, end: null });
+  // Then start is 0 and end is null, and an absent volume reads as full with mute off.
+  assert.deepEqual(out, { start: 0, end: null, volume: 1 });
 });
 
 test('normalize keeps a capture url and drops an unticked scripts flag', () => {
@@ -171,7 +171,7 @@ test('normalize keeps a capture url and drops an unticked scripts flag', () => {
   const out = audio.normalize({ url: 'https://example.com/a.mp3' });
 
   // Then the url is kept and no scripts field is written.
-  assert.deepEqual(out, { start: 0, end: null, url: 'https://example.com/a.mp3' });
+  assert.deepEqual(out, { start: 0, end: null, volume: 1, url: 'https://example.com/a.mp3' });
 });
 
 test('serialize writes start and end, and omits an absent url', () => {
@@ -190,6 +190,71 @@ test('copy drops a running capture flag, like every captured type', () => {
 
   // Then the copy has the marks and neither transient flag.
   assert.deepEqual(out, { start: 1, end: 2 });
+});
+
+// ---------- volume: a saved level and a mute flag, written only when non-default ----------
+
+test('normalize keeps a stored volume', () => {
+  // Given an audio item saved at 35% volume
+  // When it is normalised
+  // Then the volume is 0.35
+  assert.equal(audio.normalize({ volume: 0.35 }).volume, 0.35);
+});
+
+test('normalize clamps a volume above 1 down to 1', () => {
+  // Given an audio item saved at 1.5 — a hand-edited board that meant "loud"
+  // When it is normalised
+  // Then the volume is 1, the nearer end
+  assert.equal(audio.normalize({ volume: 1.5 }).volume, 1);
+});
+
+test('normalize reads a non-numeric volume as full', () => {
+  // Given an audio item saved with the volume "loud"
+  // When it is normalised
+  // Then the volume is 1
+  assert.equal(audio.normalize({ volume: 'loud' }).volume, 1);
+});
+
+test('normalize keeps a stored volume of zero — a silent clip is not an absent one', () => {
+  // Given an audio item saved at volume 0
+  // When it is normalised
+  // Then the volume is 0
+  assert.equal(audio.normalize({ volume: 0 }).volume, 0);
+});
+
+test('normalize keeps mute on only for a literal true', () => {
+  // Given an audio item saved with muted "true", a string
+  // When it is normalised
+  // Then no muted flag is written
+  assert.equal('muted' in audio.normalize({ muted: 'true' }), false);
+});
+
+test('serialize writes no volume or muted key at the defaults, so an old board round-trips byte-identically', () => {
+  // Given an audio item at full volume with mute off
+  // When it is serialised
+  // Then neither key appears
+  assert.deepEqual(audio.serialize(audio.normalize({})), { start: 0, end: null });
+});
+
+test('serialize writes the volume when it is not full', () => {
+  // Given an audio item at 35%
+  // When it is serialised
+  // Then the volume key is written
+  assert.equal(audio.serialize({ start: 0, end: null, volume: 0.35 }).volume, 0.35);
+});
+
+test('serialize writes a volume of zero', () => {
+  // Given an audio item at volume 0
+  // When it is serialised
+  // Then the volume key is written as 0
+  assert.equal(audio.serialize({ start: 0, end: null, volume: 0 }).volume, 0);
+});
+
+test('serialize writes mute only when on', () => {
+  // Given an audio item that is muted
+  // When it is serialised
+  // Then the muted key is written as true
+  assert.equal(audio.serialize({ start: 0, end: null, muted: true }).muted, true);
 });
 
 // ---------- the mark-key handler (pure: a fake event, a recording view, a recording report) ----------

@@ -55,7 +55,7 @@ test('byName returns null for an unknown type', () => {
   assert.equal(t, null);
 });
 
-// ---------- purity at import (invariant 3) ----------
+// ---------- purity at import ----------
 
 for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note']) {
   test(`${name}/index.js imports in Node with no DOM`, () => {

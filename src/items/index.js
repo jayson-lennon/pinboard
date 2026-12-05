@@ -80,7 +80,7 @@ export { isFileSrc } from './common.js';
 // Give an item copy fresh ids: a new item id, and — through the item's own type — fresh
 // ids for anything inside it that is keyed on replay (a PDF's highlights: the viewer's
 // replay replaces editors BY ID, so a shared id would make undo on the copy hit the
-// original — D-23). The type's `copy(item)` does the inside work; a type without one is
+// original). The type's `copy(item)` does the inside work; a type without one is
 // copied as-is. This is the only place an item is copied, board duplicate and tab duplicate
 // both go through it.
 export function freshCopy(item) {

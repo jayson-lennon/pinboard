@@ -433,7 +433,7 @@ async fn an_embedded_asset_carries_no_last_modified() {
     let (_, headers, _) = serve.get("/bundle.js").await;
 
     // Then there is no Last-Modified: an embedded asset has no mtime, and a fake one
-    // would make If-Modified-Since lie. (Logged as a divergence.)
+    // would make If-Modified-Since lie.
     assert!(!headers.contains_key(header::LAST_MODIFIED));
 }
 

@@ -200,7 +200,7 @@ test('a duplicate does not mutate the original', () => {
 });
 
 test(`a type with a copy hook gets to regenerate inner ids (a PDF's highlights)`, () => {
-  // Given a PDF item with two highlights whose ids must not be shared (D-23)
+  // Given a PDF item with two highlights whose ids must not be shared
   const hl = (id) => ({ id, pageIndex: 0, quadPoints: [0, 0, 1, 0, 1, 1, 0, 1], rect: [0, 0, 1, 1], rotation: 0, outlines: [], color: [255, 0, 0], opacity: 1, thickness: 1, deleted: false });
   const s = storeWith(item('a', 0, 0, { type: 'pdf', highlights: [hl('hl_1'), hl('hl_2')] }));
   // When duplicated

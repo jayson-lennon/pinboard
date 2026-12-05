@@ -209,8 +209,8 @@ test('normalize keeps an end mark that is after the start mark', () => {
   // When normalising its marks.
   const out = video.normalize(raw);
 
-  // Then both marks survive unchanged, with no frame rate stored.
-  assert.deepEqual(out, { start: 2, end: 4.5, fps: null });
+  // Then both marks survive unchanged, with no frame rate stored and the volume at full.
+  assert.deepEqual(out, { start: 2, end: 4.5, volume: 1, fps: null });
 });
 
 test('normalize judges the end mark against the CLAMPED start, so a negative start with a small end keeps the end', () => {
@@ -222,7 +222,7 @@ test('normalize judges the end mark against the CLAMPED start, so a negative sta
   const out = video.normalize(raw);
 
   // Then start is clamped to 0 and end survives as 0.5.
-  assert.deepEqual(out, { start: 0, end: 0.5, fps: null });
+  assert.deepEqual(out, { start: 0, end: 0.5, volume: 1, fps: null });
 });
 
 test('normalize turns a NaN start mark into 0', () => {
@@ -281,6 +281,71 @@ test('serialize writes start 0 and end null for a video with no marks', () => {
 
   // Then the defaults are written explicitly, in the key order start, end — and no fps key.
   assert.deepEqual(out, { start: 0, end: null });
+});
+
+// ---------- volume: a saved level and a mute flag, written only when non-default ----------
+
+test('normalize keeps a stored volume', () => {
+  // Given a video item saved at 35% volume
+  // When it is normalised
+  // Then the volume is 0.35
+  assert.equal(video.normalize({ volume: 0.35 }).volume, 0.35);
+});
+
+test('normalize clamps a volume above 1 down to 1', () => {
+  // Given a video item saved at 1.5 — a hand-edited board that meant "loud"
+  // When it is normalised
+  // Then the volume is 1, the nearer end
+  assert.equal(video.normalize({ volume: 1.5 }).volume, 1);
+});
+
+test('normalize reads a non-numeric volume as full', () => {
+  // Given a video item saved with the volume "loud"
+  // When it is normalised
+  // Then the volume is 1
+  assert.equal(video.normalize({ volume: 'loud' }).volume, 1);
+});
+
+test('normalize keeps a stored volume of zero — a silent clip is not an absent one', () => {
+  // Given a video item saved at volume 0
+  // When it is normalised
+  // Then the volume is 0
+  assert.equal(video.normalize({ volume: 0 }).volume, 0);
+});
+
+test('normalize keeps mute on only for a literal true', () => {
+  // Given a video item saved with muted "true", a string
+  // When it is normalised
+  // Then no muted flag is written
+  assert.equal('muted' in video.normalize({ muted: 'true' }), false);
+});
+
+test('serialize writes no volume or muted key at the defaults, so an old board round-trips byte-identically', () => {
+  // Given a video item at full volume with mute off
+  // When it is serialised
+  // Then neither key appears
+  assert.deepEqual(video.serialize(video.normalize({})), { start: 0, end: null });
+});
+
+test('serialize writes the volume when it is not full', () => {
+  // Given a video item at 35%
+  // When it is serialised
+  // Then the volume key is written
+  assert.equal(video.serialize({ start: 0, end: null, volume: 0.35 }).volume, 0.35);
+});
+
+test('serialize writes a volume of zero', () => {
+  // Given a video item at volume 0
+  // When it is serialised
+  // Then the volume key is written as 0
+  assert.equal(video.serialize({ start: 0, end: null, volume: 0 }).volume, 0);
+});
+
+test('serialize writes mute only when on', () => {
+  // Given a video item that is muted
+  // When it is serialised
+  // Then the muted key is written as true
+  assert.equal(video.serialize({ start: 0, end: null, muted: true }).muted, true);
 });
 
 // ---------- subtitles: the caption toggle and the caption box ----------
@@ -524,7 +589,7 @@ test('normalize nulls an end equal to the start — a zero-length range is no ra
   // Given a video whose end mark sits on its start mark
   // When it is normalised
   // Then the end is dropped and the start kept, as on audio
-  assert.deepEqual(video.normalize({ start: 4, end: 4 }), { start: 4, end: null, fps: null });
+  assert.deepEqual(video.normalize({ start: 4, end: 4 }), { start: 4, end: null, volume: 1, fps: null });
 });
 
 test('serialize writes the frame rate when it is known', () => {

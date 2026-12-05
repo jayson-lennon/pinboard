@@ -31,7 +31,7 @@ export function mount(item) {
   frame.src = mediaUrl(item.src);
   // Same-origin + scripts are both required for a SingleFile capture to run. Note:
   // with both flags a page can technically escape its sandbox; pinboard only loads
-  // files the user placed in media/, so this is accepted (see DIVERGENCES.md).
+  // files the user placed in media/, so this is accepted.
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
   frame.setAttribute('tabindex', '-1');
   return {

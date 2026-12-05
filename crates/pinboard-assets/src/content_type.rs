@@ -7,7 +7,7 @@
 //! `.html` as `text/html`), `; charset=utf-8` appended to `text/*`, `application/javascript`
 //! and `application/json`, and `application/octet-stream` for anything else. The answers
 //! were measured against the Python on this repo's `build/`, not looked up in a table — a
-//! "better" MIME map would be a divergence from the port's oracle, not an improvement.
+//! "better" MIME map would depart from the port's oracle, not improve on it.
 
 /// The `Content-Type` the Python server sent for a path with this extension.
 pub fn content_type_for(path: &str) -> String {

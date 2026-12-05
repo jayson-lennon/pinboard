@@ -16,6 +16,7 @@ import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../c
 import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
+import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
 import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue } from './subs.js';
 
 export const type = 'video';
@@ -53,29 +54,37 @@ function stripOf(v) {
 // `subs` is true only when the captions are switched on (absent, false and junk all read as
 // off), and `subBox` — where the captions sit, as fractions of the picture — is present only
 // when it is a usable box; absent means the default position.
+// The volume is the two players' shared shape (see items/volume.js): a level in 0..1 (absent
+// is 1, a non-number is 1, a number outside the range clamps to the nearer end) and a mute
+// flag that is true only for a literal true. Both are saved settings, never undo steps.
 function normalizeOwn(v) {
   const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
   const start = Math.max(0, num(v?.start, 0));
   let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
   if (end != null && end <= start) end = null;
-  const out = { start, end, fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
+  const out = { start, end, volume: clampVolume(v?.volume), fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
   if (v?.subs === true) out.subs = true;
   const box = subBoxOf(v?.subBox);
   if (box) out.subBox = box;
+  if (v?.muted === true) out.muted = true;
   return out;
 }
 // The capture field (`url`) rides along after the range: a video fetched from a web address
 // can be re-downloaded from the chip row.
-// `fps`, the sheet's fields, `subs` and `subBox` are written only when set: a board saved
-// before they were stored round-trips byte-identically (the same rule `importSize` follows).
+// `fps`, the sheet's fields, `subs`, `subBox`, `volume` and `muted` are written only when
+// set: a board saved before they were stored round-trips byte-identically (the same rule
+// `importSize` follows).
 const serializeOwn = (it) => {
   const out = { start: it.start ?? 0, end: it.end ?? null };
+  const volume = clampVolume(it.volume);
+  if (volume !== 1) out.volume = volume;
   if (it.fps != null) out.fps = it.fps;
   const sheet = stripOf(it);
   if (sheet) for (const k of STRIP_KEYS) out[k] = sheet[k];
   if (it.subs === true) out.subs = true;
   const box = subBoxOf(it.subBox);
   if (box && !isDefaultSubBox(box)) out.subBox = box;
+  if (it.muted === true) out.muted = true;
   return out;
 };
 const fields = withCaptureFields({ normalize: normalizeOwn, serialize: serializeOwn });
@@ -231,6 +240,10 @@ export function mount(item, ctx = {}) {
   video.controls = false;         // never: the strip and the toolbar are the player
   video.playsInline = true;
   video.crossOrigin = 'anonymous';
+  // The saved level and mute, applied before anything plays: the element's two properties
+  // are set independently — mute is never volume 0 — so unmuting returns to the level.
+  video.volume = clampVolume(item.volume);
+  video.muted = item.muted === true;
 
   // ---------- the seek strip: the timeline, edge to edge along the frame's bottom ----------
   const strip = document.createElement('div');
@@ -313,7 +326,75 @@ export function mount(item, ctx = {}) {
   const tb = mountVideoToolbar({
     get: () => item, video, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart,
     subsAvailable: () => cues != null, subsOn: () => item.subs === true, toggleSubs,
+    toggleMute, previewVolume, commitVolume,
   });
+
+  // ---------- volume: a saved setting, written through ONE funnel, never an undo step ----------
+  // The element from the model: the one writer of video.volume / video.muted, run at mount,
+  // after undo/redo, and after a duplicate. Mute is the flag and the level is the level.
+  function applyVolume() {
+    video.volume = clampVolume(item.volume);
+    video.muted = item.muted === true;
+    tb.sync();
+  }
+  // The wheel's write coalescer: the element follows every event at once, the model write and
+  // the change it emits land ONCE per burst, after BURST_MS of quiet. Flushed when the item
+  // leaves interact, cancelled on destroy so a gone view never writes.
+  const burst = makeVolumeBurst({ commit: () => emitChange() });
+  // The level changed (wheel or slider): the model holds it, the element follows now, the
+  // toolbar repaints, and the change is owed to the coalescer. A wheel event that lands on
+  // the level it already had — a notch up at full, a notch down at zero — asks for nothing:
+  // no write, no window restart, no emit. (An owed write from earlier in the burst still
+  // lands on its own timer.)
+  function setVolume(next) {
+    const v = clampVolume(next);
+    if (v === clampVolume(item.volume)) return;
+    item.volume = v;
+    video.volume = v;
+    tb.sync();
+    burst.feed();
+  }
+  // A slider drag's two halves: the element follows the pointer live AND the slider repaints
+  // with it (the model is not touched while dragging), and the level is committed ONCE on
+  // release — the same rule every handle drag on the board follows. A drag never mutes: the
+  // far left is volume 0, not mute. The toolbar's sync reads the ELEMENT's level, which is
+  // the one that moves during a drag.
+  function previewVolume(f) { video.volume = clampVolume(f); tb.sync(); }
+  function commitVolume(f) {
+    video.volume = clampVolume(f);
+    if (clampVolume(f) === clampVolume(item.volume)) return;
+    item.volume = clampVolume(f);
+    emitChange();
+  }
+  // Mute: a SAVED SETTING, not an undo step, like the captions. The flag flips and the level
+  // is untouched; one emit persists it. Ctrl+Z must never unmute a clip.
+  function toggleMute() {
+    if (item.muted === true) delete item.muted; else item.muted = true;
+    video.muted = item.muted === true;
+    tb.sync();
+    emitChange();
+  }
+  // The wheel adjusts the volume anywhere over the item — the picture, the seek strip, the
+  // caption box — and over its toolbar too. The board already hands the wheel to an
+  // interacted item's content and never zooms; this is the content's half. One NOTCH is a
+  // tenth of the range, however the wheel reports it — a mouse notch or a trackpad stroke —
+  // through the accumulator, so a full sweep is ten notches. Turning UP over a muted clip
+  // unmutes it (a greyed slider must not be a dead end); turning down only lowers the
+  // remembered level and leaves it muted. Gated on interact (a shielded item's wheel is the
+  // board's zoom) and non-passive so preventDefault sticks. Only the element the pointer is
+  // ON receives it, so under Alt, with the item under the cursor and a selected one both
+  // interacted, only the one under the pointer changes.
+  const notches = makeWheelNotches();
+  function onWheel(e) {
+    if (!interact) return;
+    e.preventDefault();
+    const n = notches(e.deltaY, e.deltaMode);
+    if (n === 0) return;
+    if (n > 0 && item.muted === true) toggleMute();
+    setVolume(notchVolume(item.volume, n));
+  }
+  wrap.addEventListener('wheel', onWheel, { passive: false });
+  tb.el.addEventListener('wheel', onWheel, { passive: false });
 
   // ---------- marks: every path funnels here, one history entry per gesture ----------
   function setMarks(start, end, label_) {
@@ -683,7 +764,12 @@ export function mount(item, ctx = {}) {
   dragHandle(handleEnd, 'end');
 
   // ---------- interaction is live only while interacted ----------
-  function applyInteract() { wrap.classList.toggle('live', interact); if (!interact) hideCard(); }
+  // Leaving interact flushes an owed wheel write: the level must not be lost because the user
+  // wheeled and let go of Alt inside the burst window.
+  function applyInteract() {
+    wrap.classList.toggle('live', interact);
+    if (!interact) { hideCard(); burst.flush(); }
+  }
 
   // ---------- the thumbnail sheet: adopt it when it lands, show one cell per hover ----------
   // The sheet is a normalisation, never an undo step: the model is written and a change is
@@ -785,13 +871,19 @@ export function mount(item, ctx = {}) {
     // One frame back (dir -1) or forward (dir +1). A seek; play state is untouched.
     step(dir) { seekTo(video.currentTime + dir * frameStep(item.fps)); tb.sync(); },
     currentTime() { return video.currentTime; },
+    // The volume surface, for the toolbar's api and the test hook.
+    toggleMute,
+    setVolume,
     // The item's own keys. The board forwards each keydown addressed to the interacted item
     // here (see its per-item listener); true means the key was taken and the event stops.
+    // M toggles mute; the rest are the mark and frame-step keys.
     onKey(e) {
+      if (handleMuteKey(e, view)) return true;
       return handleMarkKey(e, view, { changed: () => emitChange(), toast: (m) => ctx.toast?.(m) });
     },
-    // After undo/redo the model is restored but the view is not re-mounted: follow it.
-    refresh() { applyMarks(); applyStrip(); applySubs(); tb.sync(); },
+    // After undo/redo the model is restored but the view is not re-mounted: follow it. The
+    // volume too — an undo that restores a duplicate's source re-applies its level.
+    refresh() { applyMarks(); applyStrip(); applySubs(); applyVolume(); },
     // The board calls this after a grip-resize and on camera changes: the caption layer is
     // laid out in layout pixels, so it must follow the wrap's new box. (A ResizeObserver below
     // covers the paths the board does not call — an undo that restores geometry.)
@@ -801,6 +893,11 @@ export function mount(item, ctx = {}) {
       disposed = true;
       if (stopTimer) cancelAnimationFrame(stopTimer);
       scrub.release();
+      // An owed wheel write is dropped, not flushed: the view is going away, and a write
+      // from a destroyed view would emit into a board that has moved on.
+      burst.cancel();
+      wrap.removeEventListener('wheel', onWheel);
+      tb.el.removeEventListener('wheel', onWheel);
       hideCard();
       offResize?.();
       offTheme?.();

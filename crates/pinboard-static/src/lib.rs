@@ -15,7 +15,7 @@
 //! `_serve_file` is reproduced whole: `Accept-Ranges`, `Cache-Control: no-cache`, the
 //! charset-carrying `Content-Type`, the one accepted `Range` form with its two different
 //! 416 answers, and 64 KiB chunks. A project file carries `Last-Modified` from its mtime;
-//! an embedded asset has no mtime and carries none (logged as a divergence).
+//! an embedded asset has no mtime and carries none.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

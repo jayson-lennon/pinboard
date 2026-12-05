@@ -64,7 +64,7 @@ export function parseThemeHeader(css) {
 }
 
 // -> the custom-property names the stylesheet defines anywhere in it, e.g. ['--bg', …].
-// Used to check invariant 10 (every theme defines the complete variable set) in the unit
+// Used to check that every theme defines the complete variable set, in the unit
 // tests and at build time. Duplicates are collapsed; order of first appearance is kept.
 export function themeVars(css) {
   if (typeof css !== 'string') return [];

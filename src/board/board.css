@@ -923,6 +923,106 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   padding: 0 4px;
 }
 
+/* The volume group on both players' mini toolbars: the speaker button that IS the mute
+   button, and the slider. One rule set, shared through a comma list, because the two must
+   read alike — the same rule the toolbars themselves follow. Only theme variables the themes
+   already define are used; a new one would have to be added to every shipped theme.
+   The slider is a plain track: its fill's width and its handle's left are the one custom
+   property --v the group's sync() writes (a percentage). The handle is centred ON the fill's
+   end, so it half-overhangs at 0 and at 1 — which the track's overflow allows. */
+#floating .audio-tb-vol,
+#floating .video-tb-vol { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--border); }
+
+#floating .audio-tb-vol-icon,
+#floating .video-tb-vol-icon {
+  position: relative;
+  height: 22px; min-width: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel-2);
+  color: var(--fg);
+  font: 13px var(--font);
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+#floating .audio-tb-vol-icon:hover,
+#floating .video-tb-vol-icon:hover { background: var(--border); }
+
+/* Muted: the same glyph, dimmed, with one accent stroke drawn across it. The slash is a
+   pseudo-element so the two states differ by exactly that stroke and share a baseline. */
+#floating .audio-tb-vol-icon.muted,
+#floating .video-tb-vol-icon.muted { color: var(--fg-dim); }
+
+#floating .audio-tb-vol-icon.muted::after,
+#floating .video-tb-vol-icon.muted::after {
+  content: '';
+  position: absolute;
+  left: 3px; right: 3px; top: 50%;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  transform: rotate(-45deg);
+}
+
+#floating .audio-tb-vol-track,
+#floating .video-tb-vol-track {
+  position: relative;
+  width: 64px; height: 22px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* The rail the level is read against. */
+#floating .audio-tb-vol-track::before,
+#floating .video-tb-vol-track::before {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  background: var(--border);
+  border-radius: 2px;
+}
+
+/* The fill: the accent, as wide as the level. */
+#floating .audio-tb-vol-fill,
+#floating .video-tb-vol-fill {
+  position: absolute;
+  left: 0; top: 50%;
+  width: var(--v, 100%);
+  height: 4px;
+  margin-top: -2px;
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+/* The handle: a knob centred on the fill's end. */
+#floating .audio-tb-vol-handle,
+#floating .video-tb-vol-handle {
+  position: absolute;
+  left: var(--v, 100%); top: 50%;
+  width: 10px; height: 10px;
+  margin: -5px 0 0 -5px;
+  background: var(--fg);
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* Disabled while muted: the slider is greyed out and untouchable, but keeps showing the
+   level — which unmute returns to. The whole group drops to a dim opacity and takes no
+   pointer, so a muted clip's level cannot be changed by a drag. */
+#floating .audio-tb-vol-track.disabled,
+#floating .video-tb-vol-track.disabled { opacity: 0.35; pointer-events: none; cursor: default; }
+
+#floating .audio-tb-vol-track.disabled .audio-tb-vol-fill,
+#floating .audio-tb-vol-track.disabled .audio-tb-vol-handle,
+#floating .video-tb-vol-track.disabled .video-tb-vol-fill,
+#floating .video-tb-vol-track.disabled .video-tb-vol-handle { filter: grayscale(1); }
+
 
 #floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
 #floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
