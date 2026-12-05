@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-04 v0.5.0
+
 - Pasted links now show the URL along with the filename.
 
 ## 2026-12-04 v0.4.0
