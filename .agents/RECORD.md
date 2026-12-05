@@ -163,9 +163,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) Pressing `S` with an item selected dims every other item and every stroke on the tab to a quarter opacity. BECAUSE: the user wants the recorded frame to draw the eye to the one item being shown.
 - (ui) Spotlight leaves the selected item and chrome untouched, is not persisted, and clears on tab switch. BECAUSE: a spotlight is for the camera, not for the board, so nothing about it is saved.
 - (keys) `?` opens a modal shortcuts popup listing every bound key, grouped by section. BECAUSE: the user wants to discover keybinds in-app without leaving the board.
-- (keys) `Escape` or `?` closes the shortcuts popup. BECAUSE: the key that opened it and the universal cancel both close it, so either hand can dismiss.".replace("; `Escape`",". `Escape`"),
+- (keys) `Escape` or `?` closes the shortcuts popup. BECAUSE: the key that opened it and the universal cancel both close it, so either hand can dismiss.
 - (keys) While the shortcuts popup is open it swallows every key except the two that close it. BECAUSE: a stray Delete while reading help must not act on the board.
-- (ui) The shortcuts popup is built from the assembled key rows at open time, the same rows the README table uses. BECAUSE: one source means popup and README can never drift apart.
+- (ui) The shortcuts popup is built from the assembled key rows at open time. BECAUSE: one source means the popup can never drift from what the board actually binds.
 - (laser) The laser pointer is a view-only overlay that replaces the cursor while on and never intercepts a click. BECAUSE: it is a presentation aid, so it must not touch board state.
 - (laser) The laser pointer is not saved to `board.json`. BECAUSE: it is not board content, so it must not enter undo history.
 - (laser) The laser tracks the pointer inside iframe items by listening on each same-origin frame's own document. BECAUSE: a parent-level listener goes blind over a frame, and every frame pinboard embeds is same-origin.
@@ -206,7 +206,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) The filename chip is pinned per item by a pushpin, and the pin is a persisted item field. BECAUSE: the user wants to choose which file names stay on screen, without a board-wide setting.
 - (items) An item's pinned flag is copied by duplicate and restored by undo, like any other item field. BECAUSE: the pin lives on the item, so it follows the item wherever it goes.
 - (items) A note is an item type whose text and formatting are stored on the item in `board.json`. BECAUSE: the user wants typed labels on the board itself, with the board folder the only home for content.
-- (items) A note has no file and is never imported. BECAUSE: a note is made on the board, so there is nothing to import.".replace("; it has",". It has"),
+- (items) A note has no file and is never imported. BECAUSE: a note is made on the board, so there is nothing to import.
 - (items) A note is created with `T` or a toolbar button, placed at the viewport centre. BECAUSE: a note is the first item made on the board rather than dropped.
 - (items) A note is edited by double-clicking it. BECAUSE: double-click is already the gesture that hands an item to its content.
 - (items) A note's corner grips change its font size and box proportionally. BECAUSE: this is how a text object behaves in every vector graphics package.
@@ -229,7 +229,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) Each tab bar shows the tab's title over its timer, and only the active tab's timer accumulates. BECAUSE: the user wants one clock per beat that runs only while that beat is on screen.
 - (ui) Switching tabs pauses the one left and resumes the one entered at its accumulated time. BECAUSE: a beat's clock is its own, so leaving and returning must not reset it.
 - (ui) A tab's elapsed time is never persisted and only the reset button zeroes it. BECAUSE: elapsed time is a live reading, not board content, so saving it would cost a write per tick.
-- (ui) A reloaded board starts every tab at zero. BECAUSE: elapsed time is never persisted, so a reload has nothing to restore.".replace("; a reloaded",". A reloaded"),
+- (ui) A reloaded board starts every tab at zero. BECAUSE: elapsed time is never persisted, so a reload has nothing to restore.
 - (ui) A tab has a time limit in minutes, persisted in `board.json` and defaulting to 5. BECAUSE: the limit is a property of the beat, while the elapsed time is not.
 - (ui) A tab's time limit is copied by duplicate and editable by double-clicking the timer text. BECAUSE: a duplicated beat has the same length, and the timer is the one place the limit shows.
 - (ui) The active tab bar is tinted green under 70% of the limit, yellow to the limit, and red past it. BECAUSE: the user wants the stage decipherable at a glance from across the room.
@@ -238,7 +238,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The selected tab is marked by a 6px accent bar on its canvas-facing edge, with a gap on every side. BECAUSE: the accent bar marks selection only, so it must stay distinct from the timer colour.
 - (ui) The accent bar flips with the rail's dock side. BECAUSE: the canvas-facing edge is whichever side the rail is not docked on, so the bar follows the rail.
 - (ui) A reset button beside each timer zeroes that tab's elapsed time, and shift-clicking any reset button zeroes every tab's. BECAUSE: resetting a timer is a start-over gesture, not board content.
-- (ui) Neither timer reset is undoable. BECAUSE: a start-over gesture has no meaningful inverse, so undo would only restore a stale clock.".replace("; neither",". Neither"),
+- (ui) Neither timer reset is undoable. BECAUSE: a start-over gesture has no meaningful inverse, so undo would only restore a stale clock.
 - (ui) Timer colours come from the `--timer-green`, `--timer-yellow`, and `--timer-red` theme variables, which every shipped theme must define. BECAUSE: a hard-coded colour would not match every light and dark theme.
 - (ui) A theme an end user drops in may omit the timer variables and loads on the `:root` fallback. BECAUSE: a theme folder holds files written before a variable existed, so rejecting them would break the drop-in-without-rebuild promise.
 - (tests) The timer tick updates only the active tab bar's text and background and never emits a store event. BECAUSE: the rail rebuilds on every `change`, so a tick that emitted would rebuild the rail once a second.
@@ -362,3 +362,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (keys) M toggles mute on an interacted player while it is interacted. BECAUSE: an interacted item owns the keyboard, so the key is the item's own.
 - (interact) The wheel adjusts volume anywhere in an interacted player's hit area, item box or toolbar. BECAUSE: the user asked for the wheel to work without aiming at the slider.
 - (interact) Over an interacted player the wheel never zooms the board. BECAUSE: the board's wheel rule hands the wheel to the content, and the player takes it.
+- (keys) Holding Ctrl during a corner drag resizes width and height independently. BECAUSE: a PDF or web page reflows to any shape, and the user wants that on demand.
+- (keys) Alt is the interact modifier: held over an item it enters interact, and released it leaves. BECAUSE: interact must be one modifier so every surface reads the same key.
+- (draw) Strokes paint above items, but the draw layer takes the pointer only while a draw tool is active. BECAUSE: strokes must be visible over content without blocking a click on it.
+- (import) Dropped files are copied into media/, and items reference media/... paths. BECAUSE: the project folder is the show, so every file it shows must travel with it.
+- (arch) The browser only ever dials its own server; the one outbound connection is the server's page capture. BECAUSE: a board must work offline, and a capture is the single thing that needs the internet.
+- (items) A generated document frame is sandboxed with allow-same-origin only, never allow-scripts. BECAUSE: a frame with both can escape its sandbox, and a read-only document needs no script.
+- (arch) app/main.js is the only file that reads DOM ids from index.html, and names no tool, type, or mode. BECAUSE: the composition root wires, never decides, so a slice owns every name it introduces.
