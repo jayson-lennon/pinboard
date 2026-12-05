@@ -2,6 +2,12 @@
 
 ## (development)
 
+- Videos and audio now have volume controls: a mute button and a volume slider in each player's toolbar, shown while the item is in interact mode.
+- The volume slider follows the mouse while it is dragged, and its level is saved with the item.
+- `M` toggles mute on a video or audio item while it is in interact mode.
+- The scroll wheel adjusts the volume anywhere over a video or audio item in interact mode — the picture, the seek bar, or its toolbar — and the board does not zoom. One wheel notch is 10%.
+- Mute keeps the volume where it was: the slider stays at its level but is greyed out and disabled while muted, and unmuting returns to it. Turning the wheel up over a muted item unmutes it.
+
 ## 2026-12-03 v0.3.0
 
 - Add dark/light mode toggle to PDFs
