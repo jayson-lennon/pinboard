@@ -28,7 +28,7 @@
 // Version history: v1 had no highlights; v2 had page-space rect highlights (hand-built text
 // layer); v3 has pdf.js viewer highlight annotations. normalize() reads any version and
 // always produces the current shape (PDF items get highlights: [] when missing; v2 rects
-// cannot become viewer annotations and load as none — DIVERGENCES D-22). theme/mode were
+// cannot become viewer annotations and load as none). theme/mode were
 // added inside v3 (optional fields): an older board simply loads dark + system. railWidth was
 // added the same way (optional): an older board loads the 200px default. limitMinutes was
 // added the same way (optional, per tab): an older board loads 5 for every tab, and a tab at
@@ -104,7 +104,7 @@ function num(v, fallback) {
 //
 // Version history: v2 stored highlights as page-space rects { page, color, rects }. Those
 // cannot be converted (no quad-points/outlines to restore a viewer editor from), so they
-// load as none — DIVERGENCES D-22 — rather than as highlights that would render wrong.
+// load as none rather than as highlights that would render wrong.
 export function normalizeHighlight(h) {
   if (!h || typeof h !== 'object') return null;
   if (!Array.isArray(h.quadPoints) || h.quadPoints.length === 0 || h.quadPoints.length % 8 !== 0) return null;

@@ -4,7 +4,7 @@
 // ``` fence names). It lives beside common.js because it is vocabulary two item types read,
 // not behaviour either owns.
 
-// Curated languages (plan §9): extension → Shiki grammar id. Adding a language is one
+// Curated languages: extension → Shiki grammar id. Adding a language is one
 // import in docframe.js plus one row here. Anything not listed renders as plain text.
 const EXT_LANG = {
   js: 'javascript', mjs: 'javascript', cjs: 'javascript',

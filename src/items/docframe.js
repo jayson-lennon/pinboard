@@ -10,11 +10,11 @@
 // by attribute alone. When a theme is picked whose palette differs from the pair a frame was
 // built with, the frame is re-rendered for the new pair (board.setTheme → view.setPalette).
 //
-// Sandboxing (plan invariant 12): sandbox="allow-same-origin" and NO allow-scripts. The
+// Sandboxing: sandbox="allow-same-origin" and NO allow-scripts. The
 // frame cannot run script; with markdown-it's html:false the source cannot even contain any.
 //
 // Grammars are imported statically and inlined. A palette is a JSON file under build/themes/
-// fetched the first time a document needs it (ensurePalette) — never the network (invariant 4).
+// fetched the first time a document needs it (ensurePalette) — never the network.
 
 import { createHighlighterCore } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
@@ -48,7 +48,7 @@ export const PLAIN = 'text';
 // from this module.
 import { DEFAULT_PALETTE, paletteNameFor } from '../core/palettes.js';
 export { DEFAULT_PALETTE };
-// The curated grammars (plan §9). A dropped .html stays a live HTML item; the html grammar
+// The curated grammars. A dropped .html stays a live HTML item; the html grammar
 // is only ever used for ```html fences inside markdown.
 const LANGS = [javascript, typescript, tsx, jsx, css, python, bash, rust, go, c, cpp, java, kotlin, ruby, json, yaml, toml, ini, sql, markdown, docker, make, htmlLang];
 

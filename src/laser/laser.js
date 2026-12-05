@@ -1,4 +1,4 @@
-// The laser itself: state, pointer tracking (the parent document; frames arrive in phase 5),
+// The laser itself: state, pointer tracking (the parent document; frames are added as they load),
 // the trail render loop, and cursor hiding. trail.js holds the pure geometry; this file owns
 // the DOM.
 //
@@ -17,7 +17,7 @@ export class Laser {
     this.ui = null;            // the toolbar slot's handles, handed back by app after mount
     this.points = [];          // [{ x, y, t }] screen CSS px, newest last
     this.raf = null;           // pending requestAnimationFrame id, or null when idle
-    this.frames = new Map();   // HTMLIFrameElement -> { doc, listener, style, onLoad } (phase 5 fills it)
+    this.frames = new Map();   // HTMLIFrameElement -> { doc, listener, style, onLoad }, one per loaded frame
 
     this.build();
     window.addEventListener('resize', () => this.resize());

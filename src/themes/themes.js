@@ -13,7 +13,7 @@
 // matchMedia listener re-resolves when the OS flips. The listener is only registered while
 // the mode is 'system', so an explicit light/dark choice never changes under the user.
 //
-// Theme and mode persist in board.json (state.js), never localStorage (invariant 1). Nothing
+// Theme and mode persist in board.json (state.js), never localStorage. Nothing
 // here touches the DOM at import time, so the registry and resolve() are unit-testable in Node.
 
 import { missingThemeVars, parseThemeHeader, themeIdFromFile } from '../core/theme-header.js';

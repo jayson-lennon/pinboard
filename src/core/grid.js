@@ -6,8 +6,8 @@
 // basis directions. A rectangular tile repeats a rotated lattice seamlessly only when
 // the rotation maps a lattice vector exactly onto the x or y axis — true at 0°, 45°, 90°
 // and a few Pythagorean angles (30°), and at NO other angle (tan θ is irrational), so no
-// tile of any size is seamless at 35° or 55°. (A CSS gradient tile fared worse still:
-// DIVERGENCES D-17.) So the grid is simply DRAWN — a viewport-sized canvas behind the item
+// tile of any size is seamless at 35° or 55°. (A CSS gradient tile fared worse still.)
+// So the grid is simply DRAWN — a viewport-sized canvas behind the item
 // layer, ~90 hairlines for a 1080p viewport at 60 px, well under a millisecond.
 //
 // No jitter, by construction: the board's CONTENT keeps its exact fractional camera

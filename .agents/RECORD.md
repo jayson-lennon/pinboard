@@ -369,3 +369,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) The browser only ever dials its own server; the one outbound connection is the server's page capture. BECAUSE: a board must work offline, and a capture is the single thing that needs the internet.
 - (items) A generated document frame is sandboxed with allow-same-origin only, never allow-scripts. BECAUSE: a frame with both can escape its sandbox, and a read-only document needs no script.
 - (arch) app/main.js is the only file that reads DOM ids from index.html, and names no tool, type, or mode. BECAUSE: the composition root wires, never decides, so a slice owns every name it introduces.
+- (items) A v2 board's rect highlights are dropped on load rather than rendered. BECAUSE: a rect cannot become a pdf.js annotation, and one that rendered wrong would be worse than none.
+- (items) A PDF highlight's colour is stored as the viewer emits it, 0..255 integers, never rescaled. BECAUSE: the viewer indexes its hex table by integer, so a 0..1 colour renders near-black.
+- (items) An HTML item's frame is sandboxed with scripts and same-origin together. BECAUSE: a SingleFile capture needs both to run, and only files the user placed in media/ are loaded.

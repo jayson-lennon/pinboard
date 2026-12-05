@@ -1150,7 +1150,7 @@ test('a board with no version field loads its PDF item with highlights: []', () 
   assert.deepEqual(b.tabs[0].items[0].highlights, []);
 });
 
-test('a v2 board (rect highlights) loads as version 3, not broken (D-22)', () => {
+test('a v2 board (rect highlights) loads as version 3, not broken', () => {
   // Given a v2 board whose PDF item has one page-space rect highlight.
   const raw = v2Board();
 
@@ -1161,7 +1161,7 @@ test('a v2 board (rect highlights) loads as version 3, not broken (D-22)', () =>
   assert.equal(b.version, 3);
 });
 
-test('a v2 board (rect highlights) has those highlights dropped — they cannot become viewer annotations (D-22)', () => {
+test('a v2 board (rect highlights) has those highlights dropped — they cannot become viewer annotations', () => {
   // Given a v2 board whose PDF item has one page-space rect highlight.
   const raw = v2Board();
 
@@ -1198,7 +1198,7 @@ test('a loaded v3 board reports version 3', () => {
 // HighlightEditor.deserialize() feeds each component to Util.makeHexColor(r, g, b), which
 // indexes a hex table by INTEGER. A divided colour like [1, 1, 0.6] becomes #010100
 // (near-black, and no swatch in the picker matches it). Never rescale.
-test('a colour is stored as the viewer emits it — [r,g,b] 0..255 integers — and is never rescaled on load (D-23)', () => {
+test('a colour is stored as the viewer emits it — [r,g,b] 0..255 integers — and is never rescaled on load', () => {
   // Given a highlight whose colour is the viewer's [255, 255, 152].
   const h = { ...HL, color: [255, 255, 152] };
 
@@ -1209,7 +1209,7 @@ test('a colour is stored as the viewer emits it — [r,g,b] 0..255 integers — 
   assert.deepEqual(item.highlights[0].color, [255, 255, 152]);
 });
 
-test('a 0..255 colour survives a serialize → normalize round-trip untouched (D-23)', () => {
+test('a 0..255 colour survives a serialize → normalize round-trip untouched', () => {
   // Given a highlight whose colour is the viewer's [255, 255, 152].
   const h = { ...HL, color: [255, 255, 152] };
 
@@ -1227,7 +1227,7 @@ for (const [stored, repaired] of [
   ['[1, 1, 0.6]', [255, 255, 153]],
   ['[0.23, 0.49, 0.81]', [59, 125, 207]],
 ]) {
-  test(`a colour divided by 255 (boards saved by the first v3 build) is repaired: ${stored} — so a duplicate is not near-black (D-23)`, () => {
+  test(`a colour divided by 255 (boards saved by the first v3 build) is repaired: ${stored} — so a duplicate is not near-black`, () => {
     // Given a highlight whose colour was saved divided by 255.
     const h = { ...HL, color: JSON.parse(stored) };
 
@@ -1243,7 +1243,7 @@ for (const [what, color] of [
   ['a colour word', 'yellow'],
   ['too few components', [1, 2]],
 ]) {
-  test(`a malformed colour — ${what} — falls back to a valid 0..255 swatch instead of near-black (D-23)`, () => {
+  test(`a malformed colour — ${what} — falls back to a valid 0..255 swatch instead of near-black`, () => {
     // Given a highlight whose colour is not a usable [r,g,b] triple.
     const h = { ...HL, color };
 
@@ -1255,7 +1255,7 @@ for (const [what, color] of [
   });
 }
 
-test('a colour with out-of-range components is clamped into 0..255 (D-23)', () => {
+test('a colour with out-of-range components is clamped into 0..255', () => {
   // Given a highlight whose colour has a component above 255 and one below 0.
   const h = { ...HL, color: [300, -5, 20] };
 
@@ -1370,7 +1370,7 @@ const BAD_HIGHLIGHTS = [
   { ...HL, id: 'bad-quads', quadPoints: [1, 2, 3] },                     // not a multiple of 8
   { ...HL, id: 'nan-quads', quadPoints: [NaN, 0, 0, 0, 0, 0, 0, 0] },
   { ...HL, id: 'no-rect', rect: 'nope' },
-  { id: 'v2-shape', page: 1, color: '#ff3b30', rects: [[1, 2, 3, 4]] },  // a real v2 highlight (no quadPoints) → dropped (D-22)
+  { id: 'v2-shape', page: 1, color: '#ff3b30', rects: [[1, 2, 3, 4]] },  // a real v2 highlight (no quadPoints) → dropped
   null,
 ];
 // One good highlight, every malformed entry, and one bare entry that is well-formed
@@ -1404,7 +1404,7 @@ for (const [what, bad] of [
   ['quadPoints that are not a multiple of 8', BAD_HIGHLIGHTS[0]],
   ['a NaN in quadPoints', BAD_HIGHLIGHTS[1]],
   ['a non-array rect', BAD_HIGHLIGHTS[2]],
-  ['a v2 rect highlight with no quadPoints (D-22)', BAD_HIGHLIGHTS[3]],
+  ['a v2 rect highlight with no quadPoints', BAD_HIGHLIGHTS[3]],
   ['a null entry', BAD_HIGHLIGHTS[4]],
 ]) {
   test(`normalizeHighlight returns null for ${what}`, () => {
