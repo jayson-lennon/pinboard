@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-04 v0.4.0
+
 - Videos and audio now have volume controls: a mute button and a volume slider in each player's toolbar, shown while the item is in interact mode.
 - The volume slider follows the mouse while it is dragged, and its level is saved with the item.
 - `M` toggles mute on a video or audio item while it is in interact mode.
