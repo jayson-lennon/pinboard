@@ -383,10 +383,15 @@
 .item.pinned .item-filename.no-file,
 .modifier-held .item .item-filename.no-file { display: none; }
 
-/* The visible chip: what the user sees as "the chip". It fills the hover reach above. */
+/* The visible chip: what the user sees as "the chip". It fills the hover reach above.
+   A ROW of [pushpin, column of text]: the pin keeps its 16px slot and its click target
+   whatever the chip holds, and the column stacks the address over the file's name. The
+   column is the flex item that shrinks (min-width: 0), so a long address truncates inside
+   the chip instead of widening it past the item. */
 .item-filename-box {
   display: flex; align-items: center; gap: 4px;
   min-width: 0;
+  max-width: 100%;
   padding: 2px 8px 2px 3px;
   border: 1px solid var(--border); border-radius: 3px;
   background: var(--bg-panel); color: var(--fg);
@@ -394,11 +399,25 @@
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-.item-filename-name {
+/* The text column at the pin's right. Each row is ONE line: nowrap clips with an ellipsis,
+   never a wrap, so the chip's height is the same for a long address as a short one and the
+   control bar (the chip's twin, at the item's top-right) always has a row to sit on. */
+.item-filename-rows {
+  display: flex; flex-direction: column; align-items: stretch;
+  min-width: 0;
+}
+.item-filename-url, .item-filename-name {
+  display: block;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   min-width: 0;
   pointer-events: none;
 }
+/* The address is the dimmer of the two rows: it names where the file came from, the file's
+   name is what the chip is for. Reuses the pin's dim tone, so a theme needs no new token. */
+.item-filename-url { color: var(--fg-dim); }
+/* An item with no address has no address row: hidden means display:none here, so the row
+   takes no height and the chip is one line, exactly as it was before the row existed. */
+.item-filename-url[hidden] { display: none; }
 
 /* The pushpin, to the left of the name. Its glyph carries the text variation selector
    (see makeFilenameChip), so it takes the button's colour: dim reads as out and amber as
@@ -417,7 +436,8 @@
 
 /* The item control bar: the filename chip's mirror at the item's top-RIGHT. Exactly the
    chip's two-part shape — an outer hover reach and the panel box inside it — with `right`
-   where the chip has `left`, so the two share a row and a height. It is a GENERIC surface:
+   where the chip has `left`, so the two sit on one row at the item's top edge, the bar
+   keeping its own one-row height beside a chip that may hold two. It is a GENERIC surface:
    the board draws whatever the item's type declares. It is the other half of the chip's
    command bar (see the chip above) and shares the chip's modifier-held and interacted
    conditions, plus one of its own: a status the type is reporting (a capture's spinner),
@@ -441,6 +461,14 @@
   margin: 0; padding: 0 0 6px 0;
   pointer-events: auto;
 }
+/* When the chip holds two rows, its reach is one row taller. The bar's reach is pinned at
+   the item's top edge (bottom: 100%), so the way to lift its box onto the chip's FIRST row
+   is to grow the reach BENEATH the box by the same row: the box rises 16px, its own height
+   unchanged, and the reach still runs down to the item's edge so the pointer never leaves
+   the wrapper on the way from the item to the bar. Read from the chip's DOM, not from a
+   class the board would have to keep in step: the address row is hidden when the item has no
+   address, so this is true exactly when the chip is two rows. */
+.item:has(.item-filename-url:not([hidden])) .item-control-bar { padding-bottom: 22px; }
 /* Shown by any one of: a status capturing (whatever the mode), the item interacted, or the
    interact modifier held board-wide — the last on every item that has anything to show. */
 .item.capturing .item-control-bar,

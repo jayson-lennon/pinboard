@@ -6,8 +6,9 @@
 //     .item-content  (the view's element: img / video / iframe / pdf)
 //     .item-shield   (transparent; intercepts pointer events so the board can pan/drag)
 //     .item-handles  (only on the selected item)
-//     .item-filename (outside the box, above its top-left corner: the file's name and a
-//                    pushpin; shown while the item is interacted, or always once pinned)
+//     .item-filename (outside the box, above its top-left corner: a pushpin, then the web
+//                    address the item came from over the file's name; shown while the item
+//                    is interacted, or always once pinned)
 //
 // Coordinate rule: the wrapper's transform is `translate(x,y) rotate(deg)` in board px;
 // the layer's transform is the camera. Pointer → board coords via camera.toBoard().
@@ -19,11 +20,11 @@ import { GridLayer } from '../core/grid.js';
 import { createGlide, extendGlide, sampleGlide, glideDone } from '../core/zoom-glide.js';
 import { normalizeItem } from '../core/state.js';
 import { Interact, isInteracted, isSticky, next } from '../core/interact.js';
-import { mountView as mountItem, isFileSrc, types as registeredTypes, byName } from '../items/index.js';
+import { mountView as mountItem, types as registeredTypes, byName } from '../items/index.js';
 import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize, itemAt, rectContains, rectsUnion, rectOfPoints, rectOfBox } from './geometry.js';
 import { handlesFor, isRotate } from './handles.js';
-import { controlBarState } from './chip.js';
+import { controlBarState, chipLabel } from './chip.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -256,11 +257,12 @@ export class Board {
     return w;
   }
 
-  // The filename chip: the file's name with a pushpin to its left. Built once per wrapper,
-  // with the pushpin's own handlers bound here; styleWrapper keeps the chip's text and
-  // pinned state in step with the model. The pushpin must swallow the press itself: with
-  // the interact modifier held, onItemPointerDown would otherwise start a drag from it,
-  // and a double-click on it would toggle INTERACT.
+  // The filename chip: a pushpin, then the item's web address (when it remembers one)
+  // above the file's name, at the pushpin's right. Built once per wrapper, with the
+  // pushpin's own handlers bound here; styleFilenameChip keeps the chip's text and pinned
+  // state in step with the model, from the rule in chip.js. The pushpin must swallow the
+  // press itself: with the interact modifier held, onItemPointerDown would otherwise start
+  // a drag from it, and a double-click on it would toggle INTERACT.
   //
   // The chip's element (the hover reach) is taller than the box the user sees: it extends
   // down to the item's top edge so the pointer never leaves the item wrapper on the way
@@ -280,9 +282,20 @@ export class Board {
     // form 16px from the symbol font, and every candidate font draws it.
     pin.textContent = '\u{1F4CC}\u{FE0E}';
     pin.setAttribute('aria-label', 'Pin the file name');
+    // Two rows in a column at the pin's right: the address above the file's name. The
+    // address row is never removed, only emptied and hidden, so the chip's DOM is the same
+    // for every item and only the text decides what is drawn. The pin stays a sibling of
+    // the column, not of the rows, so its 16px slot and its click target are the same for
+    // a one-row chip and a two-row one.
+    const rows = document.createElement('span');
+    rows.className = 'item-filename-rows';
+    const url = document.createElement('span');
+    url.className = 'item-filename-url';
     const name = document.createElement('span');
     name.className = 'item-filename-name';
-    box.append(pin, name);
+    url.hidden = true;
+    rows.append(url, name);
+    box.append(pin, rows);
     chip.append(box);
     for (const type of ['pointerdown', 'dblclick']) {
       pin.addEventListener(type, (e) => e.stopPropagation());
@@ -539,24 +552,45 @@ export class Board {
   positionControlBar(w, item) {
     const bar = w.querySelector('.item-control-bar');
     if (bar) bar.style.right = `${this.controlBarRight(item)}px`;
+    // The chip and the bar are the two ends of one row above the item, and the chip's reach
+    // is capped at the item's width. On an item narrower than the two together, the chip
+    // would run under the bar: so the chip leaves the bar its width, and truncates its rows
+    // instead. The bar's width is its controls' — the type's declaration — so it is read
+    // from the bar itself rather than guessed. Written only on change, like the `right`
+    // above. When the bar is not shown (display: none, so no width) the cap is released and
+    // the stylesheet's max-width: 100% stands.
+    const chip = w.querySelector('.item-filename');
+    if (!chip) return;
+    const barW = bar && bar.offsetWidth ? bar.offsetWidth : 0;
+    const cap = barW ? `${Math.max(0, item.w - barW)}px` : '';
+    if (chip.style.maxWidth !== cap) chip.style.maxWidth = cap;
   }
 
-  // The file's name, without its folder: the chip shows `lib.rs`, never `media/lib.rs`.
-  // Only an item made from a file has a chip: a link's src is its URL, and its last path
-  // segment would read like a file name.
+  // What the chip says is the rule's (chipLabel, chip.js): the item's web address, when it
+  // remembers one, above the file's name without its folder (`lib.rs`, never
+  // `media/lib.rs`). Only an item made from a file has a chip: a link's src is its URL, and
+  // its last path segment would read like a file name. The text is written only on change:
+  // this runs on every render, and a per-render textContent write on every item would be
+  // layout thrash on a drag.
   styleFilenameChip(w, item) {
     const chip = w.querySelector('.item-filename');
     if (!chip) return;
-    const name = isFileSrc(item.src) ? item.src.split('/').pop() : '';
+    const { url, name } = chipLabel(item);
     const label = chip.querySelector('.item-filename-name');
+    const address = chip.querySelector('.item-filename-url');
     const pin = chip.querySelector('.item-pin');
     // The tooltip goes on the visible box, so it appears when the pointer is on what the
     // user sees as the chip, not in the transparent reach beneath it.
     const box = chip.querySelector('.item-filename-box');
-    if (label.textContent !== name) {
-      label.textContent = name;
-      box.title = name;
-    }
+    if (label.textContent !== name) label.textContent = name;
+    if (address.textContent !== url) address.textContent = url;
+    // The address row takes no room when there is no address: an empty line above the name
+    // would read as a gap in the chip.
+    if (address.hidden !== !url) address.hidden = !url;
+    // Two lines when there is an address and never a doubled one: the rows that have text,
+    // joined. (Only one row can be empty — a file with no name is `no-file`, below.)
+    const title = url ? `${url}\n${name}` : name;
+    if (box.title !== title) box.title = title;
     chip.classList.toggle('no-file', !name);
     const pinned = !!item.pinned;
     w.classList.toggle('pinned', pinned);
