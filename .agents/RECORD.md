@@ -372,3 +372,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A v2 board's rect highlights are dropped on load rather than rendered. BECAUSE: a rect cannot become a pdf.js annotation, and one that rendered wrong would be worse than none.
 - (items) A PDF highlight's colour is stored as the viewer emits it, 0..255 integers, never rescaled. BECAUSE: the viewer indexes its hex table by integer, so a 0..1 colour renders near-black.
 - (items) An HTML item's frame is sandboxed with scripts and same-origin together. BECAUSE: a SingleFile capture needs both to run, and only files the user placed in media/ are loaded.
+- (items) A chip whose item remembers a web address shows the address above the file name. BECAUSE: the user wants to tell captured pages apart by where they came from.
+- (items) The chip's address row and name row are each one ellipsized line, capped at the item's width. BECAUSE: a long address must never wrap or widen the chip past its item.
+- (items) A chip's two rows come from a pure rule over `src` and `url`, never the item's type. BECAUSE: the board is type-blind, so a field is the only thing it may read.
+- (tests) The chip's two-row and truncation facts are proved by seeded pinned `html` items, not a capture job. BECAUSE: a seeded item with `url` arranges the chip without the seconds-long SingleFile run.
