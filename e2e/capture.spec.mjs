@@ -3,9 +3,14 @@
 // own server is both pinboard and "the web": it serves test/fixtures at /fixtures/, so the
 // capture target is local and nothing touches the network.
 //
+// The chip specs at the end (a captured page's chip: two rows, truncation, the tooltip) are
+// about what the chip SAYS, which is a pure function of the item — so they arrange a seeded
+// pinned html item that remembers an address, with a real file in media/, and never run a
+// capture. Only the last of them walks the real paste-and-capture path.
+//
 // Skipped whole, as a skip and never a failure, when the CLI or a browser is not installed.
 import { test, expect, pasteClipboard, holdAltOver, releaseAlt } from './fixture.mjs';
-import { existsSync, readdirSync, statSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -103,6 +108,23 @@ test('a captured page is saved as an html item that remembers its address', asyn
   expect(readFileSync(join(pinboard.root, s.src), 'utf8')).toContain('Capture fixture page');
 });
 
+test('a page captured from a paste shows the address it was captured from above its file name', async ({ page, pinboard }) => {
+  // Given a page captured from a pasted address, in INTERACT so its chip shows
+  const id = await capturedPage(page, pinboard);
+  await enterInteract(page, id);
+  // When the chip's rows are read
+  const w = wrapper(page, id);
+  const [url, name] = await Promise.all([w.locator('.item-filename-url').textContent(), w.locator('.item-filename-name').textContent()]);
+  // Then the address row is the pasted address, verbatim, and the name row is the file the
+  // capture wrote — its title, not its address
+  expect(url).toBe(pinboard.baseUrl + 'fixtures/page/index.html');
+  expect(name).toBe('Capture Fixture.html');
+  // And the two rows are stacked, the address above the name, both inside the chip's box
+  const [urlBox, nameBox, chipBox] = await Promise.all([w.locator('.item-filename-url').boundingBox(), w.locator('.item-filename-name').boundingBox(), w.locator('.item-filename-box').boundingBox()]);
+  expect(urlBox.y + urlBox.height).toBeLessThanOrEqual(nameBox.y + 1);
+  expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(chipBox.y + chipBox.height);
+});
+
 test('undo after a capture removes the item in one entry and redo brings back the page', async ({ page, pinboard }) => {
   // Given a captured page
   const id = await capturedPage(page, pinboard);
@@ -119,15 +141,19 @@ test('undo after a capture removes the item in one entry and redo brings back th
 
 // ---------- the capture bar ----------
 
-test('the capture bar sits at the item\'s top-right, above its box, on the chip\'s row', async ({ page, pinboard }) => {
+test('the capture bar sits at the item\'s top-right, above its box, on the chip\'s first row', async ({ page, pinboard }) => {
   // Given a captured page in INTERACT (so the chip and the bar both show)
   const id = await capturedPage(page, pinboard);
   await enterInteract(page, id);
   const w = wrapper(page, id);
-  // When the three boxes are measured
+  // When the boxes are measured
   const item = await w.boundingBox();
   const bar = await w.locator('.item-control-bar').boundingBox();
   const chip = await w.locator('.item-filename').boundingBox();
+  const barBox = await w.locator('.item-control-bar-box').boundingBox();
+  const chipBox = await w.locator('.item-filename-box').boundingBox();
+  const urlRow = await w.locator('.item-filename-url').boundingBox();
+  const nameRow = await w.locator('.item-filename-name').boundingBox();
   // Then the bar is flush with the item's right edge — or, when the item runs past the
   // usable area (this 960-wide item at the centre does), with that edge, clear of the rail;
   // and entirely above the item's top edge
@@ -136,24 +162,33 @@ test('the capture bar sits at the item\'s top-right, above its box, on the chip\
   expect(Math.abs(bar.x + bar.width - Math.min(item.x + item.width, usableRight))).toBeLessThanOrEqual(1);
   expect(bar.x + bar.width).toBeLessThanOrEqual(usableRight + 1);
   expect(bar.y + bar.height).toBeLessThanOrEqual(item.y + 1);
-  // And on the same row as the chip, to its right, not overlapping it
-  expect(Math.abs((bar.y + bar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(6);
+  // And the bar keeps its own one-row box, 22px, beside a chip that holds two rows: its top
+  // is the chip's top, its box ends inside the chip's height, and it is centred on the
+  // chip's FIRST row (the address), not on the chip
+  expect(Math.abs(barBox.height - 22)).toBeLessThanOrEqual(1);
+  expect(Math.abs(barBox.y - chipBox.y)).toBeLessThanOrEqual(1);
+  expect(barBox.y + barBox.height).toBeLessThanOrEqual(chipBox.y + chipBox.height);
+  expect(Math.abs((barBox.y + barBox.height / 2) - (urlRow.y + urlRow.height / 2))).toBeLessThanOrEqual(1);
+  // And it is to the chip's right, not overlapping it — the chip's reach (the outer box,
+  // which runs down to the item's edge) and the bar's reach share a top and never cross
   expect(bar.x).toBeGreaterThanOrEqual(chip.x + chip.width);
-  // And the chip holds only the pin and the name — the refresh control is in the bar
+  expect(Math.abs(bar.y - chip.y)).toBeLessThanOrEqual(1);
+  // And the bar's box never covers the chip's second row, however tall the chip
+  expect(barBox.x).toBeGreaterThanOrEqual(chipBox.x + chipBox.width);
+  // And the chip holds only the pin and the text — the refresh control is in the bar
   await expect(w.locator('.item-filename .item-ctl-redo')).toHaveCount(0);
   await expect(w.locator('.item-control-bar .item-ctl-redo')).toBeVisible();
   // And the bar holds, left to right: the refresh button, the scripts checkbox, the spinner slot
   const order = await w.locator('.item-control-bar-box').evaluate((el) => [...el.children].map((c) => c.dataset.ctl));
   expect(order).toEqual(['redo', 'scripts', 'capture']);
-  // And the bar is the chip's twin: its panel box the chip's box in size, and its button the pin
-  const barBox = await w.locator('.item-control-bar-box').boundingBox();
-  const chipBox = await w.locator('.item-filename-box').boundingBox();
+  // And the bar's button is the pin's twin in size
   const pin = await w.locator('.item-pin').boundingBox();
   const redo = await w.locator('.item-ctl-redo').boundingBox();
-  expect(Math.abs(barBox.height - chipBox.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(barBox.y - chipBox.y)).toBeLessThanOrEqual(1);
   expect(redo.height).toBe(pin.height);
   expect(redo.width).toBe(pin.width);
+  // And the name row sits below the address row, both inside the chip's box
+  expect(nameRow.y).toBeGreaterThanOrEqual(urlRow.y + urlRow.height - 1);
+  expect(nameRow.y + nameRow.height).toBeLessThanOrEqual(chipBox.y + chipBox.height);
 });
 
 test('the capture bar is hidden in BOARD mode and appears with the chip in INTERACT', async ({ page, pinboard }) => {
@@ -256,6 +291,85 @@ test('the page on screen changes to the re-downloaded one with no browser reload
   // answers — and the browser was never reloaded
   await ping.click();
   await expect(ping).toHaveText('pong');
+});
+
+// ---------- a captured page's chip ----------
+
+// A captured page's chip says where the page came from: the address over the file's name,
+// two rows at the pushpin's right. The arrangement is a seeded pinned html item that
+// remembers an address, with a real file in media/ — the chip's text is a pure function of
+// the item (chip.js), so no capture is run here.
+// A captured page's chip says where the page came from: the address over the file's name,
+// two rows at the pushpin's right. The arrangement is a seeded pinned html item that
+// remembers an address, with a real file in media/ — the chip's text is a pure function of
+// the item (chip.js), so no capture is run here.
+const CHIP_PAGE = { id: 'page1', type: 'html', src: 'media/Capture Fixture.html', url: 'https://example.com/docs/setup?x=1', x: 200, y: 300, w: 480, h: 320, rotation: 0, pinned: true };
+// Seed a pinned html item that remembers an address, its page written into media/, and open
+// the board on it. Waits until the chip's address row has been written: every spec here
+// reads the chip, so the board is up once its text is.
+async function seedCapturedPage(page, pinboard, over = {}) {
+  writeFileSync(join(pinboard.root, 'media', 'Capture Fixture.html'), readFileSync(new URL('../test/fixtures/widget.html', import.meta.url)));
+  pinboard.seedBoard([{ name: 'T', items: [{ ...CHIP_PAGE, ...over }] }]);
+  await pinboard.openPage();
+  await expect(page.locator('.item[data-id="page1"] .item-filename-url')).toHaveText(over.url ?? CHIP_PAGE.url);
+}
+// The chip's boxes and texts, measured in one pass: every row plus the chip, its visible
+// box, the pin and the item, with each text row's scroll and client widths (for ellipsis).
+const chipRows = (page) => page.locator('.item[data-id="page1"]').evaluate((el) => {
+  const box = (n) => { const b = el.querySelector(n).getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+  const row = (n) => { const e = el.querySelector(n); const b = box(n); return { ...b, text: e.textContent, hidden: e.hidden, sw: e.scrollWidth, cw: e.clientWidth }; };
+  const item = el.getBoundingClientRect();
+  return { url: row('.item-filename-url'), name: row('.item-filename-name'), chip: box('.item-filename'), box: box('.item-filename-box'), pin: box('.item-pin'), item: { x: item.x, y: item.y, w: item.width, h: item.height }, title: el.querySelector('.item-filename-box').title };
+});
+
+test('a captured page\'s chip shows the address above the file name, with the pin at its left', async ({ page, pinboard }) => {
+  // Given a pinned captured page whose file name is not its address
+  await seedCapturedPage(page, pinboard);
+  // When the chip's two rows are read
+  const rows = await chipRows(page);
+  // Then the address is the stored one, verbatim with its scheme, above the file's name; the
+  // name row is the bare file, never its folder
+  expect(rows.url.text).toBe('https://example.com/docs/setup?x=1');
+  expect(rows.name.text).toBe('Capture Fixture.html');
+  expect(rows.url.hidden).toBe(false);
+  expect(rows.name.hidden).toBe(false);
+  // And the address row is above the name row, both inside the chip's box, and the pin is
+  // at their left, vertically centred on the two-row box
+  expect(rows.url.y + rows.url.h).toBeLessThanOrEqual(rows.name.y + 1);
+  expect(rows.pin.x + rows.pin.w).toBeLessThanOrEqual(rows.url.x + 1);
+  expect(Math.abs((rows.pin.y + rows.pin.h / 2) - (rows.box.y + rows.box.h / 2))).toBeLessThanOrEqual(1);
+  // And the chip's tooltip carries both, on two lines
+  expect(rows.title).toBe('https://example.com/docs/setup?x=1\nCapture Fixture.html');
+});
+
+test('a chip truncates a long address on one line and never widens past its item', async ({ page, pinboard }) => {
+  // Given a pinned captured page whose address is far longer than the item is wide
+  await seedCapturedPage(page, pinboard, { url: 'https://example.com/' + 'a-very-long-path-segment/'.repeat(12) + 'index.html?query=' + 'v'.repeat(40) });
+  // When the chip is measured
+  const rows = await chipRows(page);
+  // Then the address row is ONE line high and clipped with an ellipsis, and the name row too
+  expect(rows.url.h).toBeLessThanOrEqual(17);
+  expect(rows.name.h).toBeLessThanOrEqual(17);
+  expect(rows.url.sw).toBeGreaterThan(rows.url.cw);
+  // And the chip's box is no wider than the item
+  expect(rows.box.w).toBeLessThanOrEqual(rows.item.w + 1);
+});
+
+test('on a narrow item the chip and the control bar keep their own rows and never overlap', async ({ page, pinboard }) => {
+  // Given a pinned captured page only 150px wide, interacted, so its chip and its control
+  // bar are both showing above it
+  await seedCapturedPage(page, pinboard, { w: 150, url: 'https://example.com/' + 'long/'.repeat(30) });
+  const bb = await page.locator('.item[data-id="page1"]').boundingBox();
+  await page.mouse.dblclick(bb.x + 40, bb.y + 40);
+  await page.waitForFunction(() => document.documentElement.dataset.interact === '1', null, { timeout: 5000 });
+  // When the chip's box and the bar's box are measured
+  const [box, barBox, item] = await Promise.all([page.locator('.item[data-id="page1"] .item-filename-box').boundingBox(), page.locator('.item[data-id="page1"] .item-control-bar-box').boundingBox(), page.locator('.item[data-id="page1"]').boundingBox()]);
+  // Then each keeps its own height, the bar's top is the chip's top, and their boxes do not
+  // cross: the bar starts at or after the chip's right edge, inside the item's width
+  expect(Math.abs(barBox.y - box.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(barBox.height - 22)).toBeLessThanOrEqual(1);
+  expect(barBox.x).toBeGreaterThanOrEqual(box.x + box.width);
+  expect(barBox.x + barBox.width).toBeLessThanOrEqual(Math.min(item.x + item.width, (await page.locator('#rail').boundingBox())?.x ?? page.viewportSize().width) + 1);
 });
 
 // Enter INTERACT for one item by double-clicking 60,50 into its box (the centre of a 960×640

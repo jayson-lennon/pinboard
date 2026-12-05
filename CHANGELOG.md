@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Pasted links now show the URL along with the filename.
+
 ## 2026-12-04 v0.4.0
 
 - Videos and audio now have volume controls: a mute button and a volume slider in each player's toolbar, shown while the item is in interact mode.

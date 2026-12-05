@@ -497,6 +497,27 @@ test('a pasted link item shows no filename chip, even in INTERACT, because its s
   await expect(page.locator('.item-filename-name')).toHaveText('');
 });
 
+test('a dropped html file shows the file name alone: with no address, the chip is one row', async ({ page, pinboard }) => {
+  // Given a dropped .html file, which remembers no address, in INTERACT
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await dropAndWait(page, [fx('widget.html', 'text/html')], 1);
+  await enterInteract(page);
+  // When the chip's rows are read
+  const url = page.locator('.item-filename-url');
+  const name = page.locator('.item-filename-name');
+  // Then there is no address row on screen, the name row is the file's name, and the chip's
+  // tooltip is that name alone — never a doubled or empty line
+  await expect(url).toBeHidden();
+  await expect(name).toHaveText('widget.html');
+  await expect(page.locator('.item-filename-box')).toHaveAttribute('title', 'widget.html');
+  // And the chip is one row high: its box is the pin's 16px line plus its padding and border,
+  // with no second row beneath it
+  const [chipBox, nameBox] = await Promise.all([page.locator('.item-filename-box').boundingBox(), name.boundingBox()]);
+  expect(chipBox.height).toBeLessThanOrEqual(22);
+  expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(chipBox.y + chipBox.height);
+});
+
 test('the chip sits outside the item, wholly above its top edge and flush to its left', async ({ page, pinboard }) => {
   // Given a code item in INTERACT
   pinboard.seedBoard([{ name: 'T' }]);
