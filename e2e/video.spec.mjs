@@ -1345,8 +1345,9 @@ test('the element follows the slider live while the pointer is still down', asyn
   await page.mouse.down();
   // When the pointer moves to a quarter, without release
   await page.mouse.move(tb.x + tb.width * 0.25, tb.y + tb.height / 2);
-  // Then the element is already at a quarter
+  // Then the element is already at a quarter, and so is the slider the eye follows
   await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.25, 2);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.25, 2);
   await page.mouse.up();
 });
 
@@ -1413,10 +1414,10 @@ test('the wheel over an interacted video lowers the volume and leaves the camera
   await page.locator('.item[data-id="' + id + '"] video').hover({ force: true });
   // When the wheel turns down one notch
   await page.mouse.wheel(0, 100);
-  // Then the element dropped by a fifth, the camera did not move, and the slider followed
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  // Then the element dropped by a tenth, the camera did not move, and the slider followed
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
   expect(await cameraOf(page)).toEqual(before);
-  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.8, 3);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.9, 3);
 });
 
 test('the wheel over the seek strip lowers the volume too', async ({ page, pinboard }) => {
@@ -1425,8 +1426,8 @@ test('the wheel over the seek strip lowers the volume too', async ({ page, pinbo
   await strip(page).hover({ force: true });
   // When the wheel turns down one notch
   await page.mouse.wheel(0, 100);
-  // Then the element dropped by a fifth
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  // Then the element dropped by a tenth
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
 });
 
 test('the wheel over the video toolbar lowers the volume too', async ({ page, pinboard }) => {
@@ -1435,8 +1436,8 @@ test('the wheel over the video toolbar lowers the volume too', async ({ page, pi
   await toolbar(page).locator('.video-tb-play').hover();
   // When the wheel turns down one notch
   await page.mouse.wheel(0, 100);
-  // Then the element dropped by a fifth
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  // Then the element dropped by a tenth
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
 });
 
 test('the wheel outside interact leaves the volume alone and zooms the board', async ({ page, pinboard }) => {
@@ -1458,9 +1459,69 @@ test('adjusting the volume pushes no undo entry', async ({ page, pinboard }) => 
   // When the wheel lowers the volume and M mutes
   await page.locator('.item[data-id="' + id + '"] video').hover({ force: true });
   await page.mouse.wheel(0, 100);
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
   await page.keyboard.press('m');
   await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
   // Then the history is no longer
   expect(await historyLen(page)).toBe(before);
+});
+
+test('while muted the slider is disabled: greyed out, and a drag on it changes nothing', async ({ page, pinboard }) => {
+  // Given an interacted video at 60%, muted
+  await dropInteractedVideo(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.click(tb.x + tb.width * 0.6, tb.y + tb.height / 2);
+  await page.keyboard.press('m');
+  await expect(volTrack(page)).toHaveClass(/disabled/);
+  await expect(volTrack(page)).toHaveAttribute('aria-disabled', 'true');
+  // When the slider is dragged while muted, toward the far right
+  await page.mouse.move(tb.x + tb.width * 0.6, tb.y + tb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tb.x + tb.width * 0.95, tb.y + tb.height / 2, { steps: 3 });
+  await page.mouse.up();
+  // Then neither the element's level nor the slider moved, and it is still muted at 60%
+  const v = await volumeEl(page);
+  expect(v.volume).toBeCloseTo(0.6, 2);
+  expect(v.muted).toBe(true);
+  expect(await sliderLevel(page)).toBeCloseTo(0.6, 2);
+});
+
+test('unmuting re-enables the slider', async ({ page, pinboard }) => {
+  // Given a muted interacted video
+  await dropInteractedVideo(page, pinboard);
+  await page.keyboard.press('m');
+  await expect(volTrack(page)).toHaveClass(/disabled/);
+  // When it is unmuted with M
+  await page.keyboard.press('m');
+  // Then the slider is enabled again
+  await expect(volTrack(page)).not.toHaveClass(/disabled/);
+  await expect(volTrack(page)).toHaveAttribute('aria-disabled', 'false');
+});
+
+test('turning the wheel up over a muted video unmutes it', async ({ page, pinboard }) => {
+  // Given a muted interacted video with the pointer over its picture
+  const id = await dropInteractedVideo(page, pinboard);
+  await page.keyboard.press('m');
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
+  await page.locator('.item[data-id="' + id + '"] video').hover({ force: true });
+  // When the wheel turns up one notch
+  await page.mouse.wheel(0, -100);
+  // Then it is unmuted, the slider is enabled, and the level is at the top
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(false);
+  await expect(volTrack(page)).not.toHaveClass(/disabled/);
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(1, 3);
+});
+
+test('turning the wheel down over a muted video lowers the level and leaves it muted', async ({ page, pinboard }) => {
+  // Given a muted interacted video with the pointer over its picture
+  const id = await dropInteractedVideo(page, pinboard);
+  await page.keyboard.press('m');
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
+  await page.locator('.item[data-id="' + id + '"] video').hover({ force: true });
+  // When the wheel turns down one notch
+  await page.mouse.wheel(0, 100);
+  // Then it is still muted, and the level dropped to 0.9 — the slider shows what unmute will return to
+  expect((await volumeEl(page)).muted).toBe(true);
+  await expect(volTrack(page)).toHaveClass(/disabled/);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.9, 3);
 });

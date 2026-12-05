@@ -16,7 +16,7 @@ import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../c
 import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
-import { clampVolume, stepVolume, handleMuteKey, makeVolumeBurst } from '../volume.js';
+import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
 import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue } from './subs.js';
 
 export const type = 'video';
@@ -354,10 +354,12 @@ export function mount(item, ctx = {}) {
     tb.sync();
     burst.feed();
   }
-  // A slider drag's two halves: the element follows the pointer live (the model is not
-  // touched while dragging), and the level is committed ONCE on release — the same rule every
-  // handle drag on the board follows. A drag never mutes: the far left is volume 0, not mute.
-  function previewVolume(f) { video.volume = clampVolume(f); }
+  // A slider drag's two halves: the element follows the pointer live AND the slider repaints
+  // with it (the model is not touched while dragging), and the level is committed ONCE on
+  // release — the same rule every handle drag on the board follows. A drag never mutes: the
+  // far left is volume 0, not mute. The toolbar's sync reads the ELEMENT's level, which is
+  // the one that moves during a drag.
+  function previewVolume(f) { video.volume = clampVolume(f); tb.sync(); }
   function commitVolume(f) {
     video.volume = clampVolume(f);
     if (clampVolume(f) === clampVolume(item.volume)) return;
@@ -374,14 +376,22 @@ export function mount(item, ctx = {}) {
   }
   // The wheel adjusts the volume anywhere over the item — the picture, the seek strip, the
   // caption box — and over its toolbar too. The board already hands the wheel to an
-  // interacted item's content and never zooms; this is the content's half. Gated on interact
-  // (a shielded item's wheel is the board's zoom) and non-passive so preventDefault sticks.
-  // Only the element the pointer is ON receives it, so under Alt, with the item under the
-  // cursor and a selected one both interacted, only the one under the pointer changes.
+  // interacted item's content and never zooms; this is the content's half. One NOTCH is a
+  // tenth of the range, however the wheel reports it — a mouse notch or a trackpad stroke —
+  // through the accumulator, so a full sweep is ten notches. Turning UP over a muted clip
+  // unmutes it (a greyed slider must not be a dead end); turning down only lowers the
+  // remembered level and leaves it muted. Gated on interact (a shielded item's wheel is the
+  // board's zoom) and non-passive so preventDefault sticks. Only the element the pointer is
+  // ON receives it, so under Alt, with the item under the cursor and a selected one both
+  // interacted, only the one under the pointer changes.
+  const notches = makeWheelNotches();
   function onWheel(e) {
     if (!interact) return;
     e.preventDefault();
-    setVolume(stepVolume(item.volume, e.deltaY, e.deltaMode));
+    const n = notches(e.deltaY, e.deltaMode);
+    if (n === 0) return;
+    if (n > 0 && item.muted === true) toggleMute();
+    setVolume(notchVolume(item.volume, n));
   }
   wrap.addEventListener('wheel', onWheel, { passive: false });
   tb.el.addEventListener('wheel', onWheel, { passive: false });

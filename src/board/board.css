@@ -1012,6 +1012,17 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   pointer-events: none;
 }
 
+/* Disabled while muted: the slider is greyed out and untouchable, but keeps showing the
+   level — which unmute returns to. The whole group drops to a dim opacity and takes no
+   pointer, so a muted clip's level cannot be changed by a drag. */
+#floating .audio-tb-vol-track.disabled,
+#floating .video-tb-vol-track.disabled { opacity: 0.35; pointer-events: none; cursor: default; }
+
+#floating .audio-tb-vol-track.disabled .audio-tb-vol-fill,
+#floating .audio-tb-vol-track.disabled .audio-tb-vol-handle,
+#floating .video-tb-vol-track.disabled .video-tb-vol-fill,
+#floating .video-tb-vol-track.disabled .video-tb-vol-handle { filter: grayscale(1); }
+
 
 #floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
 #floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

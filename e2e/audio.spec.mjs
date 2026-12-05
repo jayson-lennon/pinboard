@@ -720,8 +720,9 @@ test('the element follows the slider live while the pointer is still down', asyn
   await page.mouse.down();
   // When the pointer moves to a quarter, without release
   await page.mouse.move(tb.x + tb.width * 0.25, tb.y + tb.height / 2);
-  // Then the element is already at a quarter
+  // Then the element is already at a quarter, and so is the slider the eye follows
   await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.25, 2);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.25, 2);
   await page.mouse.up();
 });
 
@@ -773,11 +774,11 @@ test('the wheel over an interacted audio item lowers the volume and leaves the c
   await page.locator('.item[data-id="' + id + '"] .item-audio-wrap').hover({ force: true });
   // When the wheel turns down one notch
   await page.mouse.wheel(0, 100);
-  // Then the element dropped by a fifth, and the camera did not move
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  // Then the element dropped by a tenth, and the camera did not move
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
   expect(await page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize())).toEqual(before);
   // And the slider followed
-  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.8, 3);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.9, 3);
 });
 
 test('the wheel over the audio toolbar lowers the volume too', async ({ page, pinboard }, testInfo) => {
@@ -787,8 +788,8 @@ test('the wheel over the audio toolbar lowers the volume too', async ({ page, pi
   await toolbar(page).locator('.audio-tb-play').hover();
   // When the wheel turns down one notch
   await page.mouse.wheel(0, 100);
-  // Then the element dropped by a fifth
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  // Then the element dropped by a tenth
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
 });
 
 test('the wheel outside interact leaves the volume alone and zooms the board', async ({ page, pinboard }, testInfo) => {
@@ -814,7 +815,7 @@ test('adjusting the volume pushes no undo entry', async ({ page, pinboard }, tes
   const id = (await model(page)).id;
   await page.locator('.item[data-id="' + id + '"] .item-audio-wrap').hover({ force: true });
   await page.mouse.wheel(0, 100);
-  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.8, 3);
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(0.9, 3);
   await page.keyboard.press('m');
   await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
   // Then the history is no longer
@@ -843,6 +844,70 @@ test('under Alt, the wheel over one of two interacted audio items changes only t
   // Then only the second item's volume changed
   const vols = await page.evaluate(([a, b]) => { const s = document.getElementById('app').__pinboard.store.tab.items; const f = (id) => s.find((i) => i.id === id).volume; return [f(a), f(b)]; }, [first, second]);
   expect(vols[0]).toBeCloseTo(1, 5);
-  expect(vols[1]).toBeCloseTo(0.8, 3);
+  expect(vols[1]).toBeCloseTo(0.9, 3);
   await releaseAlt(page);
+});
+
+test('while muted the slider is disabled: greyed out, and a drag on it changes nothing', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given an interacted audio item at 60%, muted
+  await dropInteractedClip(page, pinboard);
+  const tb = await volTrack(page).boundingBox();
+  await page.mouse.click(tb.x + tb.width * 0.6, tb.y + tb.height / 2);
+  await page.keyboard.press('m');
+  await expect(volTrack(page)).toHaveClass(/disabled/);
+  await expect(volTrack(page)).toHaveAttribute('aria-disabled', 'true');
+  // When the slider is dragged while muted, toward the far right
+  await page.mouse.move(tb.x + tb.width * 0.6, tb.y + tb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tb.x + tb.width * 0.95, tb.y + tb.height / 2, { steps: 3 });
+  await page.mouse.up();
+  // Then neither the element's level nor the slider moved, and it is still muted at 60%
+  const v = await volumeEl(page);
+  expect(v.volume).toBeCloseTo(0.6, 2);
+  expect(v.muted).toBe(true);
+  expect(await sliderLevel(page)).toBeCloseTo(0.6, 2);
+});
+
+test('unmuting re-enables the slider', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given a muted interacted audio item
+  await dropInteractedClip(page, pinboard);
+  await page.keyboard.press('m');
+  await expect(volTrack(page)).toHaveClass(/disabled/);
+  // When it is unmuted with M
+  await page.keyboard.press('m');
+  // Then the slider is enabled again
+  await expect(volTrack(page)).not.toHaveClass(/disabled/);
+  await expect(volTrack(page)).toHaveAttribute('aria-disabled', 'false');
+});
+
+test('turning the wheel up over a muted audio item unmutes it', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given a muted interacted audio item with the pointer over its waveform
+  const id = await dropInteractedClip(page, pinboard);
+  await page.keyboard.press('m');
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
+  await page.locator('.item[data-id="' + id + '"] .item-audio-wrap').hover({ force: true });
+  // When the wheel turns up one notch
+  await page.mouse.wheel(0, -100);
+  // Then it is unmuted, the slider is enabled, and the level rose by a tenth
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(false);
+  await expect(volTrack(page)).not.toHaveClass(/disabled/);
+  await expect.poll(() => volumeEl(page).then((v) => v.volume)).toBeCloseTo(1, 3);
+});
+
+test('turning the wheel down over a muted audio item lowers the level and leaves it muted', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given a muted interacted audio item with the pointer over its waveform
+  const id = await dropInteractedClip(page, pinboard);
+  await page.keyboard.press('m');
+  await expect.poll(() => volumeEl(page).then((v) => v.muted)).toBe(true);
+  await page.locator('.item[data-id="' + id + '"] .item-audio-wrap').hover({ force: true });
+  // When the wheel turns down one notch
+  await page.mouse.wheel(0, 100);
+  // Then it is still muted, and the level dropped to 0.9 — the slider shows what unmute will return to
+  expect((await volumeEl(page)).muted).toBe(true);
+  await expect(volTrack(page)).toHaveClass(/disabled/);
+  await expect.poll(() => sliderLevel(page)).toBeCloseTo(0.9, 3);
 });

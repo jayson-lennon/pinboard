@@ -86,8 +86,10 @@ export function mountVideoToolbar(api) {
     cc.classList.toggle('active', on);
     cc.title = on ? 'Hide captions' : 'Captions';
     cc.setAttribute('aria-pressed', on ? 'true' : 'false');
-    // The icon follows the mute flag alone; the slider follows the level alone.
-    vol.sync(it ? it.muted === true : false, it ? it.volume : 1);
+    // The icon follows the mute flag alone; the slider follows the LEVEL — read from the
+    // element, so a drag in progress (the element moves first, the model on release) shows
+    // on the slider while the pointer is still down.
+    vol.sync(it ? it.muted === true : false, v ? v.volume : (it ? it.volume : 1));
   }
 
   return { el, sync, destroy() { el.remove(); } };

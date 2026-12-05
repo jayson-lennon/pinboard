@@ -3,7 +3,7 @@
 // coalescer's timers are captured, never a clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampVolume, stepVolume, iconState, handleMuteKey, makeVolumeBurst, WHEEL_STEP, BURST_MS } from './volume.js';
+import { clampVolume, stepVolume, notchVolume, makeWheelNotches, iconState, handleMuteKey, makeVolumeBurst, WHEEL_STEP, BURST_MS } from './volume.js';
 
 // A key event stub: only the fields the handler reads, with a counted preventDefault.
 const KEY = (key, mods = {}) => {
@@ -77,62 +77,148 @@ test('clampVolume reads a numeric string as the number', () => {
   assert.equal(clampVolume('0.4'), 0.4);
 });
 
-// ---------- stepVolume ----------
+// ---------- the wheel: one notch is a tenth, however the wheel reports it ----------
 
-test('a wheel notch up (negative deltaY) raises the level by a fifth', () => {
-  // Given a level of 0.5
-  // When the wheel turns up 100 pixels
-  // Then the level is 0.6 — 100 pixels at the step
-  assert.equal(stepVolume(0.5, -100), 0.5 + 100 * WHEEL_STEP);
+test('the wheel step is a tenth of the range', () => {
+  // Given nothing
+  // When the step is read
+  // Then a full sweep is ten notches
+  assert.equal(WHEEL_STEP, 0.1);
 });
 
-test('a wheel notch down (positive deltaY) lowers the level', () => {
+test('one notch down from half lowers the level by a tenth', () => {
   // Given a level of 0.5
-  // When the wheel turns down 100 pixels
+  // When one notch down is applied
   // Then the level is 0.4
-  assert.equal(stepVolume(0.5, 100), 0.5 - 100 * WHEEL_STEP);
+  assert.equal(notchVolume(0.5, -1), 0.4);
 });
 
-test('a line-mode wheel event moves forty times a pixel-mode one', () => {
-  // Given a level of 0.5 and one line of travel
-  // When the wheel turns down one line
-  // Then the level drops by forty pixels' worth — the board's own line scaling
-  assert.equal(stepVolume(0.5, 1, 1), 0.5 - 40 * WHEEL_STEP);
-});
-
-test('a zero deltaY is no motion: the level is returned as it was', () => {
+test('one notch up from half raises the level by a tenth', () => {
   // Given a level of 0.5
+  // When one notch up is applied
+  // Then the level is 0.6
+  assert.equal(notchVolume(0.5, 1), 0.6);
+});
+
+test('a mouse notch is exactly one step: one event of 100 pixels', () => {
+  // Given a fresh accumulator
+  const acc = makeWheelNotches();
+  // When one mouse notch arrives, 100 pixels down
+  // Then it is exactly one notch quieter
+  assert.equal(acc(100), -1);
+});
+
+test('a second mouse notch is a second step', () => {
+  // Given an accumulator that has taken one notch
+  const acc = makeWheelNotches();
+  acc(100);
+  // When a second notch arrives
+  // Then it is one more notch quieter
+  assert.equal(acc(100), -1);
+});
+
+test('a trackpad stroke is one step: ten small deltas that total one notch', () => {
+  // Given a fresh accumulator
+  const acc = makeWheelNotches();
+  // When ten deltas of 10 pixels arrive, totalling one notch
+  const fired = Array.from({ length: 10 }, () => acc(10));
+  // Then exactly one notch fired across the whole stroke, and it fired on the last
+  assert.equal(fired.reduce((a, b) => a + b, 0), -1);
+  assert.equal(fired[9], -1);
+});
+
+test('a part-notch of trackpad travel carries over to the next event', () => {
+  // Given an accumulator that has taken 60 pixels of travel
+  const acc = makeWheelNotches();
+  acc(60);
+  // When 50 more pixels arrive
+  // Then one notch fires — 110 pixels is one notch and a carried 10
+  assert.equal(acc(50), -1);
+});
+
+test('a notch up is louder: a negative deltaY is a positive notch count', () => {
+  // Given a fresh accumulator
+  const acc = makeWheelNotches();
+  // When a notch arrives upward, −100 pixels
+  // Then it is one notch louder
+  assert.equal(acc(-100), 1);
+});
+
+test('reversing the wheel discards the travel made the other way', () => {
+  // Given an accumulator that has taken 60 pixels down
+  const acc = makeWheelNotches();
+  acc(60);
+  // When the wheel reverses and travels 60 pixels up
+  // Then nothing fires — the 60 down is not "undone" first, it is dropped, and 60 up is short of a notch
+  assert.equal(acc(-60), 0);
+  // And the next 40 up completes the notch
+  assert.equal(acc(-40), 1);
+});
+
+test('a line-mode event moves forty times a pixel-mode one', () => {
+  // Given a fresh accumulator
+  const acc = makeWheelNotches();
+  // When 2.5 lines arrive (100 pixels' worth, the board's own line scaling)
+  // Then exactly one notch fires
+  assert.equal(acc(2.5, 1), -1);
+});
+
+test('a zero deltaY is no motion and fires nothing', () => {
+  // Given a fresh accumulator
+  const acc = makeWheelNotches();
   // When a horizontal-only wheel event arrives (deltaY 0)
-  // Then the level is unchanged, so nothing asks for a write
-  assert.equal(stepVolume(0.5, 0), 0.5);
+  // Then no notch fires
+  assert.equal(acc(0), 0);
 });
 
 test('a non-finite deltaY is no motion', () => {
-  // Given a level of 0.5
+  // Given a fresh accumulator
+  const acc = makeWheelNotches();
   // When a wheel event arrives with deltaY NaN
-  // Then the level is unchanged
-  assert.equal(stepVolume(0.5, NaN), 0.5);
+  // Then no notch fires
+  assert.equal(acc(NaN), 0);
 });
 
-test('the level never rises above 1, however far the wheel turns', () => {
+test('the level never rises above 1, however many notches turn up', () => {
   // Given a level of 0.95
-  // When the wheel turns up 1000 pixels
+  // When five notches turn up
   // Then the level is 1
-  assert.equal(stepVolume(0.95, -1000), 1);
+  assert.equal(notchVolume(0.95, 5), 1);
 });
 
-test('the level never falls below 0, however far the wheel turns', () => {
+test('the level never falls below 0, however many notches turn down', () => {
   // Given a level of 0.05
-  // When the wheel turns down 1000 pixels
+  // When five notches turn down
   // Then the level is 0
-  assert.equal(stepVolume(0.05, 1000), 0);
+  assert.equal(notchVolume(0.05, -5), 0);
 });
 
-test('stepping from an absent level starts from full', () => {
+test('the level stays on the notch grid: half less three notches is 0.2, not 0.1999…', () => {
+  // Given a level of 0.5
+  // When three notches turn down
+  // Then the level is exactly 0.2
+  assert.equal(notchVolume(0.5, -3), 0.2);
+});
+
+test('a level off the grid snaps onto it with the first notch', () => {
+  // Given a level of 0.73, set by the slider
+  // When one notch turns down
+  // Then the level is 0.6 — 0.73 reads as 0.7, one notch down
+  assert.equal(notchVolume(0.73, -1), 0.6);
+});
+
+test('notching from an absent level starts from full', () => {
   // Given a level that was never set
-  // When the wheel turns down 100 pixels
-  // Then the level is 0.8 — the step down from 1
-  assert.equal(stepVolume(undefined, 100), 1 - 100 * WHEEL_STEP);
+  // When one notch turns down
+  // Then the level is 0.9
+  assert.equal(notchVolume(undefined, -1), 0.9);
+});
+
+test('stepVolume joins the accumulator and the grid for a one-off read', () => {
+  // Given a level of 1 and a one-off accumulator
+  // When one 100-pixel notch turns down through stepVolume
+  // Then the level is 0.9
+  assert.equal(stepVolume(1, 100), 0.9);
 });
 
 // ---------- iconState ----------

@@ -73,8 +73,10 @@ export function mountAudioToolbar(api) {
     time.textContent = a ? `${fmt(a.currentTime)} / ${fmt(a.duration)}` : '0:00.0 / 0:00.0';
     const none = !it || ((it.start ?? 0) === 0 && it.end == null);
     clear.classList.toggle('disabled', none);
-    // The icon follows the mute flag alone; the slider follows the level alone.
-    vol.sync(it ? it.muted === true : false, it ? it.volume : 1);
+    // The icon follows the mute flag alone; the slider follows the LEVEL — read from the
+    // element, so a drag in progress (the element moves first, the model on release) shows
+    // on the slider while the pointer is still down.
+    vol.sync(it ? it.muted === true : false, a ? a.volume : (it ? it.volume : 1));
   }
 
   return { el, sync, destroy() { el.remove(); } };

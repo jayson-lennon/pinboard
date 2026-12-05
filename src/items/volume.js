@@ -6,9 +6,15 @@
 // `muted`, a flag (absent is false). Mute is NEVER volume 0: the level stays where the
 // presenter set it and unmute returns to it. Both are saved settings, not undo steps.
 
-// How much of the level one wheel pixel moves: a mouse notch (about 100) is a fifth, and a
-// trackpad's many small deltas add up to the same travel for the same finger movement.
-export const WHEEL_STEP = 0.002;
+// How far one wheel notch moves the level: a tenth, so a full sweep is ten notches. The
+// step is per NOTCH, not per pixel: a proportional step made a mouse wheel cross the whole
+// range in three turns.
+export const WHEEL_STEP = 0.1;
+
+// One wheel notch, in the delta a wheel event reports it. A mouse reports about 100 per
+// notch in pixel mode; a trackpad reports many small deltas that add up to roughly the same
+// over one finger stroke. The accumulator below turns either into whole notches.
+export const NOTCH_PX = 100;
 
 // How long after the last wheel event a burst is taken as over, in ms. The element follows
 // every event at once; this only paces the model write and the change it emits.
@@ -23,15 +29,48 @@ export function clampVolume(v, fallback = 1) {
   return Math.max(0, Math.min(1, n));
 }
 
-// The level after one wheel event. Up (a negative deltaY) is louder. The delta is pixels, or
-// lines when deltaMode is 1 — scaled to pixels the way the board's own wheel paths scale
-// them. A zero or non-finite delta is no motion at all, so a horizontal-only event changes
-// nothing and never asks for a write.
-export function stepVolume(volume, deltaY, deltaMode = 0) {
-  const d = Number(deltaY);
-  if (!Number.isFinite(d) || d === 0) return clampVolume(volume);
-  const px = deltaMode === 1 ? d * 40 : d;
-  return clampVolume(clampVolume(volume) - px * WHEEL_STEP);
+// A wheel accumulator: turns a stream of wheel deltas into whole notches, so one mouse notch
+// and one trackpad stroke both move the level by one WHEEL_STEP however many events either
+// arrives as. The remainder is kept between events, so a slow trackpad swipe that totals
+// 150px over twenty events yields one notch and carries 50 toward the next. The sign is the
+// direction: up (a negative deltaY) is louder. Pure, and the remainder is carried in a
+// closure so each view owns its own.
+//
+// `feed(deltaY, deltaMode)` returns the number of whole notches this event crossed —
+// positive for louder, negative for quieter, 0 when the event did not complete one.
+export function makeWheelNotches() {
+  let carry = 0;
+  let dir = 0;             // the sign of the last travel: +1 quieter, -1 louder
+  return (deltaY, deltaMode = 0) => {
+    const d = Number(deltaY);
+    if (!Number.isFinite(d) || d === 0) return 0;
+    const px = deltaMode === 1 ? d * 40 : d;
+    const sign = Math.sign(px);
+    // A reversal discards the part-notch already travelled the other way, so reversing the
+    // wheel responds at once instead of first "undoing" the earlier travel.
+    if (sign !== dir) { carry = 0; dir = sign; }
+    carry += px;
+    const notches = Math.trunc(-carry / NOTCH_PX);
+    if (notches !== 0) carry -= -notches * NOTCH_PX;
+    return notches;
+  };
+}
+
+// The level after N whole notches (negative = quieter), on the notch grid — 0.5 less three
+// notches is 0.2, not 0.19999999999999996, so the saved file and the slider read cleanly.
+// Clamped; a notch that lands on the level it already had is the caller's signal to write
+// nothing.
+export function notchVolume(volume, notches) {
+  const steps = Math.round(clampVolume(volume) / WHEEL_STEP) + notches;
+  // The grid is tenths, so the level is kept to one decimal: 6 × 0.1 is 0.6000000000000001.
+  return clampVolume(Math.round(steps * WHEEL_STEP * 10) / 10);
+}
+
+// The level after one wheel event, in whole notches — the two helpers above joined for a
+// caller with no accumulator of its own. Retained for the simplest readers; a view keeps
+// its own accumulator so trackpad travel is summed across events.
+export function stepVolume(volume, deltaY, deltaMode = 0, acc = makeWheelNotches()) {
+  return notchVolume(volume, acc(deltaY, deltaMode));
 }
 
 // The speaker icon's two states, from the mute flag ALONE — never the level, so a clip at
@@ -145,9 +184,11 @@ export function mountVolumeGroup({ cls, toggleMute, preview, commit }) {
   };
   // Press/drag: the element follows the pointer live through `preview`; the model is
   // written once on release through `commit`. The capture keeps the moves flowing past the
-  // track's ends, and the clamp in levelAt holds the level at 0 or 1 there.
+  // track's ends, and the clamp in levelAt holds the level at 0 or 1 there. Disabled while
+  // muted — the stylesheet turns off its pointer events and dims it, and this guard is the
+  // belt to that brace, so a muted clip's level cannot be changed by a drag.
   track.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || track.classList.contains('disabled')) return;
     e.stopPropagation();
     e.preventDefault();
     track.setPointerCapture(e.pointerId);
@@ -178,6 +219,10 @@ export function mountVolumeGroup({ cls, toggleMute, preview, commit }) {
       icon.setAttribute('aria-label', icon.title);
       icon.setAttribute('aria-pressed', on ? 'false' : 'true');
       icon.classList.toggle('muted', !on);
+      // The slider is disabled while muted: greyed out by the stylesheet, and untouchable.
+      // It still SHOWS the level, which unmute will return to.
+      track.classList.toggle('disabled', !on);
+      track.setAttribute('aria-disabled', on ? 'false' : 'true');
     }
     track.style.setProperty('--v', `${clampVolume(volume) * 100}%`);
     track.setAttribute('aria-valuenow', String(Math.round(clampVolume(volume) * 100)));
