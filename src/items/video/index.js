@@ -218,9 +218,10 @@ function themeColors() {
     // The range's fill: the theme's foreground at low alpha, so the frame shows through it and
     // the playhead (the accent) is the one line the eye finds.
     region: tint(v('--fg', '#808080'), 0.2),
-    // The handles are NOT the accent: the playhead is. The theme's status green reads as
+    // The handles are NOT the accent: the playhead is. The theme's timer grip (the
+    // colourblind-safe blue) reads as
     // "marked" and sits far from the accent in every shipped theme — the audio item's choice.
-    handle: v('--timer-green', '#9ed072'),
+    handle: v('--timer-green', '#8ab4f8'),
   };
 }
 
