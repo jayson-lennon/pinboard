@@ -376,3 +376,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) The chip's address row and name row are each one ellipsized line, capped at the item's width. BECAUSE: a long address must never wrap or widen the chip past its item.
 - (items) A chip's two rows come from a pure rule over `src` and `url`, never the item's type. BECAUSE: the board is type-blind, so a field is the only thing it may read.
 - (tests) The chip's two-row and truncation facts are proved by seeded pinned `html` items, not a capture job. BECAUSE: a seeded item with `url` arranges the chip without the seconds-long SingleFile run.
+- (keys) On the last tab, PageDown inserts a tab after it when the tab holds content. BECAUSE: paging past the last built beat must land on a fresh one.
+- (keys) PageDown never inserts a tab from an empty tab. BECAUSE: the user never wants two consecutive empty tabs.

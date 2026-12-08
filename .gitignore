@@ -13,3 +13,4 @@ board.json.*
 /target/
 *.tgz
 transcript.json
+PROGRESS.md

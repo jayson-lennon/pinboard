@@ -56,6 +56,60 @@ test('PageUp on the first tab stays put', async ({ page, pinboard }) => {
   expect(await activeTab(page)).toBe('A');
 });
 
+// PageDown at the end of the rail: the presenter's advance key must land on a fresh beat.
+// The three-way choice is unit-tested in src/shell/tab-rules.test.mjs; here is what only the
+// browser and the disk can show — the rail grows and the saved board agrees.
+const NOTE = { id: 'beat', type: 'note', src: '', x: 80, y: 120, w: 320, h: 48, rotation: 0, text: 'the last beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
+
+test('PageDown on a last tab holding a note inserts a new tab and selects it', async ({ page, pinboard }) => {
+  // Given a board whose only tab holds a note, and its saved form
+  pinboard.seedBoard([{ name: 'A', items: [NOTE] }]);
+  await pinboard.openPage();
+  const before = JSON.stringify(pinboard.savedBoard());
+  // When PageDown is pressed
+  await page.keyboard.press('PageDown');
+  // Then the rail holds a new second tab and it is active
+  expect(await tabNames(page)).toEqual(['A', 'Tab 2']);
+  expect(await activeTab(page)).toBe('Tab 2');
+  // And the saved board agrees once the debounced save lands
+  await waitForSavedBoard(pinboard, before);
+  expect((await pinboard.savedBoard()).tabs.map((t) => t.name)).toEqual(['A', 'Tab 2']);
+});
+
+test('PageDown on an empty last tab changes nothing', async ({ page, pinboard }) => {
+  // Given a single empty tab, its camera panned away from the origin
+  pinboard.seedBoard([{ name: 'Only', camera: { x: -120, y: 60, scale: 1.5 } }]);
+  await pinboard.openPage();
+  // When PageDown is pressed
+  await page.keyboard.press('PageDown');
+  // Then there is still one tab, still current, and the camera did not move
+  expect(await tabNames(page)).toEqual(['Only']);
+  expect(await activeTab(page)).toBe('Only');
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.board.camera)).toEqual({ x: -120, y: 60, scale: 1.5 });
+});
+
+test('PageDown enters an existing empty next tab rather than inserting', async ({ page, pinboard }) => {
+  // Given two tabs, the first holding a note and the second empty
+  pinboard.seedBoard([{ name: 'A', items: [NOTE] }, { name: 'B' }]);
+  await pinboard.openPage();
+  // When PageDown is pressed
+  await page.keyboard.press('PageDown');
+  // Then the existing second tab is entered and no third tab appears
+  expect(await tabNames(page)).toEqual(['A', 'B']);
+  expect(await activeTab(page)).toBe('B');
+});
+
+test('PageDown on a last tab holding only a stroke inserts a tab', async ({ page, pinboard }) => {
+  // Given a board whose only tab holds one stroke and nothing else
+  pinboard.seedBoard([{ name: 'A', strokes: [{ id: 's1', tool: 'freehand', color: '#ff3b30', width: 4, points: [100, 100, 200, 160] }] }]);
+  await pinboard.openPage();
+  // When PageDown is pressed
+  await page.keyboard.press('PageDown');
+  // Then a new second tab is inserted and active
+  expect(await tabNames(page)).toEqual(['A', 'Tab 2']);
+  expect(await activeTab(page)).toBe('Tab 2');
+});
+
 test('F2 renames the current tab', async ({ page, pinboard }) => {
   // Given one tab
   pinboard.seedBoard([{ name: 'Tab 1' }]);

@@ -2,6 +2,8 @@
 
 ## (development)
 
+- PgDn now creates a new tab while at the bottom of the list
+
 ## 2026-12-08 v0.5.1
 
 - Theme is carried into HTML items.

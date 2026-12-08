@@ -8,7 +8,8 @@
 // not DISPLAYED anywhere — the interacted item's amber outline and the draw cursor are the
 // on-screen signals — so nothing here formats a label.
 //
-// Key bindings it owns: n (new tab), f2 (rename), pageup/pagedown (prev/next tab),
+// Key bindings it owns: n (new tab), f2 (rename), pageup/pagedown (prev / next tab, where
+// next inserts a tab at the end of the rail when the current tab holds content),
 // ctrl+shift+d (duplicate tab), shift+delete (delete tab), h (hide chrome),
 // shift+/ (shortcuts popup; escape closes it).
 import { Tabs } from './tabs.js';
@@ -50,7 +51,7 @@ export function activate(host) {
     'ctrl+shift+d': () => tabs.duplicate(),
     f2: () => tabs.renameCurrent(),
     pageup: () => tabs.select(board.currentTab - 1),
-    pagedown: () => tabs.select(board.currentTab + 1),
+    pagedown: () => tabs.pageDown(),
     'shift+delete': () => tabs.remove(board.currentTab),
     h: () => hide.toggle(),
     // Both keys of this binding run the same toggle: ? opens, ? or Escape closes.
