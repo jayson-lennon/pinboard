@@ -134,7 +134,8 @@
 .item-video-strip.open .item-video-range, .item-video-strip.open .item-video-handle-end { display: none; }
 /* The playhead: a full-height accent line, so it reads across the whole band. */
 .item-video-thumb { left: var(--p, 0%); top: 0; height: 100%; transform: none; width: 4px; margin-left: -2px; background: var(--accent); }
-/* The two handles: the theme's timer-green grips (the playhead keeps the accent), the full
+/* The two handles: the theme's timer-green grips — the colourblind-safe blue, a signal that
+   never shares a hue with the red-green axis (the playhead keeps the accent) — the full
    band's height with a painted line inset from the ends. pointer-events is set explicitly
    because the range is none. */
 .item-video-handle-start, .item-video-handle-end {
@@ -143,7 +144,7 @@
 }
 .item-video-handle-start::before, .item-video-handle-end::before {
   content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px;
-  background: var(--video-handle, #9ed072); border-radius: 1px;
+  background: var(--video-handle, #8ab4f8); border-radius: 1px;
 }
 .item-video-handle-start { left: var(--rs, 0%); }
 .item-video-handle-end { left: var(--re, 0%); }

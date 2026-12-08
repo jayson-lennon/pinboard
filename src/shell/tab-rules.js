@@ -61,10 +61,15 @@ export function uniqueTabName(board, base) {
 
 // The timer colour a tab bar shows, as a CSS data-timer value. Three discrete steps — the user
 // wants the stage decipherable at a glance from across the room, not a blend — keyed on the
-// fraction of the tab's limit that has elapsed: green under 70%, yellow from there to the
-// limit, red at and past it. Past the limit the stage stays red; the timer itself keeps
+// fraction of the tab's limit that has elapsed: 'green' under 70%, 'yellow' from there to the
+// limit, 'red' at and past it. Past the limit the stage stays 'red'; the timer itself keeps
 // counting so the overrun still reads as time. A junk limit falls back to the default rather
 // than dividing by zero.
+//
+// The three tokens are NAMES FOR THE STAGES, not hues: each theme maps --timer-green /
+// --timer-yellow / --timer-red to a colourblind-safe trio (blue / olive / crimson), so a
+// status never depends on red-green discrimination. The data-* values stay 'green'/'yellow'/
+// 'red' because they are the semantic order of the stages, not the colours painted.
 export function timerColor(elapsedMs, limitMinutes) {
   const limit = Number.isFinite(limitMinutes) && limitMinutes > 0 ? limitMinutes : DEFAULT_LIMIT_MIN;
   const f = elapsedMs / (limit * 60_000);

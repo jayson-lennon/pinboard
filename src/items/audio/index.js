@@ -122,10 +122,11 @@ function themeColors() {
     progress: accent,
     cursor: accent,
     region: tint(v('--fg', '#808080'), 0.2),
-    // The handles are NOT the accent: the playhead is. The theme's status green reads as
+    // The handles are NOT the accent: the playhead is. The theme's timer grip (the
+    // colourblind-safe blue) reads as
     // "marked", sits far from the accent in every shipped theme, and — unlike the foreground —
     // is mid-saturation enough to be a grip rather than a warning. Optional on a theme.
-    handle: v('--timer-green', '#9ed072'),
+    handle: v('--timer-green', '#8ab4f8'),
   };
 }
 
