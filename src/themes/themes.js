@@ -148,6 +148,15 @@ export class Themes {
       await loadStylesheet(`themes/${theme.css}`);
     }
     document.documentElement.dataset.theme = theme.id;
+    // `color-scheme` is what an embedded page inherits. A child browsing context has no OS
+    // setting of its own: its `prefers-color-scheme` resolves against the PARENT's
+    // color-scheme, so an HTML item framed on the board followed the operating system and not
+    // this toggle. Declaring it here makes every `<iframe>` in the app (HTML items, and any
+    // page that builds its own theme from `light-dark()` or a media query) resolve to the
+    // theme actually on screen, and re-resolve live when the mode flips — which is why the
+    // html item needs no setMode hook of its own. `theme.mode` is the applied theme's own
+    // half, so it is the light/dark the board is showing even under a 'system' toggle.
+    document.documentElement.style.colorScheme = theme.mode;
     this.current = theme.id;
     this.onChange?.(theme, this.mode);
     return theme;

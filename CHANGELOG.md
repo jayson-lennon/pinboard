@@ -2,6 +2,10 @@
 
 ## (development)
 
+## 2026-12-08 v0.5.1
+
+- Theme is carried into HTML items.
+
 ## 2026-12-04 v0.5.0
 
 - Pasted links now show the URL along with the filename.
