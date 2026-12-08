@@ -15,6 +15,20 @@ export function insertTab(board) {
   return board;
 }
 
+// A tab is empty exactly when it holds no items and no strokes.
+export const isEmptyTab = (tab) => (tab?.items?.length ?? 0) === 0 && (tab?.strokes?.length ?? 0) === 0;
+
+// What PageDown does from the current tab:
+//   'next'   — enter the tab after it, empty or not;
+//   'insert' — at the end of the rail with content here: create a tab after it and enter it;
+//   'none'   — at the end with an empty tab: change nothing.
+// An insert only ever happens at the end, so the rail can never grow two empty tabs in a row.
+export function pageDownAction(board) {
+  const i = board.currentTab;
+  if (i + 1 < board.tabs.length) return 'next';
+  return isEmptyTab(board.tabs[i]) ? 'none' : 'insert';
+}
+
 // Where a tab dropped onto tab `i` lands: its top half means before it, its bottom half
 // after. The dragged tab is removed first, which shifts every later index down by one —
 // hence the correction. Returns `from` unchanged for a no-op drop.

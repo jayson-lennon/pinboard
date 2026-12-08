@@ -135,3 +135,14 @@ test('the popup follows the theme', async ({ page, pinboard }) => {
   expect(color).not.toBe('rgb(230, 232, 238)');
 });
 
+
+test('the popup states that PageDown can add a tab', async ({ page, pinboard }) => {
+  // Given the popup open
+  pinboard.seedBoard([{ name: 'Tab 1' }]);
+  await pinboard.openPage();
+  await openHelp(page);
+  // When the row bound to Page Down is read
+  const row = page.locator('.help-binding').filter({ has: page.locator('.help-key', { hasText: 'Page Down' }) });
+  // Then its description says the key can add a tab
+  await expect(row.locator('.help-desc')).toHaveText(/adds one after the last tab/);
+});

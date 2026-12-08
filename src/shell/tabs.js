@@ -10,7 +10,7 @@
 // text and colour attribute in place.
 import { uid, clampRailWidth } from '../core/state.js';
 import { freshCopy } from '../items/index.js';
-import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, timerText, parseLimit } from './tab-rules.js';
+import { insertIndex, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, timerText, parseLimit, pageDownAction } from './tab-rules.js';
 
 // Enter on the main block or on the numpad: the keymap names keys by physical code, where the
 // numpad's Enter is its own code, so either spelling confirms an inline edit.
@@ -73,6 +73,17 @@ export class Tabs {
     const i = insertIndex(b);
     insertTab(b);
     this.select(i);
+  }
+
+  // PageDown is the presenter's advance key. It enters the next tab when there is one; at the
+  // end of the rail it inserts a tab after a tab that holds content (the same route `n` takes,
+  // so the same undoless creation), and from an empty last tab it does nothing — the rail
+  // never grows two empty tabs in a row. The choice is the pure rule in tab-rules.js.
+  pageDown() {
+    const b = this.host.store().board;
+    const action = pageDownAction(b);
+    if (action === 'next') this.select(b.currentTab + 1);
+    else if (action === 'insert') this.newTab();
   }
 
   // Deep-copy the current tab — same items (new ids), strokes (new ids), camera, time limit,

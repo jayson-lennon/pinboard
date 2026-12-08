@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyBoard, makeTab } from '../core/state.js';
-import { insertIndex, nextTabName, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, formatElapsed, formatLimit, timerText, parseLimit } from './tab-rules.js';
+import { insertIndex, nextTabName, insertTab, dropIndex, moveTab, uniqueTabName, timerColor, formatElapsed, formatLimit, timerText, parseLimit, isEmptyTab, pageDownAction } from './tab-rules.js';
 
 // A board whose tabs are named A, B, C in order, with `current` selected.
 const board = (current = 0) => {
@@ -42,6 +42,80 @@ test('the insert index is currentTab + 1 and the name is Tab <count + 1>', () =>
   // Then they are 3 and "Tab 4"
   assert.equal(insertIndex(b), 3);
   assert.equal(nextTabName(b), 'Tab 4');
+});
+
+// ---------- PageDown's decision ----------
+// The key's three outcomes as a pure rule over the board: enter, insert-and-enter, or nothing.
+// The DOM and key wiring are proved in e2e/shell.spec.mjs; here is the whole decision.
+
+const NOTE = { id: 'n1', type: 'note', src: '', x: 10, y: 10, w: 320, h: 48, rotation: 0, text: 'beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
+const STROKE = { id: 's1', tool: 'freehand', color: '#ff3b30', width: 4, points: [0, 0, 40, 40] };
+
+test('PageDown enters the next tab even when that tab is empty', () => {
+  // Given two tabs, the first holding a note and the second empty, the first current
+  const b = emptyBoard();
+  b.tabs = [{ ...makeTab('A'), items: [NOTE] }, makeTab('B')];
+  // When the PageDown decision is read
+  const action = pageDownAction(b);
+  // Then it is "next": an existing tab is entered, empty or not
+  assert.equal(action, 'next');
+});
+
+test('PageDown enters a next tab that holds content', () => {
+  // Given two tabs both holding a note, the first current
+  const b = emptyBoard();
+  b.tabs = [{ ...makeTab('A'), items: [NOTE] }, { ...makeTab('B'), items: [NOTE] }];
+  // When the PageDown decision is read
+  // Then it is "next"
+  assert.equal(pageDownAction(b), 'next');
+});
+
+test('PageDown inserts a tab after a last tab that holds an item', () => {
+  // Given a two-tab board on the last tab, which holds a note
+  const b = emptyBoard();
+  b.tabs = [makeTab('A'), { ...makeTab('B'), items: [NOTE] }];
+  b.currentTab = 1;
+  // When the PageDown decision is read
+  // Then it is "insert"
+  assert.equal(pageDownAction(b), 'insert');
+});
+
+test('PageDown inserts a tab after a last tab that holds only a stroke', () => {
+  // Given a one-tab board whose tab holds one stroke and nothing else
+  const b = emptyBoard();
+  b.tabs = [{ ...makeTab('A'), strokes: [STROKE] }];
+  // When the PageDown decision is read
+  // Then it is "insert": a tab with a stroke is not empty
+  assert.equal(pageDownAction(b), 'insert');
+});
+
+test('PageDown does nothing on a last tab that is empty', () => {
+  // Given a one-tab board whose only tab is empty
+  const b = emptyBoard();
+  // When the PageDown decision is read
+  // Then it is "none": the rail never grows two empty tabs in a row
+  assert.equal(pageDownAction(b), 'none');
+});
+
+test('PageDown never inserts beside an existing tab', () => {
+  // Given a three-tab board on the middle tab, all holding a note
+  const b = emptyBoard();
+  b.tabs = [{ ...makeTab('A'), items: [NOTE] }, { ...makeTab('B'), items: [NOTE] }, { ...makeTab('C'), items: [NOTE] }];
+  b.currentTab = 1;
+  // When the PageDown decision is read
+  // Then it is "next" — an insert only ever happens at the end of the rail
+  assert.equal(pageDownAction(b), 'next');
+});
+
+test('a tab is empty exactly when it holds no items and no strokes', () => {
+  // Given four tabs: bare, an item, a stroke, and both
+  const bare = makeTab('bare');
+  const item = { ...makeTab('item'), items: [NOTE] };
+  const stroke = { ...makeTab('stroke'), strokes: [STROKE] };
+  const both = { ...makeTab('both'), items: [NOTE], strokes: [STROKE] };
+  // When each is tested
+  // Then only the bare one is empty
+  assert.deepEqual([bare, item, stroke, both].map(isEmptyTab), [true, false, false, false]);
 });
 
 // ---------- drop ----------
