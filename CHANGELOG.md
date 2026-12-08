@@ -2,7 +2,10 @@
 
 ## (development)
 
+## 2026-12-08 v0.5.2
+
 - PgDn now creates a new tab while at the bottom of the list
+- Use colorblind-ish safe colors.
 
 ## 2026-12-08 v0.5.1
 
