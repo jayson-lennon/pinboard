@@ -1142,3 +1142,57 @@ for (const [[verb, ...args], id, what] of LEGACY_RESOLVE_CASES) {
     assert.equal(theme?.id, id);
   });
 }
+
+// ---------- apply(): the embedded-page colour scheme ----------
+
+// apply() touches `document`, so it installs a minimal fake — the same shape the other
+// DOM-touching unit tests use — and restores the real global after.
+function docRig() {
+  const saved = globalThis.document;
+  const root = { dataset: {}, style: {} };
+  // baseURI is what loadStylesheet resolves a theme's href against. The <link> it creates is
+  // already loaded: addEventListener('load', fn) calls fn at once — the event the real one would
+  // raise once the stylesheet resolved — so apply()'s await settles with no pending timer, which
+  // would otherwise keep the unit process alive after the test ends.
+  const fakeLink = () => ({
+    dataset: {},
+    addEventListener(type, fn) { if (type === 'load') fn(); },
+    removeEventListener() {},
+  });
+  globalThis.document = { documentElement: root, baseURI: 'http://localhost/', getElementById: () => null, createElement: fakeLink, head: { appendChild() {} } };
+  return { root, restore: () => { globalThis.document = saved; } };
+}
+
+for (const [id, mode] of [['sonokai', 'dark'], ['one-light', 'light']]) {
+  test(`apply("${id}") declares color-scheme=${mode} on the app root so embedded pages inherit the toggle`, async () => {
+    // Given a theme whose own half is `mode`, and a document the app applies it to.
+    const rig = docRig();
+    const themes = new Themes([{ id, name: id, mode, css: `${id}/theme.css`, palette: null }], { matchMedia: () => ({ matches: mode === 'dark' }) });
+
+    // When the theme is applied.
+    await themes.apply(id, { force: true });
+
+    // Then the root carries that half as its color-scheme — the value an iframe's
+    // prefers-color-scheme resolves against — as well as the theme id.
+    assert.equal(rig.root.style.colorScheme, mode);
+    assert.equal(rig.root.dataset.theme, id);
+    rig.restore();
+  });
+}
+
+test('apply() follows the applied theme under a system toggle, not the raw OS setting', async () => {
+  // Given the OS is light, and the user's saved (dark) theme is therefore not the theme resolve()
+  // picks: setMode('system') puts the light theme on screen.
+  const rig = docRig();
+  const light = { id: 'one-light', name: 'One Light', mode: 'light', css: 'one-light/theme.css', palette: null };
+  const dark = { id: 'sonokai', name: 'Sonokai', mode: 'dark', css: 'sonokai/theme.css', palette: null };
+  const themes = new Themes([light, dark], { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+
+  // When the system toggle is applied.
+  await themes.setMode('system', 'sonokai');
+
+  // Then the declared color-scheme is the light theme's, matching what is on screen rather than
+  // the saved preference — an embedded page must not disagree with the board it sits on.
+  assert.equal(rig.root.style.colorScheme, 'light');
+  rig.restore();
+});
