@@ -17,6 +17,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use marked_path::MarkedPathAccess as _;
 use pinboard_host::{Project, SliceHost};
 use serde::Serialize;
 use tracing::instrument;
@@ -82,7 +83,7 @@ async fn list_themes(State(state): State<ThemesState>) -> Response {
 /// Synchronous and blocking by design: the handler runs it on the blocking pool in one
 /// hop, and the tests call it directly. Nothing here may await.
 pub fn listing(project: &Project) -> Vec<Theme> {
-    let disk = list_dir(&project.root().join("themes"));
+    let disk = list_dir(&project.themes());
     let taken: Vec<String> = disk.iter().map(|t| t.id.clone()).collect();
     let mut entries = disk;
     entries.extend(
@@ -102,7 +103,7 @@ pub fn listing(project: &Project) -> Vec<Theme> {
 /// The Python's `_themes_listing` body over one directory: folders holding `theme.css`
 /// first, then loose `.css` files whose id no folder took, case-insensitively sorted.
 /// Runs inside [`listing`]'s blocking hop — see the note there.
-fn list_dir(dir: &std::path::Path) -> Vec<Theme> {
+fn list_dir(dir: &marked_path::MarkedPathBuf<marked_path::Absolute>) -> Vec<Theme> {
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -114,9 +115,14 @@ fn list_dir(dir: &std::path::Path) -> Vec<Theme> {
     let mut folders = Vec::new();
     let mut loose = Vec::new();
     for name in &names {
-        let path = dir.join(name);
-        if path.is_dir() {
-            if !path.join("theme.css").is_file() {
+        let Ok(path) = dir.join(name) else {
+            continue;
+        };
+        if path.as_path().is_dir() {
+            if !path
+                .join("theme.css")
+                .is_ok_and(|css| css.as_path().is_file())
+            {
                 continue;
             }
             folders.push(Theme {
@@ -124,10 +130,10 @@ fn list_dir(dir: &std::path::Path) -> Vec<Theme> {
                 css: format!("{name}/theme.css"),
                 palette: path
                     .join("palette.json")
-                    .is_file()
+                    .is_ok_and(|palette| palette.as_path().is_file())
                     .then(|| format!("{name}/palette.json")),
             });
-        } else if name.to_lowercase().ends_with(".css") && path.is_file() {
+        } else if name.to_lowercase().ends_with(".css") && path.as_path().is_file() {
             // `.css` is ASCII, so the strip is on a char boundary; `strip_suffix` says so.
             let stem = name.strip_suffix(".css").unwrap_or(name);
             loose.push(Theme {

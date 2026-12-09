@@ -51,9 +51,9 @@ async fn a_page_url_is_captured_and_the_runner_gets_the_url_and_options() {
     assert_eq!(reply["status"], "done");
     assert_eq!(reply["kind"], "page");
     assert_eq!(reply["type"], "text/html");
-    assert_eq!(reply["path"], "media/Fake Capture.html");
+    assert_eq!(reply["path"], "pins/Fake Capture.html");
     assert_eq!(
-        String::from_utf8(serve.read("media/Fake Capture.html")).expect("utf8"),
+        String::from_utf8(serve.read("pins/Fake Capture.html")).expect("utf8"),
         handles
             .runner_result
             .lock()
@@ -112,8 +112,8 @@ async fn an_image_url_is_downloaded_and_the_runner_is_never_called() {
     assert_eq!(reply["status"], "done");
     assert_eq!(reply["kind"], "file");
     assert_eq!(reply["type"], "image/jpeg");
-    assert_eq!(reply["path"], "media/noext.jpg");
-    assert_eq!(serve.read("media/noext.jpg"), b"\xff\xd8 jpeg");
+    assert_eq!(reply["path"], "pins/noext.jpg");
+    assert_eq!(serve.read("pins/noext.jpg"), b"\xff\xd8 jpeg");
     assert!(handles.calls.lock().expect("calls").is_empty());
 }
 
@@ -130,7 +130,7 @@ async fn a_video_url_is_downloaded_as_a_file() {
     // Then it is a file of that type under the URL's name.
     assert_eq!(reply["kind"], "file");
     assert_eq!(reply["type"], "video/mp4");
-    assert_eq!(reply["path"], "media/clip.mp4");
+    assert_eq!(reply["path"], "pins/clip.mp4");
 }
 
 #[rstest::rstest]
@@ -148,7 +148,7 @@ async fn a_matroska_url_is_downloaded_as_a_file_under_the_url_s_name() {
     assert_eq!(reply["status"], "done");
     assert_eq!(reply["kind"], "file");
     assert_eq!(reply["type"], "video/x-matroska");
-    assert_eq!(reply["path"], "media/clip.mkv");
+    assert_eq!(reply["path"], "pins/clip.mkv");
     assert!(reply.get("fps").is_none(), "no fps on a capture reply");
     assert!(reply.get("strip").is_none(), "no strip on a capture reply");
 }
@@ -166,9 +166,9 @@ async fn a_matroska_url_with_no_extension_lands_with_the_mkv_name() {
     // Then the file gets the MIME type's extension — .mkv, which the registry claims — rather
     // than the fallback .img that no type could place.
     assert_eq!(reply["status"], "done");
-    assert_eq!(reply["path"], "media/nomkv.mkv");
+    assert_eq!(reply["path"], "pins/nomkv.mkv");
     assert!(
-        serve.path("media/nomkv.mkv").is_file(),
+        serve.path("pins/nomkv.mkv").is_file(),
         "the file is on disk"
     );
 }
@@ -190,7 +190,7 @@ async fn a_pdf_suffix_forces_a_pdf_download_even_when_the_server_says_html() {
         handles.calls.lock().expect("calls").is_empty(),
         "the page capture must not run for a .pdf path"
     );
-    assert_eq!(serve.read("media/x.pdf"), PAGE);
+    assert_eq!(serve.read("pins/x.pdf"), PAGE);
 }
 
 #[rstest::rstest]
@@ -205,7 +205,7 @@ async fn a_real_pdf_is_downloaded() {
 
     // Then it is a file with the PDF's bytes.
     assert_eq!(reply["kind"], "file");
-    assert_eq!(serve.read("media/doc.pdf"), b"%PDF-1.4 fake");
+    assert_eq!(serve.read("pins/doc.pdf"), b"%PDF-1.4 fake");
 }
 
 #[rstest::rstest]
@@ -264,7 +264,7 @@ async fn a_runner_failure_is_an_error_reply() {
     // Then it is an error carrying the runner's words, and nothing was written.
     assert_eq!(reply["status"], "error");
     assert!(reply["error"].as_str().expect("error").contains("boom"));
-    assert!(!serve.path("media/Fake Capture.html").exists());
+    assert!(!serve.path("pins/Fake Capture.html").exists());
 }
 
 #[rstest::rstest]
@@ -343,7 +343,7 @@ async fn a_job_logs_its_phases() {
         "{lines:?}"
     );
     assert!(lines[1].contains("page"), "{lines:?}");
-    assert!(lines[3].contains("media/"), "{lines:?}");
+    assert!(lines[3].contains("pins/"), "{lines:?}");
 
     // And a failed job logs start then failed, with the reason.
     let job = serve.start(&web.url("/miss"), None, false).await;
@@ -393,7 +393,7 @@ async fn the_one_shot_image_import_is_untouched() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(json_of(&body)["path"], "media/noext.jpg");
+    assert_eq!(json_of(&body)["path"], "pins/noext.jpg");
     let (status, _body) = serve
         .post(&format!("/import?url={}", encode(&web.url("/page"))), b"")
         .await;
@@ -406,10 +406,10 @@ async fn the_one_shot_image_import_is_untouched() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_redownload_with_a_name_overwrites_that_file_and_never_suffixes() {
-    // Given an existing media/Example.html.
+    // Given an existing pins/Example.html.
     let (serve, handles, web) = arranged().await;
-    std::fs::create_dir_all(serve.path("media")).expect("mkdir");
-    std::fs::write(serve.path("media/Example.html"), b"old").expect("write");
+    std::fs::create_dir_all(serve.path("pins")).expect("mkdir");
+    std::fs::write(serve.path("pins/Example.html"), b"old").expect("write");
 
     // When re-downloading the page under that name.
     let job = serve
@@ -418,9 +418,9 @@ async fn a_redownload_with_a_name_overwrites_that_file_and_never_suffixes() {
     let reply = serve.wait(&job).await;
 
     // Then it is the same path, with the new bytes, and no sibling was made.
-    assert_eq!(reply["path"], "media/Example.html");
+    assert_eq!(reply["path"], "pins/Example.html");
     assert_eq!(
-        String::from_utf8(serve.read("media/Example.html")).expect("utf8"),
+        String::from_utf8(serve.read("pins/Example.html")).expect("utf8"),
         handles
             .runner_result
             .lock()
@@ -428,7 +428,7 @@ async fn a_redownload_with_a_name_overwrites_that_file_and_never_suffixes() {
             .clone()
             .expect("page")
     );
-    let siblings: Vec<String> = std::fs::read_dir(serve.path("media"))
+    let siblings: Vec<String> = std::fs::read_dir(serve.path("pins"))
         .expect("read_dir")
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -440,10 +440,10 @@ async fn a_redownload_with_a_name_overwrites_that_file_and_never_suffixes() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_file_redownload_overwrites_in_place() {
-    // Given an existing media/noext.jpg.
+    // Given an existing pins/noext.jpg.
     let (serve, _handles, web) = arranged().await;
-    std::fs::create_dir_all(serve.path("media")).expect("mkdir");
-    std::fs::write(serve.path("media/noext.jpg"), b"old").expect("write");
+    std::fs::create_dir_all(serve.path("pins")).expect("mkdir");
+    std::fs::write(serve.path("pins/noext.jpg"), b"old").expect("write");
 
     // When re-downloading the file under that name.
     let job = serve
@@ -452,8 +452,8 @@ async fn a_file_redownload_overwrites_in_place() {
     let reply = serve.wait(&job).await;
 
     // Then it is the same path with the new bytes.
-    assert_eq!(reply["path"], "media/noext.jpg");
-    assert_eq!(serve.read("media/noext.jpg"), b"\xff\xd8 jpeg");
+    assert_eq!(reply["path"], "pins/noext.jpg");
+    assert_eq!(serve.read("pins/noext.jpg"), b"\xff\xd8 jpeg");
 }
 
 #[rstest::rstest]
@@ -497,17 +497,17 @@ async fn a_page_without_a_title_is_named_by_its_host() {
     let reply = serve.wait(&job).await;
 
     // Then the file is named by the host, sanitised.
-    let expected = format!("media/127.0.0.1_{}.html", web.port);
+    let expected = format!("pins/127.0.0.1_{}.html", web.port);
     assert_eq!(reply["path"], expected);
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn a_page_capture_is_never_written_over_a_pdf_items_file() {
-    // Given a real PDF under media/doc.pdf.
+    // Given a real PDF under pins/doc.pdf.
     let (serve, _handles, web) = arranged().await;
-    std::fs::create_dir_all(serve.path("media")).expect("mkdir");
-    std::fs::write(serve.path("media/doc.pdf"), b"%PDF-1.4 the real thing").expect("write");
+    std::fs::create_dir_all(serve.path("pins")).expect("mkdir");
+    std::fs::write(serve.path("pins/doc.pdf"), b"%PDF-1.4 the real thing").expect("write");
 
     // When capturing a page under that name.
     let job = serve.start(&web.url("/page"), Some("doc.pdf"), false).await;
@@ -516,7 +516,7 @@ async fn a_page_capture_is_never_written_over_a_pdf_items_file() {
     // Then it is refused "not a PDF" and the PDF is untouched.
     assert_eq!(reply["status"], "error");
     assert_eq!(reply["error"], "not a PDF");
-    assert_eq!(serve.read("media/doc.pdf"), b"%PDF-1.4 the real thing");
+    assert_eq!(serve.read("pins/doc.pdf"), b"%PDF-1.4 the real thing");
 }
 
 #[rstest::rstest]
@@ -534,7 +534,7 @@ async fn a_file_labelled_pdf_whose_bytes_are_not_a_pdf_is_an_error() {
     // Then it is refused "not a PDF" and nothing was written.
     assert_eq!(reply["status"], "error");
     assert_eq!(reply["error"], "not a PDF");
-    assert!(!serve.path("media/doc.pdf").exists());
+    assert!(!serve.path("pins/doc.pdf").exists());
 }
 
 #[rstest::rstest]
@@ -654,7 +654,7 @@ async fn a_captured_page_is_written_with_its_classic_script_bodies_unescaped() {
     // Then the file on disk holds the regex the author wrote, so it parses.
     assert_eq!(reply["status"], "done");
     assert_eq!(
-        String::from_utf8(serve.read("media/Escaped.html")).expect("utf8"),
+        String::from_utf8(serve.read("pins/Escaped.html")).expect("utf8"),
         ESCAPED_PAGE.replace("<\\/", "</")
     );
 }
@@ -673,7 +673,7 @@ async fn a_script_blocked_capture_is_written_byte_for_byte() {
     // Then the file is the CLI's bytes, unchanged: nothing escaped a body worth repairing.
     assert_eq!(reply["status"], "done");
     assert_eq!(
-        String::from_utf8(serve.read("media/Escaped.html")).expect("utf8"),
+        String::from_utf8(serve.read("pins/Escaped.html")).expect("utf8"),
         ESCAPED_PAGE
     );
 }
@@ -694,7 +694,7 @@ async fn a_data_block_body_is_written_byte_for_byte_beside_a_repaired_one() {
     // Then only the classic body is unescaped: the data block keeps the author's backslash.
     assert_eq!(reply["status"], "done");
     assert_eq!(
-        String::from_utf8(serve.read("media/Mixed.html")).expect("utf8"),
+        String::from_utf8(serve.read("pins/Mixed.html")).expect("utf8"),
         "<html><head><title>Mixed</title></head><body><script>a</b</script><script type=application/ld+json>{\"x\":\"a<\\/b\"}</script></body></html>"
     );
 }
@@ -710,7 +710,7 @@ async fn a_hand_imported_html_file_is_written_byte_for_byte() {
         .post("/import?name=hand.html", ESCAPED_PAGE.as_bytes())
         .await;
 
-    // Then it lands under media/ with every byte as uploaded: import is not a capture.
+    // Then it lands under pins/ with every byte as uploaded: import is not a capture.
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         String::from_utf8(serve.read(&path_of(&body))).expect("utf8"),

@@ -721,9 +721,9 @@ test('the colour button is not an undo step', async ({ page, pinboard }) => {
 });
 
 test('a PDF with a web address shows its colour button then its re-download button in one bar', async ({ page, pinboard }) => {
-  // Given a seeded PDF that remembers an address, its file in the project's media/
-  cpSync(new URL('../test/fixtures/three-pages-text.pdf', import.meta.url), join(pinboard.root, 'media', 'three-pages-text.pdf'));
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'it_pdf1', type: 'pdf', src: 'media/three-pages-text.pdf', x: 200, y: 200, w: 612, h: 792, rotation: 0, page: 1, url: 'https://example.com/x.pdf' }] }]);
+  // Given a seeded PDF that remembers an address, its file in the project's pins/
+  cpSync(new URL('../test/fixtures/three-pages-text.pdf', import.meta.url), join(pinboard.root, 'pins', 'three-pages-text.pdf'));
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'it_pdf1', type: 'pdf', src: 'pins/three-pages-text.pdf', x: 200, y: 200, w: 612, h: 792, rotation: 0, page: 1, url: 'https://example.com/x.pdf' }] }]);
   await pinboard.openPage();
   await page.waitForSelector('iframe.item-pdf-frame', { timeout: 10000 });
   // When the modifier is held over it

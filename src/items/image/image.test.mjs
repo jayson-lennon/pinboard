@@ -130,7 +130,7 @@ test('an image box is never corrected on mount: fitToAspect no longer exists', (
 
 test('normalize adds no fields to an image', () => {
   // Given an image item carrying only the shared geometry.
-  const raw = { type: 'image', src: 'media/pic.png', x: 0, y: 0, w: 100, h: 100 };
+  const raw = { type: 'image', src: 'pins/pic.png', x: 0, y: 0, w: 100, h: 100 };
 
   // When normalising the image's own fields.
   const out = image.normalize(raw);
@@ -141,7 +141,7 @@ test('normalize adds no fields to an image', () => {
 
 test('serialize writes no per-type fields for an image', () => {
   // Given an image item.
-  const item = { type: 'image', src: 'media/pic.png', x: 0, y: 0, w: 100, h: 100 };
+  const item = { type: 'image', src: 'pins/pic.png', x: 0, y: 0, w: 100, h: 100 };
 
   // When serialising the image's own fields.
   const out = image.serialize(item);

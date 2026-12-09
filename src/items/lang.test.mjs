@@ -44,7 +44,7 @@ for (const [ext, grammar] of EXT_CASES) {
 // ---------- langForPath: recognised by NAME (no extension) ----------
 
 const NAME_CASES = [
-  ['media/Dockerfile', 'docker', 'a Dockerfile inside a folder'],
+  ['pins/Dockerfile', 'docker', 'a Dockerfile inside a folder'],
   ['Dockerfile', 'docker', 'a bare Dockerfile'],
   ['a.dockerfile', 'docker', 'a lower-case .dockerfile extension'],
   ['Makefile', 'make', 'a Makefile'],

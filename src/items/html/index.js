@@ -2,7 +2,7 @@
 // The iframe is always shielded by the board (shield is a sibling the board adds).
 //
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
-import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
+import { pinsUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 
 export const type = 'html';
 export const extensions = ['html', 'htm'];
@@ -28,10 +28,10 @@ export function mount(item) {
   if (!item.src) return { el: placeholder(item, 'HTML'), destroy() {} };
   const frame = document.createElement('iframe');
   frame.className = 'item-html';
-  frame.src = mediaUrl(item.src);
+  frame.src = pinsUrl(item.src);
   // Same-origin + scripts are both required for a SingleFile capture to run. Note:
   // with both flags a page can technically escape its sandbox; pinboard only loads
-  // files the user placed in media/, so this is accepted.
+  // files the user placed in pins/, so this is accepted.
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
   frame.setAttribute('tabindex', '-1');
   return {
@@ -43,10 +43,10 @@ export function mount(item) {
     focus() { frame.focus({ preventScroll: true }); },
     // Keys land in the frame's document; the board listens there for the modifier key too.
     keyDocument() { return frame.contentDocument ?? null; },
-    // The same file, fetched again: a re-download overwrote it in media/ and the frame would
+    // The same file, fetched again: a re-download overwrote it in pins/ and the frame would
     // otherwise keep showing the page it loaded. Navigating to the same URL re-reads it (the
-    // server answers media/ with no-cache, so the browser revalidates rather than reuse).
-    reload() { frame.src = mediaUrl(item.src); },
+    // server answers pins/ with no-cache, so the browser revalidates rather than reuse).
+    reload() { frame.src = pinsUrl(item.src); },
     destroy() { frame.removeAttribute('src'); frame.src = 'about:blank'; },
   };
 }

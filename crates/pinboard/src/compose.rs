@@ -22,7 +22,7 @@ pub fn compose(project: Project) -> Router {
     pinboard_board::activate(&mut host);
     // The import slice: POST /import by upload, path, image URL and hash, the GET hash
     // lookup, and — on the same path, `&job=1` — the capture jobs, which are a module of
-    // this slice because they share the route and the media/ writer.
+    // this slice because they share the route and the pins/ writer.
     pinboard_import::activate(&mut host);
     // The themes slice: GET /themes over the embedded set unioned with <project>/themes/.
     // Last, because it changes nothing another slice reads at activation.
@@ -49,7 +49,7 @@ pub fn compose(project: Project) -> Router {
                     let method = request.method().to_string();
                     let path = request.uri().path();
                     // Method and path only. The query is left to the handler's own span:
-                    // a 64-char digest or a media path on every nested line is noise, and
+                    // a 64-char digest or a pins path on every nested line is noise, and
                     // `#[instrument]` already records the argument each branch acted on.
                     tracing::debug_span!(
                         target: "pinboard::request",
@@ -139,8 +139,8 @@ mod tests {
     #[case::heartbeat("GET", "/ping", "", true)]
     #[case::heartbeat_head("HEAD", "/ping", "", true)]
     #[case::job_status("GET", "/import", "job=3", true)]
-    #[case::strip_status("GET", "/import", "strip=media/a.mp4", true)]
-    #[case::subs_status("GET", "/import", "subs=media/a.mp4", true)]
+    #[case::strip_status("GET", "/import", "strip=pins/a.mp4", true)]
+    #[case::subs_status("GET", "/import", "subs=pins/a.mp4", true)]
     #[case::hash_lookup("GET", "/import", "hash=abc", true)]
     #[case::hash_among_others("GET", "/import", "x=1&hash=abc", true)]
     #[case::board_save("POST", "/save", "", false)]

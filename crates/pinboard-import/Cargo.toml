@@ -3,9 +3,10 @@ name = "pinboard-import"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The import slice: files into media/ by upload, by local path, by image URL, the sha256 lookup that dedupes them, and the SingleFile capture jobs."
+description = "The import slice: files into pins/ by upload, by local path, by image URL, the sha256 lookup that dedupes them, and the SingleFile capture jobs."
 
 [dependencies]
+marked-path = { workspace = true }
 pinboard-host = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }

@@ -357,7 +357,7 @@ test('an item converted in place after add is undone and redone as the captured 
   // Given a link added to the tab, then captured — rewritten in place into an html item
   const s = new Store();
   const placed = ops.add(s, item('k', 120, 80, { type: 'link', src: 'https://example.com/p' }));
-  convertInPlace(placed, 'html', 'media/p.html', { w: 960, h: 640 });
+  convertInPlace(placed, 'html', 'pins/p.html', { w: 960, h: 640 });
   assert.equal(s.tab.items[0].type, 'html');
   // When the paste is undone
   s.history.undo();
@@ -368,7 +368,7 @@ test('an item converted in place after add is undone and redone as the captured 
   s.history.redo();
   assert.equal(s.tab.items.length, 1);
   assert.equal(s.tab.items[0].type, 'html');
-  assert.equal(s.tab.items[0].src, 'media/p.html');
+  assert.equal(s.tab.items[0].src, 'pins/p.html');
   assert.equal(s.tab.items[0].x, 120);
   assert.equal(s.tab.items[0].y, 80);
 });

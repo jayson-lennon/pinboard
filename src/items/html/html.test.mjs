@@ -79,7 +79,7 @@ test('a new HTML item is sized 960×640', () => {
 
 test('normalize adds no fields to an HTML item', () => {
   // Given an HTML item carrying only the shared geometry.
-  const raw = { type: 'html', src: 'media/page.html', x: 0, y: 0, w: 960, h: 640 };
+  const raw = { type: 'html', src: 'pins/page.html', x: 0, y: 0, w: 960, h: 640 };
 
   // When normalising the HTML item's own fields.
   const out = html.normalize(raw);
@@ -90,7 +90,7 @@ test('normalize adds no fields to an HTML item', () => {
 
 test('serialize writes no per-type fields for an HTML item', () => {
   // Given an HTML item.
-  const item = { type: 'html', src: 'media/page.html', x: 0, y: 0, w: 960, h: 640 };
+  const item = { type: 'html', src: 'pins/page.html', x: 0, y: 0, w: 960, h: 640 };
 
   // When serialising the HTML item's own fields.
   const out = html.serialize(item);

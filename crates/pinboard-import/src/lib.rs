@@ -1,4 +1,4 @@
-//! The import slice: getting bytes into `media/`.
+//! The import slice: getting bytes into `pins/`.
 //!
 //! A port of `server.py`'s `_import`, `_import_path`, `_import_url` and `_hash_lookup`,
 //! plus — on the same path, `&job=1` — the capture jobs in [`capture`]. The dispatch is the
@@ -9,14 +9,14 @@
 //! | ------ | ------------------------ | ---------------------------------------- |
 //! | GET    | `hash=<sha256>`          | the de-dupe lookup (a miss is 200/null)  |
 //! | GET    | `job=<id>`               | a job's status ([`capture`])              |
-//! | GET    | `strip=<media path>`     | where a video's thumbnail sheet stands    |
-//! | GET    | `subs=<media path>`      | where a video's subtitles stand           |
+//! | GET    | `strip=<pins path>`      | where a video's thumbnail sheet stands    |
+//! | GET    | `subs=<pins path>`       | where a video's subtitles stand           |
 //! | POST   | `path=<local path>`      | copy a local file in by its path          |
 //! | POST   | `url=<addr>&job=1`       | start a capture job ([`capture`])         |
 //! | POST   | `url=<addr>`             | download a remote image                   |
 //! | POST   | (otherwise)              | an upload: the body is the bytes          |
 //!
-//! Every writer lands in `media/` through the host's writers, never anywhere else.
+//! Every writer lands in `pins/` through the host's writers, never anywhere else.
 //!
 //! Logging: each handler is one `debug` span naming the branch it took and what the branch
 //! produced — the path written, the bytes, whether a file was already in the show. The
@@ -39,7 +39,8 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use pinboard_host::{Project, SliceHost, find_by_hash, json_error, write_media};
+use marked_path::MarkedPathAccess as _;
+use pinboard_host::{Project, SliceHost, find_by_hash, json_error, write_pin};
 use serde::Deserialize;
 use tracing::instrument;
 
@@ -54,14 +55,14 @@ pub struct ImportState {
     /// what production wants; the tests pass a directory holding fakes, because
     /// `std::env::set_var` is `unsafe` on this edition and the crate forbids it.
     tool_path: Option<Arc<OsStr>>,
-    /// Every video's thumbnail sheet, by media path.
+    /// Every video's thumbnail sheet, by pins path.
     strips: filmstrip::Strips,
-    /// Every video's subtitles, by media path.
+    /// Every video's subtitles, by pins path.
     subs: subtitles::Subs,
 }
 
 impl ImportState {
-    /// What `ffprobe` learned about a video file just landed in `media/` — `None` for
+    /// What `ffprobe` learned about a video file just landed in `pins/` — `None` for
     /// anything else, or when it cannot answer. One place decides what a "video file" is:
     /// by extension, the same way the front end's registry matches one.
     #[instrument(level = "debug", skip_all)]
@@ -70,11 +71,11 @@ impl ImportState {
             tracing::debug!("not a video extension; no probe");
             return None;
         }
-        let file = self.project.root().join(path);
+        let file = self.project.file_of(path)?;
         probe::probe_stream(&file, self.tool_path.as_deref()).await
     }
 
-    /// Start the thumbnail sheet of a video just landed in `media/` and say where it stands.
+    /// Start the thumbnail sheet of a video just landed in `pins/` and say where it stands.
     ///
     /// The sheet is rendered off the request's path, so this answers at once. A file with no
     /// duration to spread thumbnails over gets no sheet and no job: there is nothing to
@@ -93,7 +94,7 @@ impl ImportState {
             return Some(serde_json::json!({ "status": "none" }));
         };
         if let filmstrip::StripStatus::Done(geometry) =
-            self.strips.lookup(self.project.root(), path).await
+            self.strips.lookup(&self.project, path).await
         {
             tracing::debug!(
                 thumbs = geometry.count,
@@ -102,7 +103,7 @@ impl ImportState {
             return Some(strip_done(path, &geometry));
         }
         self.strips.start(
-            self.project.root(),
+            &self.project,
             path,
             self.tool_path.as_deref(),
             filmstrip::VideoFacts {
@@ -134,7 +135,7 @@ fn strip_done(path: &str, geometry: &filmstrip::Geometry) -> serde_json::Value {
 /// it must not import the client's — so the list is repeated here, and only here.
 const VIDEO_EXTS: [&str; 6] = ["mp4", "webm", "mov", "m4v", "ogv", "mkv"];
 
-/// Whether a `media/` path ends in one of [`VIDEO_EXTS`], case-insensitively.
+/// Whether a `pins/` path ends in one of [`VIDEO_EXTS`], case-insensitively.
 fn is_video_file(path: &str) -> bool {
     let ext = path
         .rsplit_once('.')
@@ -190,19 +191,19 @@ pub fn activate_with_probe(
 pub struct ImportQuery {
     /// `name`: the file name for an upload, or a capture's exact output name.
     pub name: Option<String>,
-    /// `path`: a local path to copy into `media/`.
+    /// `path`: a local path to copy into `pins/`.
     pub path: Option<String>,
     /// `url`: a remote address to fetch.
     pub url: Option<String>,
-    /// `hash`: a sha256 hex digest to look up among `media/`.
+    /// `hash`: a sha256 hex digest to look up among `pins/`.
     pub hash: Option<String>,
     /// `job`: a capture job id (GET) or `1` to start one (POST).
     pub job: Option<String>,
     /// `scripts=1`: keep the page's scripts for this one capture.
     pub scripts: Option<String>,
-    /// `strip=<media path>` (GET): where that video's thumbnail sheet stands.
+    /// `strip=<pins path>` (GET): where that video's thumbnail sheet stands.
     pub strip: Option<String>,
-    /// `subs=<media path>` (GET): where that video's subtitles stand.
+    /// `subs=<pins path>` (GET): where that video's subtitles stand.
     pub subs: Option<String>,
 }
 
@@ -264,18 +265,18 @@ async fn get_import(State(state): State<ImportState>, Query(q): Query<ImportQuer
     hash_lookup(&state, &q).await
 }
 
-/// `GET /import?subs=<media path>`: where that video's subtitles stand, by media path and
+/// `GET /import?subs=<pins path>`: where that video's subtitles stand, by pins path and
 /// never by a job id, so a reload, a remount, or a second drop of the same file all learn it
 /// the same way. The first ask is what starts the extraction, so a video dropped before this
 /// existed and a de-duplicated re-drop are covered with no button. A path that is not a video
-/// in `media/` is `none`, never an error: the client stops asking.
+/// in `pins/` is `none`, never an error: the client stops asking.
 /// Also the `"status"` the reply carries, for the log line.
 async fn subs_status(state: &ImportState, path: &str) -> (Response, &'static str) {
-    let inside_media = path.starts_with("media/") && !path.contains("..");
-    let status = if inside_media && is_video_file(path) {
+    let inside_pins = pinboard_host::stored_path(path).is_some();
+    let status = if inside_pins && is_video_file(path) {
         state
             .subs
-            .status(state.project.root(), path, state.tool_path.as_deref())
+            .status(state.project.as_ref(), path, state.tool_path.as_deref())
             .await
     } else {
         subtitles::SubsStatus::None
@@ -294,15 +295,15 @@ async fn subs_status(state: &ImportState, path: &str) -> (Response, &'static str
     )
 }
 
-/// `GET /import?strip=<media path>`: where that video's thumbnail sheet stands, by media
+/// `GET /import?strip=<pins path>`: where that video's thumbnail sheet stands, by pins
 /// path and never by a job id, so a reload, a remount, or a second drop of the same file all
-/// learn it the same way. A path that is not a video in `media/` is `none`, never an error:
+/// learn it the same way. A path that is not a video in `pins/` is `none`, never an error:
 /// the client stops asking, exactly as it does for a render that failed.
 /// Also the `"status"` the reply carries, for the log line.
 async fn strip_status(state: &ImportState, path: &str) -> (Response, &'static str) {
-    let inside_media = path.starts_with("media/") && !path.contains("..");
-    let status = if inside_media && is_video_file(path) {
-        state.strips.lookup(state.project.root(), path).await
+    let inside_pins = pinboard_host::stored_path(path).is_some();
+    let status = if inside_pins && is_video_file(path) {
+        state.strips.lookup(&state.project, path).await
     } else {
         filmstrip::StripStatus::None
     };
@@ -348,7 +349,7 @@ async fn post_import(
     tracing::Span::current().record("by", "upload");
     tracing::debug!(name, "import by upload");
     // The body IS the dropped file and it is moved onto the blocking pool, not copied.
-    match write_media(&state.project, name, body.to_vec()).await {
+    match write_pin(&state.project, name, body.to_vec()).await {
         Some((path, bytes)) => written_with_strip(&state, &path, bytes).await,
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
@@ -361,7 +362,7 @@ async fn post_import(
 ///
 /// A hit carries the file's frame rate and the state of its thumbnail sheet too, exactly as
 /// a fresh upload would: the client never uploads the bytes again for a file already in
-/// `media/`, so this reply is the only place a second drop of the same video can learn them.
+/// `pins/`, so this reply is the only place a second drop of the same video can learn them.
 #[instrument(level = "debug", skip_all)]
 async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     let digest = q.hash.as_deref().unwrap_or("").trim().to_lowercase();
@@ -398,35 +399,35 @@ async fn import_path(state: &ImportState, path: &str) -> Response {
         return error(StatusCode::BAD_REQUEST, "missing path", None);
     }
     let full = expand_user(path, std::env::var("HOME").ok().as_deref());
-    if !full.is_absolute() {
+    let Ok(full) = marked_path::MarkedPathBuf::<marked_path::Absolute>::new(full) else {
         tracing::debug!("relative path refused");
         return error(StatusCode::BAD_REQUEST, "path must be absolute", None);
-    }
+    };
     // stat, not read: a directory answers 400 before any bytes are touched.
     let Ok(meta) = tokio::fs::metadata(&full).await else {
-        tracing::debug!(path = %full.display(), "no such file");
+        tracing::debug!(path = %full, "no such file");
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
     if !meta.is_file() {
-        tracing::debug!(path = %full.display(), "not a regular file");
+        tracing::debug!(path = %full, "not a regular file");
         return error(StatusCode::BAD_REQUEST, "not a regular file", None);
     }
-    tracing::debug!(path = %full.display(), bytes = meta.len(), "reading local file");
+    tracing::debug!(path = %full, bytes = meta.len(), "reading local file");
     // A pasted path can be any size of file; the read is a whole-file blocking read and
     // belongs on the pool, not on a worker. The name is taken first: the closure consumes
     // the path.
     let name = data_name(&full);
-    let read = tokio::task::spawn_blocking(move || std::fs::read(&full)).await;
+    let read = tokio::task::spawn_blocking(move || std::fs::read(full.as_path())).await;
     let Ok(Ok(data)) = read else {
         return error(StatusCode::NOT_FOUND, "not found", None);
     };
-    match write_media(&state.project, &name, data).await {
+    match write_pin(&state.project, &name, data).await {
         Some((path, bytes)) => written_with_strip(state, &path, bytes).await,
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
 }
 
-/// The reply for a file just landed in `media/`: its rate and, for a video, where its
+/// The reply for a file just landed in `pins/`: its rate and, for a video, where its
 /// thumbnail sheet stands. The sheet's render is started here and runs off the request.
 #[instrument(level = "debug", skip_all)]
 async fn written_with_strip(state: &ImportState, path: &str, bytes: usize) -> Response {
@@ -435,9 +436,9 @@ async fn written_with_strip(state: &ImportState, path: &str, bytes: usize) -> Re
     written(path, bytes, video, strip)
 }
 
-/// The pasted path's file name — what the file is called under media/. Read before the path
+/// The pasted path's file name — what the file is called under pins/. Read before the path
 /// is moved into the blocking closure, since the closure consumes it.
-fn data_name(full: &std::path::Path) -> String {
+fn data_name(full: &marked_path::MarkedPathBuf<marked_path::Absolute>) -> String {
     full.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
@@ -488,7 +489,7 @@ async fn import_url(state: &ImportState, url: &str) -> Response {
     let name = url_filename(url, &ctype, None);
     // A fetched URL is an image or nothing (above), so there is never a frame rate to probe
     // and never a thumbnail sheet to render.
-    match write_media(&state.project, &name, data).await {
+    match write_pin(&state.project, &name, data).await {
         Some((path, bytes)) => written(&path, bytes, None, None),
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
@@ -515,7 +516,7 @@ pub fn image_ext(ctype: &str) -> &'static str {
     }
 }
 
-/// The `media/` file name for a downloaded file: the URL's last path segment (query and
+/// The `pins/` file name for a downloaded file: the URL's last path segment (query and
 /// fragment dropped, sanitised), with the type's extension appended when the segment has
 /// none — so the registry matches it by extension exactly as it would a dropped file.
 pub fn url_filename(url: &str, ctype: &str, exts: Option<&dyn Fn(&str) -> &'static str>) -> String {

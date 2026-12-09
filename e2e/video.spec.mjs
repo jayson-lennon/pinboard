@@ -20,9 +20,9 @@ const SHEET = { name: 'six-seconds.mp4-strip.jpg', buffer: readFileSync(new URL(
 // A portrait video's sheet: 10 × 2 cells of 160×284 — the 720×1280 fixture's own aspect at the
 // sheet's width. The card must take THIS aspect, never a landscape cell's.
 const SHEET_PORTRAIT = { name: 'portrait.mp4-strip.jpg', buffer: readFileSync(new URL('../test/fixtures/sheet-portrait-10x2.jpg', import.meta.url)) };
-const SHEET_PORTRAIT_FIELDS = { strip: 'media/portrait.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 4, stripW: 160, stripH: 284 };
+const SHEET_PORTRAIT_FIELDS = { strip: 'pins/portrait.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 4, stripW: 160, stripH: 284 };
 // The sheet's geometry as the server writes it for a 6 s file at 0.5 s per thumb.
-const SHEET_FIELDS = { strip: 'media/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
+const SHEET_FIELDS = { strip: 'pins/six-seconds.mp4-strip.jpg', stripCols: 10, stripRows: 2, stripSecs: 0.5, stripCount: 12, stripW: 160, stripH: 90 };
 const CHECKER = { name: 'checker.png', mimeType: 'image/png', buffer: readFileSync(new URL('../test/fixtures/checker.png', import.meta.url)) };
 
 const model = (page) => page.evaluate(() => {
@@ -68,8 +68,8 @@ async function dropInteractedVideo(page, pinboard) {
 // Remove any subtitle sidecar the shared project dir holds for a video name, so a suite
 // that expects "no captions" is not at the mercy of what an earlier spec on this worker wrote.
 function clearSidecars(pinboard, videoName) {
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  for (const ext of ['srt', 'vtt']) rmSync(join(pinboard.root, 'media', `${videoName}.${ext}`), { force: true });
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  for (const ext of ['srt', 'vtt']) rmSync(join(pinboard.root, 'pins', `${videoName}.${ext}`), { force: true });
 }
 
 // Start playback and wait until the element is actually playing. The play() promise is NOT
@@ -88,11 +88,11 @@ const toolbar = (page) => page.locator('#floating .video-toolbar');
 const card = (page) => page.locator('.item-video-card');
 // Drop a video, then adopt a seeded sheet onto it exactly as the view does at mount when the
 // server answers done — the model written, a change emitted, no history entry. The sheet file
-// is placed in media/ first so the card's background can load it.
+// is placed in pins/ first so the card's background can load it.
 async function dropVideoWithSheet(page, pinboard) {
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
   writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
   await dropInteractedVideo(page, pinboard);
   await page.evaluate((fields) => {
@@ -983,7 +983,7 @@ test('adopting a sheet is not an undo step', async ({ page, pinboard }) => {
   // When the view adopts a sheet: the model written, a change emitted, as the view does at mount
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
   writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
   await page.evaluate((fields) => {
     const app = document.getElementById('app').__pinboard;
@@ -1002,14 +1002,14 @@ test('adopting a sheet is not an undo step', async ({ page, pinboard }) => {
 });
 
 test('a board with a seeded sheet loads with the card ready and no poll', async ({ page, pinboard }) => {
-  // Given a board whose video already carries its six sheet fields and the sheet in media/
+  // Given a board whose video already carries its six sheet fields and the sheet in pins/
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media/six-seconds.mp4'), VIDEO.buffer);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins/six-seconds.mp4'), VIDEO.buffer);
   writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
   const { interactItem } = await import('./fixture.mjs');
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'media/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'pins/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
   await pinboard.openPage();
   await page.waitForSelector('video');
   await interactItem(page, 'v1');
@@ -1073,12 +1073,12 @@ test('a dropped portrait video gets a portrait sheet: the cell is the file\'s ow
 
 test('a stale sidecar that contradicts its sheet is re-rendered, not trusted', async ({ page, pinboard }) => {
   test.skip(!FFMPEG, `ffmpeg (${FFMPEG || 'missing'}) is needed to render a real sheet`);
-  // Given a portrait video already in media/ with a REAL portrait sheet beside a sidecar
+  // Given a portrait video already in pins/ with a REAL portrait sheet beside a sidecar
   // from an earlier render that claims 16:9 cells — the stale cache a board can carry
   const { writeFileSync, mkdirSync, readFileSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media/portrait.mp4'), PORTRAIT.buffer);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins/portrait.mp4'), PORTRAIT.buffer);
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const { dropFiles } = await import('./fixture.mjs');
@@ -1087,7 +1087,7 @@ test('a stale sidecar that contradicts its sheet is re-rendered, not trusted', a
   await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
   const m = await model(page);
   const sheetBytes = readFileSync(join(pinboard.root, m.strip));
-  writeFileSync(join(pinboard.root, 'media/portrait.mp4-strip.json'), JSON.stringify({ ...m, strip: undefined, cols: 10, rows: m.stripRows, interval: 500, count: m.stripCount, w: 160, h: 90 }));
+  writeFileSync(join(pinboard.root, 'pins/portrait.mp4-strip.json'), JSON.stringify({ ...m, strip: undefined, cols: 10, rows: m.stripRows, interval: 500, count: m.stripCount, w: 160, h: 90 }));
   // When the same file is dropped again — the de-dupe path, which trusts a sidecar
   await dropFiles(page, [PORTRAIT], { x: 200, y: 600 });
   // Then the stale sidecar is not what the board carries: the server found it contradicted
@@ -1113,9 +1113,9 @@ test('a dropped video adopts the sheet the server renders in the background', as
   // When the background render has landed and the view has adopted it, with nothing done
   // but wait — a six-second file renders in well under a second, so it may already be here
   await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
-  // Then the item carries the sheet and its geometry, the sheet is in media/, and the card shows
+  // Then the item carries the sheet and its geometry, the sheet is in pins/, and the card shows
   const m = await model(page);
-  expect(m.strip).toBe('media/six-seconds.mp4-strip.jpg');
+  expect(m.strip).toBe('pins/six-seconds.mp4-strip.jpg');
   expect(m.stripCols).toBe(10);
   expect(m.stripCount).toBe(12);
   expect(m.stripH).toBe(90);
@@ -1163,9 +1163,9 @@ test('a dropped .mkv adopts the sheet the server renders in the background, and 
   // When the background render has landed and the view has adopted it
   await page.waitForFunction(() => !!document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'video')?.strip, null, { timeout: 15000 });
   // Then the item carries the sheet — the .mkv's own, with the six-second 16:9 file's geometry —
-  // the file is in media/, and the hover card shows it once the strip is hovered
+  // the file is in pins/, and the hover card shows it once the strip is hovered
   const m = await model(page);
-  expect(m.strip).toBe('media/six-seconds.mkv-strip.jpg');
+  expect(m.strip).toBe('pins/six-seconds.mkv-strip.jpg');
   expect(m.stripCols).toBe(10);
   expect(m.stripCount).toBe(12);
   expect(m.stripH).toBe(90);
@@ -1180,16 +1180,16 @@ test('a dropped .mkv adopts the sheet the server renders in the background, and 
   await expect(card(page)).toHaveCSS('background-image', /six-seconds\.mkv-strip\.jpg/);
 });
 
-test('an .mkv in media/ is served as video/x-matroska', async ({ page, pinboard }) => {
-  // Given a Matroska file already in media/, and a page over the project
+test('an .mkv in pins/ is served as video/x-matroska', async ({ page, pinboard }) => {
+  // Given a Matroska file already in pins/, and a page over the project
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media/six-seconds.mkv'), MKV.buffer);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins/six-seconds.mkv'), MKV.buffer);
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   // When the file is fetched as the video element fetches it
-  const res = await page.request.get(new URL('media/six-seconds.mkv', pinboard.baseUrl).href);
+  const res = await page.request.get(new URL('pins/six-seconds.mkv', pinboard.baseUrl).href);
   // Then it is served as video/x-matroska — the Python server's own answer for .mkv
   expect(res.status()).toBe(200);
   expect(res.headers()['content-type']).toBe('video/x-matroska');
@@ -1224,11 +1224,11 @@ test('a portrait video shows a portrait card: the cell carries the video\'s own 
   // Given a portrait (720×1280) video whose sheet has 160×284 cells, with the band hovered
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media/portrait.mp4'), PORTRAIT.buffer);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins/portrait.mp4'), PORTRAIT.buffer);
   writeFileSync(join(pinboard.root, SHEET_PORTRAIT_FIELDS.strip), SHEET_PORTRAIT.buffer);
   const { interactItem } = await import('./fixture.mjs');
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'media/portrait.mp4', x: 200, y: 150, w: 450, h: 800, rotation: 0, ...SHEET_PORTRAIT_FIELDS }] }]);
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: 'pins/portrait.mp4', x: 200, y: 150, w: 450, h: 800, rotation: 0, ...SHEET_PORTRAIT_FIELDS }] }]);
   await pinboard.openPage();
   await page.waitForSelector('video');
   await interactItem(page, 'v1');
@@ -1250,11 +1250,11 @@ test('at a zoomed-out camera the card stays centred on the cursor across the who
   // drifts the furthest — interacted
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media/six-seconds.mp4'), VIDEO.buffer);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins/six-seconds.mp4'), VIDEO.buffer);
   writeFileSync(join(pinboard.root, SHEET_FIELDS.strip), SHEET.buffer);
   const { interactItem } = await import('./fixture.mjs');
-  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 0.5 }, items: [{ id: 'v1', type: 'video', src: 'media/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 0.5 }, items: [{ id: 'v1', type: 'video', src: 'pins/six-seconds.mp4', x: 200, y: 150, w: 640, h: 360, rotation: 0, ...SHEET_FIELDS }] }]);
   await pinboard.openPage();
   await page.waitForSelector('video');
   await interactItem(page, 'v1');

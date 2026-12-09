@@ -197,10 +197,10 @@ fn dir_serves_another_folder_from_an_unrelated_cwd() {
     let path: serde_json::Value = imported.json().expect("json");
     assert_eq!(
         path.get("path").and_then(serde_json::Value::as_str),
-        Some("media/x.txt")
+        Some("pins/x.txt")
     );
     assert!(
-        proj.join("media").join("x.txt").is_file(),
+        proj.join("pins").join("x.txt").is_file(),
         "the file is in the --dir project"
     );
     client
@@ -212,7 +212,7 @@ fn dir_serves_another_folder_from_an_unrelated_cwd() {
         proj.join("board.json").is_file(),
         "board.json is in the --dir project"
     );
-    assert!(!elsewhere.join("media").exists(), "nothing landed in cwd");
+    assert!(!elsewhere.join("pins").exists(), "nothing landed in cwd");
     assert!(
         !elsewhere.join("board.json").exists(),
         "nothing landed in cwd"
@@ -270,7 +270,7 @@ fn a_missing_dir_exits_1() {
 
 #[rstest::rstest]
 fn an_empty_dir_serves_the_app() {
-    // Given a project folder with nothing in it — no board.json, no media/.
+    // Given a project folder with nothing in it — no board.json, no pins/.
     let tmp = tempfile::tempdir().expect("tempdir");
     let proj = empty_project(&tmp);
     let port = free_port();
@@ -303,13 +303,13 @@ fn help_lists_the_flags_and_exits_0() {
     }
 }
 
-/// A project whose media/ holds `count` files of `size` bytes of distinct pseudo-random data,
+/// A project whose pins/ holds `count` files of `size` bytes of distinct pseudo-random data,
 /// so a de-dupe lookup has real bytes to hash. Distinct, because the scan stops at the first
 /// match and a lookup for a digest that is not there walks every file.
-fn project_with_media(tmp: &tempfile::TempDir, count: usize, size: usize) -> PathBuf {
+fn project_with_pins(tmp: &tempfile::TempDir, count: usize, size: usize) -> PathBuf {
     let proj = empty_project(tmp);
-    let media = proj.join("media");
-    std::fs::create_dir_all(&media).expect("mkdir media");
+    let pins = proj.join("pins");
+    std::fs::create_dir_all(&pins).expect("mkdir pins");
     for i in 0..count {
         let mut bytes = vec![0u8; size];
         // xorshift over the buffer: cheap, deterministic, different per file.
@@ -322,22 +322,22 @@ fn project_with_media(tmp: &tempfile::TempDir, count: usize, size: usize) -> Pat
                 *b = (state >> (8 * j)) as u8;
             }
         }
-        std::fs::write(media.join(format!("old-{i:03}.bin")), &bytes).expect("write media");
+        std::fs::write(pins.join(format!("old-{i:03}.bin")), &bytes).expect("write pin");
     }
     proj
 }
 
 #[rstest::rstest]
 fn a_ping_is_answered_while_a_de_dupe_lookup_is_still_scanning() {
-    // Given a running server over a project whose media/ is large enough that a full
+    // Given a running server over a project whose pins/ is large enough that a full
     // de-dupe scan takes real time, and a digest no file has (the lookup must miss).
     let tmp = tempfile::tempdir().expect("tempdir");
     // 64 MiB: enough that the first scan takes seconds in a debug build, little enough
     // that seeding it costs the suite nothing. The index makes every later scan instant.
-    let proj = project_with_media(&tmp, 16, 4 * 1024 * 1024);
+    let proj = project_with_pins(&tmp, 16, 4 * 1024 * 1024);
     let port = free_port();
     let running = launch(&[&port.to_string()], &proj, port);
-    let miss = format!("{:x}", Sha256::digest(b"no media file holds these bytes"));
+    let miss = format!("{:x}", Sha256::digest(b"no pin holds these bytes"));
     let lookup_url = running.url(&format!("/import?hash={miss}"));
 
     // When the lookup is fired on its own thread, and a ping is sent the moment it is in

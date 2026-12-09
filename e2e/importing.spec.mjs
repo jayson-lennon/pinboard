@@ -111,12 +111,12 @@ test('the count ticks down as one of two held drops lands', async ({ page, pinbo
   hold.release();
 });
 
-test('an import over a large media folder never raises the offline overlay', async ({ page, pinboard }) => {
-  // Given a project whose media/ already holds a show's worth of files, so the de-dupe
+test('an import over a large pins folder never raises the offline overlay', async ({ page, pinboard }) => {
+  // Given a project whose pins/ already holds a show's worth of files, so the de-dupe
   // lookup has real work, and a board over it.
-  const media = join(pinboard.root, 'media');
-  mkdirSync(media, { recursive: true });
-  for (let i = 0; i < 40; i++) writeFileSync(join(media, `old-${i}.bin`), Buffer.alloc(512 * 1024, i));
+  const pins = join(pinboard.root, 'pins');
+  mkdirSync(pins, { recursive: true });
+  for (let i = 0; i < 40; i++) writeFileSync(join(pins, `old-${i}.bin`), Buffer.alloc(512 * 1024, i));
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
   const before = JSON.stringify(pinboard.savedBoard());

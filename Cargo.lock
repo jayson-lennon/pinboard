@@ -309,6 +309,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,6 +779,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "marked-path"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5fa3cb0fda761db79fd90124951209f7b4ef020b1c03f4979e1474306a96ce6"
+dependencies = [
+ "dunce",
+ "serde",
+ "wherror",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -873,6 +890,7 @@ dependencies = [
  "axum",
  "clap",
  "clap-verbosity-flag",
+ "marked-path",
  "pinboard-assets",
  "pinboard-board",
  "pinboard-host",
@@ -905,6 +923,7 @@ version = "0.7.0"
 dependencies = [
  "axum",
  "http-body-util",
+ "marked-path",
  "pinboard-host",
  "rstest",
  "serde_json",
@@ -920,6 +939,7 @@ version = "0.7.0"
 dependencies = [
  "axum",
  "http-body-util",
+ "marked-path",
  "regex",
  "rstest",
  "serde",
@@ -939,6 +959,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "http-body-util",
+ "marked-path",
  "pinboard-board",
  "pinboard-host",
  "pinboard-static",
@@ -963,6 +984,7 @@ dependencies = [
  "axum",
  "http-body-util",
  "httpdate",
+ "marked-path",
  "pinboard-assets",
  "pinboard-host",
  "reqwest",
@@ -981,6 +1003,7 @@ version = "0.7.0"
 dependencies = [
  "axum",
  "http-body-util",
+ "marked-path",
  "pinboard-assets",
  "pinboard-host",
  "pinboard-static",
@@ -1944,6 +1967,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "wherror"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9464ed694aa5abd4b6422fa111132e73f483dec7a96bd51bb88bb58dfba01f78"
+dependencies = [
+ "wherror-impl",
+]
+
+[[package]]
+name = "wherror-impl"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6930f5b954732bbc0f23bf1a769dd2f49f050b0f17e77068fca435690ae598f"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

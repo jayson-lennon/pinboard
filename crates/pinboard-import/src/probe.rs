@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 
+use marked_path::MarkedPathAccess as _;
 use tracing::instrument;
 
 /// How long `ffprobe` may run before it is killed. A metadata probe on a local file is
@@ -123,8 +124,11 @@ pub fn stream_from_probe(json: &str) -> Option<VideoStream> {
 /// Every failure is `None` with one warning, exactly as [`probe_fps`]. The fields asked for
 /// are a superset of that probe's, so one call serves both the frame rate on the reply and
 /// the geometry of the thumbnail sheet.
-#[instrument(level = "debug", skip_all, fields(file = %file.display()))]
-pub async fn probe_stream(file: &Path, search_path: Option<&OsStr>) -> Option<VideoStream> {
+#[instrument(level = "debug", skip_all, fields(file = %file.to_string_lossy()))]
+pub async fn probe_stream(
+    file: &marked_path::MarkedPathBuf<marked_path::Absolute>,
+    search_path: Option<&OsStr>,
+) -> Option<VideoStream> {
     let bin = find_ffprobe(search_path)?;
     let before = std::time::Instant::now();
     let output = run_ffprobe(&bin, file).await?;
@@ -170,7 +174,10 @@ fn find_ffprobe(search_path: Option<&OsStr>) -> Option<PathBuf> {
 }
 
 /// Run `ffprobe` for the stream's rate, size and the file's duration, under the probe timeout.
-async fn run_ffprobe(bin: &Path, file: &Path) -> Option<Output> {
+async fn run_ffprobe(
+    bin: &Path,
+    file: &marked_path::MarkedPathBuf<marked_path::Absolute>,
+) -> Option<Output> {
     let cmd = tokio::process::Command::new(bin)
         .arg("-v")
         .arg("error")
@@ -180,7 +187,7 @@ async fn run_ffprobe(bin: &Path, file: &Path) -> Option<Output> {
         .arg("stream=avg_frame_rate,r_frame_rate,width,height:format=duration")
         .arg("-of")
         .arg("json")
-        .arg(file)
+        .arg(file.as_path())
         .kill_on_drop(true)
         .output();
     match tokio::time::timeout(FFMETADATA_TIMEOUT, cmd).await {

@@ -33,7 +33,7 @@ function rig(put) {
 test('a successful import is counted for exactly the duration of the upload and places the item at `at`', async () => {
   // Given an uploader that resolves while the indicator is read.
   let seenDuring;
-  const r = rig(async () => { seenDuring = r.count(); return 'media/beep.wav'; });
+  const r = rig(async () => { seenDuring = r.count(); return 'pins/beep.wav'; });
 
   // When one file is imported.
   await importOne(WAV, r.deps);
@@ -42,7 +42,7 @@ test('a successful import is counted for exactly the duration of the upload and 
   assert.equal(seenDuring, 1);
   assert.equal(r.count(), 0);
   assert.equal(r.added.length, 1);
-  assert.equal(r.added[0].item.src, 'media/beep.wav');
+  assert.equal(r.added[0].item.src, 'pins/beep.wav');
   assert.deepEqual(r.added[0].at, { x: 10, y: 20 });
   assert.deepEqual(r.toasts, []);
 });
@@ -80,7 +80,7 @@ test('a file no type wants never begins an import and places nothing', async () 
 test('the counter is held through the type\'s create() and released once the item is placed', async () => {
   // Given an uploader that succeeds and a counter we can read during the import.
   let countAtPlace;
-  const r = rig(async () => 'media/beep.wav');
+  const r = rig(async () => 'pins/beep.wav');
   r.deps.add = (item, at) => { countAtPlace = r.count(); r.added.push({ item, at }); };
 
   // When one file is imported.

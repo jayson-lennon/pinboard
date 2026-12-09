@@ -1,7 +1,7 @@
 // Video captions: the CC toggle, captions laid on the picture, the box the user moves and
 // resizes as one undo step each, the box persisting and following the item, and the server
 // extracting an embedded track with no button. Every test drops its own video; most write a
-// sidecar into media/ beside it before the page opens.
+// sidecar into pins/ beside it before the page opens.
 import { test, expect, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 import { Buffer } from 'node:buffer';
@@ -48,23 +48,23 @@ async function drop(page, pinboard, file = VIDEO, { bare = false } = {}) {
   return (await model(page)).id;
 }
 
-// Write a sidecar into media/ beside a video that is already there. The sidecar's name is
+// Write a sidecar into pins/ beside a video that is already there. The sidecar's name is
 // the video's with `.srt` (or `.vtt`) appended — the one name the server looks for.
 async function clearSidecar(pinboard, videoName) {
   const { rmSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  for (const ext of ['srt', 'vtt']) rmSync(join(pinboard.root, 'media', `${videoName}.${ext}`), { force: true });
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  for (const ext of ['srt', 'vtt']) rmSync(join(pinboard.root, 'pins', `${videoName}.${ext}`), { force: true });
 }
 
 async function seedSidecar(pinboard, videoName, bytes, ext = 'srt') {
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media', `${videoName}.${ext}`), bytes);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', `${videoName}.${ext}`), bytes);
 }
 
-// Drop a video that already has a sidecar: the file is put in media/ first, the video is
+// Drop a video that already has a sidecar: the file is put in pins/ first, the video is
 // dropped (the de-dupe path finds it), and the page's lookup finds the sidecar beside it.
 // The item is NOT interacted on return: the caller decides. Resolves the item id once the
 // video's metadata is in.
@@ -72,9 +72,9 @@ async function dropWithSidecar(page, pinboard, { video = VIDEO, sidecar = SRT, e
   pinboard.seedBoard([{ name: 'T' }]);
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media', video.name), video.buffer);
-  writeFileSync(join(pinboard.root, 'media', `${video.name}.${ext}`), sidecar);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', video.name), video.buffer);
+  writeFileSync(join(pinboard.root, 'pins', `${video.name}.${ext}`), sidecar);
   await pinboard.openPage();
   const { dropFiles } = await import('./fixture.mjs');
   await dropFiles(page, [video], { x: 200, y: 150 });
@@ -100,13 +100,13 @@ async function seedCaptioned(page, pinboard, { item = {}, camera } = {}) {
   pinboard.seedBoard([{
     name: 'T',
     ...(camera ? { camera } : {}),
-    items: [{ id: 'v1', type: 'video', src: `media/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0, subs: true, ...item }],
+    items: [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0, subs: true, ...item }],
   }]);
-  // A seeded board has to put the video in media/ itself: a drop would have copied it there.
+  // A seeded board has to put the video in pins/ itself: a drop would have copied it there.
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  writeFileSync(join(pinboard.root, 'media', VIDEO.name), VIDEO.buffer);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', VIDEO.name), VIDEO.buffer);
   await seedSidecar(pinboard, VIDEO.name, SRT);
   await pinboard.openPage();
   await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
@@ -266,9 +266,9 @@ test('captions show on a merely selected video too: they are content, not intera
 
 // ---------- the sidecar a user copies in, and the WebVTT form ----------
 
-test('a sidecar copied into media/ after the import is picked up on reload', async ({ page, pinboard }) => {
+test('a sidecar copied into pins/ after the import is picked up on reload', async ({ page, pinboard }) => {
   // Given a video imported with no sidecar — interacted, and no CC button — and then, while
-  // the page is still open, the user copies a subtitle file into media/ beside it
+  // the page is still open, the user copies a subtitle file into pins/ beside it
   const { interactItem } = await import('./fixture.mjs');
   const id = await drop(page, pinboard, VIDEO, { bare: true });
   await interactItem(page, id);
@@ -629,7 +629,7 @@ test('a dropped video with an embedded text track gets its sidecar extracted, wi
   // When the background extraction has landed: wait on the FILE, never on a clock
   const { join } = await import('node:path');
   const { existsSync, readFileSync: read } = await import('node:fs');
-  const sidecar = join(pinboard.root, 'media', `${SUBBED.name}.srt`);
+  const sidecar = join(pinboard.root, 'pins', `${SUBBED.name}.srt`);
   await expect.poll(() => existsSync(sidecar), { timeout: 20000 }).toBe(true);
 
   // Then the sidecar is exactly what the tool writes for this file, and the item found it:

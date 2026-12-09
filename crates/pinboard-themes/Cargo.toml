@@ -6,6 +6,7 @@ license.workspace = true
 description = "The themes slice: the GET /themes listing over the embedded themes unioned with a themes/ folder in the project."
 
 [dependencies]
+marked-path = { workspace = true }
 pinboard-host = { workspace = true }
 pinboard-assets = { workspace = true }
 axum = { workspace = true }

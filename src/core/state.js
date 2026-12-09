@@ -20,7 +20,7 @@
 //   A connection stores no geometry: its endpoints are always the two items' centres, so a
 //   move, resize or rotate of either item moves the line with no stale value. A connection
 //   whose endpoints are not both on its own tab is dropped at load.
-// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a media/ path, or the URL for a link), x, y, w, h, rotation,
+// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
 //         text/color/fontSize/font/bold/italic (note: the note IS its content — no file; src is '') ,
 //         importSize (optional): { w, h, fontSize? } — the box the item had when it was created

@@ -8,7 +8,7 @@
 //!    can never shadow it.
 //! 3. `/board.json` with no board yet is a 204, so the browser console stays clean on a
 //!    fresh project; once saved it is an ordinary project file.
-//! 4. A project file at the path wins — `media/…`, `board.json`, or anything a user dropped
+//! 4. A project file at the path wins — `pins/…`, `board.json`, or anything a user dropped
 //!    in the root. This is what let a user override one asset, and it still does.
 //! 5. Else an embedded asset. Else 404.
 //!

@@ -9,6 +9,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use marked_path::MarkedPathAccess as _;
 use serde_json::Value;
 use tokio::io::AsyncReadExt as _;
 
@@ -48,7 +49,7 @@ pub struct SingleFile {
     /// capture then reports by name instead of failing with a confusing spawn error.
     bin: Option<std::path::PathBuf>,
     /// The project folder, the capture's `cwd`.
-    project: std::path::PathBuf,
+    project: marked_path::CanonicalPath,
 }
 
 impl SingleFile {
@@ -56,7 +57,7 @@ impl SingleFile {
     pub fn detect(project: &pinboard_host::Project) -> Self {
         Self {
             bin: which::which("single-file").ok(),
-            project: project.root().to_path_buf(),
+            project: project.root().clone(),
         }
     }
 
@@ -64,7 +65,7 @@ impl SingleFile {
     pub fn with_bin(bin: Option<std::path::PathBuf>, project: &pinboard_host::Project) -> Self {
         Self {
             bin,
-            project: project.root().to_path_buf(),
+            project: project.root().clone(),
         }
     }
 }
@@ -84,7 +85,7 @@ impl CaptureRunner for SingleFile {
             cmd.arg(url)
                 .arg("--dump-content")
                 .arg("--filename-template={page-title}.html")
-                .current_dir(&self.project)
+                .current_dir(self.project.as_path())
                 .stdout(Stdio::piped())
                 // stderr goes to our console as it comes: the CLI's own words are the
                 // diagnosis of a slow or failed capture, and a 300-char tail of them lost

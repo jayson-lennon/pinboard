@@ -1,5 +1,5 @@
 //! The one MIME answer in the server. Included by `build.rs` (to stamp the generated table)
-//! and by `lib.rs` (to answer for project files under `media/`), so the embedded assets and
+//! and by `lib.rs` (to answer for project files under `pins/`), so the embedded assets and
 //! the on-disk files never disagree about an extension.
 //!
 //! It reproduces what the Python server's `mimetypes` produced for every extension in
@@ -71,7 +71,7 @@ mod tests {
     #[case("styles.css", "text/css")]
     #[case("data.json", "application/json")]
     fn mjs_is_javascript(#[case] path: &str, #[case] expected: &str) {
-        // Given a path under the build output, or a media file.
+        // Given a path under the build output, or a pin.
         // When the content type is looked up.
         let got = content_type_for(path);
 

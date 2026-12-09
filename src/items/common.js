@@ -31,17 +31,17 @@ export function placeholder(item, title, hint = '') {
 }
 
 // Does this item's `src` name a file in the project rather than an address? Every imported
-// file is copied into media/ and referenced by a relative path; a link item's `src` is the
+// file is copied into pins/ and referenced by a relative path; a link item's `src` is the
 // URL itself. The board asks this before it names a file (the filename chip), so a link
 // never grows a chip that reads like a file name. The scheme test is the same line
-// mediaUrl draws between a media path and a URL.
+// pinsUrl draws between a pins path and a URL.
 export function isFileSrc(src) {
   if (!src || typeof src !== 'string') return false;
   return !/^(https?:|data:|blob:)/i.test(src);
 }
 
-// Resolve a media path relative to the app root, percent-encoding each segment.
-export function mediaUrl(src) {
+// Resolve a pins path relative to the app root, percent-encoding each segment.
+export function pinsUrl(src) {
   if (!src) return '';
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
   return src.split('/').map(encodeURIComponent).join('/');
@@ -50,7 +50,7 @@ export function mediaUrl(src) {
 // Fire-and-forget existence check; calls cb(false) on 404 / network error.
 export function fileExists(src, cb) {
   if (!src) { cb(false); return; }
-  fetch(mediaUrl(src), { method: 'HEAD', cache: 'no-store' })
+  fetch(pinsUrl(src), { method: 'HEAD', cache: 'no-store' })
     .then((r) => cb(r.ok))
     .catch(() => cb(false));
 }
@@ -74,7 +74,7 @@ export function decodeText(bytes) {
 export async function fetchText(src) {
   if (!src) return null;
   try {
-    const r = await fetch(mediaUrl(src), { cache: 'no-store' });
+    const r = await fetch(pinsUrl(src), { cache: 'no-store' });
     if (!r.ok) return null;
     return decodeText(await r.arrayBuffer());
   } catch {
@@ -88,7 +88,7 @@ export function loadImage(src) {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.src = mediaUrl(src);
+    img.src = pinsUrl(src);
   });
 }
 

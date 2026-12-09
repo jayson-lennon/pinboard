@@ -106,7 +106,7 @@ test('the last item dropped is the selected one and sits on top', async ({ page,
   expect(Math.max(...z)).toBe(z[3]);
 });
 
-test('a dropped file is copied into media/ and the item references that path', async ({ page, pinboard }) => {
+test('a dropped file is copied into pins/ and the item references that path', async ({ page, pinboard }) => {
   // Given a dropped image
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
@@ -115,8 +115,8 @@ test('a dropped file is copied into media/ and the item references that path', a
   // When the item's src is read, and that path is fetched from the project
   const src = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].src);
   const res = await page.request.get(new URL(src, pinboard.baseUrl).href);
-  // Then the src is under media/ and the file is served from there with the dropped bytes
-  expect(src.startsWith('media/')).toBe(true);
+  // Then the src is under pins/ and the file is served from there with the dropped bytes
+  expect(src.startsWith('pins/')).toBe(true);
   expect(res.status()).toBe(200);
   expect((await res.body()).length).toBe(CHECKER.buffer.length);
 });
@@ -435,7 +435,7 @@ test('after a reload the items, the PDF page and the camera are exactly what was
 // ---------- images: fill the box, box takes the file's shape ----------
 
 // Seed a board whose one image is stored with the WRONG shape (320×240 for a 320×200
-// file), placed off-origin and rotated. The file is put in media/ through the app's own
+// file), placed off-origin and rotated. The file is put in pins/ through the app's own
 // front door (a drop), because a seeded board only writes board.json and a spec never
 // spells an on-disk path: drop, read the src the app assigned, seed, reload. Resolves the
 // seeded board's item.

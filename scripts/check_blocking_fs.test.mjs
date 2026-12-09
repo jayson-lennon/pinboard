@@ -89,8 +89,8 @@ test('check_blocking_fs: a call after the closure closes is flagged again', () =
 test('check_blocking_fs: a fn whose name says it is the pool body is excused', () => {
   // Given a runtime-free body the tests call directly and a writer reaches through the pool.
   const src = [
-    'fn write_media_blocking(project: &Project) -> Option<()> {',
-    '    std::fs::create_dir_all(project.media()).ok()?;',
+    'fn write_pin_blocking(project: &Project) -> Option<()> {',
+    '    std::fs::create_dir_all(project.pins()).ok()?;',
     '    while candidate.exists() {}',
     '    Some(())',
     '}',

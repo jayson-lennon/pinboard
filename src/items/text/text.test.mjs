@@ -128,7 +128,7 @@ test('a new text item is sized 720×540', () => {
 
 test('normalize adds no fields to a text item', () => {
   // Given a text item carrying only the shared geometry.
-  const raw = { type: 'text', src: 'media/main.py', x: 0, y: 0, w: 720, h: 540 };
+  const raw = { type: 'text', src: 'pins/main.py', x: 0, y: 0, w: 720, h: 540 };
 
   // When normalising the text item's own fields.
   const out = text.normalize(raw);
@@ -139,7 +139,7 @@ test('normalize adds no fields to a text item', () => {
 
 test('serialize writes no per-type fields for a text item', () => {
   // Given a text item.
-  const item = { type: 'text', src: 'media/main.py', x: 0, y: 0, w: 720, h: 540 };
+  const item = { type: 'text', src: 'pins/main.py', x: 0, y: 0, w: 720, h: 540 };
 
   // When serialising the text item's own fields.
   const out = text.serialize(item);

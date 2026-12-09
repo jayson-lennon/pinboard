@@ -25,23 +25,23 @@ function rig(job) {
 test('a page capture turns the link into an html item showing the file', async () => {
   // Given a link placed on the board, and a server that captured the page
   const it = link();
-  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const { deps, log } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   // When the capture runs
   const ok = await startCapture(it, 'https://example.com/page', deps);
   // Then the item is an html item whose src is the file, at its type's size
   assert.equal(ok, true);
   assert.equal(it.type, 'html');
-  assert.equal(it.src, 'media/Page.html');
+  assert.equal(it.src, 'pins/Page.html');
   assert.deepEqual({ w: it.w, h: it.h }, { w: 960, h: 640 });
   // And the size came from the type's create, by name
-  assert.deepEqual(log.created, [{ type: 'html', src: 'media/Page.html' }]);
+  assert.deepEqual(log.created, [{ type: 'html', src: 'pins/Page.html' }]);
 });
 
 test('a capture keeps the id and the corner and remembers the address', async () => {
   // Given a link at a corner
   const it = link();
   const { id, x, y } = it;
-  const { deps } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const { deps } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   // When the capture runs
   await startCapture(it, 'https://example.com/page', deps);
   // Then the id and corner are untouched, and the url is kept for a re-download
@@ -61,7 +61,7 @@ test('while the job runs the item is marked capturing and the board is told', as
   // Then the item is capturing and one change was emitted before any answer
   assert.equal(it.capturing, true);
   assert.equal(log.emits, 1);
-  release({ path: 'media/Page.html', kind: 'page', type: 'text/html' });
+  release({ path: 'pins/Page.html', kind: 'page', type: 'text/html' });
   await p;
   // And the flag is gone once it is done
   assert.equal(it.capturing, false);
@@ -78,7 +78,7 @@ test('a second capture on the same item while one runs does nothing', async () =
   // Then it is refused, and only one job was ever started
   assert.equal(second, false);
   assert.equal(log.jobArgs.length, 1);
-  release({ path: 'media/Page.html', kind: 'page', type: 'text/html' });
+  release({ path: 'pins/Page.html', kind: 'page', type: 'text/html' });
   await first;
 });
 
@@ -103,19 +103,19 @@ test('a failed capture leaves the link, toasts the host, and warns once', async 
 test('a file reply turns the link into that file type at its create size', async () => {
   // Given a link, and a server that found a PDF at the address
   const it = link('https://example.com/doc');
-  const { deps } = rig(async () => ({ path: 'media/doc.pdf', kind: 'file', type: 'application/pdf' }));
+  const { deps } = rig(async () => ({ path: 'pins/doc.pdf', kind: 'file', type: 'application/pdf' }));
   // When the capture runs
   await startCapture(it, 'https://example.com/doc', deps);
   // Then the item is a pdf item, sized by the pdf type's create
   assert.equal(it.type, 'pdf');
-  assert.equal(it.src, 'media/doc.pdf');
+  assert.equal(it.src, 'pins/doc.pdf');
   assert.deepEqual({ w: it.w, h: it.h }, { w: 612, h: 792 });
 });
 
 test('a file type the registry does not know is a failed capture', async () => {
   // Given a server that reports a content type no item type handles
   const it = link();
-  const { deps, log } = rig(async () => ({ path: 'media/x.xyz', kind: 'file', type: 'chemical/x-pdb' }));
+  const { deps, log } = rig(async () => ({ path: 'pins/x.xyz', kind: 'file', type: 'chemical/x-pdb' }));
   // When the capture runs
   const ok = await startCapture(it, 'https://example.com/x', deps);
   // Then the link stays and the toast names the host
@@ -126,20 +126,20 @@ test('a file type the registry does not know is a failed capture', async () => {
 
 test('a re-download names the item file so the server overwrites it', async () => {
   // Given an html item that already has its file
-  const it = normalizeItem({ type: 'html', src: 'media/Page.html', url: 'https://example.com/page', x: 0, y: 0, w: 960, h: 640, rotation: 0 });
-  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const it = normalizeItem({ type: 'html', src: 'pins/Page.html', url: 'https://example.com/page', x: 0, y: 0, w: 960, h: 640, rotation: 0 });
+  const { deps, log } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   // When the capture runs
   await startCapture(it, 'https://example.com/page', deps);
   // Then the job was asked to write that exact file
   assert.deepEqual(log.jobArgs, [{ url: 'https://example.com/page', opts: { name: 'Page.html', scripts: false } }]);
   // And the item is unchanged in shape
-  assert.equal(it.src, 'media/Page.html');
+  assert.equal(it.src, 'pins/Page.html');
   assert.equal(it.type, 'html');
 });
 
 test('a first capture names no file, so the server picks the name', async () => {
   // Given a link with no file yet
-  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const { deps, log } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   // When the capture runs
   await startCapture(link(), 'https://example.com/page', deps);
   // Then the job was asked with no name
@@ -149,7 +149,7 @@ test('a first capture names no file, so the server picks the name', async () => 
 test('a create that fails still converts, at the type default size', async () => {
   // Given a type whose create throws (a file it cannot read)
   const it = link();
-  const { deps } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const { deps } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   deps.create = async () => { throw new Error('cannot read'); };
   // When the capture runs
   await startCapture(it, 'https://example.com/page', deps);
@@ -167,11 +167,11 @@ test('hostOf is the host of the address, or the string itself', () => {
   assert.equal(hostOf('not a url'), 'not a url');
 });
 
-test('fileOf is the media/ file name, and nothing for a URL src', () => {
+test('fileOf is the pins/ file name, and nothing for a URL src', () => {
   // Given items
   // When the file name is read
-  // Then a media path yields its name and a URL yields none
-  assert.equal(fileOf({ src: 'media/Page.html' }), 'Page.html');
+  // Then a pins path yields its name and a URL yields none
+  assert.equal(fileOf({ src: 'pins/Page.html' }), 'Page.html');
   assert.equal(fileOf({ src: 'https://example.com/page' }), undefined);
   assert.equal(fileOf({ src: '' }), undefined);
 });
@@ -180,7 +180,7 @@ test('a ticked scripts box is sent with the capture and survives the conversion'
   // Given a link whose scripts box was ticked before its capture
   const it = link();
   it.scripts = true;
-  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const { deps, log } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   // When the capture runs
   await startCapture(it, 'https://example.com/page', deps);
   // Then the job was asked to keep scripts, and the html item still carries the tick
@@ -191,7 +191,7 @@ test('a ticked scripts box is sent with the capture and survives the conversion'
 
 test('an unticked scripts box sends no flag', async () => {
   // Given a link with the box unticked (the default: no field at all)
-  const { deps, log } = rig(async () => ({ path: 'media/Page.html', kind: 'page', type: 'text/html' }));
+  const { deps, log } = rig(async () => ({ path: 'pins/Page.html', kind: 'page', type: 'text/html' }));
   // When the capture runs
   await startCapture(link(), 'https://example.com/page', deps);
   // Then the job is told scripts: false, and nothing is written to the item

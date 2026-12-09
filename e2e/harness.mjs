@@ -1,7 +1,7 @@
 // The one place a test's environment is built. Specs never do this themselves.
 //
 // One server binary per RUN over a scratch project, one fresh browser context per TEST.
-// The binary embeds the whole front-end build, so a project is only board.json, media/ and
+// The binary embeds the whole front-end build, so a project is only board.json, pins/ and
 // the fixtures — there is no build/ to copy. A test arranges its own state through
 // seedBoard() before the page loads — nothing it does is visible to another test, and
 // nothing is shared.
@@ -53,14 +53,14 @@ const CAPTURE_BROWSER_ARGS = [
   '--proxy-bypass-list=127.0.0.1;localhost',
 ];
 
-// A project directory: an empty media/ and the fixtures. The app itself is in the binary.
+// A project directory: an empty pins/ and the fixtures. The app itself is in the binary.
 // The caller owns its lifetime. Under this worktree's scratch root, so a killed worker's
 // leftovers are one `just e2e-clean` away.
 export function makeProject() {
   const dir = makeRunDir(scratchRoot(root));
   // The fixtures, served at /fixtures/<name> so a test can fetch one to build a File.
   cpSync(join(root, 'test/fixtures'), join(dir, 'fixtures'), { recursive: true });
-  mkdirSync(join(dir, 'media'), { recursive: true });
+  mkdirSync(join(dir, 'pins'), { recursive: true });
   // Read by the server at each capture job start, so every capture browser is network-isolated.
   writeFileSync(join(dir, 'singlefile.json'), JSON.stringify({ browserArgs: CAPTURE_BROWSER_ARGS }));
   return dir;
@@ -103,7 +103,7 @@ export async function launchBrowser() {
 // The directory is recreated if it is gone. A worker-scoped project's teardown can land
 // between two of the worker's tests under load (seen once in 351: the next test's seedBoard
 // found its dir removed, the three after it found it present), and a seeded board is a
-// complete project on its own — the server creates media/ on demand — so the setup verb
+// complete project on its own — the server creates pins/ on demand — so the setup verb
 // must not be the one thing that fails on a directory it does not own the lifetime of.
 export function seedBoard(dir, tabs, board = {}) {
   // Returns whether the directory had to be brought back, so the caller can restart the

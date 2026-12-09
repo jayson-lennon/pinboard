@@ -6,6 +6,7 @@ license.workspace = true
 description = "The static slice: embedded assets at the root, project files beside them, HTTP Range, and the 204 for a board that does not exist yet."
 
 [dependencies]
+marked-path = { workspace = true }
 pinboard-host = { workspace = true }
 pinboard-assets = { workspace = true }
 axum = { workspace = true }

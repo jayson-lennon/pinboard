@@ -601,10 +601,10 @@ test('clicking the pushpin again unpins the item, and the chip hides once no lon
 });
 
 test('a pinned item shows its chip as soon as the board loads', async ({ page, pinboard }) => {
-  // Given a board whose one item is pinned on disk, with its file in media/
+  // Given a board whose one item is pinned on disk, with its file in pins/
   const RS = readFileSync(new URL('../test/fixtures/two-lines.rs', import.meta.url));
-  writeFileSync(join(pinboard.root, 'media', 'two-lines.rs'), RS);
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'p1', type: 'text', src: 'media/two-lines.rs', x: 200, y: 200, w: 720, h: 540, rotation: 0, pinned: true }] }]);
+  writeFileSync(join(pinboard.root, 'pins', 'two-lines.rs'), RS);
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'p1', type: 'text', src: 'pins/two-lines.rs', x: 200, y: 200, w: 720, h: 540, rotation: 0, pinned: true }] }]);
   // When the board is opened
   await pinboard.openPage();
   // Then the chip is already visible, before any interaction, and its pin reads as in

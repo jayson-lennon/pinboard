@@ -1,5 +1,5 @@
 // Unit tests for the shared item-view helpers: the type label table, UTF-8 decoding, and reading a
-// media file as text. Nothing here touches the DOM; globalThis.fetch is swapped per test and restored.
+// pin file as text. Nothing here touches the DOM; globalThis.fetch is swapped per test and restored.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TYPE_LABEL, decodeText, fetchText, isFileSrc } from './common.js';
@@ -143,7 +143,7 @@ for (const [what, makeServer] of FAILED_READS) {
     const server = makeServer();
 
     // When reading a file through it.
-    const text = await withFetch(server, () => fetchText('media/x.txt'));
+    const text = await withFetch(server, () => fetchText('pins/x.txt'));
 
     // Then the result is null, so the caller can render a placeholder.
     assert.equal(text, null);
@@ -157,7 +157,7 @@ test('fetchText resolves the body as text with a leading byte-order mark strippe
   const server = respond(true, new TextEncoder().encode('\ufeffok').buffer);
 
   // When reading it.
-  const text = await withFetch(server, () => fetchText('media/ok.txt'));
+  const text = await withFetch(server, () => fetchText('pins/ok.txt'));
 
   // Then the BOM is gone.
   assert.equal(text, 'ok');
@@ -172,17 +172,17 @@ test('fetchText percent-encodes each segment of the request URL, keeping the sla
   };
 
   // When reading a file whose segments contain a space and a hash.
-  await withFetch(server, () => fetchText('media/a b/c#d.txt'));
+  await withFetch(server, () => fetchText('pins/a b/c#d.txt'));
 
   // Then only those characters are escaped — the slashes stay, so the path still has two segments.
-  assert.deepEqual(asked, ['media/a%20b/c%23d.txt']);
+  assert.deepEqual(asked, ['pins/a%20b/c%23d.txt']);
 });
 
 // ---------- isFileSrc: a file in the project, not an address ----------
 
-test('isFileSrc accepts a media path because an imported file is referenced by its copy in media/', () => {
+test('isFileSrc accepts a pins path because an imported file is referenced by its copy in pins/', () => {
   // Given the src of an item made from a dropped file.
-  const src = 'media/two-lines.rs';
+  const src = 'pins/two-lines.rs';
 
   // When asking whether it names a file.
   const file = isFileSrc(src);

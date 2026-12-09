@@ -32,7 +32,7 @@ export async function importFiles(files, put = upload) {
     const type = forFile(file);
     if (!type) continue;
     // An upload that fails is reported by the caller (see importOne), so it propagates.
-    // The uploader resolves the `media/` path — or, from the real upload, a reply object
+    // The uploader resolves the `pins/` path — or, from the real upload, a reply object
     // carrying the frame rate and the thumbnail sheet's state beside it. A bare string is a
     // path with nothing extra (a test's fake, or any uploader that knows only the path).
     const reply = await put(file);
@@ -95,7 +95,7 @@ export function activate(host) {
     host.emit('change');
   }
 
-  // Place a file that is ALREADY in media/ (its `media/` path) as a new item at the viewport
+  // Place a file that is ALREADY in pins/ (its `pins/` path) as a new item at the viewport
   // Run one download under the importing indicator: counted from before the first byte
   // until the await settles, released in finally, so a failed fetch never leaks a count.
   // The failure message is the caller's — each paste branch says what it could not fetch.
@@ -200,10 +200,10 @@ export function activate(host) {
   // The chip row's re-download button calls this with the item: a capture from its remembered
   // address that overwrites its file. A cell, so the board never imports this slice.
   host.registerCell('capture', (item) => (item?.url ? capture(item, item.url) : Promise.resolve(false)));
-  // Where a video's thumbnail sheet stands, by media path — the one door a view has to the
+  // Where a video's thumbnail sheet stands, by pins path — the one door a view has to the
   // sheet. It resolves the sheet's geometry once rendered, or null when there is none.
   host.registerCell('strip', (src) => lookupStrip(src));
-  // Where a video's subtitles stand, by media path — the one door a view has to the sidecar.
+  // Where a video's subtitles stand, by pins path — the one door a view has to the sidecar.
   // The first ask is what starts the extraction of an embedded track, so there is no button:
   // a view asks at mount. Resolves { status, path } once the sidecar is there, or null.
   host.registerCell('subs', (src) => lookupSubs(src));

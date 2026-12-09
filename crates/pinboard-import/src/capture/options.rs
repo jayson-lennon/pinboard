@@ -55,7 +55,7 @@ pub fn default_capture() -> serde_json::Map<String, Value> {
 /// console; read at job start, so a dropped-in file needs no restart.
 pub fn load_capture_options(project: &Project) -> (serde_json::Map<String, Value>, Option<String>) {
     let mut opts = default_capture();
-    let path = project.root().join("singlefile.json");
+    let path = project.singlefile_config();
     let Ok(text) = std::fs::read_to_string(&path) else {
         return (opts, None);
     };
