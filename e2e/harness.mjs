@@ -118,6 +118,8 @@ export function seedBoard(dir, tabs, board = {}) {
       // A seeded time limit is written only when given, exactly as the app writes it.
       ...(t.limitMinutes != null ? { limitMinutes: t.limitMinutes } : {}),
       items: t.items || [], strokes: t.strokes || [],
+      // Written only when seeded, exactly as the app writes it.
+      ...(t.connections && t.connections.length ? { connections: t.connections } : {}),
     })),
   };
   writeFileSync(join(dir, 'board.json'), JSON.stringify(full));

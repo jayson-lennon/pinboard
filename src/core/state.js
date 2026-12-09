@@ -9,9 +9,17 @@
 //   theme: '<id of a theme file in build/themes/>' (default 'sonokai'; older boards may say
 //          'dark' or 'light', which resolve to the renamed themes),
 //   mode: 'light' | 'dark' | 'system' (default 'system' — follows the OS),
+//   connectionsAbove: <bool, optional; written only when true> — connections paint above
+//              strokes instead of below items,
 //   currentTab: <index into tabs>,
-//   tabs: [ { id, name, limitMinutes (optional; written only when not 5), camera: {x, y, scale}, items: [Item], strokes: [Stroke] } ]
+//   tabs: [ { id, name, limitMinutes (optional; written only when not 5), camera: {x, y, scale}, items: [Item], strokes: [Stroke], connections: [Connection] (optional; written only when non-empty) } ]
 // }
+// Connection: { id, from: <item id>, to: <item id>, arrow (optional: 'from'|'to'|'both';
+//   absent = none), color (optional; absent = the active theme's accent),
+//   width (optional; absent = DEFAULT_CONNECTION_WIDTH) }
+//   A connection stores no geometry: its endpoints are always the two items' centres, so a
+//   move, resize or rotate of either item moves the line with no stale value. A connection
+//   whose endpoints are not both on its own tab is dropped at load.
 // Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a media/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
 //         text/color/fontSize/font/bold/italic (note: the note IS its content — no file; src is '') ,
@@ -50,6 +58,13 @@ export const THEME_MODES = ['light', 'dark', 'system'];
 export const DEFAULT_THEME = 'sonokai'; // the default dark theme's id (themes/sonokai.css)
 export const DEFAULT_MODE = 'system';
 export const STROKE_TOOLS = ['freehand', 'line', 'arrow', 'rect', 'ellipse'];
+// A connection's arrowhead: none, at the from end, at the to end, or both. Order is the
+// dropdown's order. The on-disk field is absent for 'none' (the default), so a plain
+// connection writes no arrow key.
+export const CONNECTION_ARROWS = ['none', 'from', 'to', 'both'];
+export const DEFAULT_CONNECTION_WIDTH = 3;
+export const CONNECTION_WIDTH_MIN = 1;
+export const CONNECTION_WIDTH_MAX = 24;
 export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 32;
 
@@ -84,11 +99,11 @@ export function clampLimit(v) {
 }
 
 export function makeTab(name = 'Tab') {
-  return { id: uid('tab'), name, limitMinutes: DEFAULT_LIMIT_MIN, camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] };
+  return { id: uid('tab'), name, limitMinutes: DEFAULT_LIMIT_MIN, camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [], connections: [] };
 }
 
 export function emptyBoard(railSide = 'right') {
-  return { version: SCHEMA_VERSION, railSide: railSide === 'left' ? 'left' : 'right', railWidth: DEFAULT_RAIL_WIDTH, theme: DEFAULT_THEME, mode: DEFAULT_MODE, currentTab: 0, tabs: [makeTab('Tab 1')] };
+  return { version: SCHEMA_VERSION, railSide: railSide === 'left' ? 'left' : 'right', railWidth: DEFAULT_RAIL_WIDTH, theme: DEFAULT_THEME, mode: DEFAULT_MODE, connectionsAbove: false, currentTab: 0, tabs: [makeTab('Tab 1')] };
 }
 
 function num(v, fallback) {
@@ -204,6 +219,40 @@ export function normalizeStroke(s) {
   };
 }
 
+// A connection between two items, as stored. No geometry: the endpoints are the items'
+// centres, solved at draw time. Junk fields fall back to their defaults and a connection
+// that does not name two ids is dropped by normalize (it cannot be drawn without both).
+// `arrow`/`color`/`width` are written only when they differ from the default, so a plain
+// connection stays short on disk.
+export function normalizeConnection(c) {
+  if (!c || typeof c !== 'object') return null;
+  const from = typeof c.from === 'string' && c.from ? c.from : null;
+  const to = typeof c.to === 'string' && c.to ? c.to : null;
+  if (!from || !to || from === to) return null;
+  const color = typeof c.color === 'string' && /^#[0-9a-f]{6}$/i.test(c.color) ? c.color.toLowerCase() : null;
+  const n = {
+    id: typeof c.id === 'string' && c.id ? c.id : uid('cn'),
+    from,
+    to,
+    arrow: CONNECTION_ARROWS.includes(c.arrow) && c.arrow !== 'none' ? c.arrow : null,
+    color,
+    width: Number.isFinite(Number(c.width)) ? Math.min(CONNECTION_WIDTH_MAX, Math.max(CONNECTION_WIDTH_MIN, Number(c.width))) : DEFAULT_CONNECTION_WIDTH,
+  };
+  return n;
+}
+
+// The on-disk form, keys in the on-disk order, defaults omitted.
+export function serializeConnection(c) {
+  return {
+    id: c.id,
+    from: c.from,
+    to: c.to,
+    ...(c.arrow ? { arrow: c.arrow } : {}),
+    ...(c.color ? { color: c.color } : {}),
+    ...(c.width !== DEFAULT_CONNECTION_WIDTH ? { width: c.width } : {}),
+  };
+}
+
 // Loads a board from disk (or anything) into a well-formed object. Missing or
 // malformed fields fall back to defaults so one bad file never blocks the app.
 export function normalize(raw) {
@@ -220,21 +269,35 @@ export function normalize(raw) {
     // falls back at apply time.
     theme: typeof b.theme === 'string' && b.theme ? b.theme : DEFAULT_THEME,
     mode: THEME_MODES.includes(b.mode) ? b.mode : DEFAULT_MODE,
+    // Optional (added inside v3): a missing or junk value loads below items.
+    connectionsAbove: b.connectionsAbove === true,
     currentTab: 0,
-    tabs: tabs.map((t) => ({
-      id: (t && typeof t.id === 'string' && t.id) || uid('tab'),
-      name: (t && typeof t.name === 'string' && t.name) || 'Tab',
-      // Optional (added inside v3): a missing or junk limit loads the default. Only a finite
-      // number counts — a string is junk, as with the other strictly-read fields.
-      limitMinutes: clampLimit(t?.limitMinutes),
-      camera: {
-        x: num(t?.camera?.x, 0),
-        y: num(t.camera?.y, 0),
-        scale: clampScale(t?.camera?.scale ?? 1),
-      },
-      items: Array.isArray(t?.items) ? t.items.map(normalizeItem).filter(Boolean) : [],
-      strokes: Array.isArray(t?.strokes) ? t.strokes.map(normalizeStroke).filter(Boolean) : [],
-    })),
+    tabs: tabs.map((t) => {
+      const items = Array.isArray(t?.items) ? t.items.map(normalizeItem).filter(Boolean) : [];
+      const strokes = Array.isArray(t?.strokes) ? t.strokes.map(normalizeStroke).filter(Boolean) : [];
+      // A connection names two items on its own tab; one that does not is dropped, so the
+      // invariant (no stored connection points at an absent item) holds the moment a board
+      // is read. Both endpoints must be distinct ids that exist here.
+      const ids = new Set(items.map((i) => i.id));
+      const connections = Array.isArray(t?.connections)
+        ? t.connections.map(normalizeConnection).filter((c) => c && ids.has(c.from) && ids.has(c.to))
+        : [];
+      return {
+        id: (t && typeof t.id === 'string' && t.id) || uid('tab'),
+        name: (t && typeof t.name === 'string' && t.name) || 'Tab',
+        // Optional (added inside v3): a missing or junk limit loads the default. Only a finite
+        // number counts — a string is junk, as with the other strictly-read fields.
+        limitMinutes: clampLimit(t?.limitMinutes),
+        camera: {
+          x: num(t?.camera?.x, 0),
+          y: num(t.camera?.y, 0),
+          scale: clampScale(t?.camera?.scale ?? 1),
+        },
+        items,
+        strokes,
+        connections,
+      };
+    }),
   };
   const ct = Number(b.currentTab);
   out.currentTab = Number.isInteger(ct) && ct >= 0 && ct < out.tabs.length ? ct : 0;
@@ -275,6 +338,9 @@ export function serialize(board) {
     railWidth: board.railWidth,
     theme: board.theme,
     mode: board.mode,
+    // Written only when true, like `pinned`: a board saved before the field existed stays
+    // byte-identical.
+    ...(board.connectionsAbove ? { connectionsAbove: true } : {}),
     currentTab: board.currentTab,
     tabs: board.tabs.map((t) => ({
       id: t.id,
@@ -297,6 +363,9 @@ export function serialize(board) {
         };
       }),
       strokes: t.strokes.map((s) => ({ id: s.id, tool: s.tool, color: s.color, width: s.width, points: s.points })),
+      // Written only when the tab holds any: a board with no connections must stay
+      // byte-identical to one saved before the field existed.
+      ...(t.connections && t.connections.length ? { connections: t.connections.map(serializeConnection) } : {}),
     })),
   });
 }

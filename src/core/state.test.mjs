@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   History, ITEM_TYPES, Store, clampScale, emptyBoard, makeTab, normalize, normalizeItem, normalizeStroke,
   normalizeHighlight, serialize, prettyJson, SCHEMA_VERSION, DEFAULT_THEME, DEFAULT_MODE, THEME_MODES, STROKE_TOOLS,
+  normalizeConnection, CONNECTION_ARROWS, DEFAULT_CONNECTION_WIDTH,
   MIN_SCALE, MAX_SCALE,
   DEFAULT_RAIL_WIDTH, MIN_RAIL_WIDTH, MAX_RAIL_WIDTH, clampRailWidth,
   DEFAULT_LIMIT_MIN, MIN_LIMIT_MIN, MAX_LIMIT_MIN, clampLimit,
@@ -1826,4 +1827,119 @@ test('a text item with a negative width clamps to the minimum', () => {
 
   // Then the width is 1.
   assert.equal(t.w, 1);
+});
+
+// ---------- connections ----------
+
+// A board with one item of each given id on its first tab, normalised so it can be written.
+const twoItems = () => {
+  const b = normalize(emptyBoard());
+  b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'text', src: '', w: 100, h: 100 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'text', src: '', w: 100, h: 100 }));
+  return b;
+};
+
+test('normalize drops a connection whose endpoints are not both on the tab', () => {
+  // Given a board naming a connection to an item that does not exist.
+  const b = twoItems();
+  b.tabs[0].connections = [{ id: 'c', from: 'a', to: 'ghost' }];
+
+  // When it is normalised.
+  const out = normalize(JSON.parse(serialize(b)));
+
+  // Then the connection is gone.
+  assert.deepEqual(out.tabs[0].connections, []);
+});
+
+test('normalize keeps a connection whose endpoints are both on the tab', () => {
+  // Given a board naming a connection between two real items.
+  const b = twoItems();
+  b.tabs[0].connections = [{ id: 'c', from: 'a', to: 'b' }];
+
+  // When it round-trips through disk.
+  const out = normalize(JSON.parse(serialize(b)));
+
+  // Then the connection is there, with its arrow defaulting to none.
+  assert.equal(out.tabs[0].connections.length, 1);
+  assert.equal(out.tabs[0].connections[0].arrow, null);
+});
+
+test('serialize writes no connections key for a tab that holds none', () => {
+  // Given a board with no connections.
+  const b = twoItems();
+
+  // When writing the tab to disk.
+  const keys = Object.keys(JSON.parse(serialize(b)).tabs[0]);
+
+  // Then there is no connections key.
+  assert.ok(!keys.includes('connections'));
+});
+
+test('serialize writes no arrow key for a plain connection, and one for an arrow', () => {
+  // Given two connections, one plain and one with an arrow.
+  const b = twoItems();
+  b.tabs[0].connections = [
+    { id: 'c1', from: 'a', to: 'b', arrow: null, color: null, width: 3 },
+    { id: 'c2', from: 'a', to: 'b', arrow: 'to', color: null, width: 3 },
+  ];
+
+  // When they are written to disk.
+  const [plain, arrow] = JSON.parse(serialize(b)).tabs[0].connections;
+
+  // Then the plain one has only the four base keys and the arrowed one carries its arrow.
+  assert.deepEqual(Object.keys(plain), ['id', 'from', 'to']);
+  assert.equal(arrow.arrow, 'to');
+});
+
+test('serialize writes connectionsAbove only when it is true', () => {
+  // Given a board with the flag off, then on.
+  const b = twoItems();
+  b.connectionsAbove = false;
+  const off = JSON.parse(serialize(b));
+  b.connectionsAbove = true;
+  const on = JSON.parse(serialize(b));
+
+  // When both are read back from disk.
+  // Then the key is absent when off and true when on.
+  assert.ok(!('connectionsAbove' in off));
+  assert.equal(on.connectionsAbove, true);
+});
+
+test('a board with connections is a fixed point across a load-and-save cycle', () => {
+  // Given a board holding a connection with every optional field set.
+  const b = twoItems();
+  b.tabs[0].connections = [{ id: 'c', from: 'a', to: 'b', arrow: 'both', color: '#00ff00', width: 7 }];
+
+  // When it is loaded and saved twice.
+  const once = normalize(JSON.parse(serialize(b)));
+  const twice = normalize(JSON.parse(serialize(once)));
+
+  // Then the second cycle changes nothing.
+  assert.deepEqual(twice, once);
+  assert.deepEqual(once.tabs[0].connections[0], { id: 'c', from: 'a', to: 'b', arrow: 'both', color: '#00ff00', width: 7 });
+});
+
+test('normalizeConnection drops a connection whose two ids are the same', () => {
+  // Given a self-referential connection.
+  // When it is normalised.
+  // Then it is null.
+  assert.equal(normalizeConnection({ id: 'c', from: 'a', to: 'a' }), null);
+});
+
+test('normalizeConnection repairs a junk arrow and clamps a junk width', () => {
+  // Given a connection with an unknown arrow and an out-of-range width.
+  // When it is normalised.
+  const c = normalizeConnection({ id: 'c', from: 'a', to: 'b', arrow: 'sideways', width: 999 });
+
+  // Then the arrow falls back to none and the width to the maximum.
+  assert.equal(c.arrow, null);
+  assert.equal(c.width, 24);
+});
+
+test('the connection arrow list is none, from, to, both', () => {
+  // Given the arrow list.
+  // When it is read.
+  // Then it is the four the dropdown shows.
+  assert.deepEqual(CONNECTION_ARROWS, ['none', 'from', 'to', 'both']);
+  assert.equal(DEFAULT_CONNECTION_WIDTH, 3);
 });

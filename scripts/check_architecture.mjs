@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(root, 'src');
-const SLICES = ['app', 'core', 'shell', 'board', 'draw', 'laser', 'import', 'themes', 'items'];
+const SLICES = ['app', 'core', 'shell', 'board', 'draw', 'connections', 'laser', 'import', 'themes', 'items'];
 const SHARED_ITEMS = ['common.js', 'docframe.js', 'lang.js', 'index.js', 'volume.js'];
 
 function walk(dir, out = []) {

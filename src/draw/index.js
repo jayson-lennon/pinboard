@@ -13,7 +13,7 @@
 import Konva from 'konva';
 import { uid } from '../core/ids.js';
 import { CONFIG } from '../core/keys.js';
-import { TOOLS, constrain, tooSmall, strokeHitSegment, isDrawingTool } from './tools.js';
+import { TOOLS, constrain, tooSmall, strokeHitSegment, isDrawingTool, modeFor } from './tools.js';
 import { bindBindings } from './keys.js';
 import { nodeFor, updateNode } from './strokes.js';
 import { mountToolbar } from './toolbar.js';
@@ -95,7 +95,9 @@ export class DrawLayer {
     // already removed get their one undo entry rather than vanishing with no record.
     if (tool !== 'eraser') this.endSweep();
     const interacted = !!this.host.cell('interacted')?.get();
-    this.host.setMode(active ? 'DRAW' : (interacted ? 'INTERACT' : 'BOARD'), active ? tool : null);
+    // modeFor owns the mapping (DRAW for a drawing tool, CONNECT for the connect tool, else
+    // INTERACT/BOARD). Only a tool that owns the stage names itself to setMode.
+    this.host.setMode(modeFor(tool, interacted), tool === 'select' ? null : tool);
     document.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   }
 
@@ -230,6 +232,9 @@ export class DrawLayer {
 
 export function activate(host) {
   const draw = new DrawLayer(host);
+  // The tool switch, published for the connections slice's own Connect button: a slice never
+  // reaches into another, so the button asks the host for the switch.
+  host.registerCell('setTool', (name) => draw.setTool(name));
   // The board publishes its camera as a live { x, y, scale } object; the draw slice reads it.
   host.attachBindings(bindBindings((name) => draw.setTool(name)));
   host.registerSlot('draw', (toolbar) => mountToolbar(toolbar, TOOLS, {
