@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-08 v0.7.0
+
 - Scripts now work correctly when capturing an HTML page.
 - HTML page capture now captures elements hidden by breakpoints.
 - Add connectors between items.
