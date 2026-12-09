@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-09 v0.8.0
+
 - The project's file folder is now `pins/`, not `media/`.
 - The server carries paths in typed `marked-path` values, so a separator bug cannot reach a stored `src`.
 
