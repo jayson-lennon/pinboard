@@ -4,6 +4,8 @@
 // Every tool the draw slice offers. `key` is its binding; `select` is the no-tool.
 // The toolbar buttons and the key bindings are both generated from this table, so a new tool
 // is one entry here plus its node builder in strokes.js.
+export const CONNECT_TOOL = 'connect';
+
 export const TOOLS = [
   { name: 'select', key: 'v', label: 'Select' },
   { name: 'freehand', key: 'p', label: 'Pen' },
@@ -12,10 +14,24 @@ export const TOOLS = [
   { name: 'rect', key: 'r', label: 'Rect' },
   { name: 'ellipse', key: 'o', label: 'Ellipse' },
   { name: 'eraser', key: 'e', label: 'Eraser' },
+  // The connect tool: no stroke, but it takes the tool slot so a key switch lands in it and
+  // the board follows. Its button is the connections slice's (the draw toolbar skips it).
+  { name: CONNECT_TOOL, key: 'c', label: 'Connect', toolbar: false },
 ];
 
 export const toolByName = (name) => TOOLS.find((t) => t.name === name) || null;
-export const isDrawingTool = (name) => name !== 'select';
+// A tool that takes the drawing stage and authors a stroke. `select` and the connect tool do
+// not: the stage must not intercept their pointer events, which belong to the items.
+export const isDrawingTool = (name) => name !== 'select' && name !== CONNECT_TOOL;
+
+// The page mode a tool switch lands in. A drawing tool owns DRAW and names itself; the
+// connect tool owns CONNECT and names itself (the board follows it); select returns to
+// INTERACT or BOARD from the board's interacted cell.
+export function modeFor(tool, interacted) {
+  if (tool === CONNECT_TOOL) return 'CONNECT';
+  if (isDrawingTool(tool)) return 'DRAW';
+  return interacted ? 'INTERACT' : 'BOARD';
+}
 
 // Shift constrains a two-point stroke: straight lines (0/45/90), squares, circles.
 // Returns the constrained points; the stroke is not mutated.

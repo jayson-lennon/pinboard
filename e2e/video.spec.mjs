@@ -2,7 +2,8 @@
 // playback that stops AT the end mark without rewinding, the toolbar below the item, and the
 // marks persisting. Every test drops its own video.
 import { test, expect, waitForSavedBoard } from './fixture.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds.mp4', import.meta.url)) };
@@ -50,6 +51,11 @@ async function dropVideo(page, pinboard, file = VIDEO) {
 async function dropInteractedVideo(page, pinboard) {
   const { dropFiles, interactItem } = await import('./fixture.mjs');
   pinboard.seedBoard([{ name: 'T' }]);
+  // The worker's project is shared by every test it runs, so a subtitle sidecar a sibling
+  // spec wrote beside this file name (video-subs.spec drops and seeds them) is still on disk.
+  // This suite is about a video with no captions, so clear them first, or the toolbar's CC
+  // button would appear depending on which spec ran before it on this worker.
+  clearSidecars(pinboard, VIDEO.name);
   await pinboard.openPage();
   await dropFiles(page, [VIDEO], { x: 200, y: 150 });
   await page.waitForSelector('video', { timeout: 10000 });
@@ -57,6 +63,13 @@ async function dropInteractedVideo(page, pinboard) {
   const id = (await model(page)).id;
   await interactItem(page, id);
   return id;
+}
+
+// Remove any subtitle sidecar the shared project dir holds for a video name, so a suite
+// that expects "no captions" is not at the mercy of what an earlier spec on this worker wrote.
+function clearSidecars(pinboard, videoName) {
+  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
+  for (const ext of ['srt', 'vtt']) rmSync(join(pinboard.root, 'media', `${videoName}.${ext}`), { force: true });
 }
 
 // Start playback and wait until the element is actually playing. The play() promise is NOT

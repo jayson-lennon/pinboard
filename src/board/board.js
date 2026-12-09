@@ -124,7 +124,11 @@ export class Board {
   setTool(tool) {
     this.tool = tool;
     this.dom.dataset.tool = tool;
+    // A tool that is not select clears the item selection (so a draw/connect gesture never
+    // acts on items). The connect tool also drops any selected connection, so its press
+    // always starts a fresh link; the connections slice is told through the host.
     if (tool !== 'select') this.clearSelection();
+    if (tool !== 'select') this.host.cell('connections')?.select(null);
   }
 
   // The active theme changed. Doc frames (text / markdown) carry their own stylesheet built
@@ -1036,6 +1040,9 @@ export class Board {
   onPointerTrack(e) {
     this.trackPointer(e);
     this.resolveHoverInteract();
+    // The connections slice's bar shows while the interact modifier is held over a line
+    // (its own Alt rule, keyed to the same modifier). It reads the modifier from the event.
+    this.host.cell('connections')?.updateHover(e);
   }
 
   onItemEnter(e, item) {
@@ -1118,6 +1125,14 @@ export class Board {
 
   // ---------- pointer: items ----------
   onItemPointerDown(e, item) {
+    // The connect tool: a press on an item starts a link (the connections slice records the
+    // item and the release decides). It neither selects nor drags, and it stops the press so
+    // the board's own pointerdown does not pan under it.
+    if (this.tool === 'connect' && e.button === 0) {
+      e.stopPropagation();
+      this.host.cell('connections')?.pointerDown(e, item);
+      return;
+    }
     if (this.tool !== 'select' || e.button !== 0) return;   // middle/right → board pan
     // Let the two Alt rules run with THIS press's position before deciding anything: under a
     // held Alt the item the press is on is interacted — by the hover if the pointer moved
@@ -1137,6 +1152,9 @@ export class Board {
     // variant check: sticky and Alt-hover behave the same.
     if (this.isInteract(item)) return;
     e.stopPropagation();
+    // Pressing an item ends any selected connection: the two selections do not fight for
+    // Delete — the most recent press wins.
+    this.host.cell('connections')?.select(null);
     const id = item.id;
     // The item was not interacted at press time, so this is a board press: it selects for
     // moving and may start a drag. A plain click is not an interact gesture, so whatever is
@@ -1268,6 +1286,9 @@ export class Board {
     }
     this.styleWrapper(this.wrapperFor(it), it, this.store.tab.items.indexOf(it));
     this.renderSelection();
+    // The item geometry changed mid-drag; connections attached to it must follow live (the
+    // model does not emit 'change' until the drag ends).
+    this.host.cell('connections')?.refresh();
     // Keep the content crisp while a resize is in progress (not only at pointer-up).
     // Throttle to one re-render per frame: PDF/video re-renders are not free.
     if (p.handle && !isRotate(p.handle)) this.resizeRenderFrame(p.item);
@@ -1346,14 +1367,26 @@ export class Board {
       return;
     }
     if (e.button !== 0) return;
-    if (this.tool !== 'select') return;
+    // Select and connect both pan from empty board; a drawing tool takes the stage (handled
+    // by the draw slice) and never reaches here.
+    if (this.tool !== 'select' && this.tool !== 'connect') return;
     // A press inside an interacted item belongs to the item's content, not the board —
     // whether it is interacted persistently (double-click) or because the modifier is
     // held over it (Alt). The wrapper's own pointerdown returns early for interacted
     // items WITHOUT stopping propagation, so the event still reaches here; exit
     // INTERACT / start a pan only when the press is genuinely on empty board.
     if (e.target.closest?.('.item.interact')) return;
+    // A press on a connection's drawn line (with the select tool) selects it — and starts
+    // no pan, so a click on a line never nudges the camera. Item boxes win: pressing an item
+    // reaches the wrapper, not here, so this only sees truly empty board.
+    if (this.tool === 'select') {
+      const connections = this.host.cell('connections');
+      const id = connections?.lineUnderScreen({ x: e.clientX, y: e.clientY }, e);
+      if (id) { connections.select(id); return; }
+    }
     // Empty board click: clear selection, spotlight, and every interact — sticky included.
+    // A selected connection goes too, so Delete never acts on a line the user clicked away from.
+    this.host.cell('connections')?.select(null);
     this.clearInteract();
     this.clearSelection();
     this.host.setMode('BOARD');
@@ -1520,7 +1553,16 @@ export class Board {
   }
 
   add(item) { const r = ops.add(this.store, item); this.setSelection(new Set([r.id])); this.host.emit('change'); return r; }
-  deleteSelected() { ops.remove(this.store, this.selected); this.clearInteract(); this.clearSelection(); this.host.emit('change'); }
+  // Delete removes the selected connection if one is selected, else the selected items. One
+  // key binding (the board's) serves both: a selected line never becomes unreachable to
+  // Delete. The connections slice asks the store and returns whether it took the key.
+  deleteSelected() {
+    if (this.host.cell('connections')?.deleteSelected()) return;
+    ops.remove(this.store, this.selected);
+    this.clearInteract();
+    this.clearSelection();
+    this.host.emit('change');
+  }
   duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.setSelection(new Set(copies.map((c) => c.id))); this.host.emit('change'); }
   nudge(dx, dy) { ops.nudge(this.store, this.selected, dx, dy); this.host.emit('change'); }
   reorder(dir) { ops.reorder(this.store, [...this.selected][0], dir); this.host.emit('change'); }

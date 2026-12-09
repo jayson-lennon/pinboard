@@ -53,9 +53,11 @@ export function activate(host) {
     board.grid.redraw();
   });
 
-  // Keys reach the board so Alt-hold is tracked without pointer movement.
-  document.addEventListener('keydown', (e) => board.syncModifier(e));
-  document.addEventListener('keyup', (e) => board.syncModifier(e));
+  // Keys reach the board so Alt-hold is tracked without pointer movement. The connections
+  // slice's line-hover bar is keyed to the same modifier, so it is told on the same events
+  // (the pointer has not moved, but the hold state has).
+  document.addEventListener('keydown', (e) => { board.syncModifier(e); host.cell('connections')?.updateHover(e); });
+  document.addEventListener('keyup', (e) => { board.syncModifier(e); host.cell('connections')?.updateHover(e); });
   // Alt released while another window has focus never delivers its keyup: without this
   // every command bar would stay lit until the next key event.
   window.addEventListener('blur', () => board.clearModifier());

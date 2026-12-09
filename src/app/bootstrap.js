@@ -10,6 +10,7 @@ import * as shell from '../shell/index.js';
 import * as board from '../board/index.js';
 import * as draw from '../draw/index.js';
 import * as laser from '../laser/index.js';
+import * as connections from '../connections/index.js';
 import * as importer from '../import/index.js';
 import { CONFIG } from '../core/keys.js';
 
@@ -56,6 +57,11 @@ export async function activateAll(host) {
   //    already attached (step 4), so the first tool switch reaches it.
   const drawHandle = draw.activate(host);
 
+  // 5b. Connections read the camera, the tool (through draw's 'setTool' cell) and the board's
+  //     selection API, so they activate after both. Their SVG overlay and the Connect tool's
+  //     button are their own.
+  const connectionsHandle = connections.activate(host);
+
   // 6. The laser is a view-only overlay that depends on no cell: it watches the DOM for
   //    iframe items and reads the store only for the 'tab' event. It registers its toolbar
   //    slot here so the shell's render() (below) mounts it after draw's.
@@ -71,5 +77,5 @@ export async function activateAll(host) {
   // name both slices.
   laserHandle.attachUi(shellHandles.toolbar.handle('laser'));
 
-  return { shell: shellHandles, board: boardHandle, draw: drawHandle, laser: laserHandle, import: importHandles, heartbeat };
+  return { shell: shellHandles, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, heartbeat };
 }

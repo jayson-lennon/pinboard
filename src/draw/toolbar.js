@@ -14,7 +14,9 @@ function sep() {
 // Builds the controls into `toolbar` and returns handles to mark the active swatch/width.
 export function mountToolbar(toolbar, tools, { onTool, onColor, onWidth }) {
   const frag = document.createDocumentFragment();
-  for (const t of tools) {
+  // A tool with `toolbar: false` has its button elsewhere (the connect tool's is the
+  // connections slice's), so only its key binding is generated from TOOLS.
+  for (const t of tools.filter((x) => x.toolbar !== false)) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'tool-btn';

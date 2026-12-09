@@ -1,0 +1,89 @@
+/* // The connections slice: the SVG overlay, the drawn lines, and the floating bar. */
+
+/* ---------- the overlay ----------
+   A layer of its own: #item-layer is wiped by the board's teardown, #draw-layer is a Konva
+   stage that destroyChildren()s on every rebuild, so neither can host this SVG. Full-window,
+   pointer-events: none — panning and item presses must reach the board exactly as before. The
+   camera is applied to the inner <g> (see overlay.js), not to this element. */
+.connection-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  /* Two saved z-bands. Below items is the default (a dense graph must not cover the
+     documents it relates); above strokes is the recording mode. #item-layer is z 1, the
+     grid canvas z 0 and #draw-layer z 5. The SVG is appended after the grid, so z 0 keeps
+     it above the grid and below items; z 6 puts it above strokes. */
+  z-index: 0;
+}
+
+.connection-layer.connection-above { z-index: 6; }
+
+.connection .connection-line {
+  fill: none;
+}
+
+/* The interactive line's emphasis: a selected or Alt-hovered line is a touch bolder. The
+   stroke colour and width are the model's, set inline; this only brightens the hairline. */
+.connection-active .connection-line {
+  filter: drop-shadow(0 0 2px var(--accent));
+}
+
+/* ---------- the floating bar ----------
+   #floating is a zero-size anchor at z 22; children are position: fixed and place themselves
+   (placeBar sets left/top in screen px). The wrapper takes no pointer events; only its own
+   controls do, so the bar never blocks the board between its controls. */
+.connection-bar {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px var(--shadow);
+  color: var(--fg);
+  font: 12px var(--font);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.connection-bar[hidden] { display: none; }
+.connection-bar > * { pointer-events: auto; }
+
+.connection-arrow-select,
+.connection-color,
+.connection-color-reset,
+.connection-width {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel-2);
+  color: var(--fg);
+  font: 12px var(--font);
+}
+
+.connection-arrow-select { height: 22px; padding: 0 4px; cursor: pointer; }
+
+.connection-color {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  cursor: pointer;
+  /* A default (accent) connection shows an outlined swatch; a picked colour fills it. */
+}
+.connection-color.default { opacity: 0.85; }
+
+.connection-color-reset {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  cursor: pointer;
+  line-height: 20px;
+}
+.connection-color-reset:hover { background: var(--border); }
+
+.connection-width { width: 90px; height: 22px; cursor: pointer; padding: 0 4px; }
+
+/* The Connect tool's button shares the shell's .tool-btn look (owned by the shell); this
+   slice styles nothing of the shell's class. */

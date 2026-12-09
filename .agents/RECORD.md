@@ -127,7 +127,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The app discovers new themes without a rebuild or a restart. BECAUSE: on an installed binary there is no `build/themes/` to drop into.
 - (ui) Code and markdown item colours follow the active theme's own `palette.json`, and prose accents are derived from the palette. BECAUSE: the user wants a theme to be fully described by its folder, with nothing hard-coded and nothing outside it consulted.
 - (ui) A theme without a `palette.json` falls back to the mode's default palette. BECAUSE: a theme that only restyles chrome should still load, so the palette is optional rather than required.
-- (arch) The front end is vertical slices under `src/`: `app`, `core`, `shell`, `board`, `draw`, `import`, `themes`, `items`. BECAUSE: a slice is the unit one agent can change without touching another's files.
 - (arch) Each slice owns its state, view, key rows, styles, and tests, and contributes them through one `activate`. BECAUSE: a slice that scattered its contributions would collide on every merge the way a shared file did.
 - (arch) Each slice's `activate` is called only from `app`'s boot list. BECAUSE: one boot list is the one place the activation order can be read.
 - (arch) A slice never imports another slice. BECAUSE: an import between slices is a merge collision waiting to happen, and `scripts/check_architecture.mjs` fails the build on one.
@@ -381,3 +380,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) A page capture's classic inline script bodies are unescaped before the file is written, except `<\/script`. BECAUSE: SingleFile escapes every `</`, and `/</g` closing a regex yields an unmatched parenthesis.
 - (server) The capture repair leaves module, JSON, and external script bodies byte-identical. BECAUSE: SingleFile escapes only classic bodies, so unescaping the rest corrupts an author's literal `<\/`.
 - (server) A capture keeps hidden elements (`removeHiddenElements: false`). BECAUSE: a mobile control hidden by a width media query at the capture viewport is otherwise stripped as `sf-hidden` and can never appear in a narrow item.
+
+- (connections) A connection is stored on the tab as two item ids, and its endpoints are those items' centres. BECAUSE: an endpoint that is recomputed from the items cannot go stale when either one moves.
+- (connections) Connections paint below items, with one saved board-wide key toggling them above strokes. BECAUSE: a dense graph must not cover the documents it relates, and a recording may need the opposite.
+- (connections) A connection's bar shows while the pointer is over its line with the interact modifier held, or while the line is selected. BECAUSE: the bar is interact chrome, keyed to the same modifier as every item's.
+- (connections) A connection is made by the Connect tool: a press on one item and a release on another. BECAUSE: a press-and-release across two items is the gesture a graph is drawn with, and needs no selection first.
+- (connections) Deleting an item removes its connections in the same undo entry. BECAUSE: a line to nothing must not survive the item it names, and one undo must reverse the whole gesture.

@@ -372,3 +372,21 @@ test('an item converted in place after add is undone and redone as the captured 
   assert.equal(s.tab.items[0].x, 120);
   assert.equal(s.tab.items[0].y, 80);
 });
+
+// ---------- remove: connections go with their items ----------
+
+test('deleting an item takes its connections in the same undo entry', () => {
+  // Given two items and a connection between them.
+  const s = storeWith(item('a'), item('b'));
+  s.tab.connections.push({ id: 'c', from: 'a', to: 'b', arrow: null, color: null, width: 3 });
+
+  // When item a is deleted and then undone.
+  ops.remove(s, new Set(['a']));
+  const afterDelete = s.tab.connections.length;
+  s.history.undo();
+
+  // Then the connection went with the item, and one undo restored both.
+  assert.equal(afterDelete, 0);
+  assert.equal(s.tab.connections.length, 1);
+  assert.ok(s.tab.items.some((i) => i.id === 'a'));
+});

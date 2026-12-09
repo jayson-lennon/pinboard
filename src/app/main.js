@@ -37,7 +37,11 @@ async function main() {
   // downstream — a focused element, the page — also acts on a key the board has taken.
   // There is no text-input special case: a note is interacted while it is typed in, so its
   // keys never come near this lookup.
-  host.registerCell('selection', { size: () => handles.board.selected.size });
+  // The cell that puts the app into the 'selected' scope. It counts the item selection AND
+  // a selected connection: a line selected while no item is selected must still reach Delete.
+  host.registerCell('selection', {
+    size: () => handles.board.selected.size + (host.cell('connections')?.selected ? 1 : 0),
+  });
   const onKeydown = (e) => {
     // While the server is offline the overlay is modal with NO escape: every key is swallowed
     // before anything else looks at it, so a note that held focus cannot keep taking text

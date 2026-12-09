@@ -11,6 +11,7 @@ const KEY_DESC = {
   r: 'Rectangle tool',
   o: 'Ellipse tool',
   e: 'Eraser tool (click or drag across strokes to delete them)',
+  c: 'Connect tool: press one item and release on another to link them',
 };
 
 // Every tool's key binding: { keys, desc, when }. No run callback.

@@ -26,10 +26,24 @@ const head = (page) => page.evaluate(() => document.getElementById('app').__pinb
 
 // Sweep the pointer through pts and wait until the trail's head IS the last point (the
 // condition the tests assert on), rather than sleeping for the events to flush.
+//
+// The trail is pruned on a clock: the laser clears its points once the newest is older than
+// LIFETIME_MS (400 ms). So a poll that starts late — under a loaded machine, many ms after
+// the last move — can find the head already faded and never match. The move is therefore
+// re-issued while polling: every attempt first plants the last point again, so the head being
+// asserted is always fresh and the wait cannot outrun the fade.
 async function moveThrough(page, pts) {
   for (const [x, y] of pts) await page.mouse.move(x, y);
   const [x, y] = pts[pts.length - 1];
-  await page.waitForFunction(([x, y]) => { const h = document.getElementById('app').__pinboard.laser.head(); return h && Math.abs(h.x - x) < 1 && Math.abs(h.y - y) < 1; }, [x, y]);
+  for (let i = 0; i < 100; i++) {
+    // A 1px detour then back, so the point is re-emitted even if the browser coalesces a
+    // move to an unchanged position.
+    await page.mouse.move(x + 1, y);
+    await page.mouse.move(x, y);
+    const h = await page.evaluate(() => document.getElementById('app').__pinboard.laser.head());
+    if (h && Math.abs(h.x - x) < 1 && Math.abs(h.y - y) < 1) return;
+  }
+  throw new Error('the trail head never reached the last pointer point');
 }
 
 const HTML = { name: 'clickme.html', mimeType: 'text/html', buffer: readFileSync(new URL('../test/fixtures/clickme.html', import.meta.url)) };

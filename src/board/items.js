@@ -3,6 +3,7 @@
 // the board re-renders from the store afterwards. Each op records one history entry
 // ({ label, undo(), redo() } closures over the model — never DOM).
 import { uid } from '../core/state.js';
+import { detachItems, reattach } from '../core/links.js';
 import { freshCopy } from '../items/index.js';
 
 export function add(store, item) {
@@ -20,10 +21,13 @@ export function remove(store, ids) {
   const items = store.tab.items;
   const removed = items.filter((i) => ids.has(i.id));
   if (!removed.length) return [];
+  // Any connection attached to a removed item goes in the SAME entry: a line to nothing must
+  // not outlive the item it names, and one undo must reverse the whole gesture.
+  const links = detachItems(store.tab, ids);
   store.history.push({
     label: 'delete',
-    undo: () => { items.push(...removed); },
-    redo: () => { for (const r of removed) { const i = items.indexOf(r); if (i >= 0) items.splice(i, 1); } },
+    undo: () => { items.push(...removed); reattach(store.tab, links); },
+    redo: () => { for (const r of removed) { const i = items.indexOf(r); if (i >= 0) items.splice(i, 1); } detachItems(store.tab, ids); },
   });
   for (const r of removed) { const i = items.indexOf(r); if (i >= 0) items.splice(i, 1); }
   return removed;

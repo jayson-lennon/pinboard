@@ -98,9 +98,14 @@ export class Tabs {
     copy.id = uid('tab');
     copy.name = uniqueTabName(b, `${b.tabs[i].name} (copy)`);
     // Item copies get fresh ids through each item's own type (highlights get fresh ids too —
-    // the pdf viewer keys replay on them), never a bare clone.
-    copy.items = copy.items.map(freshCopy);
+    // the pdf viewer keys replay on them), never a bare clone. The connection ids are remapped
+    // through the SAME id map, or a copy's lines would name the original tab's items.
+    const idMap = new Map();
+    copy.items = copy.items.map((it) => { const c = freshCopy(it); idMap.set(it.id, c.id); return c; });
     for (const s of copy.strokes) s.id = uid('st');
+    copy.connections = (copy.connections ?? []).map((c) => ({
+      ...c, id: uid('cn'), from: idMap.get(c.from) ?? c.from, to: idMap.get(c.to) ?? c.to,
+    }));
     b.tabs.splice(i + 1, 0, copy);
     this.select(i + 1);
     store.history.push({
