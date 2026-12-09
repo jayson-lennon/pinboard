@@ -10,14 +10,17 @@ use serde_json::{Value, json};
 
 use pinboard_host::Project;
 
-/// The default options, the Python's `DEFAULT_CAPTURE` verbatim. The `browserWaitUntil`
-/// choice is the Python's measured one: `networkAlmostIdle` over the CLI's `networkIdle`,
-/// which a page with one long-poll never reaches.
+/// The default options: the Python's `DEFAULT_CAPTURE` with one deliberate change.
+/// `removeHiddenElements` is off so a node the capture viewport hid — a mobile hamburger
+/// behind a width media query — survives as `sf-hidden` and can be shown again when the
+/// item is narrow; stripping it made such a page permanently miss its mobile controls. The
+/// `browserWaitUntil` choice is the Python's measured one: `networkAlmostIdle` over the
+/// CLI's `networkIdle`, which a page with one long-poll never reaches.
 ///
 /// # Panics
 pub fn default_capture() -> serde_json::Map<String, Value> {
     json!({
-        "removeHiddenElements": true,
+        "removeHiddenElements": false,
         "removeUnusedStyles": true,
         "removeUnusedFonts": true,
         "removeFrames": true,
@@ -276,7 +279,7 @@ mod tests {
     }
 
     #[rstest]
-    fn the_defaults_are_the_pythons() {
+    fn the_defaults_keep_every_node_the_capture_viewport_hid() {
         // Given no singlefile.json.
         let dir = tempfile::tempdir().expect("tempdir");
         let project = Project::open(dir.path()).expect("open");
@@ -284,7 +287,9 @@ mod tests {
         // When loading the options.
         let (opts, executable) = load_capture_options(&project);
 
-        // Then every default is the Python's, and no Chromium is configured.
+        // Then hidden elements are kept, so a mobile control a width media query hid is
+        // still in the file for a narrow item; the rest is the Python's.
+        assert_eq!(opts.get("removeHiddenElements"), Some(&json!(false)));
         assert_eq!(opts.get("blockScripts"), Some(&json!(true)));
         assert_eq!(
             opts.get("browserWaitUntil"),

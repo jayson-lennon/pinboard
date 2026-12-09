@@ -2,6 +2,9 @@
 
 ## (development)
 
+- Scripts now work correctly when capturing an HTML page.
+- HTML page capture now captures elements hidden by breakpoints.
+
 ## 2026-12-08 v0.6.0
 
 - PgDn now creates a new tab while at the bottom of the list
