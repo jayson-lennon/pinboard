@@ -23,7 +23,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.mjs$/,
   // Several workers are safe by construction: the fixture gives each worker its own scratch
-  // project, server, board.json and media/, and every test seeds its own board before the
+  // project, server, board.json and pins/, and every test seeds its own board before the
   // page opens. Nothing is shared, so nothing can be observed across workers. Tests within
   // one spec file still run in order (fullyParallel: false); files run in parallel.
   workers: 4,

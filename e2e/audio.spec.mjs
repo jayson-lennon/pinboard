@@ -69,15 +69,15 @@ test('a dropped audio file becomes an audio item with a waveform and metadata lo
   expect(await page.locator('.item-audio-bar.on').count()).toBe(0);
 });
 
-test('the audio item persists to board.json as type audio with its src under media/', async ({ page, pinboard }) => {
+test('the audio item persists to board.json as type audio with its src under pins/', async ({ page, pinboard }) => {
   // Given an empty board
   // When a wav is dropped and the save carrying it lands
   await dropClip(page, pinboard);
   // (Several saves follow a drop — the seeded tab, the item, the mount — so poll on the fact.)
   await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.items?.some((i) => i.type === 'audio'), { timeout: 8000 }).toBe(true);
-  // Then board.json holds an audio item referencing media/
+  // Then board.json holds an audio item referencing pins/
   const it = pinboard.savedBoard().tabs[0].items.find((i) => i.type === 'audio');
-  expect(it.src).toMatch(/^media\/.*\.wav$/);
+  expect(it.src).toMatch(/^pins\/.*\.wav$/);
   expect(it).toMatchObject({ start: 0, end: null });
 });
 

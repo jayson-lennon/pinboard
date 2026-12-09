@@ -26,7 +26,7 @@
 //
 // THE CHIP. Only an item made from a file has a chip: a link's src is its URL, and its last
 // path segment would read like a file name. The name row is the file's name without its
-// folder (`lib.rs`, never `media/lib.rs`). The address row is the item's `url`, verbatim —
+// folder (`lib.rs`, never `pins/lib.rs`). The address row is the item's `url`, verbatim —
 // scheme included, nothing stripped or prettified — and exists only when the item has one:
 // a dropped file never did, and a board whose `url` was lost must not grow an empty row.
 // `url` is read strictly because `capturing` and hand-edited boards put fields on the live

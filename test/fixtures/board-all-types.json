@@ -14,7 +14,7 @@
         {
           "id": "it_a1",
           "type": "pdf",
-          "src": "media/three-pages-text.pdf",
+          "src": "pins/three-pages-text.pdf",
           "x": 10,
           "y": 20,
           "w": 612,
@@ -51,7 +51,7 @@
         {
           "id": "it_a2",
           "type": "video",
-          "src": "media/six-seconds.mp4",
+          "src": "pins/six-seconds.mp4",
           "x": 100,
           "y": 200,
           "w": 640,
@@ -63,7 +63,7 @@
         {
           "id": "it_a8",
           "type": "audio",
-          "src": "media/beep.wav",
+          "src": "pins/beep.wav",
           "x": 300,
           "y": 500,
           "w": 640,
@@ -75,7 +75,7 @@
         {
           "id": "it_a3",
           "type": "image",
-          "src": "media/checker.png",
+          "src": "pins/checker.png",
           "x": 0,
           "y": 0,
           "w": 320,
@@ -85,7 +85,7 @@
         {
           "id": "it_a4",
           "type": "html",
-          "src": "media/widget.html",
+          "src": "pins/widget.html",
           "x": 50,
           "y": 50,
           "w": 960,
@@ -95,7 +95,7 @@
         {
           "id": "it_a5",
           "type": "markdown",
-          "src": "media/notes.md",
+          "src": "pins/notes.md",
           "x": 5,
           "y": 6,
           "w": 640,
@@ -121,7 +121,7 @@
         {
           "id": "it_a6",
           "type": "text",
-          "src": "media/hello.py",
+          "src": "pins/hello.py",
           "x": 7,
           "y": 8,
           "w": 720,
@@ -185,7 +185,7 @@
         {
           "id": "it_b1",
           "type": "pdf",
-          "src": "media/two-pages.pdf",
+          "src": "pins/two-pages.pdf",
           "x": 0,
           "y": 0,
           "w": 100,

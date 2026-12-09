@@ -8,7 +8,7 @@
 //! Nothing here is required, and nothing here is on the import's path. A machine without
 //! `ffmpeg`, a stream it cannot decode, or a render that hangs all end the same way: one
 //! warning, no sheet, and the import succeeded long before. The video reaches the board
-//! first; the sheet is looked up by media path whenever it is asked for, so a reload or a
+//! first; the sheet is looked up by pins path whenever it is asked for, so a reload or a
 //! second drop of the same file finds it exactly as the first drop would.
 
 #![forbid(unsafe_code)]
@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
+use pinboard_host::Project;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
@@ -84,7 +86,7 @@ pub enum StripStatus {
     None,
 }
 
-/// The sheet table, keyed by media path.
+/// The sheet table, keyed by pins path.
 ///
 /// Deliberately not the capture [`Jobs`](crate::capture::Jobs) table: that one answers a
 /// finished job exactly once and forgets it, which is right for a capture the client is
@@ -103,65 +105,60 @@ impl Strips {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Start a render of `media_path`'s sheet unless one is running or done. The result
+    /// Start a render of `pin_path`'s sheet unless one is running or done. The result
     /// lands in the table when the render ends, and the caller is answered through
     /// [`lookup`](Self::lookup) meanwhile.
     pub fn start(
         &self,
-        root: &Path,
-        media_path: &str,
+        project: &Project,
+        pin_path: &str,
         tool_path: Option<&OsStr>,
         video: VideoFacts,
     ) {
         let mut table = self.lock();
-        match table.get(media_path) {
+        match table.get(pin_path) {
             Some(StripStatus::Running) => {
-                tracing::debug!(
-                    media = media_path,
-                    "sheet already rendering; not started again"
-                );
+                tracing::debug!(pin = pin_path, "sheet already rendering; not started again");
                 return;
             }
             Some(StripStatus::Done(_)) => {
-                tracing::debug!(
-                    media = media_path,
-                    "sheet already rendered; not started again"
-                );
+                tracing::debug!(pin = pin_path, "sheet already rendered; not started again");
                 return;
             }
             _ => {}
         }
-        table.insert(media_path.to_owned(), StripStatus::Running);
+        table.insert(pin_path.to_owned(), StripStatus::Running);
         drop(table);
         let strips = self.clone();
-        let root = root.to_path_buf();
-        let media_path = media_path.to_owned();
+        let project = project.clone();
+        let pin_path = pin_path.to_owned();
         let tool_path = tool_path.map(OsStr::to_os_string);
-        tracing::debug!(
-            media = media_path,
-            "thumbnail render started in the background"
-        );
+        tracing::debug!(pin = pin_path, "thumbnail render started in the background");
         tokio::spawn(async move {
-            let status = render(&root, &media_path, tool_path.as_deref(), video).await;
-            strips.lock().insert(media_path, status);
+            let status = render(&project, &pin_path, tool_path.as_deref(), video).await;
+            strips.lock().insert(pin_path, status);
         });
     }
 
-    /// Where `media_path`'s sheet stands: the table first, then the sidecar a previous
+    /// Where `pin_path`'s sheet stands: the table first, then the sidecar a previous
     /// process wrote beside the video, so a sheet rendered before this server started is
     /// still found. Anything else is [`StripStatus::None`]. The sidecar read is `tokio::fs`,
     /// which hops to the blocking pool: this runs on the request path.
-    pub async fn lookup(&self, root: &Path, media_path: &str) -> StripStatus {
-        if let Some(status) = self.lock().get(media_path).cloned() {
+    pub async fn lookup(&self, project: &Project, pin_path: &str) -> StripStatus {
+        if let Some(status) = self.lock().get(pin_path).cloned() {
             return status;
         }
-        let path = sidecar_path(root, media_path);
+        let Some(path) = sidecar_path(project, pin_path) else {
+            return StripStatus::None;
+        };
         match read_sidecar(&path).await {
             // A sidecar is a cache, and an old one can disagree with the sheet beside it
             // (an earlier render wrote a 16:9 cell for a portrait file). Only a sidecar
             // that describes the real pixels counts; anything else is `none`, so the next
             // import renders the sheet again.
-            Some(geometry) if agrees_with_sheet(&geometry, &sheet_path(root, media_path)).await => {
+            Some(geometry)
+                if agrees_with_sheet(&geometry, sheet_path(project, pin_path).as_ref()).await =>
+            {
                 StripStatus::Done(geometry)
             }
             _ => StripStatus::None,
@@ -208,19 +205,19 @@ pub fn geometry_of(video: VideoFacts) -> Geometry {
     }
 }
 
-/// `media/clip.mp4` → `media/clip.mp4-strip.jpg`.
-fn sheet_path(root: &Path, media_path: &str) -> PathBuf {
-    root.join(format!("{media_path}-strip.jpg"))
+/// `pins/clip.mp4` → `<root>/pins/clip.mp4-strip.jpg`.
+fn sheet_path(project: &Project, pin_path: &str) -> Option<MarkedPathBuf<Absolute>> {
+    project.file_of(&format!("{pin_path}-strip.jpg"))
 }
 
-/// `media/clip.m4v` → `media/clip.m4v-strip.json`.
-fn sidecar_path(root: &Path, media_path: &str) -> PathBuf {
-    root.join(format!("{media_path}-strip.json"))
+/// `pins/clip.m4v` → `<root>/pins/clip.m4v-strip.json`.
+fn sidecar_path(project: &Project, pin_path: &str) -> Option<MarkedPathBuf<Absolute>> {
+    project.file_of(&format!("{pin_path}-strip.json"))
 }
 
 /// Read a sidecar's geometry off the blocking pool, refusing anything that is not a
 /// complete, sane sheet.
-pub async fn read_sidecar(path: &Path) -> Option<Geometry> {
+pub async fn read_sidecar(path: &MarkedPathBuf<Absolute>) -> Option<Geometry> {
     let text = tokio::fs::read_to_string(path).await.ok()?;
     parse_sidecar(&text)
 }
@@ -238,24 +235,28 @@ pub fn parse_sidecar(text: &str) -> Option<Geometry> {
         .then_some(geometry)
 }
 
-/// Render `media_path`'s sheet beside it: one tiled JPEG of the file at regular intervals.
+/// Render `pin_path`'s sheet beside it: one tiled JPEG of the file at regular intervals.
 ///
 /// `Some` with the sheet's geometry once the JPEG and its sidecar are on disk. Every failure
 /// is `None` with one warning — the tool absent, the spawn refused, the render timing out or
 /// exiting non-zero, the sheet missing afterwards. Nothing here fails an import.
-#[instrument(level = "debug", skip_all, fields(media = media_path))]
+#[instrument(level = "debug", skip_all, fields(pin = pin_path))]
 pub async fn render(
-    root: &Path,
-    media_path: &str,
+    project: &Project,
+    pin_path: &str,
     tool_path: Option<&OsStr>,
     video: VideoFacts,
 ) -> StripStatus {
-    let file = root.join(media_path);
+    let Some(file) = project.file_of(pin_path) else {
+        return StripStatus::None;
+    };
     let geometry = geometry_of(video);
     let Ok(bin) = find_ffmpeg(tool_path) else {
         return StripStatus::None;
     };
-    let sheet = sheet_path(root, media_path);
+    let Some(sheet) = sheet_path(project, pin_path) else {
+        return StripStatus::None;
+    };
     tracing::debug!(
         ffmpeg = %bin.display(),
         duration_s = video.duration_s,
@@ -274,15 +275,17 @@ pub async fn render(
     // height is not a whole number of rows is unusable — the card could not step it.
     let Some(geometry) = measured(geometry, &sheet).await else {
         tracing::warn!(
-            media = media_path,
+            pin = pin_path,
             "thumbnail sheet has an unreadable size; sheet removed"
         );
         let _ = tokio::fs::remove_file(&sheet).await;
         return StripStatus::None;
     };
-    write_sidecar(&sidecar_path(root, media_path), &geometry).await;
+    if let Some(sidecar) = sidecar_path(project, pin_path) {
+        write_sidecar(&sidecar, &geometry).await;
+    }
     tracing::info!(
-        media = media_path,
+        pin = pin_path,
         thumbs = geometry.count,
         elapsed_ms = before.elapsed().as_millis() as u64,
         "thumbnail sheet rendered"
@@ -292,7 +295,10 @@ pub async fn render(
 
 /// Whether a sidecar's geometry describes the sheet beside it: `rows` cells of `h` pixels
 /// is the sheet's exact height. Read off the blocking pool.
-async fn agrees_with_sheet(geometry: &Geometry, sheet: &Path) -> bool {
+async fn agrees_with_sheet(geometry: &Geometry, sheet: Option<&MarkedPathBuf<Absolute>>) -> bool {
+    let Some(sheet) = sheet else {
+        return false;
+    };
     match jpeg_size(sheet).await {
         // Pixel counts, each bounded by a u16, so the widening is lossless.
         Some((w, height)) => {
@@ -305,7 +311,7 @@ async fn agrees_with_sheet(geometry: &Geometry, sheet: &Path) -> bool {
 
 /// The geometry with its cell height read from the rendered sheet: the JPEG's own height,
 /// whole rows. `None` when the sheet cannot be read or is not whole rows tall.
-async fn measured(base: Geometry, sheet: &Path) -> Option<Geometry> {
+async fn measured(base: Geometry, sheet: &MarkedPathBuf<Absolute>) -> Option<Geometry> {
     let height = u32::from(jpeg_size(sheet).await?.1);
     let h = height / base.rows;
     (h > 0 && height % base.rows == 0).then_some(Geometry { h, ..base })
@@ -331,7 +337,7 @@ fn find_ffmpeg(tool_path: Option<&OsStr>) -> Result<PathBuf, ()> {
 /// A JPEG's pixel `(width, height)` from its `SOF` marker — the one fact the sheet needs
 /// about itself, read without an image crate. `None` for anything that is not a JPEG
 /// carrying a baseline or progressive frame header.
-async fn jpeg_size(path: &Path) -> Option<(u16, u16)> {
+async fn jpeg_size(path: &MarkedPathBuf<Absolute>) -> Option<(u16, u16)> {
     let bytes = tokio::fs::read(path).await.ok()?;
     jpeg_size_of(&bytes)
 }
@@ -377,7 +383,12 @@ fn search_path_for(search_path: Option<&OsStr>) -> Option<std::ffi::OsString> {
 }
 
 /// Run the one `ffmpeg` pass that tiles the sheet, under the render timeout.
-async fn run_ffmpeg(bin: &Path, file: &Path, geometry: &Geometry, sheet: &Path) -> bool {
+async fn run_ffmpeg(
+    bin: &Path,
+    file: &MarkedPathBuf<Absolute>,
+    geometry: &Geometry,
+    sheet: &MarkedPathBuf<Absolute>,
+) -> bool {
     let vf = format!(
         "fps=1/{},scale={THUMB_W}:-2,tile={}x{}",
         interval_seconds(geometry),
@@ -388,14 +399,14 @@ async fn run_ffmpeg(bin: &Path, file: &Path, geometry: &Geometry, sheet: &Path) 
         .arg("-v")
         .arg("error")
         .arg("-i")
-        .arg(file)
+        .arg(file.as_path())
         .arg("-vf")
         .arg(&vf)
         .arg("-frames:v")
         .arg("1")
         .arg("-q:v")
         .arg("5")
-        .arg(sheet)
+        .arg(sheet.as_path())
         .kill_on_drop(true)
         .output();
     let output = match tokio::time::timeout(RENDER_TIMEOUT, cmd).await {
@@ -429,7 +440,7 @@ fn interval_seconds(geometry: &Geometry) -> f64 {
 
 /// Write the sidecar: the sheet's shape, so a later process can serve it without `ffprobe`.
 /// `tokio::fs`, so the write lands on the blocking pool and never on a worker.
-async fn write_sidecar(path: &Path, geometry: &Geometry) {
+async fn write_sidecar(path: &MarkedPathBuf<Absolute>, geometry: &Geometry) {
     let json = serde_json::to_string(geometry).unwrap_or_default();
     if let Err(error) = tokio::fs::write(path, json).await {
         tracing::warn!(%error, "could not write the thumbnail sidecar");
@@ -452,10 +463,22 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
+    use pinboard_host::Project;
+
     use super::{
         COLS, Duration, Geometry, StripStatus, Strips, THUMB_W, VideoFacts, geometry_of,
         jpeg_size_of, parse_sidecar, read_sidecar, render, strip_interval, thumb_count,
     };
+
+    /// A scratch project at `dir`, as the server would open it.
+    fn project(dir: &tempfile::TempDir) -> Project {
+        Project::open(dir.path()).expect("open")
+    }
+
+    /// The absolute path of a pin, for arranging files in the tests.
+    fn pin(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+        dir.path().join("pins").join(name)
+    }
 
     fn facts(duration_s: f64) -> VideoFacts {
         VideoFacts {
@@ -543,13 +566,13 @@ mod tests {
         // Given a portrait file and a probe that read no dimensions from it — the case the
         // probe's 16:9 fallback gets wrong — rendered with the real ffmpeg.
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
         std::fs::copy(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../test/fixtures/portrait.mp4"
             ),
-            dir.path().join("media/p.mp4"),
+            pin(&dir, "p.mp4"),
         )
         .expect("copy");
         let video = VideoFacts {
@@ -559,7 +582,7 @@ mod tests {
         };
 
         // When the sheet is rendered.
-        let geometry = match render(dir.path(), "media/p.mp4", None, video).await {
+        let geometry = match render(&project(&dir), "pins/p.mp4", None, video).await {
             StripStatus::Done(geometry) => geometry,
             status => panic!("the real render did not produce a sheet: {status:?}"),
         };
@@ -569,7 +592,12 @@ mod tests {
         assert_eq!(geometry.h, 284);
         // And the sidecar beside it carries the same height.
         assert_eq!(
-            read_sidecar(&dir.path().join("media/p.mp4-strip.json")).await,
+            read_sidecar(
+                &project(&dir)
+                    .file_of("pins/p.mp4-strip.json")
+                    .expect("sidecar")
+            )
+            .await,
             Some(geometry)
         );
     }
@@ -580,13 +608,13 @@ mod tests {
         // Given a sheet of 160×284 cells (the portrait fixture rendered for real) with a
         // sidecar from an earlier render that claims 160×90 cells.
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
         std::fs::copy(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../test/fixtures/portrait.mp4"
             ),
-            dir.path().join("media/p.mp4"),
+            pin(&dir, "p.mp4"),
         )
         .expect("copy");
         let facts = VideoFacts {
@@ -594,7 +622,7 @@ mod tests {
             height_px: 1280,
             width_px: 720,
         };
-        let true_geometry = match render(dir.path(), "media/p.mp4", None, facts).await {
+        let true_geometry = match render(&project(&dir), "pins/p.mp4", None, facts).await {
             StripStatus::Done(geometry) => geometry,
             status => panic!("the real render did not produce a sheet: {status:?}"),
         };
@@ -603,14 +631,14 @@ mod tests {
             ..true_geometry
         };
         std::fs::write(
-            dir.path().join("media/p.mp4-strip.json"),
+            pin(&dir, "p.mp4-strip.json"),
             serde_json::to_string(&stale).expect("json"),
         )
         .expect("write");
         let strips = Strips::default();
 
         // When the sheet is looked up by path.
-        let status = strips.lookup(dir.path(), "media/p.mp4").await;
+        let status = strips.lookup(&project(&dir), "pins/p.mp4").await;
 
         // Then it is none — the sidecar is not the sheet — so the next import renders again.
         assert_eq!(status, StripStatus::None);
@@ -700,23 +728,23 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let strips = Strips::default();
         let geometry = geometry_of(facts(6.0));
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
         std::fs::copy(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../test/fixtures/sheet-10x2.jpg"
             ),
-            dir.path().join("media/clip.mp4-strip.jpg"),
+            pin(&dir, "clip.mp4-strip.jpg"),
         )
         .expect("copy sheet");
         std::fs::write(
-            dir.path().join("media/clip.mp4-strip.json"),
+            pin(&dir, "clip.mp4-strip.json"),
             serde_json::to_string(&geometry).expect("json"),
         )
         .expect("write");
 
-        // When the sheet is looked up by media path.
-        let status = strips.lookup(dir.path(), "media/clip.mp4").await;
+        // When the sheet is looked up by pins path.
+        let status = strips.lookup(&project(&dir), "pins/clip.mp4").await;
 
         // Then it is done, with the geometry the sidecar carries.
         assert_eq!(status, StripStatus::Done(geometry));
@@ -731,7 +759,7 @@ mod tests {
         let strips = Strips::default();
 
         // When its sheet is looked up.
-        let status = strips.lookup(dir.path(), "media/clip.mp4").await;
+        let status = strips.lookup(&project(&dir), "pins/clip.mp4").await;
 
         // Then there is none, and none is coming.
         assert_eq!(status, StripStatus::None);
@@ -767,18 +795,23 @@ mod tests {
     async fn render_with_a_fake_ffmpeg_writes_the_sheet_and_its_sidecar() {
         // Given a scratch project holding a video, with a fake ffmpeg on the search path.
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
-        std::fs::write(dir.path().join("media/clip.mp4"), b"not really a video").expect("write");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
+        std::fs::write(pin(&dir, "clip.mp4"), b"not really a video").expect("write");
         let (_tool_dir, tool) = fake_ffmpeg();
-        let status = super::render(dir.path(), "media/clip.mp4", Some(&tool), facts(6.0)).await;
+        let status = super::render(&project(&dir), "pins/clip.mp4", Some(&tool), facts(6.0)).await;
 
         // When the render has ended.
         // Then the sheet and its sidecar are on disk, and the status is done with the geometry.
-        assert!(dir.path().join("media/clip.mp4-strip.jpg").is_file());
+        assert!(pin(&dir, "clip.mp4-strip.jpg").is_file());
         let geometry = geometry_of(facts(6.0));
         assert_eq!(status, StripStatus::Done(geometry));
         assert_eq!(
-            read_sidecar(&dir.path().join("media/clip.mp4-strip.json")).await,
+            read_sidecar(
+                &project(&dir)
+                    .file_of("pins/clip.mp4-strip.json")
+                    .expect("sidecar")
+            )
+            .await,
             Some(geometry)
         );
     }
@@ -788,15 +821,15 @@ mod tests {
     async fn render_without_ffmpeg_answers_none_and_writes_nothing() {
         // Given a search path with no ffmpeg anywhere.
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
-        std::fs::write(dir.path().join("media/clip.mp4"), b"not really a video").expect("write");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
+        std::fs::write(pin(&dir, "clip.mp4"), b"not really a video").expect("write");
         let empty = std::ffi::OsString::new();
-        let status = super::render(dir.path(), "media/clip.mp4", Some(&empty), facts(6.0)).await;
+        let status = super::render(&project(&dir), "pins/clip.mp4", Some(&empty), facts(6.0)).await;
 
         // When the render is asked for.
         // Then there is no sheet and none was written.
         assert_eq!(status, StripStatus::None);
-        assert!(!dir.path().join("media/clip.mp4-strip.jpg").exists());
+        assert!(!pin(&dir, "clip.mp4-strip.jpg").exists());
     }
 
     #[rstest]
@@ -804,8 +837,8 @@ mod tests {
     async fn render_with_a_failing_ffmpeg_answers_none() {
         // Given a fake ffmpeg that exits 1 and says why.
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
-        std::fs::write(dir.path().join("media/clip.mp4"), b"not really a video").expect("write");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
+        std::fs::write(pin(&dir, "clip.mp4"), b"not really a video").expect("write");
         let tool_dir = tempfile::tempdir().expect("tempdir");
         let script = tool_dir.path().join("ffmpeg");
         std::fs::write(&script, "#!/bin/sh\necho boom >&2\nexit 1\n").expect("write fake");
@@ -815,7 +848,7 @@ mod tests {
         let tool = std::ffi::OsString::from(tool_dir.path());
 
         // When a render is asked for.
-        let status = super::render(dir.path(), "media/clip.mp4", Some(&tool), facts(6.0)).await;
+        let status = super::render(&project(&dir), "pins/clip.mp4", Some(&tool), facts(6.0)).await;
 
         // Then there is no sheet: a failed render is a warning, never an error.
         assert_eq!(status, StripStatus::None);
@@ -844,15 +877,15 @@ mod tests {
     async fn a_second_start_for_the_same_file_does_not_render_again() {
         // Given a render in flight for one file: the fake records each run and then blocks.
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir");
-        std::fs::write(dir.path().join("media/clip.mp4"), b"not really a video").expect("write");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir");
+        std::fs::write(pin(&dir, "clip.mp4"), b"not really a video").expect("write");
         let (tool_dir, tool, go) = blocking_ffmpeg();
         let strips = Strips::default();
-        strips.start(dir.path(), "media/clip.mp4", Some(&tool), facts(6.0));
+        strips.start(&project(&dir), "pins/clip.mp4", Some(&tool), facts(6.0));
         tokio::time::sleep(Duration::from_millis(200)).await;
 
         // When the same file is started again while the first render is still running.
-        strips.start(dir.path(), "media/clip.mp4", Some(&tool), facts(6.0));
+        strips.start(&project(&dir), "pins/clip.mp4", Some(&tool), facts(6.0));
         tokio::time::sleep(Duration::from_millis(200)).await;
 
         // Then the second start was a no-op: the fake has run exactly once — the sentinel
@@ -860,7 +893,7 @@ mod tests {
         let runs = std::fs::read_to_string(tool_dir.path().join("ran")).expect("sentinel");
         assert_eq!(runs.lines().count(), 1);
         assert_eq!(
-            strips.lock().get("media/clip.mp4"),
+            strips.lock().get("pins/clip.mp4"),
             Some(&StripStatus::Running)
         );
         std::fs::write(&go, b"").expect("release");

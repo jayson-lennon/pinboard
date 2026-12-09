@@ -27,6 +27,7 @@ name = "pinboard"
 path = "src/main.rs"
 
 [dependencies]
+marked-path = { workspace = true }
 pinboard-host = { workspace = true }
 pinboard-assets = { workspace = true }
 pinboard-static = { workspace = true }

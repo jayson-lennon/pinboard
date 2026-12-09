@@ -21,7 +21,7 @@
 //! * `info` — a thing happened, one line, no span needed: the access log (a request that is
 //!   not a poll), a capture's phases, a sheet rendered. Readable at rest.
 //! * `debug` — the shape of the work: an `#[instrument]` span per handler and per pipeline
-//!   step (the media write, the de-dupe lookup, the probe, the render), nested under the
+//!   step (the pins write, the de-dupe lookup, the probe, the render), nested under the
 //!   request's span, each closing with what it produced. `-v`.
 //! * `trace` — the client talking to itself: `/ping`, the status and de-dupe polls, and the
 //!   `debug` spans' own entry/exit lines when the formatter prints them. `-vv`.

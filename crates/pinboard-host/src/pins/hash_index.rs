@@ -1,6 +1,6 @@
-//! pool-body: every fn here runs inside spawn_blocking, reached through `media.rs`.
+//! pool-body: every fn here runs inside spawn_blocking, reached through `pins.rs`.
 //!
-//! The hash index: `media/.hashes.json`, the de-dupe lookup's cache.
+//! The hash index: `pins/.hashes.json`, the de-dupe lookup's cache.
 //!
 //! Without it, every lookup read and hashed every file in the show — a new file is always a
 //! miss, so the scan never stopped early — which was seconds per gigabyte on the request
@@ -8,7 +8,7 @@
 //! its entry, and hashes only the files that changed. An untouched file is never read again.
 //!
 //! It is a cache, never the source of truth. A user can edit, replace or delete a file in
-//! `media/` outside pinboard, so every entry carries the `size` and `mtime` it was hashed
+//! `pins/` outside pinboard, so every entry carries the `size` and `mtime` it was hashed
 //! under and a mismatch re-hashes that one file. A missing or corrupt index costs one full
 //! scan and a rewrite, and is never an error the client sees.
 //!
@@ -17,8 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::path::Path;
+
 use std::sync::{LazyLock, Mutex, PoisonError};
+
+use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -37,7 +39,7 @@ fn lock_index() -> std::sync::MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The index file: one entry per media file, keyed by its `media/`-relative name, sorted so
+/// The index file: one entry per pin, keyed by its name under `pins/`, sorted so
 /// the file is byte-stable across rewrites.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Index {
@@ -89,11 +91,11 @@ pub fn load(project: &Project) -> (Index, bool) {
             // A first lookup in a project, or a deleted cache: the scan that follows
             // hashes everything once and writes it. Worth a line — it explains why the
             // first de-dupe lookup of a session is the slow one.
-            tracing::debug!("no hash index yet; this lookup hashes every file in media/");
+            tracing::debug!("no hash index yet; this lookup hashes every file in pins/");
             return (Index::default(), true);
         }
         Err(error) => {
-            tracing::debug!(%error, path = %path.display(), "hash index unreadable; rebuilding");
+            tracing::debug!(%error, path = %path, "hash index unreadable; rebuilding");
             return (Index::default(), true);
         }
     };
@@ -101,7 +103,7 @@ pub fn load(project: &Project) -> (Index, bool) {
         Ok(index) => (index, false),
         Err(error) => {
             // One line, at debug: the index is a cache, and the next scan repairs it.
-            tracing::debug!(%error, path = %path.display(), "hash index unreadable; rebuilding");
+            tracing::debug!(%error, path = %path, "hash index unreadable; rebuilding");
             (Index::default(), true)
         }
     }
@@ -116,12 +118,12 @@ pub fn save(project: &Project, index: &Index) {
         .map_err(|e| e.to_string())
         .and_then(|text| write_renamed(&path, text.as_bytes()));
     if let Err(error) = written {
-        tracing::debug!(%error, path = %path.display(), "hash index not written");
+        tracing::debug!(%error, path = %path, "hash index not written");
     }
 }
 
 /// `std::fs::write` + rename through a temp file in the same directory.
-fn write_renamed(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_renamed(path: &MarkedPathBuf<Absolute>, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or_else(|| "no parent".to_owned())?;
     let mut tmp = tempfile::Builder::new()
         .prefix(".hashes.")
@@ -131,14 +133,14 @@ fn write_renamed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     tmp.write_all(bytes).map_err(|e| e.to_string())?;
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
     // `persist` hands back the file it moved; the index needs nothing from it.
-    tmp.persist(path)
+    tmp.persist(path.as_path())
         .map(|_file| ())
         .map_err(|e| e.error.to_string())
 }
 
 /// The entry for a file just written: its hash from the bytes in memory, its `size` and
 /// `mtime` read back from disk, since a filesystem may round the latter.
-pub fn entry_for(path: &Path, data: &[u8]) -> Option<(String, Entry)> {
+pub fn entry_for(path: &MarkedPathBuf<Absolute>, data: &[u8]) -> Option<(String, Entry)> {
     let meta = std::fs::metadata(path).ok()?;
     let stamp = Stamp::of(meta.modified().ok()?)?;
     let name = path.file_name()?.to_string_lossy().into_owned();
@@ -161,14 +163,14 @@ pub fn record(project: &Project, name: &str, entry: Entry) {
     save(project, &index);
 }
 
-/// `media/<name>` for the first file under `media/` whose sha256 is `digest`, consulting
+/// `pins/<name>` for the first file under `pins/` whose sha256 is `digest`, consulting
 /// the index and re-hashing only what changed. Skips dot-prefixed names — the index itself
 /// and the writers' temp files — and, as before, symlinks and anything not a regular file
-/// inside `media/`. Never fails for the caller: an unreadable `media/` is a miss.
+/// inside `pins/`. Never fails for the caller: an unreadable `pins/` is a miss.
 pub fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
     let _guard = lock_index();
     let (mut index, mut dirty) = load(project);
-    let names = media_names(project)?;
+    let names = pin_names(project)?;
     let mut seen = Vec::with_capacity(names.len());
     let found = scan(project, digest, &names, &mut index, &mut dirty, &mut seen);
     // The prune is persisted on its own, not only when an entry changed: a file deleted
@@ -186,24 +188,23 @@ pub fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
     found
 }
 
-/// The regular files directly under `media/` by sorted path. `None` when the folder cannot
+/// The regular files directly under `pins/` by sorted path. `None` when the folder cannot
 /// be read, which the caller treats as a miss.
-fn media_names(project: &Project) -> Option<Vec<std::path::PathBuf>> {
-    let names = std::fs::read_dir(project.media()).ok()?;
-    let mut paths: Vec<std::path::PathBuf> = names
+fn pin_names(project: &Project) -> Option<Vec<MarkedPathBuf<Absolute>>> {
+    let pins = project.pins();
+    let names = std::fs::read_dir(&pins).ok()?;
+    let mut paths: Vec<MarkedPathBuf<Absolute>> = names
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| !is_dotfile(p))
+        .filter(|e| !is_dotfile(&e.file_name()))
+        .filter_map(|e| MarkedPathBuf::<Absolute>::new(e.path()).ok())
         .collect();
     paths.sort();
     Some(paths)
 }
 
-/// A name starting with `.`: the index, a temp file, an editor's swap file. Not media.
-fn is_dotfile(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with('.'))
+/// A name starting with `.`: the index, a temp file, an editor's swap file. Not a pin.
+fn is_dotfile(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|n| n.starts_with('.'))
 }
 
 /// Walk `names` in order, taking each file's hash from the index when its `size` and
@@ -213,7 +214,7 @@ fn is_dotfile(path: &Path) -> bool {
 fn scan(
     project: &Project,
     digest: &str,
-    names: &[std::path::PathBuf],
+    names: &[MarkedPathBuf<Absolute>],
     index: &mut Index,
     dirty: &mut bool,
     seen: &mut Vec<String>,
@@ -238,7 +239,7 @@ fn scan(
 /// computed and recorded. `None` when the file cannot be read or carries no usable mtime —
 /// such a file is skipped, exactly as the full scan skipped an unreadable one.
 fn hash_of(
-    path: &Path,
+    path: &MarkedPathBuf<Absolute>,
     name: &str,
     meta: &std::fs::Metadata,
     index: &mut Index,
@@ -281,16 +282,16 @@ fn hash_of(
     Some(hash)
 }
 
-/// The metadata of a regular file that is inside `media/`, following the same two checks
+/// The metadata of a regular file that is inside `pins/`, following the same two checks
 /// the full scan made: a symlink is refused on its own metadata, and a path whose canonical
-/// form leaves `media/` is refused on its target's.
-fn regular_inside(project: &Project, path: &Path) -> Option<std::fs::Metadata> {
+/// form leaves `pins/` is refused on its target's.
+fn regular_inside(project: &Project, path: &MarkedPathBuf<Absolute>) -> Option<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() {
         return None;
     }
     let canonical = std::fs::canonicalize(path).ok()?;
-    if !canonical.starts_with(project.media()) {
+    if !canonical.starts_with(project.pins().as_path()) {
         return None;
     }
     Some(meta)
@@ -306,7 +307,7 @@ fn drop_missing(index: &mut Index, seen: &[String]) {
 
 /// The file name of `path` as a `String`; `None` for a non-UTF-8 name, which the index
 /// cannot key and the scan therefore skips.
-fn file_name(path: &Path) -> Option<String> {
+fn file_name(path: &MarkedPathBuf<Absolute>) -> Option<String> {
     path.file_name()?.to_str().map(str::to_owned)
 }
 
@@ -323,12 +324,17 @@ mod tests {
     use super::{Entry, Index, Stamp, find_by_hash, record};
     use crate::Project;
 
-    /// A scratch project with a `media/` already made.
+    /// A scratch project with a `pins/` already made.
     fn project() -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir media");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir pins");
         let project = Project::open(dir.path()).expect("open");
         (dir, project)
+    }
+
+    /// A file name under the project's pins/ folder.
+    fn pin(project: &Project, name: &str) -> std::path::PathBuf {
+        project.pins().join(name).expect("join").into_inner()
     }
 
     /// The sha256 of `bytes` as lowercase hex — the digest a lookup is asked for.
@@ -349,9 +355,9 @@ mod tests {
 
     #[rstest]
     fn the_first_lookup_writes_the_index_and_the_second_leaves_it_identical() {
-        // Given a project with no index and one media file.
+        // Given a project with no index and one pin.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
 
         // When a lookup is made, and then made again.
         find_by_hash(&project, &digest(b"nope"));
@@ -372,7 +378,7 @@ mod tests {
     fn a_deleted_index_is_rebuilt_on_the_next_lookup() {
         // Given a project that was indexed once, whose index is then deleted.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
         find_by_hash(&project, &digest(b"alpha"));
         std::fs::remove_file(project.hash_index()).expect("remove index");
 
@@ -380,22 +386,22 @@ mod tests {
         let found = find_by_hash(&project, &digest(b"alpha"));
 
         // Then it is found, and the index is back.
-        assert_eq!(found.as_deref(), Some("media/a.txt"));
+        assert_eq!(found.as_deref(), Some("pins/a.txt"));
         assert!(on_disk(&project).is_some());
     }
 
     #[rstest]
     fn a_corrupt_index_is_rebuilt_and_the_lookup_still_answers() {
-        // Given a project with a media file and an index that is not JSON.
+        // Given a project with a pin and an index that is not JSON.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
         std::fs::write(project.hash_index(), b"garbage{").expect("write index");
 
         // When a lookup is made for the file's digest.
         let found = find_by_hash(&project, &digest(b"alpha"));
 
         // Then it is found, and the index on disk is valid JSON again.
-        assert_eq!(found.as_deref(), Some("media/a.txt"));
+        assert_eq!(found.as_deref(), Some("pins/a.txt"));
         assert!(on_disk(&project).is_some());
     }
 
@@ -403,11 +409,11 @@ mod tests {
     fn a_file_untouched_since_it_was_indexed_is_not_hashed_again() {
         // Given two indexed files, one of which is then rewritten with different bytes.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
-        std::fs::write(project.media().join("b.txt"), b"beta").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "b.txt"), b"beta").expect("write");
         find_by_hash(&project, &digest(b"nope"));
         let before = on_disk(&project).expect("index");
-        std::fs::write(project.media().join("b.txt"), b"BETA!").expect("rewrite");
+        std::fs::write(pin(&project, "b.txt"), b"BETA!").expect("rewrite");
 
         // When a lookup is made that walks both.
         find_by_hash(&project, &digest(b"nope"));
@@ -422,15 +428,15 @@ mod tests {
     fn a_changed_file_is_rehashed_by_its_new_bytes_and_its_old_hash_misses() {
         // Given an indexed file that is then rewritten with different bytes.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
         find_by_hash(&project, &digest(b"alpha"));
-        std::fs::write(project.media().join("a.txt"), b"gamma!").expect("rewrite");
+        std::fs::write(pin(&project, "a.txt"), b"gamma!").expect("rewrite");
 
         // When a lookup is made for the new bytes.
         let found = find_by_hash(&project, &digest(b"gamma!"));
 
         // Then it is found, and a lookup for the old bytes is now a miss.
-        assert_eq!(found.as_deref(), Some("media/a.txt"));
+        assert_eq!(found.as_deref(), Some("pins/a.txt"));
         assert_eq!(find_by_hash(&project, &digest(b"alpha")), None);
     }
 
@@ -439,7 +445,7 @@ mod tests {
         // Given an indexed file that is rewritten with same-length different bytes and an
         // mtime explicitly set later, so the size check alone would not notice.
         let (_dir, project) = project();
-        let path = project.media().join("a.txt");
+        let path = pin(&project, "a.txt");
         std::fs::write(&path, b"alpha").expect("write");
         find_by_hash(&project, &digest(b"alpha"));
         std::fs::write(&path, b"alphb").expect("rewrite");
@@ -454,14 +460,14 @@ mod tests {
         let found = find_by_hash(&project, &digest(b"alphb"));
 
         // Then it is found.
-        assert_eq!(found.as_deref(), Some("media/a.txt"));
+        assert_eq!(found.as_deref(), Some("pins/a.txt"));
     }
 
     #[rstest]
     fn record_puts_an_entry_in_the_index_on_disk() {
-        // Given a project with no index and one media file.
+        // Given a project with no index and one pin.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
 
         // When the file is recorded as the writers record one.
         record(
@@ -471,7 +477,7 @@ mod tests {
                 hash: digest(b"alpha"),
                 size: 5,
                 mtime: Stamp::of(
-                    std::fs::metadata(project.media().join("a.txt"))
+                    std::fs::metadata(pin(&project, "a.txt"))
                         .expect("meta")
                         .modified()
                         .expect("mtime"),
@@ -489,7 +495,7 @@ mod tests {
         );
         assert_eq!(
             find_by_hash(&project, &digest(b"alpha")).as_deref(),
-            Some("media/a.txt")
+            Some("pins/a.txt")
         );
     }
 
@@ -497,23 +503,23 @@ mod tests {
     fn the_index_itself_is_never_a_scan_candidate() {
         // Given a project whose index exists and whose content happens to be asked for.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
         find_by_hash(&project, &digest(b"alpha"));
         let index_bytes = std::fs::read(project.hash_index()).expect("read index");
 
         // When a lookup is made for the index file's own digest.
         let found = find_by_hash(&project, &digest(&index_bytes));
 
-        // Then it is a miss: the index is infrastructure, not media.
+        // Then it is a miss: the index is infrastructure, not a pin.
         assert_eq!(found, None);
     }
 
     #[rstest]
-    fn a_dotfile_dropped_into_media_is_not_indexed() {
-        // Given a project with a media file and a dotfile beside it.
+    fn a_dotfile_dropped_into_pins_is_not_indexed() {
+        // Given a project with a pin and a dotfile beside it.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
-        std::fs::write(project.media().join(".hidden"), b"secret").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, ".hidden"), b"secret").expect("write");
 
         // When a lookup walks the folder.
         find_by_hash(&project, &digest(b"nope"));
@@ -528,10 +534,10 @@ mod tests {
     fn an_entry_for_a_file_that_no_longer_exists_is_dropped() {
         // Given two indexed files, one of which is then deleted.
         let (_dir, project) = project();
-        std::fs::write(project.media().join("a.txt"), b"alpha").expect("write");
-        std::fs::write(project.media().join("b.txt"), b"beta").expect("write");
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
+        std::fs::write(pin(&project, "b.txt"), b"beta").expect("write");
         find_by_hash(&project, &digest(b"nope"));
-        std::fs::remove_file(project.media().join("b.txt")).expect("remove");
+        std::fs::remove_file(pin(&project, "b.txt")).expect("remove");
 
         // When a lookup walks the folder.
         find_by_hash(&project, &digest(b"nope"));

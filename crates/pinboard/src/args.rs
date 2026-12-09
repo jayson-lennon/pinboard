@@ -19,7 +19,7 @@ use clap_verbosity_flag::{InfoLevel, Verbosity};
 #[command(
     name = "pinboard",
     version,
-    about = "Serve a pinboard project folder: it holds board.json and media/.",
+    about = "Serve a pinboard project folder: it holds board.json and pins/.",
     // --help prints the Python's argparse text below, not clap's rendering: a user's notes
     // (and the CLI test) read `default: 8765` and `-p PORT`. --version is ours for symmetry.
     disable_help_flag = true,
@@ -97,7 +97,7 @@ pub fn help_text() -> String {
         "usage: pinboard [-h] [-p PORT] [-d DIR] [port]\n\
          \n\
          Serve a pinboard project folder. The folder it serves is the project: it holds\n\
-         board.json and media/.\n\
+         board.json and pins/.\n\
          \n\
          positional arguments:\n\
          \x20 port                 port to listen on (default: {DEFAULT_PORT})\n\

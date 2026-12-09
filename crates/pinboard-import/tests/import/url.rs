@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 
 #[rstest::rstest]
 #[tokio::test]
-async fn import_url_downloads_an_image_into_media() {
+async fn import_url_downloads_an_image_into_pins() {
     // Given a web serving an image at /pic.png.
     let (serve, handles) = Serve::fake();
     let web = Web::start(handles.requests.clone()).await;
@@ -19,10 +19,10 @@ async fn import_url_downloads_an_image_into_media() {
         )
         .await;
 
-    // Then it lands in media/ under the URL's name with the reply's bytes.
+    // Then it lands in pins/ under the URL's name with the reply's bytes.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/pic.png");
-    assert_eq!(serve.read("media/pic.png"), PAGE_PNG);
+    assert_eq!(path_of(&body), "pins/pic.png");
+    assert_eq!(serve.read("pins/pic.png"), PAGE_PNG);
 }
 
 #[rstest::rstest]
@@ -46,7 +46,7 @@ async fn import_url_strips_the_query_string_from_the_name() {
     // Then the name is the path segment, never the query.
     assert_eq!(status, StatusCode::OK);
     let name = path_of(&body);
-    assert!(name.starts_with("media/pic"), "{name}");
+    assert!(name.starts_with("pins/pic"), "{name}");
     assert!(!name.contains('?'), "{name}");
     assert!(!name.contains("c=ex"), "{name}");
 }
@@ -68,7 +68,7 @@ async fn import_url_adds_the_mime_extension_when_the_url_has_none() {
 
     // Then the file gets the MIME type's extension.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/noext.jpg");
+    assert_eq!(path_of(&body), "pins/noext.jpg");
 }
 
 #[rstest::rstest]
@@ -86,7 +86,7 @@ async fn import_url_rejects_an_html_reply_with_415() {
     // Then it is 415 "not an image" and nothing is written.
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(error_of(&body), "not an image");
-    assert!(!serve.path("media/page").exists());
+    assert!(!serve.path("pins/page").exists());
 }
 
 #[rstest::rstest]
@@ -173,7 +173,7 @@ async fn import_url_refuses_an_oversized_image_with_413() {
     // Then it is 413 "too large" and nothing is written.
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(error_of(&body), "too large");
-    assert!(!serve.path("media/big.png").exists());
+    assert!(!serve.path("pins/big.png").exists());
 }
 
 #[rstest::rstest]

@@ -195,7 +195,7 @@ fn emit_table(build_dir: &Path, bundle_dir: &Path, files: &[String]) -> String {
 }
 
 // The same MIME answer the runtime uses, so the generated table and a project file under
-// media/ with the same extension can never disagree. Not a copy: the file is included.
+// pins/ with the same extension can never disagree. Not a copy: the file is included.
 #[path = "src/content_type.rs"]
 mod content_type;
 use content_type::content_type_for;

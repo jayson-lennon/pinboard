@@ -22,7 +22,7 @@ const HL = {
 
 // A PDF item carrying the given highlights, built through normalizeItem so it has the shape
 // every real item has.
-const pdfWith = (highlights) => normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights });
+const pdfWith = (highlights) => normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100, highlights });
 // A board holding exactly one item, normalised so it can be written to disk.
 const boardWith = (item) => {
   const b = normalize(emptyBoard());
@@ -38,15 +38,15 @@ const v1Board = () => ({
   version: 1, railSide: 'right', currentTab: 0,
   tabs: [{ id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
     items: [
-      { id: 'p', type: 'pdf', src: 'media/a.pdf', x: 0, y: 0, w: 612, h: 792, rotation: 0, page: 2 },
-      { id: 'i', type: 'image', src: 'media/b.png', x: 10, y: 10, w: 100, h: 100, rotation: 0 },
+      { id: 'p', type: 'pdf', src: 'pins/a.pdf', x: 0, y: 0, w: 612, h: 792, rotation: 0, page: 2 },
+      { id: 'i', type: 'image', src: 'pins/b.png', x: 10, y: 10, w: 100, h: 100, rotation: 0 },
     ], strokes: [] }],
 });
 // A v2 board: its highlights are page-space rects, which no viewer editor can be rebuilt from.
 const v2Board = () => ({
   version: 2, railSide: 'right', currentTab: 0,
   tabs: [{ id: 't1', name: 'Tab 1', camera: { x: 0, y: 0, scale: 1 },
-    items: [{ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, page: 1,
+    items: [{ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100, page: 1,
       highlights: [{ id: 'h1', page: 1, color: '#ff3b30', rects: [[10, 20, 30, 12]] }] }], strokes: [] }],
 });
 
@@ -488,7 +488,7 @@ test('normalizeItem returns null for a null item', () => {
 
 test('normalizeItem floors a fractional PDF page number', () => {
   // Given a PDF item on page 2.7.
-  const raw = { type: 'pdf', src: 'media/a.pdf', page: 2.7 };
+  const raw = { type: 'pdf', src: 'pins/a.pdf', page: 2.7 };
 
   // When normalizing it.
   const it = normalizeItem(raw);
@@ -499,7 +499,7 @@ test('normalizeItem floors a fractional PDF page number', () => {
 
 test('normalizeItem clamps a negative width up to 1', () => {
   // Given an item whose width is negative.
-  const raw = { type: 'pdf', src: 'media/a.pdf', w: -5 };
+  const raw = { type: 'pdf', src: 'pins/a.pdf', w: -5 };
 
   // When normalizing it.
   const it = normalizeItem(raw);
@@ -510,7 +510,7 @@ test('normalizeItem clamps a negative width up to 1', () => {
 
 test('normalizeItem replaces a non-numeric x with 0', () => {
   // Given an item whose x is a string.
-  const raw = { type: 'pdf', src: 'media/a.pdf', x: 'oops' };
+  const raw = { type: 'pdf', src: 'pins/a.pdf', x: 'oops' };
 
   // When normalizing it.
   const it = normalizeItem(raw);
@@ -521,7 +521,7 @@ test('normalizeItem replaces a non-numeric x with 0', () => {
 
 test('normalizeItem gives an item with no id a generated one', () => {
   // Given an item with no id.
-  const raw = { type: 'pdf', src: 'media/a.pdf' };
+  const raw = { type: 'pdf', src: 'pins/a.pdf' };
 
   // When normalizing it.
   const it = normalizeItem(raw);
@@ -623,7 +623,7 @@ test('normalizeStroke flattens the older [[x, y], …] pair form', () => {
 test('serialize emits only persisted fields — no view state leaks into board.json', () => {
   // Given an image item carrying two pieces of view state.
   const b = emptyBoard();
-  b.tabs[0].items.push({ id: 'a', type: 'image', src: 'media/a.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, el: '<div>', foo: 1 });
+  b.tabs[0].items.push({ id: 'a', type: 'image', src: 'pins/a.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, el: '<div>', foo: 1 });
 
   // When writing it to disk and reading the keys of the item back.
   const keys = Object.keys(JSON.parse(serialize(b)).tabs[0].items[0]).sort();
@@ -638,8 +638,8 @@ test('serialize → normalize round-trips a board with every field intact', () =
   // they have the shape every real item has (PDF items carry highlights: [] in schema v2; raw
   // literals do not).
   const b = emptyBoard('left');
-  b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'pdf', src: 'media/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 }));
-  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'media/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'pdf', src: 'pins/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'pins/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
   b.tabs.push(makeTab('Second'));
   b.tabs[0].limitMinutes = 7;
@@ -655,13 +655,13 @@ test('serialize → normalize round-trips a board with every field intact', () =
 // ---------- serialize: the pinned flag (the filename chip's pin) ----------
 
 // An item built through normalizeItem so it has the shape every real item has.
-const textWith = (fields) => normalizeItem({ id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, ...fields });
+const textWith = (fields) => normalizeItem({ id: 't', type: 'text', src: 'pins/a.rs', w: 100, h: 100, ...fields });
 // The one item of a board written to disk, as a parsed object.
 const savedItem = (item) => JSON.parse(serialize(boardWith(item))).tabs[0].items[0];
 
 test('normalizeItem loads an item with no pinned field as unpinned', () => {
   // Given a raw item that says nothing about a pin.
-  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100 };
+  const raw = { id: 't', type: 'text', src: 'pins/a.rs', w: 100, h: 100 };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -672,7 +672,7 @@ test('normalizeItem loads an item with no pinned field as unpinned', () => {
 
 test('normalizeItem keeps a pinned item pinned', () => {
   // Given a raw item that is pinned.
-  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, pinned: true };
+  const raw = { id: 't', type: 'text', src: 'pins/a.rs', w: 100, h: 100, pinned: true };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -687,7 +687,7 @@ const PIN_JUNK = [['the string "1"', '1'], ['the number 1', 1], ['null', null], 
 for (const [what, value] of PIN_JUNK) {
   test(`normalizeItem loads ${what} in the pinned field as unpinned`, () => {
     // Given a raw item whose pinned field holds ${what}.
-    const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, pinned: value };
+    const raw = { id: 't', type: 'text', src: 'pins/a.rs', w: 100, h: 100, pinned: value };
 
     // When normalising it.
     const item = normalizeItem(raw);
@@ -732,7 +732,7 @@ test('serialize → normalize round-trips a pinned item still pinned', () => {
 
 test('serialize places the pinned key after rotation and before the type’s own fields', () => {
   // Given a pinned PDF item, which has its own fields after the geometry.
-  const item = normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, pinned: true });
+  const item = normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100, pinned: true });
 
   // When writing it to disk and reading the key order back.
   const keys = Object.keys(savedItem(item));
@@ -746,7 +746,7 @@ test('serialize places the pinned key after rotation and before the type’s own
 
 test('normalizeItem loads an item with no importSize as having none', () => {
   // Given a raw item from a board saved before the field existed.
-  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100 };
+  const raw = { id: 't', type: 'text', src: 'pins/a.rs', w: 100, h: 100 };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -757,7 +757,7 @@ test('normalizeItem loads an item with no importSize as having none', () => {
 
 test('normalizeItem keeps a well-formed importSize', () => {
   // Given a raw item carrying an import size.
-  const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 200, h: 150, importSize: { w: 640, h: 480 } };
+  const raw = { id: 't', type: 'text', src: 'pins/a.rs', w: 200, h: 150, importSize: { w: 640, h: 480 } };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -791,7 +791,7 @@ const IMPORT_JUNK = [
 for (const [what, value] of IMPORT_JUNK) {
   test(`normalizeItem drops ${what} in the importSize field`, () => {
     // Given a raw item whose importSize field holds ${what}.
-    const raw = { id: 't', type: 'text', src: 'media/a.rs', w: 100, h: 100, importSize: value };
+    const raw = { id: 't', type: 'text', src: 'pins/a.rs', w: 100, h: 100, importSize: value };
 
     // When normalising it.
     const item = normalizeItem(raw);
@@ -825,7 +825,7 @@ test('serialize writes no importSize key for an item without one, so an existing
 
 test('serialize writes the importSize after the type’s own fields', () => {
   // Given a PDF item with an import size, so the type has fields of its own.
-  const item = normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, importSize: { w: 640, h: 480 } });
+  const item = normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100, importSize: { w: 640, h: 480 } });
 
   // When writing it to disk and reading the key order back.
   const keys = Object.keys(savedItem(item));
@@ -1131,7 +1131,7 @@ test('a non-PDF item never gains a highlights field', () => {
 
 test('a board with no version field at all still loads (treated as v1)', () => {
   // Given a board that names no schema version.
-  const raw = { tabs: [{ items: [{ type: 'pdf', src: 'media/x.pdf' }] }] };
+  const raw = { tabs: [{ items: [{ type: 'pdf', src: 'pins/x.pdf' }] }] };
 
   // When loading it.
   const b = normalize(raw);
@@ -1142,7 +1142,7 @@ test('a board with no version field at all still loads (treated as v1)', () => {
 
 test('a board with no version field loads its PDF item with highlights: []', () => {
   // Given a board that names no schema version.
-  const raw = { tabs: [{ items: [{ type: 'pdf', src: 'media/x.pdf' }] }] };
+  const raw = { tabs: [{ items: [{ type: 'pdf', src: 'pins/x.pdf' }] }] };
 
   // When loading it.
   const b = normalize(raw);
@@ -1346,7 +1346,7 @@ test('normalizeHighlight returns null for a missing highlight', () => {
 
 test('a PDF item with no highlights serialises without a highlights key (v1-shaped output)', () => {
   // Given a PDF item with no highlights.
-  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100 }));
+  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100 }));
 
   // When writing it to disk.
   const raw = JSON.parse(serialize(b));
@@ -1357,7 +1357,7 @@ test('a PDF item with no highlights serialises without a highlights key (v1-shap
 
 test('a board with no highlights still serialises as version 3', () => {
   // Given a PDF item with no highlights.
-  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100 }));
+  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100 }));
 
   // When writing it to disk.
   const raw = JSON.parse(serialize(b));
@@ -1605,8 +1605,8 @@ test('prettyJson escapes strings the way JSON.stringify does — never by hand',
 
 // A board with two strokes (a freehand and a line), a highlighted PDF page and a video range.
 const mixedBoard = () => {
-  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'media/a.pdf', w: 100, h: 100, highlights: [HL] }));
-  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'media/v.mp4', w: 320, h: 200, start: 1.5, end: 12 }));
+  const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100, highlights: [HL] }));
+  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'pins/v.mp4', w: 320, h: 200, start: 1.5, end: 12 }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points: [1.5, 2, 3, 4] });
   b.tabs[0].strokes.push({ id: 's2', tool: 'line', color: '#00ff00', width: 2, points: [10, 20, 30, 40] });
   return b;
@@ -1781,7 +1781,7 @@ test('serialize writes the mode as a persisted field', () => {
 
 test('a markdown item normalises with its type, src and width', () => {
   // Given a markdown item.
-  const raw = { type: 'markdown', src: 'media/notes.md', x: 1, y: 2, w: 640, h: 800 };
+  const raw = { type: 'markdown', src: 'pins/notes.md', x: 1, y: 2, w: 640, h: 800 };
 
   // When normalizing it.
   const m = normalizeItem(raw);
@@ -1789,14 +1789,14 @@ test('a markdown item normalises with its type, src and width', () => {
   // Then it keeps its type, src and size.
   assert.equal(m.type, 'markdown');
   // And the src is the file.
-  assert.equal(m.src, 'media/notes.md');
+  assert.equal(m.src, 'pins/notes.md');
   // And the width is as given.
   assert.equal(m.w, 640);
 });
 
 test('a markdown item never gains a highlights field', () => {
   // Given a markdown item.
-  const raw = { type: 'markdown', src: 'media/notes.md', x: 1, y: 2, w: 640, h: 800 };
+  const raw = { type: 'markdown', src: 'pins/notes.md', x: 1, y: 2, w: 640, h: 800 };
 
   // When normalizing it.
   const m = normalizeItem(raw);
@@ -1807,7 +1807,7 @@ test('a markdown item never gains a highlights field', () => {
 
 test('a text item normalises with its type and the default width', () => {
   // Given a text item with only a src.
-  const raw = { type: 'text', src: 'media/main.py' };
+  const raw = { type: 'text', src: 'pins/main.py' };
 
   // When normalizing it.
   const t = normalizeItem(raw);
@@ -1820,7 +1820,7 @@ test('a text item normalises with its type and the default width', () => {
 
 test('a text item with a negative width clamps to the minimum', () => {
   // Given a text item whose width is negative.
-  const raw = { type: 'text', src: 'media/a.txt', w: -5 };
+  const raw = { type: 'text', src: 'pins/a.txt', w: -5 };
 
   // When normalizing it.
   const t = normalizeItem(raw);

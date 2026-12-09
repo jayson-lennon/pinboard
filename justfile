@@ -147,6 +147,13 @@ rust-lint:
 rust-fmt:
     cargo fmt
 
+# The production tree compiled for Windows, where a path separator bug is invisible on the
+# machine that writes it. `cargo xwin` supplies the MSVC headers and libs a plain
+# `cargo check --target` would look for and not find; the source is unchanged by the check.
+[doc("Compile the production tree for x86_64-pc-windows-msvc (cargo xwin), so a path bug cannot hide on Linux.")]
+windows-check:
+    cargo xwin build -p pinboard --target x86_64-pc-windows-msvc
+
 # Fail on bare test attributes missing their rstest companion. A #[test] or #[tokio::test]
 # without #[rstest::rstest] runs with NO timeout, which is exactly the hang the rstest
 # timeout exists to bound; the guard reads the attribute region of every test so a

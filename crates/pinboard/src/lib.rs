@@ -11,6 +11,7 @@ pub mod log;
 
 use std::process::ExitCode;
 
+use marked_path::MarkedPathAccess as _;
 use pinboard_host::Project;
 
 /// The default port, as the Python's `DEFAULT_PORT`.
@@ -122,9 +123,9 @@ async fn serve(project: Project, port: u16) -> Result<(), String> {
     // a server's first line should say where it is, in both channels.
     println!(
         "pinboard: serving {} at http://localhost:{port}/",
-        project.root().display()
+        project.root().as_path().display()
     );
-    tracing::info!(root = %project.root().display(), port, "serving");
+    tracing::info!(root = %project.root().as_path().display(), port, "serving");
     axum::serve(listener, router)
         .await
         .map_err(|e| format!("server stopped: {e}"))

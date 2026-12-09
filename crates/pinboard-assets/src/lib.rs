@@ -7,7 +7,7 @@
 //!
 //! [`content_type_for`] is the one MIME answer in the server. It reproduces what the Python
 //! server's `mimetypes` produced for every extension in `build/`, exactly, including the
-//! types it added by hand and the charset it appends — so a project file under `media/` and
+//! types it added by hand and the charset it appends — so a project file under `pins/` and
 //! an embedded asset answer the same header for the same extension.
 
 #![forbid(unsafe_code)]

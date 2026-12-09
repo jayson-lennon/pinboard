@@ -19,12 +19,12 @@ use http_body_util::BodyExt;
 use pinboard_host::{Project, SliceHost};
 use tempfile::TempDir;
 
-/// The 16384 bytes the Python tests served as `media/clip.bin`: 0..=255, 64 times.
+/// The 16384 bytes the Python tests served as `pins/clip.bin`: 0..=255, 64 times.
 fn clip() -> Vec<u8> {
     (0..=255u8).cycle().take(16_384).collect()
 }
 
-/// A scratch project with a `media/clip.bin` and the slice's router over it.
+/// A scratch project with a `pins/clip.bin` and the slice's router over it.
 struct Serve {
     dir: TempDir,
     router: Router,
@@ -33,8 +33,8 @@ struct Serve {
 impl Serve {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("media")).expect("mkdir media");
-        std::fs::write(dir.path().join("media").join("clip.bin"), clip()).expect("write clip");
+        std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir pins");
+        std::fs::write(dir.path().join("pins").join("clip.bin"), clip()).expect("write clip");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
         let mut host = SliceHost::new(Arc::clone(&project));
         pinboard_static::activate(&mut host);
@@ -224,7 +224,7 @@ async fn a_missing_file_is_404() {
     let serve = Serve::new();
 
     // When GET a path that is neither a project file nor an embedded asset.
-    let (status, _, _) = serve.get("/media/nope.bin").await;
+    let (status, _, _) = serve.get("/pins/nope.bin").await;
 
     // Then it is 404.
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -276,15 +276,15 @@ async fn the_pdfjs_tree_is_served_under_pdfjs() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_symlink_out_of_the_project_is_404() {
-    // Given a project whose media/ holds a symlink to a file outside it.
+    // Given a project whose pins/ holds a symlink to a file outside it.
     let serve = Serve::new();
     let outside = tempfile::tempdir().expect("tempdir");
     std::fs::write(outside.path().join("secret"), b"x").expect("write");
-    std::os::unix::fs::symlink(outside.path().join("secret"), serve.path("media/link"))
+    std::os::unix::fs::symlink(outside.path().join("secret"), serve.path("pins/link"))
         .expect("symlink");
 
     // When GET the symlink.
-    let (status, _, _) = serve.get("/media/link").await;
+    let (status, _, _) = serve.get("/pins/link").await;
 
     // Then it is 404: the target is outside the project, as the Python's realpath check said.
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -293,12 +293,12 @@ async fn a_symlink_out_of_the_project_is_404() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_dotfile_under_the_project_is_404() {
-    // Given a project whose media/ holds a dotfile — the hash index's shape.
+    // Given a project whose pins/ holds a dotfile — the hash index's shape.
     let serve = Serve::new();
-    std::fs::write(serve.path("media/.hashes.json"), b"{}").expect("write");
+    std::fs::write(serve.path("pins/.hashes.json"), b"{}").expect("write");
 
     // When GET the dotfile by its path.
-    let (status, _, _) = serve.get("/media/.hashes.json").await;
+    let (status, _, _) = serve.get("/pins/.hashes.json").await;
 
     // Then it is 404: a dotfile under the project is infrastructure, never served.
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -311,7 +311,7 @@ async fn a_full_get_has_accept_ranges() {
     let serve = Serve::new();
 
     // When GET it whole.
-    let (status, headers, body) = serve.get("/media/clip.bin").await;
+    let (status, headers, body) = serve.get("/pins/clip.bin").await;
 
     // Then it is 200 with Accept-Ranges and the whole file.
     assert_eq!(status, StatusCode::OK);
@@ -326,7 +326,7 @@ async fn a_range_with_start_and_end() {
     let serve = Serve::new();
 
     // When GET bytes=100-199.
-    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=100-199").await;
+    let (status, headers, body) = serve.get_with("/pins/clip.bin", "bytes=100-199").await;
 
     // Then 206 with the Content-Range, a 100-byte length, and those bytes.
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
@@ -342,7 +342,7 @@ async fn an_open_ended_range() {
     let serve = Serve::new();
 
     // When GET bytes=16000-.
-    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=16000-").await;
+    let (status, headers, body) = serve.get_with("/pins/clip.bin", "bytes=16000-").await;
 
     // Then 206 to the end.
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
@@ -357,7 +357,7 @@ async fn a_suffix_range() {
     let serve = Serve::new();
 
     // When GET bytes=-100.
-    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=-100").await;
+    let (status, headers, body) = serve.get_with("/pins/clip.bin", "bytes=-100").await;
 
     // Then 206 with the last 100 bytes.
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
@@ -372,7 +372,7 @@ async fn an_unsatisfiable_range_is_the_bare_416() {
     let serve = Serve::new();
 
     // When GET bytes=99999-.
-    let (status, headers, body) = serve.get_with("/media/clip.bin", "bytes=99999-").await;
+    let (status, headers, body) = serve.get_with("/pins/clip.bin", "bytes=99999-").await;
 
     // Then 416 with `Content-Range: bytes */16384` and no body.
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
@@ -387,7 +387,7 @@ async fn a_malformed_range_is_the_json_416() {
     let serve = Serve::new();
 
     // When GET with a Range in a form the Python did not accept.
-    let (status, headers, body) = serve.get_with("/media/clip.bin", "items=0-1").await;
+    let (status, headers, body) = serve.get_with("/pins/clip.bin", "items=0-1").await;
 
     // Then 416 with the JSON body — the other 416 shape.
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
@@ -402,7 +402,7 @@ async fn a_head_carries_the_headers_and_no_body() {
     let serve = Serve::new();
 
     // When HEAD it.
-    let (status, headers, body) = serve.head("/media/clip.bin").await;
+    let (status, headers, body) = serve.head("/pins/clip.bin").await;
 
     // Then the status and headers are the GET's, with no body.
     assert_eq!(status, StatusCode::OK);
@@ -417,7 +417,7 @@ async fn a_project_file_carries_last_modified() {
     let serve = Serve::new();
 
     // When GET it.
-    let (_, headers, _) = serve.get("/media/clip.bin").await;
+    let (_, headers, _) = serve.get("/pins/clip.bin").await;
 
     // Then Last-Modified is the file's mtime, as the Python's `_serve_file` sent it.
     assert!(headers.contains_key(header::LAST_MODIFIED));
@@ -466,7 +466,7 @@ async fn the_cache_control_is_no_cache() {
     let serve = Serve::new();
 
     // When GET it.
-    let (_, headers, _) = serve.get("/media/clip.bin").await;
+    let (_, headers, _) = serve.get("/pins/clip.bin").await;
 
     // Then Cache-Control is exactly the Python's `no-cache`.
     assert_eq!(header(&headers, "cache-control"), "no-cache");
@@ -475,11 +475,11 @@ async fn the_cache_control_is_no_cache() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_directory_is_404() {
-    // Given a project with a media/ folder.
+    // Given a project with a pins/ folder.
     let serve = Serve::new();
 
     // When GET the folder itself.
-    let (status, _, _) = serve.get("/media").await;
+    let (status, _, _) = serve.get("/pins").await;
 
     // Then it is 404: the Python's `_serve_file` only ever served a regular file.
     assert_eq!(status, StatusCode::NOT_FOUND);

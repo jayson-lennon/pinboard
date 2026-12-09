@@ -5,7 +5,7 @@
 //
 // The contract half (type, extensions, mime, initialSize, normalize, serialize) is pure and
 // safe to import in Node. `mount` is the only export that touches the DOM.
-import { loadImage, mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
+import { loadImage, pinsUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 
 export const type = 'image';
 export const extensions = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp'];
@@ -50,10 +50,10 @@ export function fromHtml(html) {
 
 export async function mount(item) {
   const natural = await loadImage(item.src);
-  if (!natural) return { el: placeholder(item, 'Image', 'File not found in media/'), destroy() {} };
+  if (!natural) return { el: placeholder(item, 'Image', 'File not found in pins/'), destroy() {} };
   const img = document.createElement('img');
   img.className = 'item-image';
-  img.src = mediaUrl(item.src);
+  img.src = pinsUrl(item.src);
   img.draggable = false;
   img.alt = item.src;
   const aspect = natural.naturalWidth / natural.naturalHeight;

@@ -11,7 +11,7 @@
 // The contract half is pure and safe to import in Node (core/state.js imports every type).
 // `mount` is the only DOM-touching export, and it is the only place wavesurfer is imported —
 // dynamically — so this module never drags the library into the unit tier.
-import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
+import { pinsUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 import { mountAudioToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
@@ -144,7 +144,7 @@ export async function mount(item, ctx = {}) {
   const audio = document.createElement('audio');
   audio.className = 'item-audio-media';
   audio.preload = 'metadata';
-  audio.src = mediaUrl(item.src);
+  audio.src = pinsUrl(item.src);
   // The saved level and mute, applied before anything plays: the element's two properties
   // are set independently — mute is never volume 0 — so unmuting returns to the level.
   audio.volume = clampVolume(item.volume);

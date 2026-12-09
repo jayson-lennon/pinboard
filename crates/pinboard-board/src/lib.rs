@@ -15,6 +15,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use marked_path::MarkedPathAccess as _;
 use pinboard_host::{Project, SliceHost, json_error};
 use std::io::Write as _;
 use tracing::instrument;
@@ -101,10 +102,11 @@ fn write_board_atomically(project: &Project, bytes: &[u8]) -> std::io::Result<()
     let mut tmp = tempfile::Builder::new()
         .prefix(".board.")
         .suffix(".tmp")
-        .tempfile_in(project.root())?;
+        .tempfile_in(project.root().as_path())?;
     tmp.write_all(bytes)?;
     tmp.flush()?;
     tmp.as_file().sync_all()?;
-    tmp.persist(project.board()).map_err(|e| e.error)?;
+    tmp.persist(project.board().as_path())
+        .map_err(|e| e.error)?;
     Ok(())
 }

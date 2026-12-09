@@ -18,7 +18,7 @@
 //
 // The contract half is pure and safe to import in Node — the viewer URL is resolved lazily
 // (see viewerUrl()), never at module scope. `mount` is the only export that touches the DOM.
-import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS, COLORS } from '../common.js';
+import { pinsUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS, COLORS } from '../common.js';
 import { uid } from '../../core/ids.js';
 import { connectViewer } from './viewer.js';
 import { pageSize as pdfPageSize } from './size.js';
@@ -115,7 +115,7 @@ export const controls = Object.freeze([
 // Page size in PDF points, for sizing a newly imported item. The viewer fits the page to
 // its container, so the item's aspect should be the page's.
 export async function initialSize(src) {
-  const p = await pdfPageSize(mediaUrl(src), viewerUrl(), workerUrl());
+  const p = await pdfPageSize(pinsUrl(src), viewerUrl(), workerUrl());
   return { w: p.w, h: p.h };
 }
 
@@ -143,12 +143,12 @@ export function mount(item, ctx = {}) {
   const frame = document.createElement('iframe');
   frame.className = 'item-pdf-frame';
   // `file=` is resolved by the viewer against ITS OWN directory (build/pdfjs/web/), so it
-  // must be an absolute path from the server root: media/ lives at the project root.
-  const file = '/' + mediaUrl(item.src).replace(/^\.+\//, '');
+  // must be an absolute path from the server root: pins/ lives at the project root.
+  const file = '/' + pinsUrl(item.src).replace(/^\.+\//, '');
   frame.src = `/pdfjs/web/viewer.html?file=${encodeURIComponent(file)}#page=${item.page ?? 1}`;
   // Same origin is required: the host reads the viewer's PDFViewerApplication to persist
   // highlights, and writes window.theme into it for dark mode. Scripts are required for the
-  // viewer itself. pinboard only opens files the user placed in media/ — the same accepted
+  // viewer itself. pinboard only opens files the user placed in pins/ — the same accepted
   // trade-off the HTML item makes.
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.setAttribute('tabindex', '-1');
@@ -170,7 +170,7 @@ export function mount(item, ctx = {}) {
   // the box's pointer-down ratio in that window, and a resolution that lands after destroy
   // is harmless — nothing reads a destroyed view.
   let aspect;
-  pdfPageSize(mediaUrl(item.src), viewerUrl(), workerUrl())
+  pdfPageSize(pinsUrl(item.src), viewerUrl(), workerUrl())
     .then((p) => { if (p.w > 0 && p.h > 0) aspect = p.w / p.h; })
     .catch(() => { /* a file pdf.js cannot read keeps no aspect; resize still works */ });
 

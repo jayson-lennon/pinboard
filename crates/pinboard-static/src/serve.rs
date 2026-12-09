@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf, Relative};
 use pinboard_assets::Asset;
 use pinboard_host::range::{ByteRange, RangeError};
 use pinboard_host::{Project, json_error};
@@ -71,7 +72,7 @@ enum Resolved {
     NoBoard,
     /// A regular file inside the project, canonicalised.
     ProjectFile {
-        path: std::path::PathBuf,
+        path: MarkedPathBuf<Absolute>,
         size: u64,
         modified: Option<std::time::SystemTime>,
     },
@@ -98,8 +99,14 @@ async fn resolve(project: &Project, path: &str) -> Resolved {
         tracing::debug!("no board.json yet; 204");
         return Resolved::NoBoard;
     }
-    let local = project.root().join(path);
-    if let Some(resolved) = project_file(project, &local).await {
+    let local = MarkedPathBuf::<Relative>::new(path).ok().map(|rel| {
+        project
+            .root()
+            .clone()
+            .into_marked()
+            .join_relative(&rel.as_marked_path())
+    });
+    if let Some(resolved) = project_file(project, local.as_ref()).await {
         if let Resolved::ProjectFile { size, .. } = &resolved {
             tracing::debug!(bytes = size, "serving a project file");
         }
@@ -115,13 +122,18 @@ async fn resolve(project: &Project, path: &str) -> Resolved {
 }
 
 /// A project file at `local` when it is a regular file inside the project.
-async fn project_file(project: &Project, local: &std::path::Path) -> Option<Resolved> {
+async fn project_file(
+    project: &Project,
+    local: Option<&MarkedPathBuf<Absolute>>,
+) -> Option<Resolved> {
+    let local = local?;
     let canonical = tokio::fs::canonicalize(local).await.ok()?;
+    let canonical = MarkedPathBuf::<Absolute>::new(canonical).ok()?;
     if !canonical.starts_with(project.root()) {
         return None;
     }
     // A dotfile under the project is infrastructure, not a thing the show serves: the
-    // de-dupe hash index (`media/.hashes.json`), an editor's swap file, a `.git` folder.
+    // de-dupe hash index (`pins/.hashes.json`), an editor's swap file, a `.git` folder.
     if is_hidden_inside(project, &canonical) {
         return None;
     }
@@ -138,7 +150,7 @@ async fn project_file(project: &Project, local: &std::path::Path) -> Option<Reso
 
 /// Whether any component of `path` below the project root starts with `.`. The root itself
 /// is not examined — a project may live in a dot-directory — only what is under it.
-fn is_hidden_inside(project: &Project, path: &std::path::Path) -> bool {
+fn is_hidden_inside(project: &Project, path: &MarkedPathBuf<Absolute>) -> bool {
     path.strip_prefix(project.root())
         .is_ok_and(|under| under.components().any(is_dot_component))
 }
@@ -182,7 +194,7 @@ async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response 
     let (status, content_range, len) = match range {
         ByteRange::Whole => (StatusCode::OK, None, size),
         ByteRange::Partial { start, end } => {
-            // A media item scrubbing asks for many small ranges; trace, so they are there
+            // A pins item scrubbing asks for many small ranges; trace, so they are there
             // when a range bug is being chased and never in the way otherwise.
             tracing::trace!(start, end, total = size, "range");
             (
@@ -210,7 +222,7 @@ async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response 
 /// Where the bytes come from.
 enum Source {
     /// A file on disk, streamed from the range's start.
-    Disk(std::path::PathBuf),
+    Disk(MarkedPathBuf<Absolute>),
     /// The embedded table; the slice for the range is taken in memory.
     Embedded(Asset),
 }

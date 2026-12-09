@@ -1,4 +1,4 @@
-// Upload a dropped file into media/, de-duplicated by content hash. Pure I/O: no board
+// Upload a dropped file into pins/, de-duplicated by content hash. Pure I/O: no board
 // knowledge, no item types.
 
 // SHA-256 of the file's bytes as a lowercase hex string (WebCrypto).
@@ -8,28 +8,28 @@ export async function sha256(file) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// What an import reply carries: the `media/` path, the frame rate the server measured when
+// What an import reply carries: the `pins/` path, the frame rate the server measured when
 // the file is a video ffprobe could read (null otherwise, and for every non-video), and where
 // that video's thumbnail sheet stands — `null` for every non-video, since only a video has one.
 export const imported = (reply) => ({ path: reply.path, fps: reply.fps ?? null, strip: reply.strip ?? null });
 
-// Store the file under media/ unless identical bytes are already there. De-dupe is
+// Store the file under pins/ unless identical bytes are already there. De-dupe is
 // best-effort: any failure in hashing or the lookup falls through to a plain upload.
 export async function upload(file) {
   let existing = null;
   try {
     const hash = await sha256(file);
     const r = await fetch(`import?hash=${hash}`); // GET: lookup only, no body
-    // 200 {"path": "media/…", "fps": …} on a hit; 200 {"path": null} on a miss (not an error).
+    // 200 {"path": "pins/…", "fps": …} on a hit; 200 {"path": null} on a miss (not an error).
     if (r.ok) { const hit = imported(await r.json()); if (hit.path) existing = hit; }
   } catch { /* fall through to upload */ }
   if (existing) return existing;
   const r = await fetch(`import?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
   if (!r.ok) throw new Error(`import failed (${r.status})`);
-  return imported(await r.json()); // { path: "media/<name>", fps }
+  return imported(await r.json()); // { path: "pins/<name>", fps }
 }
 
-// Copy a LOCAL file into media/ by its path. The browser cannot read an arbitrary path, so the
+// Copy a LOCAL file into pins/ by its path. The browser cannot read an arbitrary path, so the
 // server does the copy; a missing file, a directory, or a relative path is a non-OK reply.
 export async function importByPath(path) {
   const r = await fetch(`import?path=${encodeURIComponent(path)}`, { method: 'POST' });
@@ -43,7 +43,7 @@ export async function importByPath(path) {
 // still feels immediate, and a sheet render is faster than that.
 export const POLL_MS = 1000;
 
-// Download a remote image into media/. Only an http(s) URL that replies with an image is
+// Download a remote image into pins/. Only an http(s) URL that replies with an image is
 // accepted; anything else is a non-OK reply. An image has no frame rate; `fps` is null.
 export async function importByUrl(url) {
   const r = await fetch(`import?url=${encodeURIComponent(url)}`, { method: 'POST' });
@@ -51,7 +51,7 @@ export async function importByUrl(url) {
   return imported(await r.json());
 }
 
-// Ask the server where a video's thumbnail sheet stands, by `media/` path, until it is settled.
+// Ask the server where a video's thumbnail sheet stands, by `pins/` path, until it is settled.
 // Resolves the sheet's geometry once it is `done`, and null when there is `none` — no ffmpeg,
 // or a render that failed — so the caller stops asking. `running` waits one poll and asks
 // again. The sheet is looked up by path and never by a job id, so a reload or a second drop
@@ -71,7 +71,7 @@ export async function lookupStrip(path, { deps = {} } = {}) {
   }
 }
 
-// Ask the server where a video's subtitles stand, by `media/` path, until they are settled.
+// Ask the server where a video's subtitles stand, by `pins/` path, until they are settled.
 // The FIRST ask is what starts an extraction of the file's embedded track, so a video mounted
 // with no sidecar yet is not a miss — it is `running`. Resolves `{ status, path }` once the
 // sidecar is `done`, and null when there is `none` — no track, no ffmpeg, an image track, or
@@ -94,8 +94,8 @@ export async function lookupSubs(path, { deps = {} } = {}) {
 }
 
 // Fetch a web address through the server's capture job: the server decides what the URL is
-// (a page to capture, a file to download) and this resolves once the file is in media/.
-// `name` is the exact media/ file to write — a re-download passes the item's current file so
+// (a page to capture, a file to download) and this resolves once the file is in pins/.
+// `name` is the exact pins/ file to write — a re-download passes the item's current file so
 // the server overwrites it where it stands. Resolves { path, kind, type }; rejects with the
 // server's reason when the job fails, and with the HTTP status when the start is refused.
 //

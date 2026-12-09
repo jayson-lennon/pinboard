@@ -12,7 +12,7 @@
 //
 // The contract half is pure and safe to import in Node (core/state.js imports every type).
 // `mount` is the only DOM-touching export.
-import { mediaUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
+import { pinsUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../common.js';
 import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
@@ -30,7 +30,7 @@ export function frameStep(fps) { return 1 / (frameStep.fps(fps) ?? 30); }
 // on `frameStep` so the normaliser and the helper share one reading of "known".
 frameStep.fps = (fps) => { const n = Number(fps); return Number.isFinite(n) && n > 0 ? n : null; };
 
-// The thumbnail sheet's geometry as the item stores it: the `media/` path of the sheet, and
+// The thumbnail sheet's geometry as the item stores it: the `pins/` path of the sheet, and
 // the numbers the player needs to cut one cell out of it. `interval` is the server's, in
 // milliseconds, so it round-trips as a whole number.
 const STRIP_KEYS = ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripW', 'stripH'];
@@ -132,7 +132,7 @@ function probeDimensions(src) {
     const done = (dims) => { v.removeAttribute('src'); v.load(); resolve(dims); };
     v.addEventListener('loadedmetadata', () => done({ w: v.videoWidth, h: v.videoHeight }), { once: true });
     v.addEventListener('error', () => done(null), { once: true });
-    v.src = mediaUrl(src);
+    v.src = pinsUrl(src);
   });
 }
 
@@ -236,7 +236,7 @@ export function mount(item, ctx = {}) {
   wrap.className = 'item-video-wrap';
   const video = document.createElement('video');
   video.className = 'item-video';
-  video.src = mediaUrl(item.src);
+  video.src = pinsUrl(item.src);
   video.preload = 'metadata';
   video.controls = false;         // never: the strip and the toolbar are the player
   video.playsInline = true;
@@ -579,7 +579,7 @@ export function mount(item, ctx = {}) {
   function loadSubs() {
     ctx.lookupSubs?.(item.src).then((s) => {
       if (!s?.path || disposed) return null;
-      return fetch(mediaUrl(s.path)).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+      return fetch(pinsUrl(s.path)).then((r) => (r.ok ? r.text() : null)).catch(() => null);
     }).then((text) => {
       if (disposed || text == null) return;
       cues = parseSubs(text);
@@ -789,7 +789,7 @@ export function mount(item, ctx = {}) {
   function applyStrip() {
     const sheet = stripOf(item);
     if (!sheet) { card.style.backgroundImage = ''; card.style.removeProperty('--card-h'); hideCard(); return; }
-    card.style.backgroundImage = `url("${mediaUrl(sheet.strip)}")`;
+    card.style.backgroundImage = `url("${pinsUrl(sheet.strip)}")`;
     // The sheet is a grid of cells already the card's size (160 wide, stripH tall), so it is
     // drawn at its NATURAL size and one cell fills the card. The position then steps by whole
     // cells: -col * 160px, -row * stripH. (Sizing it cols×100% would stretch the whole sheet
@@ -816,7 +816,7 @@ export function mount(item, ctx = {}) {
   }
   function hideCard() { card.classList.remove('show'); }
   // At mount: a sheet already on the item, or one the server says is done, is adopted now;
-  // a running one — or no word at all, after a reload — is asked for by media path.
+  // a running one — or no word at all, after a reload — is asked for by pins path.
   let disposed = false;
   const sheet = stripOf(item);
   if (sheet) applyStrip();

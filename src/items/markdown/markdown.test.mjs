@@ -74,7 +74,7 @@ test('initialSize gives a new markdown item a 640 by 800 frame', () => {
 
 test('normalize adds no fields of its own to a markdown item', () => {
   // Given a markdown item.
-  const raw = { type: 'markdown', src: 'media/notes.md' };
+  const raw = { type: 'markdown', src: 'pins/notes.md' };
 
   // When normalising its own fields.
   const out = normalize(raw);
@@ -85,7 +85,7 @@ test('normalize adds no fields of its own to a markdown item', () => {
 
 test('serialize writes no fields of its own for a markdown item', () => {
   // Given a markdown item.
-  const item = { type: 'markdown', src: 'media/notes.md' };
+  const item = { type: 'markdown', src: 'pins/notes.md' };
 
   // When serialising its own fields.
   const out = serialize(item);

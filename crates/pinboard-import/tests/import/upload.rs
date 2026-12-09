@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 
 #[rstest::rstest]
 #[tokio::test]
-async fn import_writes_under_media() {
+async fn import_writes_under_pins() {
     // Given a scratch project.
     let (serve, _handles) = Serve::fake();
 
@@ -19,10 +19,10 @@ async fn import_writes_under_media() {
         .post("/import?name=two%20words.png", b"\x89PNG fake")
         .await;
 
-    // Then it lands under media/ with that name and those bytes.
+    // Then it lands under pins/ with that name and those bytes.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/two words.png");
-    assert_eq!(serve.read("media/two words.png"), b"\x89PNG fake");
+    assert_eq!(path_of(&body), "pins/two words.png");
+    assert_eq!(serve.read("pins/two words.png"), b"\x89PNG fake");
 }
 
 #[rstest::rstest]
@@ -35,16 +35,16 @@ async fn import_accepts_a_body_over_the_axum_default_limit() {
     // When uploading it as big.bin.
     let (status, body) = serve.post("/import?name=big.bin", &big).await;
 
-    // Then it is 200, lands under media/, and the whole body is on disk.
+    // Then it is 200, lands under pins/, and the whole body is on disk.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/big.bin");
-    assert_eq!(serve.read("media/big.bin").len(), big.len());
+    assert_eq!(path_of(&body), "pins/big.bin");
+    assert_eq!(serve.read("pins/big.bin").len(), big.len());
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn import_collision_gets_suffix() {
-    // Given media/dup.txt already uploaded.
+    // Given pins/dup.txt already uploaded.
     let (serve, _handles) = Serve::fake();
     serve.post("/import?name=dup.txt", b"one").await;
 
@@ -53,15 +53,15 @@ async fn import_collision_gets_suffix() {
 
     // Then the second is "dup (1).txt" and the first is untouched.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/dup (1).txt");
-    assert_eq!(serve.read("media/dup.txt"), b"one");
-    assert_eq!(serve.read("media/dup (1).txt"), b"two");
+    assert_eq!(path_of(&body), "pins/dup (1).txt");
+    assert_eq!(serve.read("pins/dup.txt"), b"one");
+    assert_eq!(serve.read("pins/dup (1).txt"), b"two");
 }
 
 #[rstest::rstest]
 #[case::dotdot("../evil.txt")]
 #[case::encoded("..%2Fevil.txt")]
-#[case::deep("media/../../evil.txt")]
+#[case::deep("pins/../../evil.txt")]
 #[case::absolute("/etc/evil.txt")]
 #[case::doubled("....//....//evil.txt")]
 #[tokio::test]
@@ -74,10 +74,10 @@ async fn import_rejects_traversal(#[case] bad: &str) {
         .post(&format!("/import?name={}", encode(bad)), b"x")
         .await;
 
-    // Then the file lands under media/ and nothing is written outside the project.
+    // Then the file lands under pins/ and nothing is written outside the project.
     assert_eq!(status, StatusCode::OK);
     let path = path_of(&body);
-    assert!(path.starts_with("media/"), "{bad} -> {path}");
+    assert!(path.starts_with("pins/"), "{bad} -> {path}");
     assert!(!serve.path("evil.txt").exists(), "{bad}");
     assert!(!serve.path("../evil.txt").exists(), "{bad}");
     assert!(!std::path::Path::new("/etc/evil.txt").exists());
@@ -99,7 +99,7 @@ async fn import_missing_name_is_400() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn import_never_writes_outside_media() {
+async fn import_never_writes_outside_pins() {
     // Given a saved board.json.
     let (serve, _handles) = Serve::fake();
     serve.post("/save", br#"{"sentinel": true}"#).await;
@@ -107,14 +107,14 @@ async fn import_never_writes_outside_media() {
     // When uploading under the name "../board.json".
     serve.post("/import?name=../board.json", b"pwn").await;
 
-    // Then board.json is untouched: the name sanitised to a file under media/.
+    // Then board.json is untouched: the name sanitised to a file under pins/.
     assert_ne!(serve.read("board.json"), b"pwn");
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn import_same_name_different_bytes_still_suffixes() {
-    // Given media/collide.bin uploaded twice with different bytes.
+    // Given pins/collide.bin uploaded twice with different bytes.
     let (serve, _handles) = Serve::fake();
     serve.post("/import?name=collide.bin", b"AAA").await;
 
@@ -123,9 +123,9 @@ async fn import_same_name_different_bytes_still_suffixes() {
 
     // Then it is "collide (1).bin", and the lookup finds the first for AAA and nothing for CCC.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/collide (1).bin");
+    assert_eq!(path_of(&body), "pins/collide (1).bin");
     let (_, hit) = serve.get(&format!("/import?hash={}", sha(b"AAA"))).await;
-    assert_eq!(path_of(&hit), "media/collide.bin");
+    assert_eq!(path_of(&hit), "pins/collide.bin");
     let (_, miss) = serve.get(&format!("/import?hash={}", sha(b"CCC"))).await;
     let path: Option<String> = json_of(&miss)
         .get("path")
@@ -155,14 +155,14 @@ async fn hash_lookup_hit() {
     let (_, uploaded) = serve
         .post("/import?name=dedupe-hit.txt", b"unique-dedupe-bytes")
         .await;
-    assert_eq!(path_of(&uploaded), "media/dedupe-hit.txt");
+    assert_eq!(path_of(&uploaded), "pins/dedupe-hit.txt");
     let (status, body) = serve
         .get(&format!("/import?hash={}", sha(b"unique-dedupe-bytes")))
         .await;
 
     // And the second is 200 with the path.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/dedupe-hit.txt");
+    assert_eq!(path_of(&body), "pins/dedupe-hit.txt");
 }
 
 #[rstest::rstest]
@@ -211,7 +211,7 @@ async fn hash_lookup_rejects_bad_hash(#[case] bad: &str) {
 #[rstest::rstest]
 #[tokio::test]
 async fn hash_lookup_accepts_uppercase_hex() {
-    // Given media/upper.txt.
+    // Given pins/upper.txt.
     let (serve, _handles) = Serve::fake();
     serve
         .post("/import?name=upper.txt", b"upper-case-digest")
@@ -227,7 +227,7 @@ async fn hash_lookup_accepts_uppercase_hex() {
 
     // Then it is found: the digest is normalised first.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/upper.txt");
+    assert_eq!(path_of(&body), "pins/upper.txt");
 }
 
 #[rstest::rstest]
@@ -246,25 +246,25 @@ async fn hash_lookup_post_with_body_is_upload() {
 
     // Then it is an upload; the hash is ignored.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/with-body.txt");
-    assert_eq!(serve.read("media/with-body.txt"), b"payload");
+    assert_eq!(path_of(&body), "pins/with-body.txt");
+    assert_eq!(serve.read("pins/with-body.txt"), b"payload");
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn hash_lookup_ignores_symlink_outside_media() {
-    // Given board.json and a symlink in media/ pointing at it.
+async fn hash_lookup_ignores_symlink_outside_pins() {
+    // Given board.json and a symlink in pins/ pointing at it.
     let (serve, _handles) = Serve::fake();
     let sentinel = br#"{"sentinel": "hash-symlink"}"#;
     serve.post("/save", sentinel).await;
-    std::fs::create_dir_all(serve.path("media")).expect("mkdir media");
-    std::os::unix::fs::symlink(serve.path("board.json"), serve.path("media/sneaky.txt"))
+    std::fs::create_dir_all(serve.path("pins")).expect("mkdir pins");
+    std::os::unix::fs::symlink(serve.path("board.json"), serve.path("pins/sneaky.txt"))
         .expect("symlink");
 
     // When looking up the board's hash.
     let (status, body) = serve.get(&format!("/import?hash={}", sha(sentinel))).await;
 
-    // Then it is a miss: a path outside media/ is never handed back.
+    // Then it is a miss: a path outside pins/ is never handed back.
     assert_eq!(status, StatusCode::OK);
     assert!(
         json_of(&body)
@@ -386,9 +386,9 @@ async fn a_video_upload_carries_its_frame_rate() {
         .post("/import?name=clip.mp4", b"not really a video")
         .await;
 
-    // Then the file is in media/ as before, and the reply carries the rate.
+    // Then the file is in pins/ as before, and the reply carries the rate.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/clip.mp4");
+    assert_eq!(path_of(&body), "pins/clip.mp4");
     let fps = json_of(&body)
         .get("fps")
         .and_then(serde_json::Value::as_f64)
@@ -410,9 +410,9 @@ async fn a_video_upload_without_ffprobe_still_succeeds() {
 
     // Then the import succeeded exactly as it would have, with no rate to carry.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/clip.webm");
+    assert_eq!(path_of(&body), "pins/clip.webm");
     assert!(json_of(&body).get("fps").is_none());
-    assert_eq!(serve.read("media/clip.webm"), b"not really a video");
+    assert_eq!(serve.read("pins/clip.webm"), b"not really a video");
 }
 
 #[rstest::rstest]
@@ -432,7 +432,7 @@ async fn a_hash_lookup_hit_carries_the_frame_rate() {
 
     // Then the hit names the file and carries the rate, so a de-duplicated drop learns it.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/clip.mp4");
+    assert_eq!(path_of(&body), "pins/clip.mp4");
     let fps = json_of(&body)
         .get("fps")
         .and_then(serde_json::Value::as_f64)
@@ -454,7 +454,7 @@ async fn a_non_video_upload_never_runs_the_probe() {
 
     // Then the import succeeded with no rate, and ffprobe was never run.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/song.mp3");
+    assert_eq!(path_of(&body), "pins/song.mp3");
     assert!(json_of(&body).get("fps").is_none());
     assert!(!tool_dir.path().join("ran").exists());
 }
@@ -473,9 +473,9 @@ async fn an_mkv_upload_runs_the_probe_and_carries_its_frame_rate() {
         .post("/import?name=clip.mkv", b"not really a matroska")
         .await;
 
-    // Then the file lands under media/ as before, the reply carries the rate, and the probe ran.
+    // Then the file lands under pins/ as before, the reply carries the rate, and the probe ran.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/clip.mkv");
+    assert_eq!(path_of(&body), "pins/clip.mkv");
     let fps = json_of(&body)
         .get("fps")
         .and_then(serde_json::Value::as_f64)
@@ -492,12 +492,12 @@ async fn an_mkv_upload_runs_the_probe_and_carries_its_frame_rate() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn an_mkv_upload_starts_its_sheet_and_it_is_looked_up_done_by_media_path() {
+async fn an_mkv_upload_starts_its_sheet_and_it_is_looked_up_done_by_pins_path() {
     // Given a scratch project whose tools are fakes, ffmpeg beside ffprobe.
     let (_tool_dir, tool_path) = fake_tools(true);
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
-    // When uploading "clip.mkv" and then asking for its sheet by media path.
+    // When uploading "clip.mkv" and then asking for its sheet by pins path.
     let (status, body) = serve
         .post("/import?name=clip.mkv", b"not really a matroska")
         .await;
@@ -506,18 +506,18 @@ async fn an_mkv_upload_starts_its_sheet_and_it_is_looked_up_done_by_media_path()
         "running",
         "the sheet is where the test expects it"
     );
-    let strip = await_strip(&serve, "media/clip.mkv").await;
+    let strip = await_strip(&serve, "pins/clip.mkv").await;
 
     // Then the reply said running at once, the lookup answers done with the sheet's geometry
     // under the .mkv's own name, and the sheet and its sidecar are on disk.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/clip.mkv");
+    assert_eq!(path_of(&body), "pins/clip.mkv");
     assert_eq!(
         strip["status"], "done",
         "the sheet is where the test expects it"
     );
     assert_eq!(
-        strip["path"], "media/clip.mkv-strip.jpg",
+        strip["path"], "pins/clip.mkv-strip.jpg",
         "the sheet is where the test expects it"
     );
     assert_eq!(strip["cols"], 10, "the sheet is where the test expects it");
@@ -526,11 +526,11 @@ async fn an_mkv_upload_starts_its_sheet_and_it_is_looked_up_done_by_media_path()
     assert_eq!(strip["w"], 160, "the sheet is where the test expects it");
     assert_eq!(strip["h"], 90, "the sheet is where the test expects it");
     assert!(
-        serve.path("media/clip.mkv-strip.jpg").is_file(),
+        serve.path("pins/clip.mkv-strip.jpg").is_file(),
         "the sheet is on disk"
     );
     assert!(
-        serve.path("media/clip.mkv-strip.json").is_file(),
+        serve.path("pins/clip.mkv-strip.json").is_file(),
         "the sidecar is on disk"
     );
 }
@@ -544,7 +544,7 @@ async fn a_hash_lookup_hit_for_an_mkv_carries_the_frame_rate_and_the_sheet_done(
     serve
         .post("/import?name=clip.mkv", b"same-matroska-bytes")
         .await;
-    await_strip(&serve, "media/clip.mkv").await;
+    await_strip(&serve, "pins/clip.mkv").await;
     let digest = sha(b"same-matroska-bytes");
 
     // When the same bytes are dropped again and the client asks the de-dupe lookup, which
@@ -560,7 +560,7 @@ async fn a_hash_lookup_hit_for_an_mkv_carries_the_frame_rate_and_the_sheet_done(
     );
     assert_eq!(
         path_of(&body),
-        "media/clip.mkv",
+        "pins/clip.mkv",
         "the sheet is where the test expects it"
     );
     let fps = json_of(&body)
@@ -602,7 +602,7 @@ async fn an_mkv_in_any_letter_case_is_a_video_to_the_server(#[case] name: &str) 
     // Then the probe ran, the sheet was started and rendered — a video to the server, which
     // lower-cases before it asks the list — and the lookup answers done under that same name.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path, format!("media/{name}"));
+    assert_eq!(path, format!("pins/{name}"));
     assert_eq!(
         strip_of(&body)["status"],
         "running",
@@ -622,7 +622,7 @@ async fn an_mkv_in_any_letter_case_is_a_video_to_the_server(#[case] name: &str) 
 #[rstest::rstest]
 #[tokio::test]
 async fn a_collision_suffixed_mkv_keeps_being_a_video() {
-    // Given media/clip.mkv already uploaded.
+    // Given pins/clip.mkv already uploaded.
     let (_tool_dir, tool_path) = fake_tools(true);
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
     serve.post("/import?name=clip.mkv", b"first clip").await;
@@ -635,7 +635,7 @@ async fn a_collision_suffixed_mkv_keeps_being_a_video() {
     // Then the suffixed file is still a video: its sheet started on upload and is found done
     // by its own path, because the gate splits on the last dot.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path, "media/clip (1).mkv");
+    assert_eq!(path, "pins/clip (1).mkv");
     assert_eq!(
         strip_of(&body)["status"],
         "running",
@@ -646,7 +646,7 @@ async fn a_collision_suffixed_mkv_keeps_being_a_video() {
         "the sheet is where the test expects it"
     );
     assert_eq!(
-        strip["path"], "media/clip (1).mkv-strip.jpg",
+        strip["path"], "pins/clip (1).mkv-strip.jpg",
         "the sheet is where the test expects it"
     );
 }
@@ -695,7 +695,7 @@ async fn a_video_upload_starts_its_sheet_and_answers_running() {
     );
     assert_eq!(
         path_of(&body),
-        "media/clip.mp4",
+        "pins/clip.mp4",
         "the sheet is where the test expects it"
     );
     assert_eq!(
@@ -707,7 +707,7 @@ async fn a_video_upload_starts_its_sheet_and_answers_running() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_sheet_renders_in_the_background_and_is_looked_up_done_by_media_path() {
+async fn a_sheet_renders_in_the_background_and_is_looked_up_done_by_pins_path() {
     // Given a video uploaded, its sheet started.
     let (tool_dir, tool_path) = fake_tools(true);
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
@@ -715,8 +715,8 @@ async fn a_sheet_renders_in_the_background_and_is_looked_up_done_by_media_path()
         .post("/import?name=clip.mp4", b"not really a video")
         .await;
 
-    // When the render has had time to end and the sheet is asked for by media path.
-    let strip = await_strip(&serve, "media/clip.mp4").await;
+    // When the render has had time to end and the sheet is asked for by pins path.
+    let strip = await_strip(&serve, "pins/clip.mp4").await;
 
     // Then it is done with its geometry, the sheet and its sidecar are on disk, and ffmpeg
     // ran exactly once — the render is off the request's path, and the upload did not wait.
@@ -725,7 +725,7 @@ async fn a_sheet_renders_in_the_background_and_is_looked_up_done_by_media_path()
         "the sheet is where the test expects it"
     );
     assert_eq!(
-        strip["path"], "media/clip.mp4-strip.jpg",
+        strip["path"], "pins/clip.mp4-strip.jpg",
         "the sheet is where the test expects it"
     );
     assert_eq!(strip["cols"], 10, "the sheet is where the test expects it");
@@ -738,11 +738,11 @@ async fn a_sheet_renders_in_the_background_and_is_looked_up_done_by_media_path()
         "the sheet is where the test expects it"
     );
     assert!(
-        serve.path("media/clip.mp4-strip.jpg").is_file(),
+        serve.path("pins/clip.mp4-strip.jpg").is_file(),
         "the sheet is on disk"
     );
     assert!(
-        serve.path("media/clip.mp4-strip.json").is_file(),
+        serve.path("pins/clip.mp4-strip.json").is_file(),
         "the sidecar is on disk"
     );
     assert_eq!(
@@ -763,11 +763,11 @@ async fn a_sheet_looked_up_twice_is_answered_done_both_times() {
     serve
         .post("/import?name=clip.mp4", b"not really a video")
         .await;
-    await_strip(&serve, "media/clip.mp4").await;
+    await_strip(&serve, "pins/clip.mp4").await;
 
     // When the sheet is asked for twice, as a reload and then a remount would.
-    let first = await_strip(&serve, "media/clip.mp4").await;
-    let second = await_strip(&serve, "media/clip.mp4").await;
+    let first = await_strip(&serve, "pins/clip.mp4").await;
+    let second = await_strip(&serve, "pins/clip.mp4").await;
 
     // Then both are done — the sheet is a fact about a file, never an event answered once.
     assert_eq!(
@@ -789,7 +789,7 @@ async fn a_hash_lookup_hit_finds_the_sheet_done_without_a_second_render() {
     serve
         .post("/import?name=clip.mp4", b"not really a video")
         .await;
-    await_strip(&serve, "media/clip.mp4").await;
+    await_strip(&serve, "pins/clip.mp4").await;
     let digest = sha(b"not really a video");
 
     // When the same bytes are dropped again and the client asks the de-dupe lookup.
@@ -803,7 +803,7 @@ async fn a_hash_lookup_hit_finds_the_sheet_done_without_a_second_render() {
     );
     assert_eq!(
         path_of(&body),
-        "media/clip.mp4",
+        "pins/clip.mp4",
         "the sheet is where the test expects it"
     );
     assert_eq!(
@@ -844,13 +844,13 @@ async fn a_video_without_ffmpeg_imports_with_no_sheet_and_no_job() {
         "running",
         "the sheet is where the test expects it"
     );
-    let strip = await_strip(&serve, "media/clip.mp4").await;
+    let strip = await_strip(&serve, "pins/clip.mp4").await;
     assert_eq!(
         strip["status"], "none",
         "the sheet is where the test expects it"
     );
     assert!(
-        !serve.path("media/clip.mp4-strip.jpg").exists(),
+        !serve.path("pins/clip.mp4-strip.jpg").exists(),
         "no sheet was ever written"
     );
 }
@@ -885,12 +885,12 @@ async fn an_audio_upload_carries_no_sheet() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_sheet_looked_up_for_a_path_outside_media_is_none() {
+async fn a_sheet_looked_up_for_a_path_outside_pins_is_none() {
     // Given a scratch project.
     let (_tool_dir, tool_path) = fake_tools(true);
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
-    // When a sheet is asked for a path that is not a video in media/.
+    // When a sheet is asked for a path that is not a video in pins/.
     let (status, body) = serve.get("/import?strip=etc/passwd.mp4").await;
 
     // Then it is none, never an error: the client stops asking.
@@ -975,25 +975,25 @@ async fn await_subs(serve: &Serve, path: &str) -> serde_json::Value {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_video_with_a_text_track_gets_its_subs_extracted_and_looked_up_done_by_media_path() {
+async fn a_video_with_a_text_track_gets_its_subs_extracted_and_looked_up_done_by_pins_path() {
     // Given a scratch project whose tools are fakes answering a text subtitle track.
     let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
     // When uploading "clip.mp4" — which runs the import's own probe — and then asking for the
-    // video's subtitles by media path, the way a mounting video item does.
+    // video's subtitles by pins path, the way a mounting video item does.
     serve
         .post("/import?name=clip.mp4", b"not really a video")
         .await;
-    let first = await_subs(&serve, "media/clip.mp4").await;
-    let again = await_subs(&serve, "media/clip.mp4").await;
+    let first = await_subs(&serve, "pins/clip.mp4").await;
+    let again = await_subs(&serve, "pins/clip.mp4").await;
 
     // Then it is done under the .srt name, the sidecar is on disk with what the tool wrote,
     // a second ask is answered the same with no second extraction, and the file is still there.
     assert_eq!(first["status"], "done");
-    assert_eq!(first["path"], "media/clip.mp4.srt");
+    assert_eq!(first["path"], "pins/clip.mp4.srt");
     assert_eq!(
-        serve.read("media/clip.mp4.srt"),
+        serve.read("pins/clip.mp4.srt"),
         b"1\n00:00:00,500 --> 00:00:02,000\nHello.\n"
     );
     assert_eq!(again["status"], "done");
@@ -1014,7 +1014,7 @@ async fn a_video_with_no_subtitle_stream_answers_none() {
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
     // When the video is asked about and the status settles.
-    let subs = await_subs(&serve, "media/clip.mp4").await;
+    let subs = await_subs(&serve, "pins/clip.mp4").await;
 
     // Then it is none, the probe ran exactly once for the file, and ffmpeg never ran.
     assert_eq!(subs["status"], "none");
@@ -1031,22 +1031,22 @@ async fn a_video_with_no_subtitle_stream_answers_none() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_seeded_srt_sidecar_is_answered_done_with_no_probe() {
-    // Given a `.srt` already beside the video in media/ — one the user copied in by hand.
+    // Given a `.srt` already beside the video in pins/ — one the user copied in by hand.
     let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
-    std::fs::create_dir_all(serve.path("media")).expect("mkdir media");
-    std::fs::write(serve.path("media/clip.mp4.srt"), b"hand written").expect("write");
+    std::fs::create_dir_all(serve.path("pins")).expect("mkdir pins");
+    std::fs::write(serve.path("pins/clip.mp4.srt"), b"hand written").expect("write");
 
     // When the video is asked about.
-    let (status, body) = serve.get("/import?subs=media/clip.mp4").await;
+    let (status, body) = serve.get("/import?subs=pins/clip.mp4").await;
     let subs = subs_of(&body);
 
     // Then it is done under that name at once, no tool ran, and the file is untouched.
     assert_eq!(status, StatusCode::OK);
     assert_eq!(subs["status"], "done");
-    assert_eq!(subs["path"], "media/clip.mp4.srt");
+    assert_eq!(subs["path"], "pins/clip.mp4.srt");
     assert!(!tool_dir.path().join("probe-ran").exists());
-    assert_eq!(serve.read("media/clip.mp4.srt"), b"hand written");
+    assert_eq!(serve.read("pins/clip.mp4.srt"), b"hand written");
 }
 
 #[rstest::rstest]
@@ -1055,28 +1055,28 @@ async fn a_seeded_vtt_sidecar_is_answered_done_under_the_vtt_name() {
     // Given a `.vtt` beside the video and no `.srt`.
     let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
-    std::fs::create_dir_all(serve.path("media")).expect("mkdir media");
-    std::fs::write(serve.path("media/clip.mp4.vtt"), b"WEBVTT\n").expect("write");
+    std::fs::create_dir_all(serve.path("pins")).expect("mkdir pins");
+    std::fs::write(serve.path("pins/clip.mp4.vtt"), b"WEBVTT\n").expect("write");
 
     // When the video is asked about.
-    let (status, body) = serve.get("/import?subs=media/clip.mp4").await;
+    let (status, body) = serve.get("/import?subs=pins/clip.mp4").await;
 
     // Then it is 200, done under the .vtt's own name, and no tool ran.
     assert_eq!(status, StatusCode::OK);
     assert_eq!(subs_of(&body)["status"], "done");
-    assert_eq!(subs_of(&body)["path"], "media/clip.mp4.vtt");
+    assert_eq!(subs_of(&body)["path"], "pins/clip.mp4.vtt");
     assert!(!tool_dir.path().join("probe-ran").exists());
     assert!(!tool_dir.path().join("subs-ran").exists());
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_subs_lookup_for_a_path_outside_media_is_none() {
+async fn a_subs_lookup_for_a_path_outside_pins_is_none() {
     // Given a scratch project whose tools are fakes.
     let (_tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
-    // When subtitles are asked for a path that is not under media/.
+    // When subtitles are asked for a path that is not under pins/.
     let (status, body) = serve.get("/import?subs=etc/passwd.mp4").await;
 
     // Then it is 200 none, never an error: the client stops asking.
@@ -1085,15 +1085,15 @@ async fn a_subs_lookup_for_a_path_outside_media_is_none() {
 }
 
 #[rstest::rstest]
-#[case::dotdot("media/../board.json")]
-#[case::no_extension("media/clip")]
+#[case::dotdot("pins/../board.json")]
+#[case::no_extension("pins/clip")]
 #[tokio::test]
 async fn a_subs_lookup_for_a_traversing_or_non_video_path_is_none(#[case] path: &str) {
     // Given a scratch project whose tools are fakes.
     let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
-    // When subtitles are asked for a path that climbs out of media/ or names no video.
+    // When subtitles are asked for a path that climbs out of pins/ or names no video.
     let (status, body) = serve.get(&format!("/import?subs={}", encode(path))).await;
 
     // Then it is 200 none, and no tool ran: the gate refuses before any probe.
@@ -1110,7 +1110,7 @@ async fn a_subs_lookup_without_ffmpeg_answers_none() {
     let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
 
     // When the video is asked about and the status settles.
-    let subs = await_subs(&serve, "media/clip.mp4").await;
+    let subs = await_subs(&serve, "pins/clip.mp4").await;
 
     // Then it is none, and the client stops asking. The module resolves ffmpeg before it
     // probes, so a file there is no tool to extract from is never probed at all.
@@ -1126,7 +1126,7 @@ async fn a_subs_lookup_without_ffprobe_answers_none() {
     let (serve, _handles) = Serve::with_tool_path(Some(empty));
 
     // When the video is asked about and the status settles.
-    let subs = await_subs(&serve, "media/clip.mp4").await;
+    let subs = await_subs(&serve, "pins/clip.mp4").await;
 
     // Then it is none.
     assert_eq!(subs["status"], "none");

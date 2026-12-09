@@ -186,7 +186,7 @@ export class Board {
   }
 
   // An item whose FILE changed under its view while its type did not: a re-download wrote
-  // the same media/ path with new contents. The view remembers the src it was mounted for;
+  // the same pins/ path with new contents. The view remembers the src it was mounted for;
   // a different one now means the file is new and the view is asked to show it (the type's
   // optional `reload`, for a view that can re-read in place; otherwise a remount). The board
   // never reaches into a view — it says "your file changed", the view does the rest.
@@ -393,10 +393,10 @@ export class Board {
       onTheme: (cb) => this.host.onTheme(cb),
       // A view's own keys (a player's mark keys) report through the same toast the board's do.
       toast: (msg) => this.host.toast(msg),
-      // The import slice's thumbnail-sheet lookup, by media path (a video adopts its sheet at
+      // The import slice's thumbnail-sheet lookup, by pins path (a video adopts its sheet at
       // mount). Read per mount, not at construction: import activates after the board.
       lookupStrip: (src) => this.host.cell('strip')?.(src) ?? Promise.resolve(null),
-      // The import slice's subtitle lookup, by media path, for the same reason: a video asks
+      // The import slice's subtitle lookup, by pins path, for the same reason: a video asks
       // at mount, and the ask is what starts an extraction. A board restored from board.json
       // mounts its views during the board's own activate, BEFORE import registers the cell,
       // so a lookup made then waits for the cell rather than resolving "no sidecar" — the one
@@ -572,7 +572,7 @@ export class Board {
 
   // What the chip says is the rule's (chipLabel, chip.js): the item's web address, when it
   // remembers one, above the file's name without its folder (`lib.rs`, never
-  // `media/lib.rs`). Only an item made from a file has a chip: a link's src is its URL, and
+  // `pins/lib.rs`). Only an item made from a file has a chip: a link's src is its URL, and
   // its last path segment would read like a file name. The text is written only on change:
   // this runs on every render, and a per-render textContent write on every item would be
   // layout thrash on a drag.

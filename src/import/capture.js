@@ -14,7 +14,7 @@ export function hostOf(url) {
   try { return new URL(url).host; } catch { return String(url || ''); }
 }
 
-// The media/ file name of an item that has one (a link's src is its URL and has none).
+// The pins/ file name of an item that has one (a link's src is its URL and has none).
 export const fileOf = (item) => (item && item.src && !/^(https?:|data:|blob:)/i.test(item.src) ? item.src.slice(item.src.lastIndexOf('/') + 1) : undefined);
 
 // Run one capture for `item` from `url`. Returns a promise that settles when the item has
@@ -25,7 +25,7 @@ export const fileOf = (item) => (item && item.src && !/^(https?:|data:|blob:)/i.
 //
 // On success the item becomes an html item (a page) or the type the registry gives for the
 // server's content type (a file), sized by that type's own `create` — the same call a
-// dropped file gets — and the file already in media/ is overwritten when `item.src` names
+// dropped file gets — and the file already in pins/ is overwritten when `item.src` names
 // one (a re-download), so every item referencing it sees the new bytes.
 export async function startCapture(item, url, { job, create, emit, toast, warn, typeFor = typeForMime, convert = convertInPlace }) {
   if (!item || item.capturing) return false;

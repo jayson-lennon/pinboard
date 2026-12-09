@@ -2,7 +2,7 @@
 // @playwright/test.
 //
 // Per test: a fresh browser context and page over a per-WORKER scratch project (one
-// server binary per worker; a project holds only its own board.json and media/). Each
+// server binary per worker; a project holds only its own board.json and pins/). Each
 // project sits under this worktree's scratch root, <tmpdir>/pinboard-e2e/<slug>/run-* — never
 // loose in the temp dir — so a worker that is killed before its teardown (Ctrl-C, a crash)
 // leaves residue that the next run's `just e2e-clean` removes; see scripts/e2e-scratch.mjs.

@@ -5,7 +5,7 @@
 //
 // The chip specs at the end (a captured page's chip: two rows, truncation, the tooltip) are
 // about what the chip SAYS, which is a pure function of the item — so they arrange a seeded
-// pinned html item that remembers an address, with a real file in media/, and never run a
+// pinned html item that remembers an address, with a real file in pins/, and never run a
 // capture. Only the last of them walks the real paste-and-capture path.
 //
 // Skipped whole, as a skip and never a failure, when the CLI or a browser is not installed.
@@ -24,7 +24,7 @@ const wrapper = (page, id) => page.locator(joinSelector(id));
 const firstItem = (page) => page.evaluate(() => { const [i] = document.getElementById('app').__pinboard.store.tab.items; return i ? { id: i.id, type: i.type, src: i.src, url: i.url, scripts: i.scripts } : null; });
 const camera = (page) => page.evaluate(() => { const c = document.getElementById('app').__pinboard.host.cell('camera'); return { x: c.x, y: c.y, scale: c.scale }; });
 const corner = (page, id) => page.evaluate((i) => { const el = document.querySelector(`.item[data-id="${i}"]`); return el.style.transform; }, id);
-const mediaFiles = (pinboard) => { try { return readdirSync(join(pinboard.root, 'media')).filter((n) => !n.startsWith('.')); } catch { return []; } };
+const pinFiles = (pinboard) => { try { return readdirSync(join(pinboard.root, 'pins')).filter((n) => !n.startsWith('.')); } catch { return []; } };
 
 // Whether a saved page carries a script that does anything. With scripts blocked the core
 // empties each <script> rather than removing the node, so the test is for a body, not a tag.
@@ -72,10 +72,10 @@ test('pasting a page URL places a link at once with a spinner, then the same ite
   expect(await camera(page)).toEqual(camBefore);
   const cornerAfter = await corner(page, id);
   expect(cornerAfter.split(' rotate')[0]).toEqual(cornerBefore.split(' rotate')[0]);
-  // And the file is in media/, and the board remembers where it came from
+  // And the file is in pins/, and the board remembers where it came from
   const it = await firstItem(page);
   expect(it.type).toBe('html');
-  expect(it.src.startsWith('media/')).toBe(true);
+  expect(it.src.startsWith('pins/')).toBe(true);
   expect(it.src.endsWith('.html')).toBe(true);
   expect(it.url).toBe(pinboard.baseUrl + 'fixtures/page/index.html');
   // And the saved file is a snapshot: the page's text, and no script in it
@@ -103,8 +103,8 @@ test('a captured page is saved as an html item that remembers its address', asyn
   const [s] = pinboard.savedBoard().tabs[0].items;
   expect(s.id).toBe(id);
   expect(s.url).toBe(pinboard.baseUrl + 'fixtures/page/index.html');
-  // And its file is in media/
-  expect(s.src.startsWith('media/')).toBe(true);
+  // And its file is in pins/
+  expect(s.src.startsWith('pins/')).toBe(true);
   expect(readFileSync(join(pinboard.root, s.src), 'utf8')).toContain('Capture fixture page');
 });
 
@@ -351,18 +351,18 @@ test('a capture repairs a classic script body and leaves module and data blocks 
 
 // A captured page's chip says where the page came from: the address over the file's name,
 // two rows at the pushpin's right. The arrangement is a seeded pinned html item that
-// remembers an address, with a real file in media/ — the chip's text is a pure function of
+// remembers an address, with a real file in pins/ — the chip's text is a pure function of
 // the item (chip.js), so no capture is run here.
 // A captured page's chip says where the page came from: the address over the file's name,
 // two rows at the pushpin's right. The arrangement is a seeded pinned html item that
-// remembers an address, with a real file in media/ — the chip's text is a pure function of
+// remembers an address, with a real file in pins/ — the chip's text is a pure function of
 // the item (chip.js), so no capture is run here.
-const CHIP_PAGE = { id: 'page1', type: 'html', src: 'media/Capture Fixture.html', url: 'https://example.com/docs/setup?x=1', x: 200, y: 300, w: 480, h: 320, rotation: 0, pinned: true };
-// Seed a pinned html item that remembers an address, its page written into media/, and open
+const CHIP_PAGE = { id: 'page1', type: 'html', src: 'pins/Capture Fixture.html', url: 'https://example.com/docs/setup?x=1', x: 200, y: 300, w: 480, h: 320, rotation: 0, pinned: true };
+// Seed a pinned html item that remembers an address, its page written into pins/, and open
 // the board on it. Waits until the chip's address row has been written: every spec here
 // reads the chip, so the board is up once its text is.
 async function seedCapturedPage(page, pinboard, over = {}) {
-  writeFileSync(join(pinboard.root, 'media', 'Capture Fixture.html'), readFileSync(new URL('../test/fixtures/widget.html', import.meta.url)));
+  writeFileSync(join(pinboard.root, 'pins', 'Capture Fixture.html'), readFileSync(new URL('../test/fixtures/widget.html', import.meta.url)));
   pinboard.seedBoard([{ name: 'T', items: [{ ...CHIP_PAGE, ...over }] }]);
   await pinboard.openPage();
   await expect(page.locator('.item[data-id="page1"] .item-filename-url')).toHaveText(over.url ?? CHIP_PAGE.url);
@@ -439,7 +439,7 @@ async function enterInteract(page, id) {
 test('the re-download button on a captured page fetches it again over the same file', async ({ page, pinboard }) => {
   // Given a captured page in INTERACT (so its chip shows), with the re-download button visible
   const id = await capturedPage(page, pinboard);
-  const cap = await firstItem(page);   // its src is the media/ file now
+  const cap = await firstItem(page);   // its src is the pins/ file now
   // 60,50 into its box: the item's centre can be below the viewport (960×640 at the centre of
   // a 720-high page), where a click reaches nothing.
   const bb = await wrapper(page, id).boundingBox();
@@ -449,14 +449,14 @@ test('the re-download button on a captured page fetches it again over the same f
   await expect(btn).toBeVisible();
   const file = join(pinboard.root, cap.src);
   const mtimeBefore = statSync(file).mtimeMs;
-  const filesBefore = mediaFiles(pinboard);
+  const filesBefore = pinFiles(pinboard);
   // When the button is clicked
   await btn.click();
   // Then the same file is rewritten (a newer mtime), and no second file appears
   await expect(wrapper(page, id)).toHaveClass(/capturing/, { timeout: 5000 });
   await expect(wrapper(page, id)).not.toHaveClass(/capturing/, { timeout: 60000 });
   expect(statSync(file).mtimeMs).toBeGreaterThan(mtimeBefore);
-  expect(mediaFiles(pinboard)).toEqual(filesBefore);
+  expect(pinFiles(pinboard)).toEqual(filesBefore);
   // And the item still shows the page from that file
   expect((await firstItem(page)).src).toBe(cap.src);
   await expect(wrapper(page, id).locator('iframe.item-html')).toBeVisible();
@@ -478,16 +478,16 @@ test('pasting an image URL places an image item directly, with no spinner phase'
   // And it remembers the address, so it can be re-downloaded
   const it = await firstItem(page);
   expect(it.type).toBe('image');
-  expect(it.src.startsWith('media/checker')).toBe(true);
+  expect(it.src.startsWith('pins/checker')).toBe(true);
   expect(it.url).toBe(pinboard.baseUrl + 'fixtures/checker.png');
 });
 
 // ---------- failure ----------
 
 test('a URL the server cannot fetch leaves the link item and shows one toast naming the host', async ({ page, pinboard }) => {
-  // Given an empty board, and the files media/ already holds (a worker's project is shared)
+  // Given an empty board, and the files pins/ already holds (a worker's project is shared)
   await openPage(pinboard);
-  const filesBefore = mediaFiles(pinboard);
+  const filesBefore = pinFiles(pinboard);
   // When an address nothing answers is pasted (a closed local port: refused at once, offline)
   await pasteClipboard(page, { text: 'http://127.0.0.1:1/nothing' });
   await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 5000 });
@@ -497,5 +497,5 @@ test('a URL the server cannot fetch leaves the link item and shows one toast nam
   expect((await firstItem(page)).type).toBe('link');
   await expect(page.getByText('Could not capture 127.0.0.1:1')).toBeVisible();
   // And no file was written for it
-  expect(mediaFiles(pinboard)).toEqual(filesBefore);
+  expect(pinFiles(pinboard)).toEqual(filesBefore);
 });

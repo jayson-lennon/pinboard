@@ -5,8 +5,8 @@ use axum::http::StatusCode;
 
 #[rstest::rstest]
 #[tokio::test]
-async fn import_path_copies_a_local_file_into_media() {
-    // Given a file in the project root, outside media/.
+async fn import_path_copies_a_local_file_into_pins() {
+    // Given a file in the project root, outside pins/.
     let (serve, _handles) = Serve::fake();
     std::fs::write(serve.path("pasted-note.txt"), "hello from a path").expect("write");
 
@@ -16,10 +16,10 @@ async fn import_path_copies_a_local_file_into_media() {
         .post(&format!("/import?path={}", encode(&path)), b"")
         .await;
 
-    // Then it is copied into media/ with the same name, and the original stays.
+    // Then it is copied into pins/ with the same name, and the original stays.
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(path_of(&body), "media/pasted-note.txt");
-    assert_eq!(serve.read("media/pasted-note.txt"), b"hello from a path");
+    assert_eq!(path_of(&body), "pins/pasted-note.txt");
+    assert_eq!(serve.read("pins/pasted-note.txt"), b"hello from a path");
     assert!(serve.path("pasted-note.txt").exists());
 }
 

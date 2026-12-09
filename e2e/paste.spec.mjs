@@ -22,37 +22,37 @@ test('pasting an image file creates one image item at the viewport centre', asyn
   // When an image file is pasted
   await pasteClipboard(page, { files: [CHECKER] });
   await waitCount(page, 1);
-  // Then there is one image item, copied into media/, its top-left corner at the centre of
+  // Then there is one image item, copied into pins/, its top-left corner at the centre of
   // the viewport (a fresh board is at the origin at scale 1, so board units are screen pixels)
   const [it] = await items(page);
   expect(it.type).toBe('image');
-  expect(it.src.startsWith('media/')).toBe(true);
+  expect(it.src.startsWith('pins/')).toBe(true);
   expect(Math.round(it.x)).toBe(640);
   expect(Math.round(it.y)).toBe(400);
 });
 
 // ---------- an image copied from a web page arrives as HTML ----------
 
-test('pasting HTML with an <img src> downloads the picture into media/ and makes an image item', async ({ page, pinboard }) => {
-  // Given an empty board, and a picture the worker's own server serves from media/
-  mkdirSync(join(pinboard.root, 'media'), { recursive: true });
-  copyFileSync(new URL('../test/fixtures/checker.png', import.meta.url), join(pinboard.root, 'media', 'checker.png'));
+test('pasting HTML with an <img src> downloads the picture into pins/ and makes an image item', async ({ page, pinboard }) => {
+  // Given an empty board, and a picture the worker's own server serves from pins/
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  copyFileSync(new URL('../test/fixtures/checker.png', import.meta.url), join(pinboard.root, 'pins', 'checker.png'));
   await openPage(pinboard);
   // When the HTML a browser puts on the clipboard for a copied web image is pasted
-  const html = `<meta http-equiv="content-type" content="text/html; charset=utf-8"><img src="${pinboard.baseUrl}media/checker.png?id=7" id="PreviewImageElement">`;
+  const html = `<meta http-equiv="content-type" content="text/html; charset=utf-8"><img src="${pinboard.baseUrl}pins/checker.png?id=7" id="PreviewImageElement">`;
   await pasteClipboard(page, { html });
   await waitCount(page, 1);
-  // Then there is one image item whose src is a copy under media/ (never the web address), and the picture is on screen
+  // Then there is one image item whose src is a copy under pins/ (never the web address), and the picture is on screen
   const [it] = await items(page);
   expect(it.type).toBe('image');
-  expect(it.src.startsWith('media/')).toBe(true);
+  expect(it.src.startsWith('pins/')).toBe(true);
   expect(it.src).not.toContain('http');
   expect(existsSync(join(pinboard.root, it.src))).toBe(true);
   await expect(page.locator(`.item[data-id="${it.id}"] img.item-image`)).toBeVisible();
-  // And the board.json on disk references the media/ copy
+  // And the board.json on disk references the pins/ copy
   await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.items?.[0]?.src, { timeout: 8000 }).toBe(it.src);
   const saved = await pinboard.savedBoard();
-  expect(saved.tabs[0].items[0].src.startsWith('media/')).toBe(true);
+  expect(saved.tabs[0].items[0].src.startsWith('pins/')).toBe(true);
 });
 
 // ---------- a URL ----------
@@ -205,7 +205,7 @@ test('a link card, once made, keeps its box across a reload', async ({ page, pin
 // ---------- a file path ----------
 
 test('pasting the path of an existing file imports it like a drop', async ({ page, pinboard }) => {
-  // Given an empty board, and a file outside media/ at a known absolute path. The project is
+  // Given an empty board, and a file outside pins/ at a known absolute path. The project is
   // shared per worker, so the name is unique to this test and the assertion never depends on
   // which other test wrote a "checker.png" first.
   const name = 'pasted-by-path.png';
@@ -215,10 +215,10 @@ test('pasting the path of an existing file imports it like a drop', async ({ pag
   // When its path is pasted
   await pasteClipboard(page, { text: join(pinboard.root, 'inbox', name) });
   await waitCount(page, 1);
-  // Then there is one image item whose file is a copy under media/, with the original's bytes
+  // Then there is one image item whose file is a copy under pins/, with the original's bytes
   const [it] = await items(page);
   expect(it.type).toBe('image');
-  expect(it.src.startsWith('media/')).toBe(true);
+  expect(it.src.startsWith('pins/')).toBe(true);
   const copy = join(pinboard.root, it.src);
   expect(existsSync(copy)).toBe(true);
   expect(readFileSync(copy).equals(CHECKER.buffer)).toBe(true);

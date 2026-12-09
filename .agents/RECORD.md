@@ -57,9 +57,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 
 - (arch) pinboard is a local web app: a Rust binary serves a vanilla-JS front end embedded at compile time. BECAUSE: an embedded front end is what makes the binary installable without shipping `build/` per project.
 - (arch) All pinboard state is a single `board.json` in the project folder. BECAUSE: the user needs one folder that is the show and survives close or crash without browser-session state.
-- (server) The server implements HTTP Range responses for files under `media/` and for the embedded assets. BECAUSE: video items seek to a stored start mark, which fails without range requests.
+- (server) The server implements HTTP Range responses for files under `pins/` and for the embedded assets. BECAUSE: video items seek to a stored start mark, which fails without range requests.
 - (server) `/save` writes `board.json` via a temp file and `os.replace`. BECAUSE: a crash mid-save must never leave a corrupt board.
-- (items) Every dropped, picked, or pasted file is copied into `media/` and the item references the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
+- (items) Every dropped, picked, or pasted file is copied into `pins/` and the item references the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
 - (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive.
 - (items) Drawings are a Konva layer rendered above items. BECAUSE: strokes annotate on top of the items without replacing them.
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
@@ -81,7 +81,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) The viewer's chrome follows the same colour choice as its pages. BECAUSE: a dark page under light chrome reads as two different documents.
 - (items) PDF dark-mode colours are taken only from Zotero's reader and are never re-tuned locally. BECAUSE: the user chose Zotero's palette as the reference and does not want a second, drifting set of values.
 - (arch) PDF pages are painted on the viewer iframe's main thread, not in a Web Worker. BECAUSE: the fork's colour blender lives in the canvas-drawing path, which only exists on the main thread.
-- (items) A picture fetched from a pasted web address is copied into `media/` like any dropped file. BECAUSE: the project folder must be self-contained and portable, so a fetched image is a file like any other.
+- (items) A picture fetched from a pasted web address is copied into `pins/` like any dropped file. BECAUSE: the project folder must be self-contained and portable, so a fetched image is a file like any other.
 - (items) Item rotation pivots about the item's centre, and `x, y` remain the top-left corner in board space. BECAUSE: the user expects items to spin in place, and keeping `x, y` semantics stops existing boards from jumping.
 - (items) Rotation is dragged from an invisible zone just outside each corner, behind the resize grip. BECAUSE: a visible rotate grip is chrome on a recorded frame.
 - (ui) The current mode is not displayed anywhere. The shell writes it to `app[data-mode]` for styling only. BECAUSE: the user found the status strip was wasted space and navigates by the amber outline and the DRAW crosshair alone.
@@ -142,7 +142,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tests) Tests share no state and rely on no order: both tiers run randomized by default and print their seed. BECAUSE: an order-dependent test hides a real coupling and fails only on another agent's branch.
 - (tests) `check_bdd.mjs` rejects shared-state hooks and module-scope mutable bindings in test files. BECAUSE: those are the two ways an order dependence sneaks in, so the gate names them rather than hoping.
 - (tests) The e2e tier is `@playwright/test` with several workers, no retries, and a fresh browser context per test. BECAUSE: a retry hides a flake, and a fresh context is what makes a test independent of the one before it.
-- (tests) Each e2e worker gets one `pinboard` binary over a scratch project holding only `board.json`, `media/`, fixtures, and `singlefile.json`. BECAUSE: embedded assets mean there is no `build/` to copy per worker.
+- (tests) Each e2e worker gets one `pinboard` binary over a scratch project holding only `board.json`, `pins/`, fixtures, and `singlefile.json`. BECAUSE: embedded assets mean there is no `build/` to copy per worker.
 - (tests) Any page error or `console.error` fails the e2e test that was running. BECAUSE: an unhandled error is the front end's only way to say something went wrong.
 - (tests) pinboard takes no screenshots, traces, or videos in any test run. BECAUSE: nothing read the screenshots, so they were cost without a gate.
 - (tests) No image-model or human check is part of the test flow. BECAUSE: a check nothing automates is a check nobody runs.
@@ -174,7 +174,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The rail's state is applied as the rail's CSS width and the `data-rail-side` attribute on the app root. BECAUSE: two CSS hooks are the whole surface the shell needs.
 - (ui) The rail width is bounded by a 60px minimum and half the window maximum. BECAUSE: the user wants to shrink the rail almost away, but never to zero or a width that swallows the board.
 - (keys) Rail resize and dock flip are not on the undo stack. BECAUSE: they are layout settings, and a drag would otherwise flood the history with one entry per pixel.
-- (server) The server imports a local file by path and downloads a remote image by URL, writing only into `media/`. BECAUSE: the browser cannot read an arbitrary local path, so the server is the only side that can.
+- (server) The server imports a local file by path and downloads a remote image by URL, writing only into `pins/`. BECAUSE: the browser cannot read an arbitrary local path, so the server is the only side that can.
 - (items) A pasted web URL first becomes a link item showing the full URL and opening in a new browser tab. BECAUSE: the user wants a pasted page on the board without the browser extension step.
 - (items) When the probe says the URL is a web page the item becomes an HTML item showing a SingleFile capture. BECAUSE: most sites refuse to be framed, so the page has to be captured rather than linked.
 - (items) When the probe says the URL is a file the item becomes that file's type. BECAUSE: a file behind a URL takes the same path as a dropped one.
@@ -187,7 +187,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) A capture asked for with scripts keeps them for that job only. BECAUSE: a snapshot without scripts is a page nothing can un-render on camera.
 - (items) An item captured from a URL keeps that URL and a `scripts` choice, where absent means blocked. BECAUSE: the item must remember where it came from to be refreshed, and with what.
 - (items) A captured item's control bar holds a re-download button and the scripts checkbox, with a spinner while capturing. BECAUSE: the user asked for the controls apart from the pin and name so they do not crowd the chip.
-- (items) A re-download overwrites the same `media/` file in place and captures with the item's scripts choice. BECAUSE: overwriting keeps every item referencing the file in step without piling up copies.
+- (items) A re-download overwrites the same `pins/` file in place and captures with the item's scripts choice. BECAUSE: overwriting keeps every item referencing the file in step without piling up copies.
 - (items) The row above an item's top-right corner is the item control bar, drawn from a declaration on the item's type. BECAUSE: each type contributes its own controls without the board naming a type.
 - (items) The item control bar shows only while the item is interacted or while the type reports a status worth showing. BECAUSE: the user wants the area just outside the frame chrome-free during a recording except on demand.
 - (items) The item control bar never shows because the file name is pinned. BECAUSE: a pinned name is a label, not a reason to surface controls.
@@ -196,7 +196,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A PDF item has a colour choice of inherit, light, or dark, defaulting to inherit. BECAUSE: the user wants a per-PDF override of the board's mode.
 - (items) A PDF's colour choice is cycled by a button in its item control bar. BECAUSE: the control bar is where a type's own controls live, so the choice belongs there.
 - (items) A PDF's colour choice is a saved setting and not an undo step. BECAUSE: like the scripts checkbox it is a setting rather than board content.
-- (items) A capture is one undo entry: undo removes the item and the file stays in `media/`. BECAUSE: the file is not on the undo stack, as for any deleted item, and a second item may reference it.
+- (items) A capture is one undo entry: undo removes the item and the file stays in `pins/`. BECAUSE: the file is not on the undo stack, as for any deleted item, and a second item may reference it.
 - (import) The item control bar shows a spinner at its right while an item's capture is running. BECAUSE: a capture takes seconds to a minute, so the user must see that something is happening.
 - (import) During a capture the page polls the server for the job's result. BECAUSE: the stdlib server holds no long connection, so polling is the only way to learn when the job ends.
 - (import) Every paste goes through one chokepoint in the import slice, which resolves a clipboard to at most one item. BECAUSE: paste is external input and must have a single place that decides what it becomes.
@@ -265,16 +265,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) No server slice imports another and there is no message bus. BECAUSE: a request/response server needs none of the TUI's actor machinery.
 - (server) The server answers `HEAD /ping` with 204 and no body. BECAUSE: the heartbeat needs a probe that cannot fail for any reason other than the server being down.
 - (server) The server is a Rust binary with the front-end build output embedded at compile time. BECAUSE: a cwd-relative `build/` made every project a 14 MB copy and left nothing installable.
-- (server) A project folder holds only `board.json`, `media/`, and optionally `themes/`, `singlefile.json`, and `media/.hashes.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
+- (server) A project folder holds only `board.json`, `pins/`, and optionally `themes/`, `singlefile.json`, and `pins/.hashes.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
 - (server) The server never writes outside the project folder. BECAUSE: the user wants a project to be self-contained and portable, and a stray write would break that.
 - (server) Every static response matches the original Python server byte for byte: path, query keys, status, JSON body, headers. BECAUSE: the port kept every observable, and the untouched front end is the oracle that the two agreed.
 - (server) Embedded assets carry no `Last-Modified` header, one departure from the Python server's responses. BECAUSE: an embedded asset has no mtime, and inventing one would make the byte-for-byte claim a lie.
-- (server) A dotfile under the project is a 404, the other departure from the Python server's responses. BECAUSE: the hash index lives under `media/` and must never be served as media, and Python had no dotfile to protect.
+- (server) A dotfile under the project is a 404, the other departure from the Python server's responses. BECAUSE: the hash index lives under `pins/` and must never be served as a pin, and Python had no dotfile to protect.
 - (server) No request body is capped: `POST /import` takes a dropped file and `POST /save` a `board.json` of any size. BECAUSE: the server runs locally and the user keeps files of hundreds of megabytes on the board.
 - (server) A request cap would refuse material the board must hold. BECAUSE: a cap sized for a network server has nothing to do with what a local board needs.
 - (server) File work in a handler runs on the blocking pool, never on the request thread, enforced by a lint. BECAUSE: a blocked worker cannot answer the heartbeat, which the browser reads as offline.
-- (server) The de-dupe lookup answers from `media/.hashes.json` and re-hashes a file only when its size or mtime changed. BECAUSE: a full re-hash on every import grew with the show and took seconds.
-- (server) `media/.hashes.json` is rebuilt from scratch when missing or corrupt, and is never served as media. BECAUSE: an index is a cache, so a bad one must cost one scan and nothing more.
+- (server) The de-dupe lookup answers from `pins/.hashes.json` and re-hashes a file only when its size or mtime changed. BECAUSE: a full re-hash on every import grew with the show and took seconds.
+- (server) The project root and every path the server builds are marked-path types. BECAUSE: a `PathBuf` cannot tell a folder name from a relative name, and a Windows separator bug is invisible here.
+- (server) A stored `src` is always `/`-separated. BECAUSE: the browser fetches it as a URL, and marked-path normalizes a relative path to the platform separator.
+- (server) `pins/.hashes.json` is rebuilt from scratch when missing or corrupt, and is never served as a pin. BECAUSE: an index is a cache, so a bad one must cost one scan and nothing more.
 - (import) A running import shows a persistent indicator with a live count, decremented on completion or failure. BECAUSE: imports range from instant to many seconds and the user had no feedback.
 - (import) A failed import is a toast naming the file and the reason. BECAUSE: a silently skipped file left the user with an item that never appeared.
 - (tests) The e2e tier writes every worker's scratch project under `/tmp/pinboard-e2e/<worktree-slug>/run-*`. BECAUSE: scoping the project to the worktree means two checkouts never delete each other's live dirs.
@@ -341,7 +343,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A new video imports at its file's aspect, with the longer side at most 1280. BECAUSE: a fixed landscape box puts black bars on a portrait video.
 - (items) A video scrub seeks at most every fifty milliseconds and never stacks a seek. BECAUSE: a queue of seeks leaves the picture seconds behind the thumb.
 - (items) A video's thumbnail strip arrives after import, by a background job, and is absent until then. BECAUSE: the video must reach the board before its thumbnails exist.
-- (server) A video's thumbnail sheet is looked up by media path, never by job id. BECAUSE: a reload or a de-duplicated drop must find a finished sheet as done.
+- (server) A video's thumbnail sheet is looked up by pins path, never by job id. BECAUSE: a reload or a de-duplicated drop must find a finished sheet as done.
 - (items) A video adopts its thumbnail strip as a normalisation, never as an undo entry. BECAUSE: undo must not strip the previews off a video the user did not touch.
 - (server) The server gates its ffprobe and ffmpeg runs on its own copy of the video type's extensions. BECAUSE: the server has no registry to ask and must not import the client's.
 - (server) A `.mkv` file is served as video/x-matroska, matching what the Python server's MIME table answers. BECAUSE: the Rust table reproduces the Python server's MIME answers exactly, and it never had a `.mkv` to serve.
@@ -351,9 +353,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A video's subtitles are off until the item's caption toggle turns them on. BECAUSE: a file having subtitles does not mean the user wants them on screen.
 - (items) A video's caption toggle is a saved setting and not an undo step. BECAUSE: it is a choice about the item, like the capture scripts checkbox, not board content.
 - (items) Every subtitle box move or resize on a video is one undo entry. BECAUSE: one gesture is one step of history.
-- (server) A video's subtitle sidecar is `<video>.srt` beside it in `media/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
+- (server) A video's subtitle sidecar is `<video>.srt` beside it in `pins/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
 - (server) A video's first embedded subtitle track is extracted to its sidecar when none exists. BECAUSE: the user chose no button, so extraction runs unasked the first time the video is asked about.
-- (server) A video's subtitles are looked up by media path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.
+- (server) A video's subtitles are looked up by pins path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.
 - (items) Video and audio volume is a saved setting on the item, written only when non-default. BECAUSE: a level is a choice about the item, like captions, not board content.
 - (items) A player's volume and mute are not undo steps. BECAUSE: one gesture on a slider is a setting, and undo must skip it.
 - (items) The volume icon is the mute button and has a muted and an unmuted state. BECAUSE: the user asked for one control to show and toggle mute.
@@ -364,13 +366,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (keys) Holding Ctrl during a corner drag resizes width and height independently. BECAUSE: a PDF or web page reflows to any shape, and the user wants that on demand.
 - (keys) Alt is the interact modifier: held over an item it enters interact, and released it leaves. BECAUSE: interact must be one modifier so every surface reads the same key.
 - (draw) Strokes paint above items, but the draw layer takes the pointer only while a draw tool is active. BECAUSE: strokes must be visible over content without blocking a click on it.
-- (import) Dropped files are copied into media/, and items reference media/... paths. BECAUSE: the project folder is the show, so every file it shows must travel with it.
+- (import) Dropped files are copied into pins/, and items reference pins/... paths. BECAUSE: the project folder is the show, so every file it shows must travel with it.
 - (arch) The browser only ever dials its own server; the one outbound connection is the server's page capture. BECAUSE: a board must work offline, and a capture is the single thing that needs the internet.
 - (items) A generated document frame is sandboxed with allow-same-origin only, never allow-scripts. BECAUSE: a frame with both can escape its sandbox, and a read-only document needs no script.
 - (arch) app/main.js is the only file that reads DOM ids from index.html, and names no tool, type, or mode. BECAUSE: the composition root wires, never decides, so a slice owns every name it introduces.
 - (items) A v2 board's rect highlights are dropped on load rather than rendered. BECAUSE: a rect cannot become a pdf.js annotation, and one that rendered wrong would be worse than none.
 - (items) A PDF highlight's colour is stored as the viewer emits it, 0..255 integers, never rescaled. BECAUSE: the viewer indexes its hex table by integer, so a 0..1 colour renders near-black.
-- (items) An HTML item's frame is sandboxed with scripts and same-origin together. BECAUSE: a SingleFile capture needs both to run, and only files the user placed in media/ are loaded.
+- (items) An HTML item's frame is sandboxed with scripts and same-origin together. BECAUSE: a SingleFile capture needs both to run, and only files the user placed in pins/ are loaded.
 - (items) A chip whose item remembers a web address shows the address above the file name. BECAUSE: the user wants to tell captured pages apart by where they came from.
 - (items) The chip's address row and name row are each one ellipsized line, capped at the item's width. BECAUSE: a long address must never wrap or widen the chip past its item.
 - (items) A chip's two rows come from a pure rule over `src` and `url`, never the item's type. BECAUSE: the board is type-blind, so a field is the only thing it may read.

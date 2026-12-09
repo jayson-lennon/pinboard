@@ -73,7 +73,7 @@ export function byName(type) { return TYPES.find((t) => t.type === type) || null
 // Does an item's `src` name a file in the project rather than an address? Re-exported from
 // common.js because the registry is the one face of `items` other slices may import: the
 // board asks this before it names a file (the filename chip). Every imported file is copied
-// into media/ and referenced by a relative path; a link item's `src` is its URL, whose last
+// into pins/ and referenced by a relative path; a link item's `src` is its URL, whose last
 // path segment would read like a file name.
 export { isFileSrc } from './common.js';
 

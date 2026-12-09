@@ -32,8 +32,6 @@ import { fileURLToPath } from 'node:url';
 // Sites that block on purpose and are not on the request path. Matched against the
 // trimmed line, so a moved line re-triggers the check rather than slipping through.
 const ALLOWED = [
-  // `Project::open` canonicalises the root once, before the server exists.
-  'root: std::fs::canonicalize(dir)?,',
   // The CLI's `--dir` check, before anything is served.
   'if !dir.is_dir() {',
   // Runs inside the capture job task, which `start_job` already spawned.

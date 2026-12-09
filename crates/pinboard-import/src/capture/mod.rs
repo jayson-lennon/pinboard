@@ -1,4 +1,4 @@
-//! The capture jobs: a pasted web address becomes a file in `media/`, in the background.
+//! The capture jobs: a pasted web address becomes a file in `pins/`, in the background.
 //!
 //! A port of `server.py`'s `_start_job`, `_job_status`, `run_job`, `probe`, `CAPTURE`,
 //! `load_capture_options` and `resolve_chromium`. A capture takes seconds to a minute —
@@ -18,6 +18,7 @@ mod probe;
 mod repair;
 mod runner;
 
+use marked_path::MarkedPathAccess as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -25,7 +26,7 @@ use crate::ImportQuery;
 use axum::http::StatusCode;
 use axum::response::IntoResponse as _;
 use axum::response::Response;
-use pinboard_host::{Project, json_error, write_media_exact};
+use pinboard_host::{Project, json_error, write_pin_exact};
 use serde_json::json;
 use tracing::Instrument as _;
 
@@ -249,7 +250,9 @@ async fn run_job(
             if let Job::Done { path, .. } = &job {
                 // The size on disk, as the Python's line carried it ("497 B, 2.1s"): the
                 // caller learns what landed without opening the file.
-                let bytes = project.root().join(path).metadata().map_or(0, |m| m.len());
+                let bytes = project
+                    .file_of(path)
+                    .map_or(0, |p| p.metadata().map_or(0, |m| m.len()));
                 tracing::info!(
                     job = log.id(),
                     elapsed = ?started.elapsed(),
@@ -329,7 +332,7 @@ async fn run_job_inner(
             } else {
                 unescape_script_bodies(&html).into_owned()
             };
-            let (path, _) = write_media_exact(project, &fname, html.into_bytes())
+            let (path, _) = write_pin_exact(project, &fname, html.into_bytes())
                 .await
                 .ok_or("missing filename")?;
             Ok(Job::Done {
@@ -350,7 +353,7 @@ async fn run_job_inner(
                 || crate::url_filename(url, &ctype, Some(&file_ext)),
                 str::to_owned,
             );
-            let (path, _) = write_media_exact(project, &fname, data)
+            let (path, _) = write_pin_exact(project, &fname, data)
                 .await
                 .ok_or("missing filename")?;
             Ok(Job::Done {
@@ -416,7 +419,7 @@ static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"(?is)<title[^>]*>(.*?)</title>").expect("a static pattern")
 });
 
-/// The `media/` name of a captured page: its `<title>`, else the host, else `page`,
+/// The `pins/` name of a captured page: its `<title>`, else the host, else `page`,
 /// sanitised, cut to 80 characters, `.html`.
 pub fn page_filename(url: &str, html: &str) -> String {
     let title = TITLE
