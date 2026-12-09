@@ -378,3 +378,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tests) The chip's two-row and truncation facts are proved by seeded pinned `html` items, not a capture job. BECAUSE: a seeded item with `url` arranges the chip without the seconds-long SingleFile run.
 - (keys) On the last tab, PageDown inserts a tab after it when the tab holds content. BECAUSE: paging past the last built beat must land on a fresh one.
 - (keys) PageDown never inserts a tab from an empty tab. BECAUSE: the user never wants two consecutive empty tabs.
+- (server) A page capture's classic inline script bodies are unescaped before the file is written, except `<\/script`. BECAUSE: SingleFile escapes every `</`, and `/</g` closing a regex yields an unmatched parenthesis.
+- (server) The capture repair leaves module, JSON, and external script bodies byte-identical. BECAUSE: SingleFile escapes only classic bodies, so unescaping the rest corrupts an author's literal `<\/`.
+- (server) A capture keeps hidden elements (`removeHiddenElements: false`). BECAUSE: a mobile control hidden by a width media query at the capture viewport is otherwise stripped as `sf-hidden` and can never appear in a narrow item.

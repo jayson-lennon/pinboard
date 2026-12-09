@@ -15,6 +15,7 @@
 
 mod options;
 mod probe;
+mod repair;
 mod runner;
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ use tracing::Instrument as _;
 
 pub use options::{default_capture, load_capture_options, resolve_chromium};
 pub use probe::{Kind, probe};
+pub use repair::unescape_script_bodies;
 pub use runner::{CaptureRunner, SingleFile};
 
 /// A job's result as the client reads it: `running`, `done` with the file, or `error`.
@@ -317,6 +319,16 @@ async fn run_job_inner(
                 return Err("not a PDF".into());
             }
             let fname = name.map_or_else(|| page_filename(url, &html), str::to_owned);
+            // The CLI escapes every `</` in a classic script body, which breaks a regex
+            // literal ending in `<`; the file is repaired before it is written, so the
+            // capture shows the page a browser shows. With scripts blocked the CLI has
+            // emptied every body, so what it printed is written exactly. The page's name and
+            // title come from the CLI's bytes and are unaffected by the repair.
+            let html = if block_scripts {
+                html
+            } else {
+                unescape_script_bodies(&html).into_owned()
+            };
             let (path, _) = write_media_exact(project, &fname, html.into_bytes())
                 .await
                 .ok_or("missing filename")?;

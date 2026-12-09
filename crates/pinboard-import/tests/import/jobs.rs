@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use super::common::{
-    Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of, json_of,
+    Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of, json_of, path_of,
 };
 
 /// The first eight characters of a job id, as the Python's `_joblog` printed them.
@@ -633,4 +633,87 @@ async fn cli_missing_is_an_error_by_name() {
     // Then it is "single-file is not installed", by name.
     assert_eq!(reply["status"], "error");
     assert_eq!(reply["error"], "single-file is not installed");
+}
+
+// The CLI escapes every `</` in a classic script body; the job repairs it before writing.
+// The fixture is the one line that breaks: a regex literal ending in `<`.
+
+const ESCAPED_PAGE: &str = "<html><head><title>Escaped</title></head><body><script>var s = 'x<\\/y'; s = s.replace(/<\\/g, '&lt;');</script></body></html>";
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_captured_page_is_written_with_its_classic_script_bodies_unescaped() {
+    // Given a runner whose page escaped a regex literal ending in `<`.
+    let (serve, handles, web) = arranged().await;
+    *handles.runner_result.lock().expect("result") = Ok(ESCAPED_PAGE.into());
+
+    // When the page is captured.
+    let job = serve.start(&web.url("/page"), None, true).await;
+    let reply = serve.wait(&job).await;
+
+    // Then the file on disk holds the regex the author wrote, so it parses.
+    assert_eq!(reply["status"], "done");
+    assert_eq!(
+        String::from_utf8(serve.read("media/Escaped.html")).expect("utf8"),
+        ESCAPED_PAGE.replace("<\\/", "</")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_script_blocked_capture_is_written_byte_for_byte() {
+    // Given a runner whose page escaped a classic body, with scripts blocked.
+    let (serve, handles, web) = arranged().await;
+    *handles.runner_result.lock().expect("result") = Ok(ESCAPED_PAGE.into());
+
+    // When the page is captured with scripts blocked.
+    let job = serve.start(&web.url("/page"), None, false).await;
+    let reply = serve.wait(&job).await;
+
+    // Then the file is the CLI's bytes, unchanged: nothing escaped a body worth repairing.
+    assert_eq!(reply["status"], "done");
+    assert_eq!(
+        String::from_utf8(serve.read("media/Escaped.html")).expect("utf8"),
+        ESCAPED_PAGE
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_data_block_body_is_written_byte_for_byte_beside_a_repaired_one() {
+    // Given a page carrying a classic body and a JSON-LD block, both with a literal `<\/`.
+    let (serve, handles, web) = arranged().await;
+    *handles.runner_result.lock().expect("result") = Ok(
+        "<html><head><title>Mixed</title></head><body><script>a<\\/b</script><script type=application/ld+json>{\"x\":\"a<\\/b\"}</script></body></html>".into(),
+    );
+
+    // When it is captured with scripts kept.
+    let job = serve.start(&web.url("/page"), None, true).await;
+    let reply = serve.wait(&job).await;
+
+    // Then only the classic body is unescaped: the data block keeps the author's backslash.
+    assert_eq!(reply["status"], "done");
+    assert_eq!(
+        String::from_utf8(serve.read("media/Mixed.html")).expect("utf8"),
+        "<html><head><title>Mixed</title></head><body><script>a</b</script><script type=application/ld+json>{\"x\":\"a<\\/b\"}</script></body></html>"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hand_imported_html_file_is_written_byte_for_byte() {
+    // Given an HTML file uploaded by hand, with an escaped classic body.
+    let (serve, _handles) = Serve::fake();
+
+    // When it is imported by name.
+    let (status, body) = serve
+        .post("/import?name=hand.html", ESCAPED_PAGE.as_bytes())
+        .await;
+
+    // Then it lands under media/ with every byte as uploaded: import is not a capture.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        String::from_utf8(serve.read(&path_of(&body))).expect("utf8"),
+        ESCAPED_PAGE
+    );
 }

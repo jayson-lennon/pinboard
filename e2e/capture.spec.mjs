@@ -293,6 +293,60 @@ test('the page on screen changes to the re-downloaded one with no browser reload
   await expect(ping).toHaveText('pong');
 });
 
+// ---------- escaping ----------
+
+// SingleFile writes every `</` in a classic inline script body as `<\/`. A regex literal
+// that ends in `<` — `'a < b'.replace(/</g, …)` — then becomes `/<\/g`, never closes, and
+// the whole body fails to parse. The fixture's button proves the repair: it only answers a
+// click when the script parsed, and what it writes is the regex's own output.
+const ESCAPING = 'fixtures/page/escaping.html';
+
+test('a captured page whose script closes a regex on < still runs that script when shown', async ({ page, pinboard }) => {
+  // Given an empty board showing the scripts-kept capture of the escaping fixture
+  await openPage(pinboard);
+  await pasteClipboard(page, { text: pinboard.baseUrl + ESCAPING });
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 5000 });
+  const { id } = await firstItem(page);
+  await becameType(page, id, 'html');
+  await enterInteract(page, id);
+  const w = wrapper(page, id);
+  await w.locator('.item-ctl-box').check();
+  await w.locator('.item-ctl-redo').click();
+  await expect(w).toHaveClass(/capturing/, { timeout: 5000 });
+  await expect(w).not.toHaveClass(/capturing/, { timeout: 60000 });
+  // When the button is clicked in the shown page
+  const frame = page.frameLocator(joinSelector(id) + ' iframe.item-html');
+  await frame.locator('#escape').click();
+  // Then the script ran and escaped a literal through its regex — impossible while the
+  // body's `</` was written as `<\/` and the regex never closed
+  await expect(frame.locator('#escaped')).toHaveText('a &lt; b');
+});
+
+test('a capture repairs a classic script body and leaves module and data blocks byte-identical', async ({ page, pinboard }) => {
+  // Given a captured page, scripts kept, from the fixture carrying a module and a JSON-LD
+  // block as well as the classic body that breaks
+  await openPage(pinboard);
+  await pasteClipboard(page, { text: pinboard.baseUrl + ESCAPING });
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, null, { timeout: 5000 });
+  const { id } = await firstItem(page);
+  await becameType(page, id, 'html');
+  const { src } = await firstItem(page);
+  await enterInteract(page, id);
+  const w = wrapper(page, id);
+  await w.locator('.item-ctl-box').check();
+  await w.locator('.item-ctl-redo').click();
+  await expect(w).toHaveClass(/capturing/, { timeout: 5000 });
+  await expect(w).not.toHaveClass(/capturing/, { timeout: 60000 });
+  // When the file on disk is read
+  const saved = readFileSync(join(pinboard.root, src), 'utf8');
+  // Then the classic body holds the regex as written — `</` and not `<\/`
+  expect(saved).toContain(".replace(/</g, '&lt;')");
+  // And the module body and the JSON-LD block are exactly what the CLI printed: their
+  // bodies were never escaped, so they keep their own literal characters
+  expect(saved).toContain("const moduleLiteral = '</div>';");
+  expect(saved).toContain('{"note":"a</b"}');
+});
+
 // ---------- a captured page's chip ----------
 
 // A captured page's chip says where the page came from: the address over the file's name,

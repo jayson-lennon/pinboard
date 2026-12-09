@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Escaping Fixture</title>
+<!-- A module body is not escaped by the capture, so its literal </div> must survive. -->
+<script type="module">const moduleLiteral = '</div>'; void moduleLiteral;</script>
+<!-- A JSON-LD body is not escaped by the capture either, so its text must survive verbatim. -->
+<script type="application/ld+json">{"note":"a</b"}</script>
+<style>
+  body { font: 16px/1.4 sans-serif; margin: 24px; color: #222; }
+  h1 { color: seagreen; }
+</style>
+</head>
+<body>
+<h1 id="heading">Escaping fixture page</h1>
+<p>The button below escapes a literal with a regex that closes on a <code>&lt;</code>. SingleFile
+writes every <code>&lt;/</code> in the body as <code>&lt;\/</code>, which turns this regex into
+one that never closes; the saved page then parses to nothing and the button answers nothing.</p>
+<button id="escape">escape</button>
+<code id="escaped"></code>
+<script>
+  document.getElementById('escape').addEventListener('click', () => {
+    document.getElementById('escaped').textContent = 'a < b'.replace(/</g, '&lt;');
+  });
+</script>
+</body>
+</html>
