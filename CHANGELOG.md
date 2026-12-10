@@ -3,6 +3,7 @@
 ## (development)
 
 - Add multiselect by holding SHIFT.
+- Add generic cards
 
 ## 2026-12-09 v0.8.0
 
