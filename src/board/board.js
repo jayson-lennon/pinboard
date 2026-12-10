@@ -26,6 +26,7 @@ import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCor
 import { handlesFor, isRotate } from './handles.js';
 import { controlBarState, chipLabel } from './chip.js';
 import { toggleSelection } from './selection.js';
+import { dragRect, marqueeSelection } from './marquee.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -63,6 +64,9 @@ export class Board {
     window.addEventListener('resize', this._onResize);
 
     this.pointer = { down: false, mode: null, start: null, item: null, handle: null, moved: false };
+    // The Shift+drag selection rectangle, or null. Board state only: it never enters the
+    // store, so a marquee marks nothing dirty and schedules no save.
+    this.marquee = null;
     // The running wheel-zoom glide, and the one animation frame it has pending. The glide
     // itself is pure maths (core/zoom-glide.js); this loop applies one frame at a time.
     this.zoom = null;
@@ -88,6 +92,7 @@ export class Board {
       this.camera = new Camera(this.store.tab.camera);
       this.setSpotlight(false);
       this.modifierHeld = false; this.pointerBoard = null; this.pointerScreen = null; this.syncModifierChrome();
+      this.endMarquee();
       this.interact.clear();
       this.selected = new Set();
       this.teardown(); this.render(); this.applyCamera();
@@ -1057,6 +1062,9 @@ export class Board {
     const owner = el && el.tagName === 'IFRAME' ? [...this.views].find(([, v]) => v.keyDocument?.() === el.contentDocument) : null;
     if (owner && this.isInteract(this.itemById(owner[0]))) { this.rehomeModifierListeners(el.contentDocument); return; }
     if (document.hasFocus()) return;
+    // A marquee whose release never arrives (the window lost the gesture) must not survive
+    // the blur: the next move would keep drawing a rectangle nobody is holding.
+    this.endMarquee();
     this.pointerBoard = null; this.pointerScreen = null;
     this.setModifierHeld(false);
     this.resolveHoverInteract();
@@ -1365,6 +1373,10 @@ export class Board {
   }
 
   onPointerUp(e) {
+    // A marquee is its own gesture with its own pointer record: it must end before the pan
+    // and item-drag early returns below, or a selection drag that never started a pan would
+    // leave the rectangle on screen forever.
+    if (this.marquee) { this.endMarquee(); return; }
     // The pan already published on its last move (see bind), so release only clears the pan.
     if (this.panPointer != null) { this.panPointer = null; if (!this.pointer.down) return; }
     if (!this.pointer.down) return;
@@ -1421,6 +1433,7 @@ export class Board {
     this.dom.addEventListener('pointercancel', (e) => this.onPointerUp(e));
     this.dom.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     this.dom.addEventListener('pointermove', (e) => {
+      if (this.marquee) { this.onMarqueeMove(e); return; }
       if (this.panPointer != null) {
         this.camera.pan(e.clientX - this.panLast.x, e.clientY - this.panLast.y);
         this.panLast = { x: e.clientX, y: e.clientY };
@@ -1464,10 +1477,71 @@ export class Board {
     // A selected connection goes too, so Delete never acts on a line the user clicked away from.
     this.host.cell('connections')?.select(null);
     this.clearInteract();
+    // Shift on empty board is the marquee. It takes the board's attention exactly as the
+    // click does — INTERACT and a selected line go — but it does NOT empty the selection:
+    // the gesture adds to what was selected at press, and a press that never moves must
+    // leave the group the user just built alone. It never pans.
+    if (e.shiftKey && this.tool === 'select') {
+      this.host.setMode('BOARD');
+      this.setSpotlight(false);
+      this.beginMarquee(e);
+      return;
+    }
     this.clearSelection();
     this.host.setMode('BOARD');
     this.panPointer = e.pointerId; this.panLast = { x: e.clientX, y: e.clientY };
     this.dom.setPointerCapture(e.pointerId);
+  }
+
+  // ---------- pointer: the marquee (Shift+drag on empty board) ----------
+  // The press records where the gesture began, in board space, and the selection it is
+  // adding to. Nothing is drawn and nothing is selected until the pointer moves past the
+  // same 3px threshold an item drag uses, so a stray Shift click is not a selection change.
+  beginMarquee(e) {
+    this.marquee = {
+      pointerId: e.pointerId,
+      from: this.camera.toBoard(e.clientX, e.clientY),
+      fromScreen: { x: e.clientX, y: e.clientY },
+      base: new Set(this.selected),
+      active: false,
+      el: null,
+    };
+  }
+
+  onMarqueeMove(e) {
+    const m = this.marquee;
+    if (!m || e.pointerId !== m.pointerId) return;
+    if (!m.active) {
+      const travelled = Math.hypot(e.clientX - m.fromScreen.x, e.clientY - m.fromScreen.y);
+      if (travelled < 3) return;
+      m.active = true;
+      m.el = document.createElement('div');
+      m.el.className = 'item-marquee';
+      // Above every wrapper: items carry z-index 1..n (styleWrapper), so n+1 is the top of
+      // the item stack, and the rectangle is inside #item-layer, so it is in board units.
+      m.el.style.zIndex = String(this.store.tab.items.length + 2);
+      this.layer.appendChild(m.el);
+      this.dom.setPointerCapture?.(e.pointerId);
+    }
+    const to = this.camera.toBoard(e.clientX, e.clientY);
+    const r = dragRect(m.from, to);
+    m.el.style.transform = `translate(${r.x0}px, ${r.y0}px)`;
+    m.el.style.width = `${r.x1 - r.x0}px`;
+    m.el.style.height = `${r.y1 - r.y0}px`;
+    // The selection is recomputed from the press-time base on EVERY move, so an item the
+    // rectangle has left drops out while an earlier member never does.
+    const next = marqueeSelection(this.store.tab.items, r, m.base);
+    if (!sameIds(this.selected, next)) this.setSelection(next);
+  }
+
+  // End the gesture: the rectangle is screen state, so it is removed and nothing else is
+  // written. The live selection stays — that is the result the drag produced.
+  endMarquee() {
+    const m = this.marquee;
+    this.marquee = null;
+    if (!m) return;
+    m.el?.remove();
+    if (m.active && this.dom.hasPointerCapture?.(m.pointerId)) this.dom.releasePointerCapture(m.pointerId);
   }
 
   // Every wheel path but the last is instant, so each one lands any running zoom glide at
@@ -1642,6 +1716,14 @@ export class Board {
   duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.setSelection(new Set(copies.map((c) => c.id))); this.host.emit('change'); }
   nudge(dx, dy) { ops.nudge(this.store, this.selected, dx, dy); this.host.emit('change'); }
   reorder(dir) { if (ops.reorder(this.store, this.selected, dir)) this.host.emit('change'); }
+}
+
+// Two id sets holding the same ids, so a marquee that has not changed its result does not
+// re-render the board on every pointer move.
+function sameIds(a, b) {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
 }
 
 function samePalette(a, b) { return !!a && !!b && a.light === b.light && a.dark === b.dark; }
