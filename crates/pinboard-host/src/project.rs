@@ -12,7 +12,18 @@
 
 use std::path::Path;
 
-use marked_path::{Absolute, CanonicalPath, MarkedPath, MarkedPathBuf, Relative};
+use marked_path::{
+    Absolute, CanonicalPath, MarkedPath, MarkedPathAccess as _, MarkedPathBuf, Relative,
+};
+
+/// The response header every `/ping` answer carries: the served folder's
+/// [`Project::folder_token`]. A page records it at boot and compares it on each later answer,
+/// so a page loaded from one project can tell that the server now serves another.
+pub const FOLDER_HEADER: &str = "x-pinboard-folder";
+
+/// The query key `POST /save` carries the folder token under. A save naming any other folder
+/// (or none at all) is refused, so a page the server has moved out from under cannot write.
+pub const FOLDER_QUERY: &str = "folder";
 
 /// The folder holding a project's files, where every dropped, picked and pasted file lands.
 const PINS_DIR: &str = "pins";
@@ -25,6 +36,7 @@ const PINS_PREFIX: &str = "pins/";
 #[derive(Debug, Clone)]
 pub struct Project {
     root: CanonicalPath,
+    folder: String,
 }
 
 impl Project {
@@ -37,14 +49,23 @@ impl Project {
     /// path is not a directory. The binary turns this into its `--dir … is not a folder`
     /// exit, naming the path.
     pub fn open<P: AsRef<Path>>(dir: P) -> Result<Self, marked_path::PathError> {
-        Ok(Self {
-            root: CanonicalPath::from_path(dir)?,
-        })
+        let root = CanonicalPath::from_path(dir)?;
+        let folder = encode_folder(root.as_path());
+        Ok(Self { root, folder })
     }
 
     /// The canonical root.
     pub fn root(&self) -> &CanonicalPath {
         &self.root
+    }
+
+    /// The root as an ASCII-safe token: the canonical path's bytes in lowercase hex. It is
+    /// computed once at [`Project::open`], because the folder cannot change while the server
+    /// runs. Hex rather than the path itself because a header and a query value must be
+    /// ASCII, and a project may live at a path that is not. A non-UTF-8 path is read
+    /// lossily; both sides compare this one string, so the comparison is always consistent.
+    pub fn folder_token(&self) -> &str {
+        &self.folder
     }
 
     /// `board.json` in the project.
@@ -110,6 +131,17 @@ impl Project {
         let stored = stored_path(src)?;
         Some(self.from_stored(&stored.as_marked_path()))
     }
+}
+
+/// The hex token for a canonical root: one `{:02x}` per byte of its UTF-8 (lossy) form.
+fn encode_folder(path: &Path) -> String {
+    use std::fmt::Write as _;
+    let text = path.to_string_lossy();
+    let mut out = String::with_capacity(text.len() * 2);
+    for byte in text.as_bytes() {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 /// The stored `pins/<name>` a request names, as a typed relative path, or `None` when it is

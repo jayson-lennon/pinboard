@@ -5,6 +5,12 @@
 //! leaves the previous board intact and never a half-written one. The temp file lands in
 //! the project root beside its destination (the rename must stay on one filesystem) and
 //! is removed on any failure, so a project never accumulates `.board.*.tmp` strays.
+//!
+//! The save URL names the folder the page believes it is serving. It is checked against the
+//! folder this server actually serves before a byte of the body is read, so a page the
+//! server has moved out from under — a tab left open on one project while another took the
+//! port — cannot write its board over the new project's `board.json`. The check is a string
+//! comparison against the token `Project` computed at startup; no path work happens here.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -12,11 +18,12 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use marked_path::MarkedPathAccess as _;
 use pinboard_host::{Project, SliceHost, json_error};
+use serde::Deserialize;
 use std::io::Write as _;
 use tracing::instrument;
 
@@ -24,6 +31,14 @@ use tracing::instrument;
 #[derive(Clone)]
 pub struct BoardState {
     project: Arc<Project>,
+}
+
+/// The save URL's query: the folder token the page recorded when it loaded.
+#[derive(Debug, Deserialize)]
+struct SaveQuery {
+    #[serde(default)]
+    #[serde(rename = "folder")]
+    folder: Option<String>,
 }
 
 /// Mount `POST /save`.
@@ -44,7 +59,23 @@ pub fn activate(host: &mut SliceHost) {
 /// the client debounces, but a drag still saves on every settle, and a default log full of
 /// saves would bury everything else. The body is never logged — it is the user's board.
 #[instrument(level = "debug", skip_all)]
-async fn save(State(state): State<BoardState>, body: Body) -> Response {
+async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body: Body) -> Response {
+    // The guard, before the body is read: a save for another folder would be a large read
+    // for nothing, and the body is the user's board.
+    if q.folder.as_deref() != Some(state.project.folder_token()) {
+        tracing::debug!(
+            named = q.folder.as_deref().unwrap_or("<none>"),
+            "save named another folder; refused"
+        );
+        return json_error(
+            StatusCode::CONFLICT,
+            &serde_json::json!({
+                "error": "another project folder is being served",
+                "folder": state.project.folder_token(),
+            }),
+        );
+    }
+
     // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
     // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
     // `usize::MAX` stands for "no limit"; a transport error mid-body still fails below.

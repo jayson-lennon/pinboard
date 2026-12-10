@@ -203,8 +203,18 @@ fn dir_serves_another_folder_from_an_unrelated_cwd() {
         proj.join("pins").join("x.txt").is_file(),
         "the file is in the --dir project"
     );
+    let folder = client
+        .head(running.url("/ping"))
+        .send()
+        .expect("HEAD ping")
+        .headers()
+        .get("x-pinboard-folder")
+        .expect("the ping names the folder")
+        .to_str()
+        .expect("utf8")
+        .to_owned();
     client
-        .post(running.url("/save"))
+        .post(running.url(&format!("/save?folder={folder}")))
         .body(r#"{"ok": 1}"#)
         .send()
         .expect("POST save");

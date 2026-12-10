@@ -3,26 +3,29 @@
 // every assertion is a call count or the delay of a scheduled timer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installHeartbeat } from './heartbeat.js';
+import { installHeartbeat, FOLDER_HEADER } from './heartbeat.js';
 
 // A heartbeat whose fetch is scripted by the test. `fetchFn` defaults to answering ok.
 // `timers` records every setTimer call as { fn, ms }; the install-time probe has already
 // run and resolved by the time the rig returns, so `fetches` holds that first probe.
-async function rig(fetchFn = async () => ({ ok: true })) {
+// `answers` holds the folder each successful probe reported to onAnswer.
+async function rig(fetchFn = async () => ({ ok: true, headers: { get: () => null } })) {
   const timers = [];
   const fetches = [];
   const edges = { offline: 0, online: 0 };
+  const answers = [];
   const api = installHeartbeat({
     fetchFn: async (url, init) => { fetches.push({ url, init }); return fetchFn(url, init); },
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimer: () => {},
     onOffline: () => { edges.offline++; },
     onOnline: () => { edges.online++; },
+    onAnswer: (folder) => { answers.push(folder); },
   });
   // Let the install-time probe settle.
   await Promise.resolve();
   await Promise.resolve();
-  return { api, timers, fetches, edges };
+  return { api, timers, fetches, edges, answers };
 }
 
 // The delay of the last scheduled timer: the cadence the heartbeat will keep from here.
@@ -154,4 +157,26 @@ test('stop() cancels the next probe and a later beat() restarts the cycle', asyn
   assert.deepEqual(cleared, [1, 2], 'the abort timer, then the reschedule timer');
   await api.beat();
   assert.equal(timers.at(-1).ms, 5000);
+});
+
+test('every answered probe reports the folder the server serves', async () => {
+  // Given a server answering every probe with its folder header.
+  let folder = 'a';
+  const r = await rig(async () => ({ ok: true, headers: { get: (name) => (name === FOLDER_HEADER ? folder : null) } }));
+
+  // When the server is swapped to another folder and the next probe answers.
+  folder = 'b';
+  await r.api.beat();
+
+  // Then onAnswer saw the first folder, then the other — on every answer, not only an edge.
+  assert.deepEqual(r.answers, ['a', 'b']);
+});
+
+test('a probe answered without a folder header reports null', async () => {
+  // Given a server whose probe carries no folder header.
+  const r = await rig(async () => ({ ok: true, headers: { get: () => null } }));
+
+  // When the install-time probe settles.
+  // Then onAnswer heard null, which the guard ignores rather than reading as a mismatch.
+  assert.deepEqual(r.answers, [null]);
 });

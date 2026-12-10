@@ -91,6 +91,10 @@ A theme is a folder in `themes/` holding `theme.css` (a header naming its name a
 
 No board state in `localStorage`. Every item, stroke, camera, mark, mode, and theme lives in `board.json` in the project folder, written through `/save`, which is atomic (temp file + `os.replace`). The save is debounced; a test that reads the file waits on the file, never on a clock. Undo/redo is one stack of plain `{ label, undo(), redo() }` entries over the model — never DOM or Konva nodes in history.
 
+### A Page Belongs to One Project Folder
+
+The server holds the canonical path of the folder it serves for the whole process, hands out a token for it on every `/ping`, and refuses a `POST /save` that names any other folder. A page records the token at boot and reloads when a probe reports a different one, so a tab left open on one project cannot write its board into another that took the port. The token lives in the URL because the hide-time `sendBeacon` cannot carry a header. `src/app/folder.js` holds the guard; `src/app/persist.js` tags each save; `crates/pinboard-host/src/project.rs` owns the token and `crates/pinboard-board/src/lib.rs` the refusal.
+
 ### The Test Hook
 
 The composition root exposes one object for tests — the live store, every slice's handles, and the host. It is how a spec *arranges* state and, for the one sanctioned exception, reads a stroke's points. It is not how a spec asserts; see Test Discipline.

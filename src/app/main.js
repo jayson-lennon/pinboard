@@ -7,11 +7,31 @@ import { activeScope, eventToKey, isTextInput, lookup } from '../core/keymap.js'
 import { Host } from './host.js';
 import { activateAll } from './bootstrap.js';
 import { APP_BINDINGS } from './bindings.js';
+import { FOLDER_HEADER } from './heartbeat.js';
 
 const app = document.getElementById('app');
 
+// The folder the server reports on its first ping: the project this page belongs to. Read
+// before the board and before any save can be scheduled, so the first save (themes emit one
+// about a second after boot) already names the right folder. Null when the server answered
+// without it or did not answer — the folder guard then adopts the first folder a later probe
+// reports.
+//
+// Read BEFORE board.json on purpose: if a swap lands between the two requests, the page then
+// holds the OLD folder's token with the NEW folder's board, and its save is refused. The
+// other order would hold the old board with the new token — a save the server would accept.
+async function bootFolder(fetchFn = fetch) {
+  try {
+    const r = await fetchFn('ping', { method: 'HEAD', cache: 'no-store' });
+    return r.ok ? (r.headers.get(FOLDER_HEADER) ?? null) : null;
+  } catch { return null; }
+}
+
 async function main() {
   const store = new Store();
+  // The folder first (see bootFolder), then the board: a swap between the two leaves the page
+  // with an old token, whose save the new server refuses.
+  const folder = await bootFolder();
   // The server answers 204 when no board exists yet (fresh project); start empty then.
   try {
     const r = await fetch('board.json', { cache: 'no-store' });
@@ -19,6 +39,9 @@ async function main() {
   } catch { /* start empty */ }
 
   const host = new Host(store);
+  // Published before any slice activates: the folder guard (bootstrap step 1) reads it, and
+  // every save names it. A page that is later told a different folder reloads.
+  host.registerCell('bootFolder', folder);
   const handles = await activateAll(host);
 
   // ---------- app's own bindings: undo / redo (one stack for strokes and items) ----------

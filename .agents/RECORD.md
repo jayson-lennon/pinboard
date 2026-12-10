@@ -256,14 +256,16 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (draw) A point test alone lets a thin stroke slip through the eraser. BECAUSE: between two samples the pointer moves further than a thin stroke is wide.
 - (draw) The whole eraser sweep is one undo entry. BECAUSE: a sweep is one gesture that undo should reverse as one.
 - (arch) The front end probes the server with a heartbeat every 5 s. BECAUSE: one heartbeat means no request site needs to know the overlay exists.
+- (arch) A page reloads when a ping reports a project folder other than the one it loaded from. BECAUSE: the page's board belongs to its own folder, so showing it over another would overwrite it.
 - (arch) The first failed probe raises a full-screen overlay that blocks every input until a probe succeeds. BECAUSE: the user will not work on a board that is silently failing to save.
 - (ui) The server-offline overlay reads "Server offline. Restart pinboard server" and has no button. BECAUSE: the only fix is restarting the server, and a dismiss would let saves fail silently again.
 - (ui) The offline overlay lifts by itself when the server answers again. BECAUSE: the server being back is the whole condition, so the user should not have to dismiss what is already fixed.
-- (arch) When the offline overlay lifts, the front end saves the board unconditionally. BECAUSE: a save refused during the outage is not rescheduled on its own.
+- (arch) When the offline overlay lifts, the front end saves the board unless the server serves another project folder. BECAUSE: a save refused during the outage is not rescheduled on its own.
 - (arch) The server is vertical slices under `crates/`, one crate per domain, each mounting its axum routes through one `activate`. BECAUSE: a slice is the unit one agent can change alone.
 - (arch) Each server slice's `activate` is called only from the binary's composition root. BECAUSE: one composition root is the one place the route table can be read.
 - (arch) No server slice imports another and there is no message bus. BECAUSE: a request/response server needs none of the TUI's actor machinery.
-- (server) The server answers `HEAD /ping` with 204 and no body. BECAUSE: the heartbeat needs a probe that cannot fail for any reason other than the server being down.
+- (server) The server answers `HEAD /ping` with 204, no body, and the served folder's token. BECAUSE: a page that reconnects must learn whether the server still serves its own folder.
+- (server) `POST /save` refuses a body naming a project folder other than the one being served. BECAUSE: a swap faster than the heartbeat must not let the old page write its board.
 - (server) The server is a Rust binary with the front-end build output embedded at compile time. BECAUSE: a cwd-relative `build/` made every project a 14 MB copy and left nothing installable.
 - (server) A project folder holds only `board.json`, `pins/`, and optionally `themes/`, `singlefile.json`, and `pins/.hashes.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
 - (server) The server never writes outside the project folder. BECAUSE: the user wants a project to be self-contained and portable, and a stray write would break that.
