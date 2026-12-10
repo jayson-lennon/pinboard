@@ -17,7 +17,7 @@
 import { uid } from '../../core/ids.js';
 import { CARD_PLACEHOLDER, DEFAULT_FONT_SIZE, FAMILIES, NOTE_FONTS } from '../text-fonts.js';
 import { mountTextToolbar } from '../text-format.js';
-import { pinsUrl } from '../common.js';
+import { isSubmitKey, pinsUrl } from '../common.js';
 
 export const type = 'card';
 
@@ -237,10 +237,11 @@ export function mount(item, ctx = {}) {
       autoSize(ta);
       reportFit();
     });
-    // Escape leaves editing and the card's INTERACT, exactly as a note's does: stopping the
-    // key here keeps it from the app's bindings, which never see keys typed in a field.
+    // Escape leaves editing and the card's INTERACT, exactly as a note's does, and so does
+    // Ctrl+Enter, the deliberate finish. Stopping either here keeps it from the app's
+    // bindings, which never see keys typed in a field.
     ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ctx.exitInteract?.(item); }
+      if (e.key === 'Escape' || isSubmitKey(e)) { e.preventDefault(); e.stopPropagation(); ctx.exitInteract?.(item); }
     });
     // A click on the row's own text must not re-enter it and tear down the textarea under the
     // cursor, so the row's click handler stands aside while one of its fields is the target.
@@ -486,6 +487,14 @@ export function mount(item, ctx = {}) {
       if (delta.corner) { target.w = delta.corner.w; target.x = delta.corner.x; target.y = delta.corner.y; }
       else if (delta.edge) Object.assign(target, delta.edge);
       view.resize();
+    },
+    // The item's own keys, for the two surfaces the textarea is not: the wrapper and the
+    // toolbar (which lives outside the wrapper). Ctrl+Enter finishes the open row's edit from
+    // either, and the whole card leaves INTERACT.
+    onKey(e) {
+      if (!isSubmitKey(e)) return false;
+      ctx.exitInteract?.(item);
+      return true;
     },
     setInteract(on, opts) {
       interacting = !!on;

@@ -167,6 +167,72 @@ test('Escape leaves the editor and keeps the note selected', async ({ page, pinb
   expect(await mode(page)).toBe('BOARD');
 });
 
+test('Ctrl+Enter leaves the editor and keeps the note selected', async ({ page, pinboard }) => {
+  // Given a note open for editing with new text typed.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('submitted');
+
+  // When pressing Ctrl+Enter.
+  await page.keyboard.press('Control+Enter');
+
+  // Then the editor is closed, the note is selected, and the board has the keyboard back.
+  await expect(input(page)).toHaveCount(0);
+  await expect(wrapper(page)).not.toHaveClass(/\binteract\b/);
+  await expect(wrapper(page)).toHaveClass(/\bselected\b/);
+  expect(await mode(page)).toBe('BOARD');
+  // And the typed text is kept and shown.
+  expect((await note(page)).text).toBe('submitted');
+  await expect(textEl(page)).toHaveText('submitted');
+});
+
+test('Ctrl+Enter pressed on the mini toolbar also leaves the editor', async ({ page, pinboard }) => {
+  // Given an interacted note whose bold control has focus (the textarea no longer has it).
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('bold now');
+  await tb(page).locator('.text-tb-bold').click();
+
+  // When pressing Ctrl+Enter with the toolbar's button holding the keyboard.
+  await page.keyboard.press('Control+Enter');
+
+  // Then the editor is closed and the note stays selected with the text it had.
+  await expect(input(page)).toHaveCount(0);
+  await expect(wrapper(page)).toHaveClass(/\bselected\b/);
+  expect((await note(page)).text).toBe('bold now');
+});
+
+test('a plain Enter types a newline and leaves the editor open', async ({ page, pinboard }) => {
+  // Given a note open for editing holding "one".
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('one');
+
+  // When pressing Enter, then typing "two".
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('two');
+
+  // Then the newline is in the text and the editor is still open.
+  await expect(input(page)).toHaveValue('one\ntwo');
+  expect((await note(page)).text).toBe('one\ntwo');
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+});
+
+test('the board keys act on a note the moment Ctrl+Enter submits it', async ({ page, pinboard }) => {
+  // Given a note submitted with Ctrl+Enter.
+  await openWithNote(page, pinboard);
+  await dblclickNote(page);
+  await input(page).fill('gone');
+  await page.keyboard.press('Control+Enter');
+  await expect(wrapper(page)).toHaveClass(/\bselected\b/);
+
+  // When pressing Delete.
+  await page.keyboard.press('Delete');
+
+  // Then the note is gone, because it stayed selected for the board's own keys.
+  await expect(wrapper(page)).toHaveCount(0);
+});
+
 test('a single click drags a note without opening an editor', async ({ page, pinboard }) => {
   // Given a board holding one note at (100, 100).
   await openWithNote(page, pinboard);

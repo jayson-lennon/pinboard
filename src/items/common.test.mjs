@@ -2,7 +2,7 @@
 // pin file as text. Nothing here touches the DOM; globalThis.fetch is swapped per test and restored.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TYPE_LABEL, decodeText, fetchText, isFileSrc } from './common.js';
+import { TYPE_LABEL, decodeText, fetchText, isFileSrc, isSubmitKey } from './common.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -211,5 +211,36 @@ for (const [what, src] of NOT_A_FILE) {
 
     // Then it does not.
     assert.equal(file, false);
+  });
+}
+
+// ---------- isSubmitKey: the chord that finishes an edit ----------
+
+const keyEv = (key, mods = {}) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
+
+test('isSubmitKey accepts Ctrl+Enter because it is the one chord that finishes an edit', () => {
+  // Given a Ctrl+Enter key event.
+  const e = keyEv('Enter', { ctrlKey: true });
+
+  // When asking whether it submits.
+  // Then it does.
+  assert.equal(isSubmitKey(e), true);
+});
+
+const NOT_SUBMIT = [
+  ['a plain Enter, which is a newline', keyEv('Enter')],
+  ['Shift+Enter, which is also a newline', keyEv('Enter', { shiftKey: true })],
+  ['Meta+Enter, a different gesture', keyEv('Enter', { metaKey: true })],
+  ['Ctrl with another key', keyEv('a', { ctrlKey: true })],
+  ['Escape, the universal cancel', keyEv('Escape')],
+  ['no event at all', null],
+];
+
+for (const [what, e] of NOT_SUBMIT) {
+  test(`isSubmitKey rejects ${what}`, () => {
+    // Given ${what}.
+    // When asking whether it submits.
+    // Then it does not.
+    assert.equal(isSubmitKey(e), false);
   });
 }
