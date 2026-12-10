@@ -208,6 +208,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A note has no file and is never imported. BECAUSE: a note is made on the board, so there is nothing to import.
 - (items) A note is created with `T` or a toolbar button, placed at the viewport centre. BECAUSE: a note is the first item made on the board rather than dropped.
 - (items) A note is edited by double-clicking it. BECAUSE: double-click is already the gesture that hands an item to its content.
+- (items) `Ctrl+Enter` ends a note's or card's edit session and leaves the item selected. BECAUSE: Escape reads as cancel, so finishing an edit needs its own deliberate chord.
 - (items) A note's corner grips change its font size and box proportionally. BECAUSE: this is how a text object behaves in every vector graphics package.
 - (items) A note's right-edge midpoint grip changes only its width so the text re-wraps. BECAUSE: the width is the only thing a user needs to control the wrapping.
 - (items) A note's height always follows its text. BECAUSE: a text box taller than its text is an empty box on a recorded frame.

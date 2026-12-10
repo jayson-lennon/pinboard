@@ -30,6 +30,15 @@ export function placeholder(item, title, hint = '') {
   return el;
 }
 
+// The key that finishes a text edit session and hands the keyboard back to the board.
+// A note's and a card row's editor are both terminated by it, so the predicate lives here
+// rather than in either type. Ctrl only: `Meta+Enter` is not the same gesture, and a plain
+// `Enter` is a newline. Pure, so the unit tier drives it.
+export function isSubmitKey(e) {
+  if (!e || e.key !== 'Enter') return false;
+  return e.ctrlKey === true && e.metaKey !== true;
+}
+
 // Does this item's `src` name a file in the project rather than an address? Every imported
 // file is copied into pins/ and referenced by a relative path; a link item's `src` is the
 // URL itself. The board asks this before it names a file (the filename chip), so a link

@@ -14,6 +14,7 @@
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
 import { FAMILIES, PLACEHOLDER, NOTE_FONTS, DEFAULT_TEXT_COLOR, DEFAULT_FONT_SIZE } from '../text-fonts.js';
 import { mountTextToolbar } from '../text-format.js';
+import { isSubmitKey } from '../common.js';
 
 export const type = 'note';
 
@@ -140,10 +141,11 @@ export function mount(item, ctx = {}) {
     applyStyles(ta);
     // Every keystroke lands in the model at once, so a save during the edit keeps what was typed.
     ta.addEventListener('input', () => { item.text = ta.value; reportFit(); });
-    // Escape leaves editing (the board's exitInteract keeps the note selected). Stopping the
-    // key here also keeps it from the app's bindings, which never see keys typed in a field.
+    // Escape leaves editing (the board's exitInteract keeps the note selected), and so does
+    // Ctrl+Enter: the deliberate finish, as opposed to Escape the universal cancel. Stopping
+    // either key here keeps it from the app's bindings, which never see keys typed in a field.
     ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ctx.exitInteract?.(item); }
+      if (e.key === 'Escape' || isSubmitKey(e)) { e.preventDefault(); e.stopPropagation(); ctx.exitInteract?.(item); }
     });
     // A window focus loss blurs the textarea; that is not "leave editing". Only the board's
     // interact state ends a session, so blur does nothing.
@@ -207,6 +209,13 @@ export function mount(item, ctx = {}) {
     applyGrip,
     wantsEdgeGrip: true,
     setInteract(on, opts) { if (on) enterEdit(!!opts?.selectAll); else leaveEdit(); },
+    // The item's own keys, for the two surfaces the textarea is not: the wrapper and the mini
+    // toolbar (which lives outside the wrapper). Ctrl+Enter finishes the edit from either.
+    onKey(e) {
+      if (!isSubmitKey(e)) return false;
+      ctx.exitInteract?.(item);
+      return true;
+    },
     resize() { applyStyles(ta || text); reportFit(); },
     // Refresh from the model (after undo/redo or a format patch): re-render and re-measure.
     refresh() { if (editing) { ta.value = item.text; applyStyles(ta); } renderStatic(); reportFit(); tb.sync(); },

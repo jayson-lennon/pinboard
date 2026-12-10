@@ -233,6 +233,75 @@ test('opening a row for editing keeps the card at its height', async ({ page, pi
   expect(rowHeights.every((h) => h > 20)).toBe(true);
 });
 
+// ---------- submitting ----------
+
+const mode = (page) => page.evaluate(() => (document.getElementById('app').dataset.mode ?? '').toUpperCase());
+
+test('Ctrl+Enter leaves the row editor and keeps the card selected', async ({ page, pinboard }) => {
+  // Given an interacted card whose only row reads "submitted".
+  await openWithCard(page, pinboard, [TEXT_ROW({ text: 'submitted' })]);
+  await dblclickCard(page);
+  await wrapper(page).locator('.card-text-input').fill('submitted!');
+
+  // When pressing Ctrl+Enter.
+  await page.keyboard.press('Control+Enter');
+
+  // Then the editor is closed, the card is selected, and the board has the keyboard back.
+  await expect(wrapper(page).locator('.card-text-input')).toHaveCount(0);
+  await expect(wrapper(page)).not.toHaveClass(/\binteract\b/);
+  await expect(wrapper(page)).toHaveClass(/\bselected\b/);
+  expect(await mode(page)).toBe('BOARD');
+  // And the row's text is the typed text, shown in place.
+  await expect(wrapper(page).locator('.card-text')).toHaveText('submitted!');
+});
+
+test('Ctrl+Enter on the text toolbar leaves the row editor without touching other rows', async ({ page, pinboard }) => {
+  // Given an interacted card with two rows, its first row being edited and the toolbar focused.
+  await openWithCard(page, pinboard, [TEXT_ROW({ id: 'r1', text: 'one' }), TEXT_ROW({ id: 'r9', text: 'two' })]);
+  await dblclickCard(page);
+  await wrapper(page).locator('.card-text-input').fill('one edited');
+  await toolbar(page).locator('.text-tb-bold').click();
+
+  // When pressing Ctrl+Enter with the toolbar holding the keyboard.
+  await page.keyboard.press('Control+Enter');
+
+  // Then the editor is closed, the edited row keeps its text, and the other row is untouched.
+  await expect(wrapper(page).locator('.card-text-input')).toHaveCount(0);
+  const rows = (await card(page)).rows;
+  expect(rows.find((r) => r.id === 'r1').text).toBe('one edited');
+  expect(rows.find((r) => r.id === 'r9').text).toBe('two');
+});
+
+test('a plain Enter in a card row types a newline and leaves the editor open', async ({ page, pinboard }) => {
+  // Given an interacted card whose row holds "one".
+  await openWithCard(page, pinboard, [TEXT_ROW({ text: 'one' })]);
+  await dblclickCard(page);
+  const input = wrapper(page).locator('.card-text-input');
+  await input.fill('one');
+
+  // When pressing Enter, then typing "two".
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('two');
+
+  // Then the newline is in the row and the editor is still open.
+  await expect(input).toHaveValue('one\ntwo');
+  await expect(wrapper(page)).toHaveClass(/\binteract\b/);
+});
+
+test('the board keys act on a card the moment Ctrl+Enter submits it', async ({ page, pinboard }) => {
+  // Given a card submitted with Ctrl+Enter.
+  await openWithCard(page, pinboard);
+  await dblclickCard(page);
+  await page.keyboard.press('Control+Enter');
+  await expect(wrapper(page)).toHaveClass(/\bselected\b/);
+
+  // When pressing Delete.
+  await page.keyboard.press('Delete');
+
+  // Then the card is gone, because it stayed selected for the board's own keys.
+  await expect(wrapper(page)).toHaveCount(0);
+});
+
 // ---------- per-row formatting ----------
 
 test('bolding one row leaves the other row unchanged', async ({ page, pinboard }) => {
