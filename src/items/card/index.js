@@ -190,6 +190,19 @@ export function mount(item, ctx = {}) {
     item.rows = rowData;
   }
 
+  // Fit a textarea to its content. It must already be in the document: a detached element
+  // reports scrollHeight 0, and pinning the height to 0 collapses the row, the card, and every
+  // row below it until the next edit. `height: auto` first, so scrollHeight is the content's
+  // own height rather than the height we set last time.
+  function autoSize(el) {
+    if (!el || !el.isConnected) return;
+    // Height is whatever the row's text takes, and `overflow: hidden` on the textarea means a
+    // measurement can never feed back into layout as a scrollbar would.
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+    el.style.overflowY = 'hidden';
+  }
+
   // ---------- editing one text row ----------
   function enterEdit(row, selectAll = false) {
     if (editingRowId === row.id) return;
@@ -199,6 +212,19 @@ export function mount(item, ctx = {}) {
     editBefore = row.text;
     const rowEl = stack.querySelector(`[data-row-id="${row.id}"]`);
     if (!rowEl) { editingRowId = null; return; }
+    buildEditor(row);
+    // Swap THIS row's static layer for the textarea in place — no full render, so the editor
+    // is never detached from the document (which would read as zero height).
+    buildEditingRow(rowEl, row);
+    autoSize(ta);
+    ta.focus();
+    if (selectAll) ta.select();
+    else ta.setSelectionRange(ta.value.length, ta.value.length);
+    syncToolbar();
+  }
+
+  // Create the textarea for `row` (not yet attached). Its listeners close over the row.
+  function buildEditor(row) {
     ta = document.createElement('textarea');
     ta.className = 'card-text-input';
     ta.value = row.text;
@@ -208,8 +234,7 @@ export function mount(item, ctx = {}) {
     applyTextStyles(ta, row);
     ta.addEventListener('input', () => {
       setRowText(row, ta.value);
-      ta.style.height = 'auto';
-      ta.style.height = `${ta.scrollHeight}px`;
+      autoSize(ta);
       reportFit();
     });
     // Escape leaves editing and the card's INTERACT, exactly as a note's does: stopping the
@@ -220,13 +245,16 @@ export function mount(item, ctx = {}) {
     // A click on the row's own text must not re-enter it and tear down the textarea under the
     // cursor, so the row's click handler stands aside while one of its fields is the target.
     ta.addEventListener('pointerdown', (e) => e.stopPropagation());
-    // The row is rebuilt as the editing row (its text layer replaced by this textarea), so a
-    // later re-render has the editor to put back.
-    render();
-    ta.focus();
-    if (selectAll) ta.select();
-    else ta.setSelectionRange(ta.value.length, ta.value.length);
-    syncToolbar();
+  }
+
+  // Turn a rendered text row into its editing form, in place: the row keeps its box and its
+  // place in the stack, so nothing below it moves when the editor opens.
+  function buildEditingRow(rowEl, row) {
+    rowEl.classList.add('editing');
+    rowEl.querySelector('.card-text')?.remove();
+    rowEl.appendChild(ta);
+    applyTextStyles(ta, row);
+    autoSize(ta);
   }
 
   function leaveEdit() {
@@ -333,6 +361,10 @@ export function mount(item, ctx = {}) {
       else if (row.id === editing) stack.appendChild(renderEditingRow(row));
       else stack.appendChild(renderText(row));
     }
+    // Only NOW, with every row in the document, is the editor measurable: a textarea that is
+    // still detached reports scrollHeight 0, and sizing it there collapses the row and every
+    // row below it until the next edit.
+    if (ta?.isConnected) autoSize(ta);
     tb.sync();
     if (openAfterRender) {
       const id = openAfterRender;
@@ -344,8 +376,8 @@ export function mount(item, ctx = {}) {
     if (editing && ta && document.activeElement !== ta && interacting) ta.focus({ preventScroll: true });
   }
 
-  // The row an open editor lives in. Styles follow the row's current fields, so a toolbar
-  // change is visible in the text being typed immediately.
+  // The row an open editor lives in, built fresh by a full render. The editor is re-attached
+  // BEFORE the style is applied and sized afterwards, so it is in the document when measured.
   function renderEditingRow(row) {
     const rowEl = document.createElement('div');
     rowEl.className = 'card-row card-row-text editing';
@@ -353,10 +385,8 @@ export function mount(item, ctx = {}) {
     rowEl.dataset.kind = 'text';
     rowEl.appendChild(removeButton(row));
     if (ta) {
-      applyTextStyles(ta, row);
       rowEl.appendChild(ta);
-      ta.style.height = 'auto';
-      ta.style.height = `${ta.scrollHeight}px`;
+      applyTextStyles(ta, row);
     }
     return rowEl;
   }

@@ -213,6 +213,26 @@ test('clicking a second row moves the editor to it', async ({ page, pinboard }) 
   expect(value).toBe('two');
 });
 
+test('opening a row for editing keeps the card at its height', async ({ page, pinboard }) => {
+  // Given a card with three text rows, none of them open.
+  await openWithCard(page, pinboard, [
+    TEXT_ROW({ id: 'r1', text: 'one' }),
+    TEXT_ROW({ id: 'r2', text: 'two' }),
+    TEXT_ROW({ id: 'r3', text: 'three' }),
+  ]);
+  const before = await wrapper(page).boundingBox();
+
+  // When the card is interacted, opening its first row for typing.
+  await dblclickCard(page);
+  await expect(wrapper(page).locator('.card-text-input')).toHaveCount(1);
+
+  // Then the card is the same height, and no row has shrunk under the editor.
+  const after = await wrapper(page).boundingBox();
+  expect(Math.abs(after.height - before.height)).toBeLessThan(2);
+  const rowHeights = await wrapper(page).locator('.card-row').evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height));
+  expect(rowHeights.every((h) => h > 20)).toBe(true);
+});
+
 // ---------- per-row formatting ----------
 
 test('bolding one row leaves the other row unchanged', async ({ page, pinboard }) => {

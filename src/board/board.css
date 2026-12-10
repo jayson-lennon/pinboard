@@ -824,9 +824,6 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 /* Editing a text row (INTERACT): a textarea replaces the row's static text in place. It is
    sized to its content so the card grows with the typing, and it inherits the row's font. */
 .card-row.editing { display: block; }
-/* While a row is being edited its static text is hidden — not emptied — so the row keeps its
-   size and the card does not collapse under the editor the instant it opens. */
-.card-row.editing .card-text[hidden] { display: block; visibility: hidden; }
 .card-text-input {
   display: block;
   width: 100%; box-sizing: border-box;
