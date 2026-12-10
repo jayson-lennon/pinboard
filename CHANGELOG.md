@@ -5,6 +5,7 @@
 - Add multiselect by holding SHIFT.
 - Add generic cards
 - Re-running `pinboard` in a different directory now refreshes the page instead of overwriting an existing `board.json`.
+- Holding shift and dragging now shows a selection rectangle.
 
 ## 2026-12-09 v0.8.0
 
