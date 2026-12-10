@@ -137,6 +137,29 @@
           "w": 480,
           "h": 160,
           "rotation": 0
+        },
+        {
+          "id": "it_card",
+          "type": "card",
+          "src": "",
+          "x": 11,
+          "y": 12,
+          "w": 340,
+          "h": 120,
+          "rotation": 0,
+          "rows": [
+            {
+              "id": "cr_1",
+              "kind": "text",
+              "text": "A quote",
+              "color": "#1b1d22",
+              "fontSize": 18,
+              "font": "serif",
+              "bold": true,
+              "italic": false
+            },
+            {"id":"cr_2","kind":"image","src":"pins/checker.png"}
+          ]
         }
       ],
       "strokes": [

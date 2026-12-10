@@ -779,11 +779,108 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 
 .item-note .item-note-input::placeholder { color: var(--fg-dim); opacity: 1; }
 
-/* The note's mini toolbar: shown only while the note is the selected item. It is mounted in
-   #floating — a top-level layer in the chrome band, above strokes (z 5) and the rail (z 20) —
-   so a stroke drawn over the note never paints over the toolbar: the toolbar is chrome, not
-   content. The board positions it in SCREEN coordinates from the note's rotated box, so it
-   stays upright and does not tilt with the note. */
+/* The card item: a vertical stack of rows — text rows and image rows — inside the item's
+   content box. The stack is the content AND its own measurement: it sizes to its rows, so a
+   card's height is what its text and pictures need at the width it was given, and the board
+   applies that height through the note's `fit` path. The rows belong to the card, not to the
+   board, so the rules are keyed on the card's own classes (.card-*) and the content box. */
+.card-body { position: absolute; inset: 0; }
+.card-stack {
+  position: relative;
+  display: flex; flex-direction: column;
+  width: 100%;
+  min-height: 32px;
+  background: var(--item-bg);
+  color: var(--fg);
+  font: 16px/1.4 var(--font);
+  /* Rows butt against each other with a hairline between them, so a card reads as one object
+     of stacked pieces rather than a loose list. */
+}
+.card-stack:empty { min-height: 32px; }
+.card-empty {
+  padding: 12px;
+  color: var(--fg-dim);
+  font: 13px/1.4 var(--font);
+}
+
+.card-row { position: relative; }
+.card-row + .card-row { border-top: 1px solid var(--border); }
+
+
+/* A text row is live text at the row's own size, never a scale, so it stays crisp at any
+   card size. An empty row shows a dim hint that is NOT part of its value. */
+.card-text {
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-height: 1.4em;
+  /* A row that carries no colour of its own inherits the card's ink — that is what makes a
+     card follow the theme without a stored colour. */
+  color: inherit;
+}
+.card-row[data-empty="1"] .card-text { color: var(--fg-dim); }
+
+/* Editing a text row (INTERACT): a textarea replaces the row's static text in place. It is
+   sized to its content so the card grows with the typing, and it inherits the row's font. */
+.card-row.editing { display: block; }
+/* While a row is being edited its static text is hidden — not emptied — so the row keeps its
+   size and the card does not collapse under the editor the instant it opens. */
+.card-row.editing .card-text[hidden] { display: block; visibility: hidden; }
+.card-text-input {
+  display: block;
+  width: 100%; box-sizing: border-box;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0; outline: 0;
+  background: transparent;
+  color: inherit;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
+  font: inherit;
+  caret-color: currentColor;
+}
+.card-text-input::placeholder { color: var(--fg-dim); opacity: 1; }
+
+/* An image row fills the card's width and takes its height from the file's aspect. */
+.card-img { display: block; width: 100%; height: auto; }
+.card-img-missing {
+  padding: 16px 10px;
+  color: var(--fg-dim);
+  font: 13px/1.4 var(--font);
+  text-align: center;
+  background: var(--bg-panel-2);
+}
+
+/* The per-row remove button: dim until the row is hovered (or the card interacted), and never
+   part of a recording unless the pointer is on the row. It swallows its press so it cannot
+   start a card drag. */
+.card-row-remove {
+  position: absolute; top: 4px; right: 4px;
+  width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 4px;
+  background: var(--bg-panel-2); color: var(--fg-dim);
+  font: 14px/18px var(--font); text-align: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.card-row:hover > .card-row-remove,
+.item.interact .card-row > .card-row-remove { opacity: 1; }
+.card-row-remove:hover { background: var(--border); color: var(--fg); }
+
+/* The image row's file picker: present for a programmatic click, never painted. */
+.card-file-input { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+
+/* The text-format mini toolbar: shared by a note and a card text row, shown while its item is
+   interacted. It is mounted in #floating — a top-level layer in the chrome band, above strokes
+   (z 5) and the rail (z 20) — so a stroke drawn over the item never paints over the toolbar:
+   the toolbar is chrome, not content. The board positions it in SCREEN coordinates from the
+   item's rotated box, so it stays upright and does not tilt with the item. */
 .floating {
   /* A zero-size anchor, not a full-window sheet: anything that spans the window at this
      z-index would sit above the rail (z 20) and intercept hit-testing on it, even with
@@ -793,7 +890,7 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   pointer-events: none;
 }
 
-#floating .note-toolbar {
+#floating .text-toolbar {
   position: fixed;
   /* The board sets left/top in screen px (see placeToolbar); nothing else positions it. */
   display: flex; align-items: center; gap: 6px;
@@ -811,11 +908,11 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   pointer-events: auto;
 }
 
-#floating .note-tb-group { display: inline-flex; align-items: center; gap: 2px; }
+#floating .text-tb-group { display: inline-flex; align-items: center; gap: 2px; }
 
-#floating .note-tb-btn,
-#floating .note-tb-size,
-#floating .note-tb-face {
+#floating .text-tb-btn,
+#floating .text-tb-size,
+#floating .text-tb-face {
   height: 22px;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -826,28 +923,28 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   cursor: pointer;
 }
 
-#floating .note-tb-btn:hover,
-#floating .note-tb-size:hover,
-#floating .note-tb-face:hover { background: var(--border); }
+#floating .text-tb-btn:hover,
+#floating .text-tb-size:hover,
+#floating .text-tb-face:hover { background: var(--border); }
 
-#floating .note-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+#floating .text-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 
-#floating .note-tb-size { width: 44px; text-align: center; padding: 0 2px; cursor: text; }
+#floating .text-tb-size { width: 44px; text-align: center; padding: 0 2px; cursor: text; }
 /* No native number spinner: the toolbar has its own − / + buttons, and Firefox draws one
    whenever appearance is left at auto. `appearance: textfield` is the standard; Chromium
    needs the two pseudo-elements hidden as well. */
-#floating .note-tb-size { appearance: textfield; -moz-appearance: textfield; }
-#floating .note-tb-size::-webkit-inner-spin-button,
-#floating .note-tb-size::-webkit-outer-spin-button { appearance: none; margin: 0; }
+#floating .text-tb-size { appearance: textfield; -moz-appearance: textfield; }
+#floating .text-tb-size::-webkit-inner-spin-button,
+#floating .text-tb-size::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
-#floating .note-tb-step { width: 22px; padding: 0; }
+#floating .text-tb-step { width: 22px; padding: 0; }
 
-#floating .note-tb-bold { font-weight: 700; }
-#floating .note-tb-italic { font-style: italic; }
+#floating .text-tb-bold { font-weight: 700; }
+#floating .text-tb-italic { font-style: italic; }
 
-#floating .note-tb-swatches { display: inline-flex; align-items: center; gap: 3px; }
+#floating .text-tb-swatches { display: inline-flex; align-items: center; gap: 3px; }
 
-#floating .note-tb-swatch {
+#floating .text-tb-swatch {
   width: 16px; height: 16px;
   padding: 0;
   border: 1.5px solid var(--border);
@@ -858,11 +955,11 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   overflow: hidden;
 }
 
-#floating .note-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+#floating .text-tb-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
 
-/* The audio item's mini toolbar: shown only while the audio item is INTERACTED (the note's is
-   shown while selected), and placed BELOW the item — a player's controls belong underneath.
-   Mounted in #floating like the note's, for the same reason: chrome above strokes. */
+/* The audio item's mini toolbar: shown only while the audio item is INTERACTED, and placed
+   BELOW the item — a player's controls belong underneath. Mounted in #floating like the text
+   toolbar, for the same reason: chrome above strokes. */
 #floating .audio-toolbar {
   position: fixed;
   display: flex; align-items: center; gap: 6px;
@@ -1053,5 +1150,5 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 #floating .video-tb-vol-track.disabled .video-tb-vol-handle { filter: grayscale(1); }
 
 
-#floating .note-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
-#floating .note-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#floating .text-tb-custom { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #4f8cff, #af52de, #ff3b30); }
+#floating .text-tb-picker { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

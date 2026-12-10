@@ -17,10 +17,11 @@ import * as audio from './audio/index.js';
 import * as html from './html/index.js';
 import * as link from './link/index.js';
 import * as note from './note/index.js';
+import * as card from './card/index.js';
 
-// `note` claims no file (no extensions, no MIME), so its position never matters to forFile();
-// last keeps the file types' order intact.
-const TYPES = [markdown, text, pdf, image, video, audio, html, link, note];
+// `note` and `card` claim no file (no extensions, no MIME), so their position never matters to
+// forFile(); last keeps the file types' order intact.
+const TYPES = [markdown, text, pdf, image, video, audio, html, link, note, card];
 
 import { placeholder } from './common.js';
 import { uid } from '../core/ids.js';

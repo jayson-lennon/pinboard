@@ -1687,7 +1687,7 @@ for (const { deg, why } of ROTATIONS) {
     const box = await wrapper(page, 'n1').boundingBox();
     await page.keyboard.down('Alt');
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    const bar = page.locator('#floating .note-toolbar[data-for="n1"]');
+    const bar = page.locator('#floating .text-toolbar[data-for="n1"]');
     await expect(wrapper(page, 'n1')).toHaveClass(/interact/);
     await expect(bar).toHaveCount(1);
     // When the pointer moves onto the bar — wherever that angle put it
@@ -1712,7 +1712,7 @@ test('with Alt held, panning the board under a still pointer keeps the toolbar i
   const box = await wrapper(page, 'n1').boundingBox();
   await page.keyboard.down('Alt');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  const bar = page.locator('#floating .note-toolbar[data-for="n1"]');
+  const bar = page.locator('#floating .text-toolbar[data-for="n1"]');
   await expect(bar).toHaveCount(1);
   let b = await bar.boundingBox();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
