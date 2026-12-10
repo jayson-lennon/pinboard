@@ -9,14 +9,14 @@ const F = (name, type = '') => ({ name, type });
 
 // ---------- the list ----------
 
-test('the registry lists markdown, text, pdf, image, video, html, link and note, in that order', () => {
+test('the registry lists markdown, text, pdf, image, video, html, link, note and card, in that order', () => {
   // Given the registry.
   // When listing every type's name.
   const names = types().map((t) => t.type);
 
   // Then the order is the one forFile() relies on: markdown precedes text because both claim .md,
   // and note is last because it claims no file at all.
-  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note']);
+  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card']);
 });
 
 test('every type in the registry exports the full contract', () => {
@@ -57,7 +57,7 @@ test('byName returns null for an unknown type', () => {
 
 // ---------- purity at import ----------
 
-for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note']) {
+for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card']) {
   test(`${name}/index.js imports in Node with no DOM`, () => {
     // Given a Node process with no `document`, `window` or `navigator`.
     // When importing the type's index.js.

@@ -348,7 +348,7 @@ export class Board {
       el.type = 'button';
       el.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (c.kind === 'action') this.host.cell(c.verb)?.(item);
+        if (c.kind === 'action') this.runControl(item, c);
         else this.cycleColor(item, c);
       });
     } else if (c.kind === 'checkbox') {
@@ -374,6 +374,15 @@ export class Board {
     // never toggle INTERACT — the same reason the pushpin swallows them.
     for (const t of ['pointerdown', 'dblclick']) el.addEventListener(t, (e) => e.stopPropagation());
     return el;
+  }
+
+  // Run an `action` control's verb. A host cell of that name wins (the import slice's
+  // `capture` is one); otherwise the verb names a method on the item's own view, so a type can
+  // offer a control that acts on its own content without the board learning anything about it.
+  runControl(item, control) {
+    const cell = this.host.cell(control.verb);
+    if (cell) { cell(item); return; }
+    this.views.get(item.id)?.[control.verb]?.(item);
   }
 
   async mountView(item, w) {
@@ -407,6 +416,10 @@ export class Board {
         const lookup = this.host.cell('subs');
         return lookup ? lookup(src) : new Promise((resolve) => this.host.cell('subs', (late) => resolve(late(src))));
       },
+      // Upload one picked file into pins/ and resolve the reply ({ path, fps, strip }). The
+      // import slice owns this and publishes it as a cell; a card row's image is a picked
+      // file like any other. Undefined until import activates, which is after the board.
+      upload: (file) => this.host.cell('upload')?.(file) ?? Promise.reject(new Error('import is not ready')),
     });
     if (!w.isConnected) { view.destroy?.(); return; }
     content.innerHTML = '';
@@ -482,7 +495,7 @@ export class Board {
   // straight into editing. The type supplies its size and defaults; the board supplies the
   // place and the model's normalisation. Works in any tool, exactly like a file drop.
   addBlank(type) {
-    const size = type.initialSize(), defaults = type.defaults();
+    const size = type.initialSize(), defaults = type.defaults?.() || {};
     const record = { type: type.type, src: '', x: 0, y: 0, rotation: 0, ...size, ...defaults };
     // The box a note is created at is a function of its font size (the text re-wraps), so a
     // note's import size carries the font too: a reset puts both back.
@@ -692,7 +705,7 @@ export class Board {
   // resize), which is all the stylesheet needs — nothing here names a colour or a shape.
   // Every mini toolbar class the board sweeps. A view's toolbar is built by its type, so the
   // board learns the class from the element it is handed; this list is only the sweep.
-  static TOOLBARS = '.note-toolbar, .audio-toolbar, .video-toolbar';
+  static TOOLBARS = '.text-toolbar, .audio-toolbar, .video-toolbar';
 
   renderSelection() {
     this.layer.querySelectorAll('.item-handles').forEach((n) => n.remove());

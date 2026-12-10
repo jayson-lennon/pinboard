@@ -423,7 +423,7 @@ test('a note has the right-edge grip and an image does not', async ({ page, pinb
 // ---------- the mini toolbar ----------
 
 // The toolbar lives in #floating (the chrome band, above strokes), tagged with its note's id.
-const tb = (page) => page.locator('#floating .note-toolbar[data-for="n1"]');
+const tb = (page) => page.locator('#floating .text-toolbar[data-for="n1"]');
 // The rendered box and font, read off the screen: the wrapper's inline size is what the board
 // paints, and the layer's inline font is what the text is set in.
 // The note's LIVE text element: the textarea while the note is editing (interacted), the
@@ -541,7 +541,7 @@ test('the mini toolbar is not offered for an image', async ({ page, pinboard }) 
 
   // When looking for a mini toolbar.
   // Then there is none: it is a note's, not an item-wide thing.
-  await expect(page.locator('.note-toolbar')).toHaveCount(0);
+  await expect(page.locator('.text-toolbar')).toHaveCount(0);
 });
 
 test('the size stepper shows the current size and + steps up the ladder', async ({ page, pinboard }) => {
@@ -550,12 +550,12 @@ test('the size stepper shows the current size and + steps up the ladder', async 
   await interactItem(page, 'n1');
 
   // When reading the stepper, then clicking +.
-  await expect(tb(page).locator('.note-tb-size')).toHaveValue('16');
-  await tb(page).locator('.note-tb-step').nth(1).click();
+  await expect(tb(page).locator('.text-tb-size')).toHaveValue('16');
+  await tb(page).locator('.text-tb-step').nth(1).click();
 
   // Then the size is the next rung and the stepper shows it.
   expect((await note(page)).fontSize).toBe(18);
-  await expect(tb(page).locator('.note-tb-size')).toHaveValue('18');
+  await expect(tb(page).locator('.text-tb-size')).toHaveValue('18');
 });
 
 test('the size stepper − steps down the ladder', async ({ page, pinboard }) => {
@@ -564,12 +564,12 @@ test('the size stepper − steps down the ladder', async ({ page, pinboard }) =>
   await interactItem(page, 'n1');
 
   // When clicking −.
-  await tb(page).locator('.note-tb-step').nth(0).click();
+  await tb(page).locator('.text-tb-step').nth(0).click();
 
   // Then the size is the rung below.
   expect((await note(page)).fontSize).toBe(14);
   // And the stepper and the rendered font show 14.
-  await expect(tb(page).locator('.note-tb-size')).toHaveValue('14');
+  await expect(tb(page).locator('.text-tb-size')).toHaveValue('14');
   expect((await box(page)).fontSize).toBe(14);
 });
 
@@ -579,7 +579,7 @@ test('the size input has no native number spinner', async ({ page, pinboard }) =
   await interactItem(page, 'n1');
 
   // When reading the size input's appearance.
-  const appearance = await tb(page).locator('.note-tb-size').evaluate((el) => getComputedStyle(el).appearance);
+  const appearance = await tb(page).locator('.text-tb-size').evaluate((el) => getComputedStyle(el).appearance);
 
   // Then it is a plain text field (the toolbar's own − / + buttons do the stepping).
   expect(appearance).toBe('textfield');
@@ -591,8 +591,8 @@ test('typing a size into the stepper sets it', async ({ page, pinboard }) => {
   await interactItem(page, 'n1');
 
   // When typing 30 into the stepper and leaving it.
-  await tb(page).locator('.note-tb-size').fill('30');
-  await tb(page).locator('.note-tb-size').press('Enter');
+  await tb(page).locator('.text-tb-size').fill('30');
+  await tb(page).locator('.text-tb-size').press('Enter');
 
   // Then the size is 30 and the text is rendered at it.
   expect((await note(page)).fontSize).toBe(30);
@@ -605,7 +605,7 @@ test('picking Serif sets the font face and the text is rendered in a serif famil
   await interactItem(page, 'n1');
 
   // When picking Serif.
-  await tb(page).locator('.note-tb-face').selectOption('serif');
+  await tb(page).locator('.text-tb-face').selectOption('serif');
 
   // Then the model says serif and the text layer's font-family names Georgia.
   expect((await note(page)).font).toBe('serif');
@@ -618,11 +618,11 @@ test('clicking a colour swatch sets the colour and the text is rendered in it', 
   await interactItem(page, 'n1');
 
   // When clicking the #32adee swatch.
-  await tb(page).locator('.note-tb-swatch[data-color="#32adee"]').click();
+  await tb(page).locator('.text-tb-swatch[data-color="#32adee"]').click();
 
   // Then the model's colour is it, the swatch is active, and the text layer's colour is it.
   expect((await note(page)).color).toBe('#32adee');
-  await expect(tb(page).locator('.note-tb-swatch[data-color="#32adee"]')).toHaveClass(/\bactive\b/);
+  await expect(tb(page).locator('.text-tb-swatch[data-color="#32adee"]')).toHaveClass(/\bactive\b/);
   // The browser reports a resolved colour as rgb(); compare normalised forms.
   expect(await layerStyle(page, 'color')).toBe('rgb(50, 173, 238)');
 });
@@ -635,11 +635,11 @@ for (const [field, prop, want] of TOGGLES) {
     await interactItem(page, 'n1');
 
     // When clicking the ${field} toggle.
-    await tb(page).locator(`.note-tb-${field}`).click();
+    await tb(page).locator(`.text-tb-${field}`).click();
 
     // Then the model says ${field}, the button is active, and the text layer's ${prop} is ${want}.
     expect((await note(page))[field]).toBe(true);
-    await expect(tb(page).locator(`.note-tb-${field}`)).toHaveClass(/\bactive\b/);
+    await expect(tb(page).locator(`.text-tb-${field}`)).toHaveClass(/\bactive\b/);
     expect(await layerStyle(page, prop)).toBe(want);
   });
 }
@@ -650,7 +650,7 @@ test('undo after a format change restores the previous formatting', async ({ pag
   // nothing interacted).
   await openWithNote(page, pinboard);
   await interactItem(page, 'n1');
-  await tb(page).locator('.note-tb-bold').click();
+  await tb(page).locator('.text-tb-bold').click();
   await page.keyboard.press('Escape');
   await expect(wrapper(page)).not.toHaveClass(/\binteract\b/);
 
@@ -791,8 +791,8 @@ test('an edited and formatted note is saved to board.json with every field and n
   await input(page).fill('saved text');
   await clickAway(page);
   await interactItem(page, 'n1');
-  await tb(page).locator('.note-tb-bold').click();
-  await tb(page).locator('.note-tb-face').selectOption('mono');
+  await tb(page).locator('.text-tb-bold').click();
+  await tb(page).locator('.text-tb-face').selectOption('mono');
   const beforeSave = JSON.stringify(pinboard.savedBoard());
 
   // When the board has been saved with the change.
@@ -889,7 +889,7 @@ test('the stepper shows the font size a corner drag produced', async ({ page, pi
 
   // Then the stepper shows the new size, which is the model's.
   const size = (await note(page)).fontSize;
-  await expect(tb(page).locator('.note-tb-size')).toHaveValue(String(Math.round(size * 10) / 10));
+  await expect(tb(page).locator('.text-tb-size')).toHaveValue(String(Math.round(size * 10) / 10));
   expect(size).toBeGreaterThan(20);
 });
 
@@ -929,7 +929,7 @@ test('a stroke drawn across the note does not cover the mini toolbar', async ({ 
   await interactItem(page, 'n1');
   const centre = await tb(page).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   // Then the element at the toolbar's centre is inside the toolbar: the stroke is under it
-  const hit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.note-toolbar'), centre);
+  const hit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.text-toolbar'), centre);
   expect(hit).toBe(true);
   // And the toolbar is indeed sitting over the stroke's band, not somewhere else
   expect(Math.abs(centre.y - band)).toBeLessThan(32);

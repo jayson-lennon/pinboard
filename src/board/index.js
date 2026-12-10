@@ -20,13 +20,15 @@ export function activate(host) {
     ']': () => board.reorder(1),
     s: () => board.toggleSpotlight(),
     't': () => board.addBlank(byName('note')),
-    '0': () => board.recenter(),
-  });
+    '0': () => board.recenter(),  });
 
   host.attachBindings(bindings);
   // The board's own toolbar slot: creation actions. One button, no tool. The shell renders it
   // in registration order, before the draw slice's tools.
-  host.registerSlot('board', (toolbar) => mountBoardToolbar(toolbar, { onNote: () => board.addBlank(byName('note')) }));
+  host.registerSlot('board', (toolbar) => mountBoardToolbar(toolbar, {
+    onNote: () => board.addBlank(byName('note')),
+    onCard: () => board.addBlank(byName('card')),
+  }));
   // The draw slice owns the tools. It publishes the active tool through the 'tool' cell and
   // the board follows it: a non-select tool clears the selection (draw on top of items).
   // The board in turn publishes 'interacted' so the draw slice can compute the mode a tool

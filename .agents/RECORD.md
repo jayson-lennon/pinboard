@@ -394,3 +394,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (connections) A connection's bar shows while the pointer is over its line with the interact modifier held, or while the line is selected. BECAUSE: the bar is interact chrome, keyed to the same modifier as every item's.
 - (connections) A connection is made by the Connect tool: a press on one item and a release on another. BECAUSE: a press-and-release across two items is the gesture a graph is drawn with, and needs no selection first.
 - (connections) Deleting an item removes its connections in the same undo entry. BECAUSE: a line to nothing must not survive the item it names, and one undo must reverse the whole gesture.
+- (items) A card is a stack of text and image rows stored on the item, and its height follows them. BECAUSE: a quote or dated event must move, resize and duplicate as one object.
+- (items) A card image row stores a pins/ path, never an address. BECAUSE: the project folder must stay self-contained and portable.
+- (items) The note's text-formatting toolbar is shared items vocabulary, not the note's own. BECAUSE: a text row and a note need the same six format controls.
+- (items) No item stores a date; a card's date is a text row. BECAUSE: the card is general purpose, so chronology is never a structure the board reads.

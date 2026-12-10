@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as note from './index.js';
-import { stepSize, SIZE_LADDER } from './fonts.js';
+import { stepSize, SIZE_LADDER } from '../text-fonts.js';
 import { normalizeItem } from '../../core/state.js';
 
 const F = (name, type = '') => ({ name, type });

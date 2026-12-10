@@ -1,25 +1,25 @@
-// The note's mini toolbar: font-size stepper, font face, colour, bold, italic. It floats above
-// the note ONLY while that note is the single selected item (the board mounts it in #floating,
-// the chrome band above strokes, and places it in screen coordinates so it stays upright), never
-// in the shared toolbar — the user does not want note-only controls there.
+// The text-format mini toolbar: font-size stepper, font face, colour, bold, italic. Shared
+// items vocabulary — a note's formatting controls and a card text row's are the same six
+// controls, built by this one module. The board mounts it in #floating (the chrome band above
+// strokes) and places it in screen coordinates so it stays upright.
 //
 // Built ONCE per mount and reused: the board rebuilds the overlay on every drag frame, and
 // re-appending the same element is cheap and keeps a focused control's focus.
 //
 // Every control goes through api.set({ field: value }) — the board records ONE history entry
 // per control use and tells the view to refresh. This module never touches the model itself.
-// Pure at import: nothing here touches the DOM until mountNoteToolbar() is called.
-import { NOTE_FONTS as FONTS, FONT_LABELS, SIZE_LADDER, stepSize } from './fonts.js';
+// Pure at import: nothing here touches the DOM until mountTextToolbar() is called.
+import { NOTE_FONTS as FONTS, FONT_LABELS, SIZE_LADDER, stepSize } from './text-fonts.js';
 
 const FONT_MIN = SIZE_LADDER[0];
 const FONT_MAX = SIZE_LADDER[SIZE_LADDER.length - 1];
 
 // api: { get(): item, set(patch), palette: string[] }
-export function mountNoteToolbar(api) {
+export function mountTextToolbar(api) {
   const el = document.createElement('div');
-  el.className = 'note-toolbar';
+  el.className = 'text-toolbar';
   el.setAttribute('role', 'toolbar');
-  el.setAttribute('aria-label', 'Note formatting');
+  el.setAttribute('aria-label', 'Text formatting');
 
   // A press on the toolbar must never start a board drag. Keys are NOT swallowed: the app's
   // capture-phase listener already stands aside while an item is interacted, so a key pressed
@@ -40,11 +40,11 @@ export function mountNoteToolbar(api) {
 
   // ---------- size stepper ----------
   const group = document.createElement('span');
-  group.className = 'note-tb-group';
-  const minus = btn('−', 'note-tb-btn note-tb-step', 'Smaller text', () => api.set({ fontSize: stepSize(api.get().fontSize, -1) }));
+  group.className = 'text-tb-group';
+  const minus = btn('−', 'text-tb-btn text-tb-step', 'Smaller text', () => api.set({ fontSize: stepSize(api.get().fontSize, -1) }));
   const size = document.createElement('input');
   size.type = 'number';
-  size.className = 'note-tb-size';
+  size.className = 'text-tb-size';
   size.min = String(FONT_MIN);
   size.max = String(FONT_MAX);
   size.step = '1';
@@ -54,13 +54,13 @@ export function mountNoteToolbar(api) {
     const v = Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(Number(size.value) || 0)));
     api.set({ fontSize: v });
   });
-  const plus = btn('+', 'note-tb-btn note-tb-step', 'Larger text', () => api.set({ fontSize: stepSize(api.get().fontSize, 1) }));
+  const plus = btn('+', 'text-tb-btn text-tb-step', 'Larger text', () => api.set({ fontSize: stepSize(api.get().fontSize, 1) }));
   group.append(minus, size, plus);
   el.appendChild(group);
 
   // ---------- font face ----------
   const face = document.createElement('select');
-  face.className = 'note-tb-face';
+  face.className = 'text-tb-face';
   face.title = 'Font';
   face.setAttribute('aria-label', 'Font');
   for (const f of FONTS) {
@@ -74,7 +74,7 @@ export function mountNoteToolbar(api) {
 
   // ---------- colour ----------
   const swatches = document.createElement('span');
-  swatches.className = 'note-tb-swatches';
+  swatches.className = 'text-tb-swatches';
   swatches.setAttribute('role', 'group');
   swatches.setAttribute('aria-label', 'Text colour');
   // The palette is known only once the board places the toolbar, so the swatches are built on
@@ -84,18 +84,18 @@ export function mountNoteToolbar(api) {
     if (swatchesBuilt || !palette?.length) return;
     swatchesBuilt = true;
     for (const c of palette) {
-      const s = btn('', 'note-tb-swatch', c, () => api.set({ color: c }));
+      const s = btn('', 'text-tb-swatch', c, () => api.set({ color: c }));
       s.dataset.color = c;
       s.style.background = c;
       swatches.insertBefore(s, custom);
     }
   }
   const custom = document.createElement('label');
-  custom.className = 'note-tb-swatch note-tb-custom';
+  custom.className = 'text-tb-swatch text-tb-custom';
   custom.title = 'Custom colour';
   const picker = document.createElement('input');
   picker.type = 'color';
-  picker.className = 'note-tb-picker';
+  picker.className = 'text-tb-picker';
   picker.value = '#ff3b30';
   picker.title = 'Custom colour';
   picker.addEventListener('input', () => api.set({ color: picker.value }));
@@ -104,8 +104,8 @@ export function mountNoteToolbar(api) {
   el.appendChild(swatches);
 
   // ---------- bold / italic ----------
-  const bold = btn('B', 'note-tb-btn note-tb-bold', 'Bold', () => api.set({ bold: !api.get().bold }));
-  const italic = btn('I', 'note-tb-btn note-tb-italic', 'Italic', () => api.set({ italic: !api.get().italic }));
+  const bold = btn('B', 'text-tb-btn text-tb-bold', 'Bold', () => api.set({ bold: !api.get().bold }));
+  const italic = btn('I', 'text-tb-btn text-tb-italic', 'Italic', () => api.set({ italic: !api.get().italic }));
   el.append(bold, italic);
 
   // Refresh the controls' displayed state from the item. Called whenever the toolbar is
@@ -115,7 +115,7 @@ export function mountNoteToolbar(api) {
     buildSwatches(api.palette());
     if (document.activeElement !== size) size.value = String(Math.round(it.fontSize * 10) / 10);
     face.value = it.font;
-    for (const s of swatches.querySelectorAll('.note-tb-swatch[data-color]')) s.classList.toggle('active', s.dataset.color.toLowerCase() === String(it.color).toLowerCase());
+    for (const s of swatches.querySelectorAll('.text-tb-swatch[data-color]')) s.classList.toggle('active', s.dataset.color.toLowerCase() === String(it.color).toLowerCase());
     bold.classList.toggle('active', !!it.bold);
     italic.classList.toggle('active', !!it.italic);
     bold.setAttribute('aria-pressed', String(!!it.bold));

@@ -70,7 +70,7 @@ const pointsLine = (points) => {
 
 test('ITEM_TYPES is exactly the registry\'s list, in registry order', () => {
   // Given the registry lists one line per item type, most-specific first.
-  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note'];
+  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card'];
 
   // When reading the model's list of item types.
   const types = ITEM_TYPES;

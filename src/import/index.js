@@ -207,6 +207,9 @@ export function activate(host) {
   // The first ask is what starts the extraction of an embedded track, so there is no button:
   // a view asks at mount. Resolves { status, path } once the sidecar is there, or null.
   host.registerCell('subs', (src) => lookupSubs(src));
+  // One picked file into pins/ — the door a view uses to copy an image it picked (a card's
+  // image row). The same uploader a drop uses, so de-dupe and the reply's shape are shared.
+  host.registerCell('upload', (file) => upload(file));
 
   host.attachBindings(bindBindings(() => picker.click()));
   return { importFiles };

@@ -12,8 +12,8 @@
 // is crisp at every size.
 //
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
-import { FAMILIES, PLACEHOLDER, NOTE_FONTS } from './fonts.js';
-import { mountNoteToolbar } from './toolbar.js';
+import { FAMILIES, PLACEHOLDER, NOTE_FONTS, DEFAULT_TEXT_COLOR, DEFAULT_FONT_SIZE } from '../text-fonts.js';
+import { mountTextToolbar } from '../text-format.js';
 
 export const type = 'note';
 
@@ -25,7 +25,7 @@ export const mime = () => false;
 
 export const initialSize = () => ({ w: 320, h: 48 });
 
-export const DEFAULT_COLOR = '#1b1d22';
+export const DEFAULT_COLOR = DEFAULT_TEXT_COLOR;
 const MIN_FONT = 4;
 const MAX_FONT = 400;
 
@@ -41,7 +41,7 @@ export function normalize(n) {
   return {
     text: typeof n?.text === 'string' ? n.text : '',
     color: typeof n?.color === 'string' && /^#[0-9a-f]{6}$/i.test(n.color) ? n.color.toLowerCase() : DEFAULT_COLOR,
-    fontSize: Math.min(MAX_FONT, Math.max(MIN_FONT, num(n?.fontSize, 16))),
+    fontSize: Math.min(MAX_FONT, Math.max(MIN_FONT, num(n?.fontSize, DEFAULT_FONT_SIZE))),
     font: FONTS.includes(n?.font) ? n.font : 'sans',
     bold: n?.bold === true,
     italic: n?.italic === true,
@@ -175,7 +175,7 @@ export function mount(item, ctx = {}) {
   // It calls back into the board's api (never the model directly); after any change the view
   // re-renders, so syncing here keeps the controls showing the item's true state.
   let tbApi = { get: () => item, set() {}, palette: () => [] };
-  const tb = mountNoteToolbar({
+  const tb = mountTextToolbar({
     get: () => item,
     set: (patch) => tbApi.set(patch),
     palette: () => tbApi.palette(),
