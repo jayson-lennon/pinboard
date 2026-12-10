@@ -37,7 +37,7 @@ export function sections(bindings) {
 
 // Pure. The one line of mouse gestures that are not key bindings, shown under the key table so
 // the popup is the complete reference.
-export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · double-click an item = interact · hold Alt = show every item\'s command bar, and the item under the pointer is interacted while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation.';
+export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · Shift-click an item = add it to or remove it from the selection · drag any selected item = move the whole selection · double-click an item = interact · hold Alt = show every item\'s command bar, and the item under the pointer is interacted while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation.';
 
 // Build the popup's DOM from grouped sections. Everything is set through textContent: no
 // description ever reaches innerHTML. The backdrop is the returned element; the panel is its

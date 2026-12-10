@@ -55,9 +55,9 @@ test('a section entry carries the binding\'s keys and description untouched', ()
   assert.deepEqual(out[0].bindings[0], { keys: ['shift+/', 'escape'], desc: 'Show keyboard shortcuts', items: false });
 });
 
-test('the mouse gestures line names pan, zoom, interact and the Alt hold', () => {
+test('the mouse gestures line names pan, zoom, interact, the Alt hold and Shift-click', () => {
   // Given the footer text
   // When it is read
   // Then it mentions each gesture the README sentence documents
-  for (const word of ['pan', 'zoom', 'double-click', 'Alt']) assert.ok(MOUSE_GESTURES.includes(word), `footer lacks "${word}"`);
+  for (const word of ['pan', 'zoom', 'double-click', 'Alt', 'Shift-click']) assert.ok(MOUSE_GESTURES.includes(word), `footer lacks "${word}"`);
 });

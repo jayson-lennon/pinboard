@@ -25,6 +25,7 @@ import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize, itemAt, rectContains, rectsUnion, rectOfPoints, rectOfBox } from './geometry.js';
 import { handlesFor, isRotate } from './handles.js';
 import { controlBarState, chipLabel } from './chip.js';
+import { toggleSelection } from './selection.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -86,7 +87,7 @@ export class Board {
       this.dropZoom();
       this.camera = new Camera(this.store.tab.camera);
       this.setSpotlight(false);
-      this.modifierHeld = false; this.pointerBoard = null; this.pointerScreen = null; this.layer.classList.remove('modifier-held');
+      this.modifierHeld = false; this.pointerBoard = null; this.pointerScreen = null; this.syncModifierChrome();
       this.interact.clear();
       this.selected = new Set();
       this.teardown(); this.render(); this.applyCamera();
@@ -958,19 +959,33 @@ export class Board {
     held = !!held;
     if (held === this.modifierHeld) return;
     this.modifierHeld = held;
-    this.layer.classList.toggle('modifier-held', held);
+    this.syncModifierChrome();
     this.resolveHoverInteract();
   }
 
-  // The two Alt rules, exactly as stated and with nothing added: while Alt is held, the
-  // item under the cursor is interacted, and every selected item is interacted. They are
-  // not exclusive — a selected item and the item under the cursor are both in the wanted set
-  // — and there is no other condition. This function is the one place a non-sticky INTERACT
-  // is granted or dropped; it runs on every Alt key event, every pointer move, and every
-  // selection change while Alt is held (setSelection). The reconcile is one loop: every
-  // interacted item not wanted gets 'alt-up' (next(STICKY, 'alt-up') is STICKY, so a sticky
-  // item is never touched), every wanted item gets 'alt-over'. With Alt released the wanted
-  // set is empty, which is what drops the hover.
+  // A group is the subject while two or more items are selected; interact is for exactly one
+  // item and multiselect is its own isolated mechanism, so the modifier is inert then. The
+  // one place the question is asked: the hover rule below and the board-wide chrome flag
+  // both read it, so they cannot disagree.
+  groupSelection() { return this.selected.size > 1; }
+
+  // Keep the stylesheet's board-wide .modifier-held flag in step with the tree-state that
+  // gates it. It lights every item's command bar while Alt is held with at most one item
+  // selected; a group shows no bar at all.
+  syncModifierChrome() {
+    this.layer.classList.toggle('modifier-held', this.modifierHeld && !this.groupSelection());
+  }
+
+  // The two Alt rules, with the one gate in front of both: while Alt is held, the item under
+  // the cursor is interacted and every selected item is interacted. They are not exclusive —
+  // a selected item and the item under the cursor are both in the wanted set. The gate: with
+  // two or more items selected Alt is inert (groupSelection), because multiselect is its own
+  // mechanism and interact is for exactly one item. This function is the one place a
+  // non-sticky INTERACT is granted or dropped; it runs on every Alt key event, every pointer
+  // move, and every selection change while Alt is held (setSelection). The reconcile is one
+  // loop: every interacted item not wanted gets 'alt-up' (next(STICKY, 'alt-up') is STICKY,
+  // so a sticky item is never touched), every wanted item gets 'alt-over'. With Alt released
+  // the wanted set is empty, which is what drops the hover.
   //
   // `entered` is the item a wrapper's pointerenter named. The browser has already hit-tested
   // that enter, and the chip's hover reach is inside the wrapper where the box hit-test would
@@ -978,7 +993,7 @@ export class Board {
   // the decision; the enter only says where the cursor is.
   resolveHoverInteract(entered = null) {
     const wanted = new Map();
-    if (this.modifierHeld) {
+    if (this.modifierHeld && !this.groupSelection()) {
       for (const id of this.selected) { const it = this.itemById(id); if (it) wanted.set(it.id, it); }
       const under = entered ?? this.itemUnderPointer();
       if (under) wanted.set(under.id, under);
@@ -1093,7 +1108,6 @@ export class Board {
 
   // ---------- selection ----------
   itemById(id) { return this.store.tab.items.find((i) => i.id === id); }
-  selectedItem() { return this.selected.size === 1 ? this.itemById([...this.selected][0]) : null; }
   view(id) { return this.views.get(id); }
   clearSelection() { if (this.selected.size) { this.setSpotlight(false); this.setSelection(new Set()); } }
 
@@ -1105,6 +1119,9 @@ export class Board {
   setSelection(next) {
     this.selected = next;
     this.render();
+    // A selection change can cross the one-item/group line, which gates both the chrome flag
+    // and the Alt rules: re-sync them together.
+    this.syncModifierChrome();
     if (this.modifierHeld) this.resolveHoverInteract();
   }
 
@@ -1156,6 +1173,15 @@ export class Board {
     // Delete — the most recent press wins.
     this.host.cell('connections')?.select(null);
     const id = item.id;
+    // Shift-click edits the group: an unselected item joins it, a selected one leaves. It
+    // never drags and never pans — Shift only changes membership, and the group moves from
+    // a PLAIN press on any member. This comes after the interacted-item gate above, so a
+    // Shift press on an interacted item stays the content's press (text selection in a PDF
+    // or page must keep Shift).
+    if (e.shiftKey) {
+      this.setSelection(toggleSelection(this.selected, id));
+      return;
+    }
     // The item was not interacted at press time, so this is a board press: it selects for
     // moving and may start a drag. A plain click is not an interact gesture, so whatever is
     // interacted elsewhere stays interacted (a sticky item keeps its stickiness — only
@@ -1244,12 +1270,25 @@ export class Board {
 
   beginDrag(e, item, handle) {
     const b = this.camera.toBoard(e.clientX, e.clientY);
+    // A press with no handle on a member of a multi-item selection moves the whole group.
+    // The member positions are taken here, at the press, so a group drag is one delta from
+    // one gesture — never the sum of per-frame steps. The pressed item is still `item`; the
+    // group is the extra thing the drag carries.
+    const group = !handle && this.selected.size > 1 && this.selected.has(item.id)
+      ? [...this.selected].map((id) => this.itemById(id)).filter(Boolean)
+      : null;
     this.pointer = {
-      down: true, handle, item, moved: false,
+      down: true, handle, item, moved: false, group,
+      groupFrom: group ? group.map((it) => ({ item: it, x: it.x, y: it.y })) : null,
       // The pointer-down snapshot carries the view's own grip fields (a note's fontSize) so a
       // drag is always recomputed from the same start, and so applyGrip can read them.
       start: { ...b, item: snapshot(item, this.views.get(item.id)?.fields) },
       pointerId: e.pointerId,
+      // A plain press on one member of a group that never passes the move threshold narrows
+      // the selection to that item on release (see onPointerUp). It is recorded here, at the
+      // press, because only a press that BEGAN on a member may narrow — a no-motion Shift
+      // press must leave the group the user just built alone.
+      narrowOnRelease: !handle && this.selected.size > 1 && this.selected.has(item.id),
     };
     // Pointer capture would swallow the second click of a double-click, so capture
     // lazily: on first real movement (see onPointerMove).
@@ -1265,7 +1304,16 @@ export class Board {
     const it = p.item;
     const view = this.views.get(it.id);
     if (!p.moved) { p.moved = true; p.before = snapshot(it, view?.fields); this.dom.setPointerCapture?.(p.pointerId); }
-    if (!p.handle) { it.x = p.start.item.x + dx; it.y = p.start.item.y + dy; }
+    if (p.group) {
+      // Every member of the group moves by the same board-space delta, from its own
+      // pointer-down position. The MODEL emits nothing until the drag ends, so every
+      // wrapper is re-styled here — the pressed one is not the only one that moved.
+      for (const g of p.groupFrom) {
+        g.item.x = g.x + dx;
+        g.item.y = g.y + dy;
+        this.styleWrapper(this.wrapperFor(g.item), g.item, this.store.tab.items.indexOf(g.item));
+      }
+    } else if (!p.handle) { it.x = p.start.item.x + dx; it.y = p.start.item.y + dy; }
     else if (isRotate(p.handle)) {
       it.rotation = rotation(p.start.item, p.start, b, e.shiftKey);
     } else if (view?.applyGrip) {
@@ -1284,7 +1332,7 @@ export class Board {
       const aspect = view?.aspect || p.start.item.w / p.start.item.h;
       Object.assign(it, resizeGeometry(p.start.item, p.handle, dx, dy, aspect, resizeMode(e.ctrlKey)));
     }
-    this.styleWrapper(this.wrapperFor(it), it, this.store.tab.items.indexOf(it));
+    if (!p.group) this.styleWrapper(this.wrapperFor(it), it, this.store.tab.items.indexOf(it));
     this.renderSelection();
     // The item geometry changed mid-drag; connections attached to it must follow live (the
     // model does not emit 'change' until the drag ends).
@@ -1311,16 +1359,31 @@ export class Board {
     this.pointer.down = false;
     this.dom.classList.remove('dragging');
     if (p.moved) {
-      const after = snapshot(p.item, this.views.get(p.item.id)?.fields);
-      const before = p.before;
-      const item = p.item;
-      this.store.history.push({
-        label: p.handle ? 'resize/rotate' : 'move',
-        undo: () => Object.assign(item, before),
-        redo: () => Object.assign(item, after),
-      });
+      if (p.group) {
+        // One entry for the gesture: every member's before and after, read now, in one pair
+        // of closures — so one undo reverses the whole group move.
+        const moved = p.groupFrom.map((g) => ({ item: g.item, before: { x: g.x, y: g.y }, after: snapshot(g.item) }));
+        this.store.history.push({
+          label: 'move',
+          undo: () => { for (const m of moved) Object.assign(m.item, { x: m.before.x, y: m.before.y }); },
+          redo: () => { for (const m of moved) Object.assign(m.item, m.after); },
+        });
+      } else {
+        const after = snapshot(p.item, this.views.get(p.item.id)?.fields);
+        const before = p.before;
+        const item = p.item;
+        this.store.history.push({
+          label: p.handle ? 'resize/rotate' : 'move',
+          undo: () => Object.assign(item, before),
+          redo: () => Object.assign(item, after),
+        });
+      }
       this.host.emit('change');
-      this.views.get(item.id)?.resize?.();
+      this.views.get(p.item.id)?.resize?.();
+    } else if (p.narrowOnRelease && this.selected.size > 1) {
+      // The press began on a member and never passed the move threshold: the user meant to
+      // pick that one item out of the group, not to drag it.
+      this.setSelection(new Set([p.item.id]));
     }
   }
 
@@ -1565,7 +1628,7 @@ export class Board {
   }
   duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.setSelection(new Set(copies.map((c) => c.id))); this.host.emit('change'); }
   nudge(dx, dy) { ops.nudge(this.store, this.selected, dx, dy); this.host.emit('change'); }
-  reorder(dir) { ops.reorder(this.store, [...this.selected][0], dir); this.host.emit('change'); }
+  reorder(dir) { if (ops.reorder(this.store, this.selected, dir)) this.host.emit('change'); }
 }
 
 function samePalette(a, b) { return !!a && !!b && a.light === b.light && a.dark === b.dark; }

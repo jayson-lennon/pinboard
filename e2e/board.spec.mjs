@@ -1505,9 +1505,8 @@ test('with an item selected, Alt held and the pointer over another item, both ar
   await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
 });
 
-test('with two items selected and Alt held, both are in INTERACT', async ({ page, pinboard }) => {
-  // Given both items in the selection — arranged through the hook, since the board has no
-  // multi-select gesture; the rule is about the selection, not about how it was made
+test('with two items selected and Alt held, neither is in INTERACT and no bar is lit', async ({ page, pinboard }) => {
+  // Given both items selected and the pointer parked on empty board
   const { a, b } = await dropTwoWithBars(page, pinboard);
   await deselectAll(page);
   await page.evaluate((ids) => { document.getElementById('app').__pinboard.board.setSelection(new Set(ids)); }, [a.id, b.id]);
@@ -1515,9 +1514,12 @@ test('with two items selected and Alt held, both are in INTERACT', async ({ page
   await page.mouse.move(EMPTY.x, EMPTY.y);
   // When Alt is pressed
   await page.keyboard.down('Alt');
-  // Then every selected item is interacted — the rule does not say "one"
-  await expect(wrapper(page, a.id)).toHaveClass(/interact/);
-  await expect(wrapper(page, b.id)).toHaveClass(/interact/);
+  // Then no item enters interact: multiselect is its own mechanism, and interact is for one
+  await expect(wrapper(page, a.id)).not.toHaveClass(/interact/);
+  await expect(wrapper(page, b.id)).not.toHaveClass(/interact/);
+  // And the board-wide modifier chrome does not appear
+  await expect(page.locator('#item-layer')).not.toHaveClass(/modifier-held/);
+  await expect(page.locator('#item-layer .item-control-bar:visible')).toHaveCount(0);
   await page.keyboard.up('Alt');
 });
 
@@ -1765,4 +1767,207 @@ test('an unselected PDF held under Alt shows the amber outline outside its edge,
   expect(style.width).toBe('2px');
   expect(style.offset).toBe('0px');
   await page.keyboard.up('Alt');
+});
+
+// ---------- multi-item selection ----------
+
+// Two notes at known spots, seeded so no PDF viewer has to boot: the selection facts are
+// about the board, not about any item type's content.
+const twoNotes = () => [
+  { id: 'n1', type: 'note', src: '', x: 120, y: 160, w: 240, h: 48, rotation: 0, text: 'one', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+  { id: 'n2', type: 'note', src: '', x: 520, y: 160, w: 240, h: 48, rotation: 0, text: 'two', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+];
+
+// Shift-click an item's shield, through the real pointer path.
+async function shiftClick(page, id) {
+  await page.keyboard.down('Shift');
+  await page.locator('.item[data-id="' + id + '"] .item-shield').click({ force: true });
+  await page.keyboard.up('Shift');
+}
+
+const modelPos = (page) => page.evaluate(() => Object.fromEntries(document.getElementById('app').__pinboard.store.tab.items.map((i) => [i.id, { x: i.x, y: i.y }])));
+
+test('Shift-clicking a second item adds it to the selection, and a group shows no handles', async ({ page, pinboard }) => {
+  // Given two notes on the board, the first selected and its handles showing
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await expect(page.locator('.item-handles')).toHaveCount(1);
+  // When the second is Shift-clicked
+  await shiftClick(page, 'n2');
+  // Then both are selected and neither has handles — a group resizes nothing
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  await expect(page.locator('.item[data-id="n1"]')).toHaveClass(/selected/);
+  await expect(page.locator('.item[data-id="n2"]')).toHaveClass(/selected/);
+  await expect(page.locator('.item-handles')).toHaveCount(0);
+});
+
+test('Shift-clicking a selected item removes it from the selection', async ({ page, pinboard }) => {
+  // Given both notes selected
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  // When the first is Shift-clicked
+  await shiftClick(page, 'n1');
+  // Then only the second remains selected, and its handles are back
+  expect(await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected])).toEqual(['n2']);
+  await expect(page.locator('.item.selected')).toHaveCount(1);
+  await expect(page.locator('.item[data-id="n2"] .item-handles')).toHaveCount(1);
+});
+
+test('Shift-pressing an item starts no drag and no pan', async ({ page, pinboard }) => {
+  // Given two notes, the first selected and the camera recorded
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  const cam = () => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
+  const before = await cam();
+  const b = await box(page, 'n2');
+  // When Shift is held and the second item is dragged across the board
+  await drag(page, b.x + 40, b.y + 20, b.x + 40 + 140, b.y + 20 + 90, { shift: true });
+  // Then the camera did not move, the item did not move, and the Shift press only added it
+  expect(await cam()).toEqual(before);
+  const it = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.find((i) => i.id === 'n2'));
+  expect(it.x).toBe(520);
+  expect(it.y).toBe(160);
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+});
+
+test('dragging a selected member moves the whole selection and the new positions are saved', async ({ page, pinboard }) => {
+  // Given two notes both selected, with their screen boxes recorded
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
+  const before = await modelPos(page);
+  const boxA = await box(page, 'n1');
+  const boxB = await box(page, 'n2');
+  // When one member is dragged by (+120, +60)
+  await drag(page, boxA.x + 40, boxA.y + 20, boxA.x + 40 + 120, boxA.y + 20 + 60);
+  // Then every member moved by that delta, in the model and on the screen
+  const after = await modelPos(page);
+  for (const id of ['n1', 'n2']) {
+    expect(after[id].x - before[id].x).toBeCloseTo(120, 0);
+    expect(after[id].y - before[id].y).toBeCloseTo(60, 0);
+  }
+  expect((await box(page, 'n1')).x - boxA.x).toBeCloseTo(120, 0);
+  expect((await box(page, 'n2')).x - boxB.x).toBeCloseTo(120, 0);
+  expect((await box(page, 'n2')).y - boxB.y).toBeCloseTo(60, 0);
+  // And the save following the drag holds both members' new x and y
+  await waitForSavedBoard(pinboard, beforeSave);
+  const saved = pinboard.savedBoard();
+  for (const id of ['n1', 'n2']) {
+    const onDisk = saved.tabs[0].items.find((i) => i.id === id);
+    expect(onDisk.x).toBeCloseTo(after[id].x, 5);
+    expect(onDisk.y).toBeCloseTo(after[id].y, 5);
+  }
+  // And a reload shows them where the drag put them
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => !!document.getElementById('app')?.__pinboard, null, { timeout: 10000 });
+  const reloaded = await modelPos(page);
+  for (const id of ['n1', 'n2']) {
+    expect(reloaded[id].x).toBeCloseTo(after[id].x, 5);
+    expect(reloaded[id].y).toBeCloseTo(after[id].y, 5);
+  }
+});
+
+test('a group drag is one undo entry that restores every member', async ({ page, pinboard }) => {
+  // Given two notes both selected, their start positions recorded
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  const before = await modelPos(page);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
+  const boxA = await box(page, 'n1');
+  // When one member is dragged by (+120, +60) and the board is saved
+  await drag(page, boxA.x + 40, boxA.y + 20, boxA.x + 40 + 120, boxA.y + 20 + 60);
+  await waitForSavedBoard(pinboard, beforeSave);
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.history.canUndo, null, { timeout: 5000 });
+  // Then one undo puts every member back where the gesture found it
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => modelPos(page), { timeout: 5000 }).toEqual(before);
+});
+
+test('a plain press on a member that never moves narrows the selection to that item', async ({ page, pinboard }) => {
+  // Given two notes both selected, the pointer parked on empty board
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  await page.mouse.move(20, 500);
+  // When one member is pressed and released with no motion
+  const b = await box(page, 'n1');
+  await page.mouse.move(b.x + 40, b.y + 20);
+  await page.mouse.down();
+  await page.mouse.up();
+  // Then the selection is that item alone, and its handles are back
+  await expect(page.locator('.item.selected')).toHaveCount(1);
+  expect(await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected])).toEqual(['n1']);
+  await expect(page.locator('.item[data-id="n1"] .item-handles')).toHaveCount(1);
+});
+
+test('a plain press on an item outside the selection replaces it with that item', async ({ page, pinboard }) => {
+  // Given two notes both selected, and a third outside the group
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [...twoNotes(), { id: 'n3', type: 'note', src: '', x: 120, y: 400, w: 240, h: 48, rotation: 0, text: 'three', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }] }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  // When the third item is clicked plainly
+  await page.locator('.item[data-id="n3"] .item-shield').click({ force: true });
+  // Then the selection is that item alone
+  expect(await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected])).toEqual(['n3']);
+});
+
+test('with a group selected, Alt enters no interact and the modifier chrome stays hidden', async ({ page, pinboard }) => {
+  // Given two notes both selected and the pointer parked on one of them
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  const b = await box(page, 'n2');
+  await page.mouse.move(b.x + 40, b.y + 20);
+  // When Alt is held
+  await page.keyboard.down('Alt');
+  // Then no item is interacted and no command bar or modifier class appears
+  await expect(page.locator('.item.interact')).toHaveCount(0);
+  await expect(page.locator('#item-layer')).not.toHaveClass(/modifier-held/);
+  await expect(page.locator('#item-layer .item-control-bar:visible')).toHaveCount(0);
+  await page.keyboard.up('Alt');
+});
+
+test('Shift-pressing an interacted item stays the content’s press and does not toggle it', async ({ page, pinboard }) => {
+  // Given a note double-clicked into sticky interact, so it holds the keyboard
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  await pinboard.openPage();
+  await page.locator('.item[data-id="n1"]').dblclick({ force: true });
+  await expect(page.locator('.item[data-id="n1"]')).toHaveClass(/interact/);
+  // When the same item is Shift-clicked on its content
+  await shiftClick(page, 'n1');
+  // Then it is still interacted, still selected, and no group was built
+  await expect(page.locator('.item[data-id="n1"]')).toHaveClass(/interact/);
+  expect(await page.evaluate(() => [...document.getElementById('app').__pinboard.board.selected])).toEqual(['n1']);
+});
+
+test('the bracket keys move every selected item one z-level and keep their relative order', async ({ page, pinboard }) => {
+  // Given three notes in DOM order n1, n2, n3 with n1 and n2 selected
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [...twoNotes(), { id: 'n3', type: 'note', src: '', x: 120, y: 400, w: 240, h: 48, rotation: 0, text: 'three', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }] }]);
+  await pinboard.openPage();
+  await selectItem(page, 'n1');
+  await shiftClick(page, 'n2');
+  await expect(page.locator('.item.selected')).toHaveCount(2);
+  // When the group is brought forward one level
+  await press(page, ']');
+  // Then the group sits above n3, n2 above n1, and the wrappers paint in that order
+  const order = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.id));
+  expect(order).toEqual(['n3', 'n1', 'n2']);
+  const z = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.item')].map((w) => [w.dataset.id, +w.style.zIndex])));
+  expect(z.n3).toBeLessThan(z.n1);
+  expect(z.n1).toBeLessThan(z.n2);
 });

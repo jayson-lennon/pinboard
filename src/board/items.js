@@ -65,13 +65,39 @@ export function nudge(store, ids, dx, dy) {
   return moved;
 }
 
-export function reorder(store, id, dir) {
+// Move every selected item one z-level in `dir` (+1 forward, -1 backward), preserving the
+// members' relative order, as ONE history entry. Each member swaps with its neighbour in
+// the direction of travel, but never crosses another member — a selected item blocks the one
+// behind it, so a contiguous block keeps its internal order instead of reversing.
+//
+// The members are visited topmost-first when moving forward and bottommost-first when
+// moving backward: a member that has already moved must not be met again as its neighbour's
+// blocker, which would spend the gesture pushing the same item twice.
+export function reorder(store, ids, dir) {
   const items = store.tab.items;
-  const i = items.findIndex((x) => x.id === id);
-  if (i < 0) return false;
-  const j = i + dir;
-  if (j < 0 || j >= items.length) return false;
-  [items[i], items[j]] = [items[j], items[i]];
-  store.history.push({ label: 'z-order', undo: () => { [items[i], items[j]] = [items[j], items[i]]; }, redo: () => { [items[i], items[j]] = [items[j], items[i]]; } });
+  const selected = new Set(ids);
+  const chosen = items
+    .map((it, i) => ({ id: it.id, i }))
+    .filter(({ id }) => selected.has(id));
+  if (!chosen.length) return false;
+  const step = dir > 0 ? 1 : -1;
+  const order = step > 0 ? chosen.reverse() : chosen;
+  const before = items.slice();
+  let moved = false;
+  for (const { id } of order) {
+    const i = items.findIndex((x) => x.id === id);
+    const j = i + step;
+    if (i < 0 || j < 0 || j >= items.length) continue;
+    if (selected.has(items[j].id)) continue;
+    [items[i], items[j]] = [items[j], items[i]];
+    moved = true;
+  }
+  if (!moved) return false;
+  const after = items.slice();
+  store.history.push({
+    label: 'z-order',
+    undo: () => { items.splice(0, items.length, ...before); },
+    redo: () => { items.splice(0, items.length, ...after); },
+  });
   return true;
 }
