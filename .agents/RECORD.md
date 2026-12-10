@@ -301,9 +301,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (interact) isInteracted() is the single predicate every surface reads. BECAUSE: one value with one helper is the only shape that cannot drift.
 - (interact) At most one item is INTERACT_STICKY. BECAUSE: a second double-click moves stickiness rather than adding a second sticky item.
 - (interact) Alt released drops every INTERACT and leaves INTERACT_STICKY untouched. BECAUSE: stickiness means do not drop interact when Alt is released.
-- (interact) While Alt is held, the item under the cursor is interacted. BECAUSE: mouse over plus Alt is interact, with no conditions.
-- (interact) While Alt is held, every selected item is interacted. BECAUSE: the user selected it and pressed Alt, and expects to see its toolbar.
-- (interact) A sticky item, a hovered item, and a selected item can all be interacted at once. BECAUSE: the two Alt rules are independent of each other and of the pointer.
+- (interact) While Alt is held, the item under the cursor is interacted only with at most one item selected. BECAUSE: a group must not hand a member to its content, so the hover rule stops at one.
+- (interact) While Alt is held with exactly one item selected, that item is interacted wherever the pointer is. BECAUSE: the user selected it and pressed Alt, and expects to see its toolbar.
+- (interact) A sticky item, a hovered item, and a one-item selection can all be interacted at once. BECAUSE: the Alt rules are independent of each other and of the pointer, while a group is excluded.
+- (interact) With two or more items selected, Alt enters no item into interact and shows no command bar. BECAUSE: multiselect is its own isolated mechanism and interact is for exactly one item.
 - (interact) An item's hit area is the live union of its rotated box and its mounted toolbar's box. BECAUSE: the toolbar floats outside the item, and leaving the item for it must not drop INTERACT.
 - (interact) Every item bar is shown by isInteracted() and nothing else; selection is never consulted. BECAUSE: INTERACT MODE IS INTERACT MODE, and a bar keyed to selection showed while shielded.
 - (interact) On an interacted item the content gets the press and the wheel, with no modifier or variant check. BECAUSE: a leftover modifier check turned an Alt-held press into a board selection.
@@ -362,6 +363,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Mute is a separate flag: the slider keeps its level and unmuting restores it. BECAUSE: unmute must return to the level the presenter set, not to full.
 - (keys) M toggles mute on an interacted player while it is interacted. BECAUSE: an interacted item owns the keyboard, so the key is the item's own.
 - (interact) The wheel adjusts volume anywhere in an interacted player's hit area, item box or toolbar. BECAUSE: the user asked for the wheel to work without aiming at the slider.
+- (board) Shift-click toggles an item in or out of the selection and never starts a drag. BECAUSE: one gesture builds and edits the group, and a plain press on a member moves it.
+- (board) Every selected item paints the accent outline, and a selection of more than one has no handles. BECAUSE: handles resize one item, so a group shows borders alone.
+- (board) A drag from any selected member moves the whole selection as one undo entry. BECAUSE: moving a group must reverse as the single gesture it was.
+- (board) A press on a selected member that never moves narrows the selection to that item. BECAUSE: picking one item out of a group must not need a second gesture.
+- (board) `[` and `]` move every selected item one z-level, preserving their relative order. BECAUSE: reordering a group must keep the layering the user built.
 - (interact) Over an interacted player the wheel never zooms the board. BECAUSE: the board's wheel rule hands the wheel to the content, and the player takes it.
 - (keys) Holding Ctrl during a corner drag resizes width and height independently. BECAUSE: a PDF or web page reflows to any shape, and the user wants that on demand.
 - (keys) Alt is the interact modifier: held over an item it enters interact, and released it leaves. BECAUSE: interact must be one modifier so every surface reads the same key.

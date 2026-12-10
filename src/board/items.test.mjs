@@ -298,7 +298,7 @@ test('reorder forward swaps an item with the one above it', () => {
   // Given three items in order a, b, c
   const s = storeWith(item('a'), item('b'), item('c'));
   // When b is brought forward
-  ops.reorder(s, 'b', 1);
+  ops.reorder(s, new Set(['b']), 1);
   // Then the order is a, c, b
   assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'c', 'b']);
 });
@@ -307,7 +307,7 @@ test('reorder backward swaps an item with the one below it', () => {
   // Given three items in order a, b, c
   const s = storeWith(item('a'), item('b'), item('c'));
   // When b is sent backward
-  ops.reorder(s, 'b', -1);
+  ops.reorder(s, new Set(['b']), -1);
   // Then the order is b, a, c
   assert.deepEqual(s.tab.items.map((i) => i.id), ['b', 'a', 'c']);
 });
@@ -316,7 +316,7 @@ test('reorder at the top returns false and changes nothing', () => {
   // Given three items
   const s = storeWith(item('a'), item('b'), item('c'));
   // When c is brought forward
-  const r = ops.reorder(s, 'c', 1);
+  const r = ops.reorder(s, new Set(['c']), 1);
   // Then it reports false and the order is unchanged
   assert.equal(r, false);
   assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b', 'c']);
@@ -326,7 +326,7 @@ test('reorder at the bottom returns false and changes nothing', () => {
   // Given three items
   const s = storeWith(item('a'), item('b'), item('c'));
   // When a is sent backward
-  const r = ops.reorder(s, 'a', -1);
+  const r = ops.reorder(s, new Set(['a']), -1);
   // Then it reports false and the order is unchanged
   assert.equal(r, false);
   assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b', 'c']);
@@ -336,15 +336,63 @@ test('reorder of an unknown id returns false', () => {
   // Given three items
   const s = storeWith(item('a'), item('b'), item('c'));
   // When an id not on the board is reordered
-  const r = ops.reorder(s, 'zzz', 1);
+  const r = ops.reorder(s, new Set(['zzz']), 1);
   // Then it reports false
   assert.equal(r, false);
+});
+
+test('reorder forward with a group moves every member one level and keeps their order', () => {
+  // Given five items in order a, b, c, d, e with b and c selected
+  const s = storeWith(item('a'), item('b'), item('c'), item('d'), item('e'));
+  // When both are brought forward one level
+  ops.reorder(s, new Set(['b', 'c']), 1);
+  // Then they both sit one level higher and c is still above b
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'd', 'b', 'c', 'e']);
+});
+
+test('reorder backward with a group moves every member one level and keeps their order', () => {
+  // Given five items in order a, b, c, d, e with c and d selected
+  const s = storeWith(item('a'), item('b'), item('c'), item('d'), item('e'));
+  // When both are sent backward one level
+  ops.reorder(s, new Set(['c', 'd']), -1);
+  // Then they both sit one level lower and c is still above d
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'c', 'd', 'b', 'e']);
+});
+
+test('a group reorder at the top leaves the block where it is and records nothing', () => {
+  // Given five items in order a, b, c, d, e with d and e selected, e already topmost
+  const s = storeWith(item('a'), item('b'), item('c'), item('d'), item('e'));
+  // When the group is brought forward
+  ops.reorder(s, new Set(['d', 'e']), 1);
+  // Then nothing moved and nothing is undoable
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b', 'c', 'd', 'e']);
+  assert.equal(s.history.canUndo, false);
+});
+
+test('a group reorder records exactly one history entry, and its undo restores the order', () => {
+  // Given five items with b and c selected
+  const s = storeWith(item('a'), item('b'), item('c'), item('d'), item('e'));
+  // When the group is brought forward and then undone
+  ops.reorder(s, new Set(['b', 'c']), 1);
+  assert.equal(s.history.stack.length, 1);
+  s.history.undo();
+  // Then every member is back in its original place in one step
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'b', 'c', 'd', 'e']);
+});
+
+test('reorder with a mixed group and single item keeps non-members in place', () => {
+  // Given five items with a and c selected (non-contiguous)
+  const s = storeWith(item('a'), item('b'), item('c'), item('d'), item('e'));
+  // When the group is brought forward one level
+  ops.reorder(s, new Set(['a', 'c']), 1);
+  // Then only the members moved up one level each, over their unselected neighbours
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['b', 'a', 'd', 'c', 'e']);
 });
 
 test('undoing a reorder restores the order', () => {
   // Given a reordered pair
   const s = storeWith(item('a'), item('b'));
-  ops.reorder(s, 'b', -1);
+  ops.reorder(s, new Set(['b']), -1);
   // When undo is called
   s.history.undo();
   // Then the order is a, b again

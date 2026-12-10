@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Add multiselect by holding SHIFT.
+
 ## 2026-12-09 v0.8.0
 
 - The project's file folder is now `pins/`, not `media/`.
