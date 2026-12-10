@@ -540,6 +540,20 @@ label.item-ctl:has(.item-ctl-box:disabled) { color: var(--fg-dim); cursor: defau
 @keyframes item-ctl-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .item-ctl-capture { animation-duration: 2s; } }
 
+/* The marquee: the rectangle a Shift+drag sweeps across empty board to select the items it
+   reaches. Inside #item-layer, so x/y/width/height are board units and the camera transform
+   carries it; the board sets those inline on every move and lifts it above every wrapper.
+   A translucent accent fill inside a solid accent border, so the items it is selecting stay
+   legible through it. It never takes the pointer — the drag that draws it belongs to the
+   board — and it exists only while the button is held. */
+.item-marquee {
+  position: absolute; left: 0; top: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+
 /* selection frame + handles (uniform across item types) */
 /* A selected item paints above every other item. Wrappers are positioned siblings with no
    z-index, so they paint in DOM order — and the handles, which now reach well past the

@@ -370,6 +370,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (board) A drag from any selected member moves the whole selection as one undo entry. BECAUSE: moving a group must reverse as the single gesture it was.
 - (board) A press on a selected member that never moves narrows the selection to that item. BECAUSE: picking one item out of a group must not need a second gesture.
 - (board) `[` and `]` move every selected item one z-level, preserving their relative order. BECAUSE: reordering a group must keep the layering the user built.
+- (board) Shift+drag on empty board draws a translucent marquee and selects every item whose rotated footprint it touches, added to the selection present at press. BECAUSE: a cluster of neighbouring items must be grabbable without clicking each one.
+- (board) Only empty board starts a marquee, and only with the select tool; a Shift press on an item still toggles it and never drags. BECAUSE: one Shift gesture edits membership on an item and sweeps the board elsewhere, so neither has to check the other.
+- (board) A marquee's selection is live while the pointer moves, and a Shift press that never moves leaves the selection untouched. BECAUSE: the outline is the feedback that says which items the gesture has reached.
+- (board) Starting a marquee clears INTERACT as an empty-board click does. BECAUSE: the gesture takes the board's attention, so an item left holding the keyboard would swallow the keys that follow.
+- (ui) The marquee rectangle is a translucent accent fill with a solid accent border, and it never pans the camera, moves an item, or enters the save. BECAUSE: it is a selection aid, not board content.
 - (interact) Over an interacted player the wheel never zooms the board. BECAUSE: the board's wheel rule hands the wheel to the content, and the player takes it.
 - (keys) Holding Ctrl during a corner drag resizes width and height independently. BECAUSE: a PDF or web page reflows to any shape, and the user wants that on demand.
 - (keys) Alt is the interact modifier: held over an item it enters interact, and released it leaves. BECAUSE: interact must be one modifier so every surface reads the same key.
