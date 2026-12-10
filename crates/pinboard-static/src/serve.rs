@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf, Relative};
 use pinboard_assets::Asset;
 use pinboard_host::range::{ByteRange, RangeError};
-use pinboard_host::{Project, json_error};
+use pinboard_host::{FOLDER_HEADER, Project, json_error};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tracing::instrument;
 
@@ -24,9 +24,11 @@ pub async fn root(State(state): State<StaticState>, headers: HeaderMap) -> Respo
     reply(resolved, &headers, false).await
 }
 
-/// `/ping`: a bodiless 204. The front end's liveness probe — the only way it can fail is
-/// the server not being there to answer it — so it is answered before any disk lookup.
-pub async fn ping() -> Response {
+/// `/ping`: a bodiless 204 carrying the served folder's token. The front end's liveness
+/// probe — the only way it can fail is the server not being there to answer it — so it is
+/// answered before any disk lookup. The token is read from the [`Project`] built at startup;
+/// nothing is canonicalised or stat'd here, so a busy server still answers at once.
+pub async fn ping(State(state): State<StaticState>) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     let headers = response.headers_mut();
     headers.insert(
@@ -37,6 +39,11 @@ pub async fn ping() -> Response {
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),
     );
+    // A `HeaderValue` from a hex string is always ASCII and allocation-free of validation
+    // failure, so a missing token would be a bug in `Project`, not a request-dependent case.
+    if let Ok(value) = header::HeaderValue::from_str(state.project.folder_token()) {
+        headers.insert(FOLDER_HEADER, value);
+    }
     response
 }
 

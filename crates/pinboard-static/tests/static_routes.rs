@@ -27,6 +27,7 @@ fn clip() -> Vec<u8> {
 /// A scratch project with a `pins/clip.bin` and the slice's router over it.
 struct Serve {
     dir: TempDir,
+    folder: String,
     router: Router,
 }
 
@@ -36,10 +37,12 @@ impl Serve {
         std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir pins");
         std::fs::write(dir.path().join("pins").join("clip.bin"), clip()).expect("write clip");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
+        let folder = project.folder_token().to_owned();
         let mut host = SliceHost::new(Arc::clone(&project));
         pinboard_static::activate(&mut host);
         Self {
             dir,
+            folder,
             router: host.finish(),
         }
     }
@@ -170,11 +173,11 @@ async fn ping_is_204_with_no_body() {
     // When GET /ping.
     let (status, headers, body) = serve.get("/ping").await;
 
-    // Then it is 204, bodiless, and never cached.
+    // Then it is 204, bodiless, never cached, and carries the served folder's token.
     assert_eq!(
         status,
         StatusCode::NO_CONTENT,
-        "the heartbeat's probe is answered 'alive, nothing to say'"
+        "the heartbeat's probe is answered 'alive, here is my folder'"
     );
     assert_eq!(body.len(), 0);
     assert_eq!(
@@ -182,6 +185,22 @@ async fn ping_is_204_with_no_body() {
         "no-store",
         "a cached answer would hide a dead server"
     );
+    assert_eq!(
+        header(&headers, "x-pinboard-folder"),
+        serve.folder,
+        "the probe names the folder a page must belong to"
+    );
+    // And the token is the canonical root as lowercase hex, so both sides compare one string.
+    let canonical = std::fs::canonicalize(serve.dir.path()).expect("canonical");
+    let expected: String = canonical
+        .to_string_lossy()
+        .bytes()
+        .fold(String::new(), |mut out, b| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{b:02x}");
+            out
+        });
+    assert_eq!(serve.folder, expected);
 }
 
 #[rstest::rstest]
@@ -191,15 +210,16 @@ async fn ping_answers_head_like_get() {
     let serve = Serve::new();
 
     // When HEAD /ping.
-    let (status, _, body) = serve.head("/ping").await;
+    let (status, headers, body) = serve.head("/ping").await;
 
-    // Then it is 204 with no body.
+    // Then it is 204 with no body, and the folder header the GET carries.
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(
         body.len(),
         0,
         "a HEAD never carries the body do_GET did not write"
     );
+    assert_eq!(header(&headers, "x-pinboard-folder"), serve.folder);
 }
 
 #[rstest::rstest]

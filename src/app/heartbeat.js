@@ -14,15 +14,26 @@ const ONLINE_MS = 5000;
 const OFFLINE_MS = 2000;
 const PROBE_TIMEOUT_MS = 2000;
 
-// installHeartbeat({ fetchFn, setTimer, clearTimer, onOffline, onOnline }) → { beat, state, stop }
+// The folder header the server answers every probe with (see pinboard-host's Project). The
+// heartbeat forwards it to `onAnswer`, which is how the page learns that the server it is
+// talking to still serves its own folder.
+export const FOLDER_HEADER = 'x-pinboard-folder';
+// The answer is same-origin, so the header is always readable when the server sent it. An
+// answer without it (an older server, a proxy) reports null, which the guard ignores.
+const readFolder = (r) => r.headers?.get(FOLDER_HEADER) ?? null;
+
+// installHeartbeat({ fetchFn, setTimer, clearTimer, onOffline, onOnline, onAnswer }) → { beat, state, stop }
 //
-//   onOffline()  fires once on the online → offline edge
-//   onOnline()   fires once on the offline → online edge
-//   beat()       one probe; resolves once the edge callbacks have run and the next probe is
-//                scheduled. Safe to call at any time: a probe already in flight makes it a
-//                no-op, so the interval can never stack requests.
-//   state()      'online' | 'offline'
-//   stop()       cancels the next probe; the heartbeat stays down until beat() is called again
+//   onOffline()   fires once on the online → offline edge
+//   onOnline()    fires once on the offline → online edge
+//   onAnswer(f)   fires after EVERY successful probe with the folder it reported (null when
+//                 the probe carried none). The folder guard reads it: a page whose server
+//                 now serves another folder reloads, whether or not an outage was seen.
+//   beat()        one probe; resolves once the callbacks have run and the next probe is
+//                 scheduled. Safe to call at any time: a probe already in flight makes it a
+//                 no-op, so the interval can never stack requests.
+//   state()       'online' | 'offline'
+//   stop()        cancels the next probe; the heartbeat stays down until beat() is called again
 //
 // The first probe fires on install, so the app is never blind for its first interval.
 export function installHeartbeat({
@@ -31,6 +42,7 @@ export function installHeartbeat({
   clearTimer = clearTimeout,
   onOffline = () => {},
   onOnline = () => {},
+  onAnswer = () => {},
 } = {}) {
   let state = 'online';
   let inFlight = false;
@@ -43,6 +55,7 @@ export function installHeartbeat({
     timer = null;
 
     let ok;
+    let folder = null;
     try {
       // One AbortController per probe: the timeout aborts THIS request and nothing else.
       const ctrl = new AbortController();
@@ -50,6 +63,7 @@ export function installHeartbeat({
       const r = await fetchFn('ping', { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
       clearTimer(abortTimer);
       ok = r.ok;
+      if (ok) folder = readFolder(r);
     } catch {
       // A refused connection, a reset, or the abort above: all mean "no answer".
       ok = false;
@@ -57,6 +71,9 @@ export function installHeartbeat({
       inFlight = false;
     }
 
+    // The folder is read on EVERY answer, not only on the reconnect edge: a server that took
+    // the port while the tab sat idle never produces an outage, so the edge would never fire.
+    if (ok) onAnswer(folder);
     if (ok && state === 'offline') { state = 'online'; onOnline(); }
     if (!ok && state === 'online') { state = 'offline'; onOffline(); }
     timer = setTimer(beat, state === 'offline' ? OFFLINE_MS : ONLINE_MS);

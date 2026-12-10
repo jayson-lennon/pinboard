@@ -28,6 +28,6 @@ pub mod reply;
 
 pub use host::SliceHost;
 pub use pins::{find_by_hash, sanitize, write_pin, write_pin_exact};
-pub use project::{Project, stored_path};
+pub use project::{FOLDER_HEADER, FOLDER_QUERY, Project, stored_path};
 pub use range::ByteRange;
 pub use reply::{json_error, not_found};

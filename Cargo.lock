@@ -926,6 +926,7 @@ dependencies = [
  "marked-path",
  "pinboard-host",
  "rstest",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

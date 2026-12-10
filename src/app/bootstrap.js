@@ -5,6 +5,7 @@
 // slice that READS it activates.
 import * as persist from './persist.js';
 import { installHeartbeat } from './heartbeat.js';
+import { installFolderGuard } from './folder.js';
 import * as themes from '../themes/index.js';
 import * as shell from '../shell/index.js';
 import * as board from '../board/index.js';
@@ -22,11 +23,25 @@ export async function activateAll(host) {
   if (CONFIG.debugHandles || new URL(location.href).searchParams.has('debugHandles')) {
     document.documentElement.dataset.debugHandles = '1';
   }
-  // 1. Persistence first. It listens to the store for 'change'/'camera' and schedules the
-  //    save; board.persistCamera() emits 'camera' during ITS activate and relies on a
-  //    listener already being registered (Trap 4 in the contract). Its handle is kept: the
-  //    heartbeat (below) saves through it when the server comes back.
-  const persistApi = persist.installPersistence(host);
+  // 1. The folder guard before persistence: every save names the folder this page belongs
+  //    to, so the guard must exist to be asked. Its token is set by main.js from the boot
+  //    ping; until then a save carries an empty folder and the server refuses it, which is
+  //    the correct answer for a page that has not yet confirmed which folder it is on.
+  const folderGuard = installFolderGuard({
+    token: host.cell('bootFolder') ?? null,
+    onMismatch: () => reloadForFolder(host),
+  });
+
+  // 2. Persistence. It listens to the store for 'change'/'camera' and schedules the save;
+  //    board.persistCamera() emits 'camera' during ITS activate and relies on a listener
+  //    already being registered (Trap 4 in the contract). It saves through the guard's
+  //    token, and a refused save is handed back to the guard as a mismatch. Its handle is
+  //    kept: the heartbeat (below) saves through it when the server comes back.
+  const persistApi = persist.installPersistence(host, {
+    folder: folderGuard.token,
+    stale: folderGuard.stale,
+    onRefused: folderGuard.refuse,
+  });
 
   // 2. Themes before anything is BUILT: the saved look is on screen for the very first
   //    paint (no dark-then-light flash), and the grid's first draw already reads the right
@@ -40,12 +55,15 @@ export async function activateAll(host) {
   // 3b. The heartbeat: the ONE thing that decides the server is down. A failed probe raises
   //     the shell's overlay; a recovered one lowers it and saves the board unconditionally —
   //     a save refused during the outage is not rescheduled on its own, so the first moment
-  //     the server is back is when the work must land. Installed here because both of its
-  //     callbacks close over things that must already exist: the shell's overlay (step 3)
-  //     and persistence's handle (step 1). app is the only place that may name both.
+  //     the server is back is when the work must land. Every answer also carries the served
+  //     folder, which the guard reads: a server that took the port while the tab sat idle
+  //     never produces an outage, so this is the only place the swap is seen. Installed here
+  //     because its callbacks close over things that must already exist: the shell's overlay
+  //     (step 3), the guard (step 1) and persistence's handle (step 2).
   const heartbeat = installHeartbeat({
     onOffline: () => shellHandles.offline.show(),
     onOnline: () => { shellHandles.offline.hide(); persistApi.saveNow(); },
+    onAnswer: folderGuard.observe,
   });
 
   // 4. The board publishes the camera, 'interacted' and 'add' cells that draw and import
@@ -77,5 +95,14 @@ export async function activateAll(host) {
   // name both slices.
   laserHandle.attachUi(shellHandles.toolbar.handle('laser'));
 
-  return { shell: shellHandles, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, heartbeat };
+  return { shell: shellHandles, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, heartbeat, folderGuard };
+}
+
+// The page is stale: its server serves another project folder. A reload is the whole fix —
+// it re-reads the new folder's board and re-mounts its pins and theme. The reload is
+// deferred one frame so the mismatch's own answer has fully unwound: nothing else this page
+// does (a pending save, a beacon on unload) can run against the wrong folder first.
+function reloadForFolder(host) {
+  host.toast('This page belongs to another project folder; reloading');
+  setTimeout(() => location.reload(), 0);
 }

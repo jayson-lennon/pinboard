@@ -30,11 +30,37 @@ export const test = base.extend({
     const port = await h.freePort();
     let server = null;
     let running = false;
+    // Projects a test swapped onto this worker's port. Owned here, removed at teardown, so a
+    // swap leaves nothing behind even when the test fails.
+    const others = [];
     const start = async () => { if (running) return server; server = await h.startServer(dir, port); running = true; return server; };
     const stop = async () => { if (!running) return; running = false; await server.stop(); };
+    // Serve ANOTHER project folder on this worker's port: the folder-swap scenario, where a
+    // page left open on one project finds a server for another the next time it probes.
+    let displaced = false;
+    const swap = async (other) => {
+      others.push(other);
+      await stop();
+      server = await h.startServer(other, port);
+      running = true;
+      displaced = true;
+      return server;
+    };
+    // Put the worker's own folder back after a swap, at the start of the NEXT test: the tests
+    // that follow in this spec expect the server to serve `dir`, so a worker-scoped fixture
+    // must not carry one test's swap into the next. Deferred rather than done at this test's
+    // teardown because a test leaves its last assertion as soon as it passes, and restarting
+    // then would race that assertion's own settle.
+    const restore = async () => {
+      if (!displaced) return;
+      displaced = false;
+      await stop();
+      await start();
+    };
     const first = await start();
-    await use({ dir, baseUrl: first.baseUrl, log: () => server.log(), stop, start, restart: async () => { await stop(); return start(); } });
+    await use({ dir, port, baseUrl: first.baseUrl, log: () => server.log(), stop, start, swap, restore, makeOther: () => h.makeProject(), restart: async () => { await stop(); return start(); } });
     await stop();
+    for (const other of others) h.removeProject(other);
     h.removeProject(dir);
   }, { scope: 'worker' }],
 
@@ -67,6 +93,8 @@ export const test = base.extend({
   // dead server. A test that restarts it itself costs nothing here: start is idempotent
   // through the project's `running` guard.
   pinboard: async ({ page, project }, use) => {
+    // The previous test in this worker may have swapped the port onto another folder.
+    await project.restore();
     try {
       await use({
       root: project.dir,
@@ -83,6 +111,10 @@ export const test = base.extend({
       },
       // The board.json the app last saved.
       savedBoard: () => readBoard(project.dir),
+      // The board.json of a folder the server was pointed at (a swap target).
+      savedBoardIn: (dir) => readBoard(dir),
+      // Seed a swap target's board before the server is pointed at it.
+      seedBoardIn: (dir, tabs, board = {}) => seedBoard(dir, tabs, board),
       // Write a theme into the live project's themes/ (listed on the next load): a folder
       // when a palette is given, a loose file otherwise.
       dropInTheme: (id, css, palette = null) => dropInTheme(project.dir, id, css, palette),
@@ -102,6 +134,12 @@ export const test = base.extend({
       stopServer: () => project.stop(),
       // Restart it on the SAME port, so the open page's heartbeat reaches it.
       restartServer: () => project.restart(),
+      // A second, empty project folder the test can have the worker's port serve instead —
+      // the folder swap. Removed at teardown; `serveFolder` below points the server at it.
+      makeOtherProject: () => project.makeOther(),
+      // Stop this folder's server and serve `dir` on the same port. Every page left open on
+      // the old folder now talks to a server for another project.
+      serveFolder: (dir) => project.swap(dir),
       });
     } finally {
       await project.start();
