@@ -406,3 +406,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A card image row stores a pins/ path, never an address. BECAUSE: the project folder must stay self-contained and portable.
 - (items) The note's text-formatting toolbar is shared items vocabulary, not the note's own. BECAUSE: a text row and a note need the same six format controls.
 - (items) No item stores a date; a card's date is a text row. BECAUSE: the card is general purpose, so chronology is never a structure the board reads.
+- (server) The server binds the address `--bind` names, or `127.0.0.1` when no flag is given. BECAUSE: a presenter wants to reach a board from another machine, and the default must stay loopback-only.
+- (server) `--bind` takes an IP address, never a hostname. BECAUSE: a name resolves differently on every network, and the user asked for addresses only.
+- (server) A server bound to a non-loopback address is reachable by anyone on that network, with no authentication. BECAUSE: pinboard is an end-user tool run on the user's own network, and securing it is the user's responsibility.

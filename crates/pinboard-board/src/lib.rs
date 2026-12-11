@@ -76,8 +76,9 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
         );
     }
 
-    // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
-    // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
+    // Unbounded: the Python read `Content-Length` bytes with no cap, and a board is the
+    // user's to grow; the server is single-user, on loopback unless the user binds an
+    // address themselves. `to_bytes` has no limit-free form, so
     // `usize::MAX` stands for "no limit"; a transport error mid-body still fails below.
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
