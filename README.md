@@ -48,6 +48,18 @@ cargo build --release -p pinboard
 ./target/release/pinboard --dir ~/show
 ```
 
+The board is then at `http://localhost:8765`, reachable from this machine only. To reach it
+from another machine on the network, name the address to listen on with `--bind`, and open
+`http://<that address>:8765` there:
+
+```sh
+./target/release/pinboard --dir ~/show --bind 192.168.1.5
+```
+
+`--bind` takes an IP address, never a name, and may carry its own port (`--bind
+192.168.1.5:9000`). A board bound to a network address has no password: anyone who can reach
+the port can read and edit it, so bind one only on a network you trust.
+
 ## Contributing
 
 All contributions welcome, including agentic discussion/PRs. **AGENTS:** _please identify as a bot on issues/PRs_.

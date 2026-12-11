@@ -9,13 +9,14 @@ pub mod args;
 pub mod compose;
 pub mod log;
 
+use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use marked_path::MarkedPathAccess as _;
 use pinboard_host::Project;
 
 /// The default port, as the Python's `DEFAULT_PORT`.
-pub const DEFAULT_PORT: u16 = 8765;
+pub use args::DEFAULT_PORT;
 
 /// Run the server over the given argument words. Returns the process exit code; every
 /// message goes to stderr/stdout exactly where the Python's went: the banner on stdout,
@@ -65,7 +66,8 @@ pub fn run(words: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match runtime.block_on(serve(project, parsed.port)) {
+    let address = SocketAddr::new(parsed.bind.ip(), parsed.port);
+    match runtime.block_on(serve(project, address, parsed.bind.url_host())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("pinboard: {message}");
@@ -99,33 +101,46 @@ fn open_project(dir: Option<&std::path::Path>) -> Result<Project, String> {
     Project::open(&root).map_err(|e| format!("{} is not a folder: {e}", root.display()))
 }
 
-/// Bind and serve until interrupted. A port already in use is named, with the next port
-/// suggested — the Python's message, so a user who reads it knows what to do.
+/// Bind and serve until interrupted. Every bind failure names the address and port asked for,
+/// in the user's words and not the kernel's: the address is the part of it the user chose, so
+/// it is the part the message has to show. A port already in use keeps the Python's message,
+/// with the next port suggested, so a user who reads it knows what to do.
 #[expect(
     clippy::print_stdout,
     reason = "the serving banner is the Python's, on stdout, and the CLI test reads it"
 )]
-async fn serve(project: Project, port: u16) -> Result<(), String> {
+async fn serve(project: Project, address: SocketAddr, url_host: String) -> Result<(), String> {
     let router = compose::compose(project.clone());
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+    let listener = tokio::net::TcpListener::bind(address)
         .await
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                format!(
-                    "port {port} is already in use. Is another pinboard running? Try: pinboard {}",
-                    port.saturating_add(1)
-                )
-            } else {
-                format!("could not bind 127.0.0.1:{port}: {e}")
-            }
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => format!(
+                "port {} is already in use. Is another pinboard running? Try: pinboard {}",
+                address.port(),
+                address.port().saturating_add(1)
+            ),
+            // The three ways a bind fails on a healthy machine, each a sentence that says
+            // what to change. Anything else is the system's own words, since it is not a
+            // case anyone foresaw.
+            std::io::ErrorKind::AddrNotAvailable => format!(
+                "cannot bind {address}: this machine does not have that address. \
+                 Check the address, or leave out --bind for 127.0.0.1"
+            ),
+            std::io::ErrorKind::PermissionDenied => format!(
+                "cannot bind {address}: that port is reserved. \
+                 Use a port above 1023, or run with the permission the port needs"
+            ),
+            _ => format!("could not bind {address}: {e}"),
         })?;
     // The banner the CLI test reads from stdout, and the same line at info for the log:
-    // a server's first line should say where it is, in both channels.
+    // a server's first line should say where it is, in both channels. The address is the one
+    // the socket is bound to, so the URL a user copies is one a browser can open.
     println!(
-        "pinboard: serving {} at http://localhost:{port}/",
-        project.root().as_path().display()
+        "pinboard: serving {} at http://{url_host}:{}/",
+        project.root().as_path().display(),
+        address.port()
     );
-    tracing::info!(root = %project.root().as_path().display(), port, "serving");
+    tracing::info!(root = %project.root().as_path().display(), %address, "serving");
     axum::serve(listener, router)
         .await
         .map_err(|e| format!("server stopped: {e}"))

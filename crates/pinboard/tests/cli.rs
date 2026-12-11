@@ -18,9 +18,13 @@ use std::sync::{Arc, Barrier, Mutex};
 use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
 
-/// A running server: the process, the port it was asked for, and its stdout so far.
+/// A running server: the process, the address and port it was asked for, and its stdout so
+/// far. The address is `127.0.0.1` unless the test launched with `--bind`, because a server
+/// bound elsewhere does not answer there, and polling the wrong address is a five-second wait
+/// and a "did not come up" for a server that is up.
 struct Running {
     child: Child,
+    address: String,
     port: u16,
     stdout: Arc<Mutex<Vec<String>>>,
 }
@@ -34,7 +38,11 @@ impl Drop for Running {
 
 impl Running {
     fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{path}", self.port)
+        let host = match self.address.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+            _ => self.address.clone(),
+        };
+        format!("http://{host}:{}{path}", self.port)
     }
 
     /// The first stdout line starting with `prefix`.
@@ -54,8 +62,14 @@ fn project(root: &Path) -> PathBuf {
 }
 
 /// Start the binary over `cwd` with `args`, wait until `/` answers, and keep every stdout
-/// line it prints so a test can read the banner.
+/// line it prints so a test can read the banner. Polls `127.0.0.1`, the default bind.
 fn launch(args: &[&str], cwd: &Path, port: u16) -> Running {
+    launch_on(args, cwd, "127.0.0.1", port)
+}
+
+/// As [`launch`], for a server started with `--bind <address>`: it waits until `/` answers
+/// on that address, and not before.
+fn launch_on(args: &[&str], cwd: &Path, address: &str, port: u16) -> Running {
     let mut child = Command::new(env!("CARGO_BIN_EXE_pinboard"))
         .args(args)
         .current_dir(cwd)
@@ -71,7 +85,11 @@ fn launch(args: &[&str], cwd: &Path, port: u16) -> Running {
             sink.lock().expect("stdout lock").push(line);
         }
     });
-    let url = format!("http://127.0.0.1:{port}/");
+    let host = match address.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+        _ => address.to_owned(),
+    };
+    let url = format!("http://{host}:{port}/");
     let client = reqwest::blocking::Client::new();
     for _ in 0..100 {
         // "Up" is a served app, not a bound socket: wait for the 200 on /.
@@ -82,6 +100,7 @@ fn launch(args: &[&str], cwd: &Path, port: u16) -> Running {
         {
             return Running {
                 child,
+                address: address.to_owned(),
                 port,
                 stdout: lines,
             };
@@ -90,7 +109,7 @@ fn launch(args: &[&str], cwd: &Path, port: u16) -> Running {
     }
     let _ = child.kill();
     let _ = child.wait();
-    panic!("pinboard did not come up on port {port}");
+    panic!("pinboard did not come up on {address}:{port}");
 }
 
 /// Run the binary to completion and return (code, stdout, stderr).
@@ -306,6 +325,199 @@ fn help_lists_the_flags_and_exits_0() {
     // Then it exits 0 and stdout names every flag, as the Python's did.
     assert_eq!(code, 0);
     for needle in ["-p PORT", "--port", "-d DIR", "--dir", "default: 8765"] {
+        assert!(
+            stdout.contains(needle),
+            "help is missing {needle:?}:\n{stdout}"
+        );
+    }
+}
+
+/// A second loopback address, so a `--bind` test proves the server is on the address it was
+/// given and not on the default: `127.0.0.2` is this machine, needs no interface, and is not
+/// where a server without `--bind` listens.
+const OTHER_LOOPBACK: &str = "127.0.0.2";
+
+#[rstest::rstest]
+fn bind_serves_on_the_address_it_names() {
+    // Given an empty project and --bind on a second loopback address.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts with --bind.
+    let running = launch_on(
+        &["--bind", OTHER_LOOPBACK, "--port", &port.to_string()],
+        &proj,
+        OTHER_LOOPBACK,
+        port,
+    );
+
+    // Then / answers on that address, and the same port on the default address does not.
+    let response = reqwest::blocking::get(running.url("/")).expect("GET / on the bind address");
+    assert_eq!(response.status(), StatusCode::OK);
+    let elsewhere = reqwest::blocking::get(format!("http://127.0.0.1:{port}/"));
+    assert!(
+        elsewhere.is_err(),
+        "the server answered on 127.0.0.1, so --bind did not move it"
+    );
+}
+
+#[rstest::rstest]
+fn a_port_on_the_bind_sets_both() {
+    // Given an empty project and --bind carrying its own port.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts with it.
+    let running = launch_on(
+        &["--bind", &format!("{OTHER_LOOPBACK}:{port}")],
+        &proj,
+        OTHER_LOOPBACK,
+        port,
+    );
+
+    // Then / answers on that address and that port.
+    let response = reqwest::blocking::get(running.url("/")).expect("GET /");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[rstest::rstest]
+fn a_bind_with_a_port_beside_another_port_exits_2() {
+    // Given a port on --bind and --port as well.
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // When the binary is run.
+    let (code, stdout, stderr) = run_to_exit(
+        &[
+            "--bind",
+            &format!("{OTHER_LOOPBACK}:8935"),
+            "--port",
+            "8936",
+        ],
+        tmp.path(),
+    );
+
+    // Then it exits 2 before binding anything, saying the port was given twice.
+    assert_eq!(code, 2);
+    assert!(stderr.contains("give the port once"), "stderr: {stderr}");
+    assert!(
+        !stdout.contains("serving"),
+        "a refused command line printed a banner: {stdout}"
+    );
+}
+
+#[rstest::rstest]
+fn a_bind_on_a_port_beside_a_bare_port_exits_2() {
+    // Given a port on --bind and a bare port as well.
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // When the binary is run.
+    let (code, _, stderr) = run_to_exit(
+        &["--bind", &format!("{OTHER_LOOPBACK}:8935"), "8936"],
+        tmp.path(),
+    );
+
+    // Then it exits 2, with the same sentence.
+    assert_eq!(code, 2);
+    assert!(stderr.contains("give the port once"), "stderr: {stderr}");
+}
+
+#[rstest::rstest]
+fn a_hostname_is_refused() {
+    // Given --bind with a name rather than an address.
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // When the binary is run.
+    let (code, stdout, stderr) = run_to_exit(&["--bind", "localhost"], tmp.path());
+
+    // Then it exits 2 without binding, and the refusal names the value it was given.
+    assert_eq!(code, 2);
+    assert!(stderr.contains("--bind localhost"), "stderr: {stderr}");
+    assert!(
+        !stdout.contains("serving"),
+        "a refused command line printed a banner: {stdout}"
+    );
+}
+
+#[rstest::rstest]
+fn an_address_this_machine_does_not_have_exits_1() {
+    // Given --bind on an address no interface owns. 192.0.2.0/24 is assigned to nobody, by
+    // the standard, so it is not this machine's on any network.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proj = empty_project(&tmp);
+
+    // When the binary is run.
+    let (code, stdout, stderr) = run_to_exit(&["--bind", "192.0.2.1"], &proj);
+
+    // Then it exits 1, naming the address and port, and prints no banner.
+    assert_eq!(code, 1);
+    assert!(stderr.contains("192.0.2.1"), "stderr: {stderr}");
+    assert!(
+        !stdout.contains("serving"),
+        "a failed bind printed a banner: {stdout}"
+    );
+}
+
+#[rstest::rstest]
+fn the_banner_names_the_address_that_was_bound() {
+    // Given --bind on a second loopback address.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts.
+    let running = launch_on(
+        &["--bind", OTHER_LOOPBACK, "--port", &port.to_string()],
+        &proj,
+        OTHER_LOOPBACK,
+        port,
+    );
+
+    // Then the banner's URL is that address and port, and never localhost.
+    let banner = running
+        .line_starting("pinboard: serving ")
+        .expect("a banner");
+    assert!(
+        banner.ends_with(&format!("at http://{OTHER_LOOPBACK}:{port}/")),
+        "banner: {banner}"
+    );
+    assert!(!banner.contains("localhost"), "banner: {banner}");
+}
+
+#[rstest::rstest]
+fn the_default_banner_is_unchanged() {
+    // Given no --bind.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts.
+    let running = launch(&["--port", &port.to_string()], &proj, port);
+
+    // Then the banner says localhost, as it always has, and the server answers there.
+    let banner = running
+        .line_starting("pinboard: serving ")
+        .expect("a banner");
+    assert!(
+        banner.ends_with(&format!("at http://localhost:{port}/")),
+        "banner: {banner}"
+    );
+    let response = reqwest::blocking::get(format!("http://localhost:{port}/")).expect("GET /");
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[rstest::rstest]
+fn the_help_names_the_bind_flag() {
+    // Given --help.
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // When the binary is run.
+    let (code, stdout, _) = run_to_exit(&["--help"], tmp.path());
+
+    // Then it exits 0 and names the flag, what it takes, and the default address.
+    assert_eq!(code, 0);
+    for needle in ["--bind ADDR", "192.168.1.5", "default: 127.0.0.1"] {
         assert!(
             stdout.contains(needle),
             "help is missing {needle:?}:\n{stdout}"

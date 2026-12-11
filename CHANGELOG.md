@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Add `--bind` flag. Can now bind to any address.
+
 ## 2026-12-09 v0.9.0
 
 - Add multiselect by holding SHIFT.
