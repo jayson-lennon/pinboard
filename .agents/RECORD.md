@@ -63,7 +63,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) `/save` writes `board.json` via a temp file and `os.replace`. BECAUSE: a crash mid-save must never leave a corrupt board.
 - (items) Every dropped, picked, or pasted file is copied into `pins/` and the item references the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
 - (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive.
-- (items) Drawings are a Konva layer rendered above items. BECAUSE: strokes annotate on top of the items without replacing them.
+- (items) Drawings are one Konva stage per content layer, the canvas's rendered above items. BECAUSE: both layers' strokes must be on screen at once, each in its own band of the stack.
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
 - (items) Holding Alt puts the item under the cursor into INTERACT and shows every item's command bar. BECAUSE: the user wants every item's controls on demand while only the hovered one becomes interactive.
 - (items) A double-clicked item drops its shield and takes the amber INTERACT outline, and stays interacted until click-away. BECAUSE: double-click is the gesture that hands an item to its content.
@@ -432,8 +432,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The speaker notes layer paints above everything except the toolbars and the tab bar. BECAUSE: the user wants it at the top of the board.
 - (ui) While the speaker notes layer shows, the canvas items stay painted beneath its tint and take no input. BECAUSE: a note is read against the slide it belongs to, and must never move it.
 - (ui) A hidden layer's items lose their chrome: outline, handles, file name, command bar. BECAUSE: chrome belongs to the layer being worked on, not the one showing through.
-- (ui) Canvas strokes and connections are not painted beneath the speaker notes layer. BECAUSE: the draw and connections slices build their view from the showing layer alone.
+- (ui) Canvas strokes stay painted beneath the speaker notes layer's overlay and take no input. BECAUSE: a note is read against the slide's ink, as it is against the slide's items.
+- (ui) Canvas connections are not painted beneath the speaker notes layer. BECAUSE: the connections slice builds its view from the showing layer alone.
 - (ui) A notes item is not painted while the speaker notes layer is off. BECAUSE: the notes item layer lives inside the overlay, which is then gone.
+- (ui) The speaker notes layer's strokes are painted only while the layer is on. BECAUSE: they live in the overlay's band, which the recording must never show.
 - (ui) Toggling the speaker notes layer changes no item, marks nothing dirty, and pushes no history entry. BECAUSE: which layer is showing is screen state, not board state.
 - (ui) Toggling the layer ends every gesture in flight and drops every interact. BECAUSE: nothing may carry on against items just hidden.
 - (ui) The speaker notes layer has a translucent light orange overlay. BECAUSE: the presenter must see at a glance that the layer is on.
