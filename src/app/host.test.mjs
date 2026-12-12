@@ -92,20 +92,22 @@ test('leadership is published to every subscriber and replayed to a late one', (
   assert.equal(host.leader, false);
 });
 
-test('the server being gone releases the role hold without re-publishing the role', () => {
-  // Given a host whose role the server has not named, with a listener on each.
+test('the hold is lifted and re-armed by the socket alone, and listeners run only as it lifts', () => {
+  // Given a page whose role has been named once, with a listener counting the lifts.
   const host = new Host(store);
-  let known = 0;
-  let roles = 0;
-  host.onRoleKnown(() => { known += 1; });
-  host.onLeader(() => { roles += 1; });
-  const rolesAfterSubscribe = roles;
-
-  // When the heartbeat reports the server gone.
-  host.setServerGone();
-
-  // Then the hold is released, and the role was not announced again.
+  let lifts = 0;
+  host.onRoleKnown(() => { lifts += 1; });
+  host.setRoleKnown();
+  assert.equal(lifts, 1);
   assert.equal(host.roleKnown, true);
-  assert.equal(known, 1);
-  assert.equal(roles, rolesAfterSubscribe);
+
+  // When its socket drops and it is named again, twice over.
+  host.setRoleKnown(false);
+  host.setRoleKnown();
+  host.setRoleKnown(false);
+  host.setRoleKnown();
+
+  // Then each return lifted it once — three lifts in all — and a drop alone ran nothing.
+  assert.equal(lifts, 3);
+  assert.equal(host.roleKnown, true);
 });

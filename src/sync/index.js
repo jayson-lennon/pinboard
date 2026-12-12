@@ -75,7 +75,11 @@ export function activate(host) {
   const session = new Session({
     store,
     setLeader: (isLeader) => host.setLeader(isLeader),
-    setRoleKnown: () => host.setRoleKnown(),
+    // The argument is the hold's new state and must be forwarded: the session calls this
+    // with false on every socket drop, to re-arm the hold on saves. A wrapper that dropped
+    // it lifted the hold on every drop instead — and the heartbeat's "server is back" save
+    // then reached a server that had not yet named this page, and was refused.
+    setRoleKnown: (known) => host.setRoleKnown(known),
     makeSocket: (u) => new WebSocket(u),
     url,
     pageToken,

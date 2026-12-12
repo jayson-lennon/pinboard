@@ -529,6 +529,43 @@ async fn a_follower_that_reconnects_and_wants_to_lead_must_claim() {
     assert_eq!(status, StatusCode::OK);
 }
 
+// ---------------------------------------------------------------- liveness
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_beat_is_answered_with_the_same_frame() {
+    // Given a follower with an open socket.
+    let live = live();
+    let (_leader, _) = Page::open(&live).await;
+    let (mut follower, _) = Page::open(&live).await;
+
+    // When it sends a beat.
+    follower.send_json(json!({ "beat": 1 })).await;
+
+    // Then the same frame comes back, and nothing else does.
+    assert_eq!(follower.recv_json().await, json!({ "beat": 1 }));
+    assert!(follower.silent_for(SILENCE).await);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_leader_beat_is_answered_too() {
+    // Given a leader with an open socket.
+    let live = live();
+    let (mut leader, _) = Page::open(&live).await;
+
+    // When it sends a beat, alongside a view.
+    leader
+        .send_json(json!({ "beat": 1, "view": { "tab": 0 } }))
+        .await;
+
+    // Then the beat is answered — a leader's socket can die as silently as a follower's.
+    assert_eq!(
+        leader.recv_json().await,
+        json!({ "beat": 1, "view": { "tab": 0 } })
+    );
+}
+
 // ---------------------------------------------------------------- whether the seat was claimed
 
 #[rstest::rstest]

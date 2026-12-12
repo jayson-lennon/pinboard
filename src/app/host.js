@@ -143,16 +143,22 @@ export class Host {
     for (const fn of this._leaderListeners) fn(this._leader);
   }
   get leader() { return this._leader; }
-  // Has this page's role been settled? False until the sync socket's first frame, and
-  // forever true after. Persistence waits on it: a save sent before the role is known names
-  // no page, and the server refuses every save that is not the connected leader's. A page
-  // whose server is gone is released by the heartbeat's offline edge (setServerGone).
-  // The server named this page's role. Listeners are not re-run: the role itself is
-  // published through setLeader, and a listener that re-ran here would see a role it has
-  // already been told.
-  setRoleKnown() {
-    this._roleKnown = true;
-    for (const fn of this._roleKnownListeners) fn();
+  // Has the server named this page's role FOR THE CURRENT CONNECTION? Persistence waits on
+  // it: a save sent before the socket's hello names a role reaches a server that does not
+  // know this page, and is refused — so the board is left dirty with nothing to retry it.
+  //
+  // False until the first hello, and false again on every socket drop. It is lifted by ONE
+  // thing, the hello, and by nothing else: not by the heartbeat learning the server is back
+  // (the socket has not reconnected yet), and not by a page's own belief that it leads. A
+  // page with no server simply queues its edits; when the server returns the socket
+  // reconnects, the hello lifts the hold, and the held save resumes.
+  //
+  // Listeners run only as the hold LIFTS, never as it comes down: a listener is persistence
+  // resuming a held save, and there is nothing to resume when the hold is going up.
+  setRoleKnown(known = true) {
+    if (this._roleKnown === known) return;
+    this._roleKnown = known;
+    if (known) for (const fn of this._roleKnownListeners) fn();
   }
   onRoleKnown(fn) {
     this._roleKnownListeners.add(fn);
@@ -160,17 +166,6 @@ export class Host {
     return () => this._roleKnownListeners.delete(fn);
   }
   get roleKnown() { return this._roleKnown; }
-  // The server is gone, so no hello is coming. The hold on saves is released — a page
-  // with no server still queues its edits and must not lose them — but the release lets
-  // nothing out that can land: every save needs a server to reach, and a page that was a
-  // follower is still one (host.leader is not touched here). Released by the heartbeat's
-  // offline edge — the one component that knows the server is down — never by a socket
-  // closing, which flaps through every reconnect and would let a save out in the gap before
-  // a hello.
-  setServerGone() {
-    this._roleKnown = true;
-    for (const fn of this._roleKnownListeners) fn();
-  }
   onLeader(fn) {
     this._leaderListeners.add(fn);
     fn(this._leader);

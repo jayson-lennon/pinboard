@@ -34,6 +34,7 @@
 //!   `{"role":null,"leader":null}`               the leader went away; every follower keeps its role
 //!   `{"board":{…},"seq":n}`   a save landed; every FOLLOWER gets the board as written
 //!   `{"view":{…}}`            the leader moved; followers get it
+//!   `{"beat":1}`              ↔ a liveness probe, answered with the same frame
 //!   `{"error":"…"}`           a frame the server could not read; the socket stays open
 //!
 //! The board never travels on the way IN. A leader saves through `/save` as it always did,
@@ -621,6 +622,12 @@ fn on_frame(sync: &Sync, token: &str, text: &str) -> Result<(), String> {
     }
     if let Some(view) = object.get("view") {
         sync.view(token, view);
+    }
+    // A beat is answered at once, whatever the page's role. It is how a page tells a socket
+    // that is silently dead — a network that dropped with no reset, which a browser never
+    // surfaces — from one that is merely quiet: an idle board sends nothing for hours.
+    if object.contains_key("beat") {
+        sync.tell(token, text.to_owned());
     }
     Ok(())
 }

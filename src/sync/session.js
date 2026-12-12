@@ -28,6 +28,13 @@
 // drives the state machine with a fake and no network.
 import { reconcile } from '../core/reconcile.js';
 
+// A socket that is OPEN can still be dead: a network that dropped without a reset leaves the
+// browser believing it is connected, and nothing ever says otherwise — no close, no error. So
+// on every healthy heartbeat the page sends a beat and expects the same frame back. A socket
+// that has swallowed BEATS_MISSED beats in a row is closed by this side, and the ordinary
+// reopen takes over. The count is "in a row", so one slow answer costs nothing.
+const BEATS_MISSED = 2;
+
 // How long to wait before reopening a socket that closed, and the most the wait grows to.
 // A server restart is seconds; the backoff keeps a dead server from being hammered while
 // an open page waits for it.
@@ -65,11 +72,17 @@ export class Session {
     this.leader = true;        // mirrored from the host, so sends know what to do
     this.page = pageToken;     // this page's identity on the server. Its own token, known
                                // before the socket opens, so a save is never unattributed
-    this.roleKnown = false;    // has the server named this page's role yet?
+    this.roleKnown = false;    // is the role settled for the CURRENT connection? False until
+                               // its hello names one and — see onClose — false again on every
+                               // drop, so no save leaves before the next hello has named it
+    this.settled = false;      // has ANY hello ever named this page's role? Once true it stays
+                               // true: it is what tells a page that led before from one that
+                               // has never been named anything
     this.wasFollower = false;  // has this page EVER been a follower? Once true it stays true:
                                // the only way back to leader is the role control
     this.seq = null;           // the save count of the last board applied
     this.retry = RETRY_MS;     // the current reopen wait
+    this.beatsOut = 0;         // beats sent since the last one was answered
     this.pendingView = null;   // a view that arrived before this page's first board
     this.closed = false;       // close() was asked for: do not reopen
   }
@@ -104,6 +117,7 @@ export class Session {
     if (socket !== this.socket) return;
     let frame;
     try { frame = JSON.parse(data); } catch { return; }   // not ours: ignore
+    if (frame.beat !== undefined) { this.beatsOut = 0; return; }
     if (frame.hello) { this.onHello(frame.hello); return; }
     if (frame.role !== undefined && frame.role !== null) { this.become(frame.role === 'leader'); return; }
     if (frame.role === null) { this.onGone(); return; }
@@ -128,7 +142,7 @@ export class Session {
   onHello(hello) {
     this.seq = hello.seq ?? null;
     const namedLeader = hello.role === 'leader';
-    const resuming = namedLeader && this.roleKnown && this.leader;
+    const resuming = namedLeader && this.settled && this.leader;
     // A page that has been a follower is never promoted by a hello. The server that says so
     // has forgotten this page — it restarted, or the disconnect outlasted its memory — and
     // the board this page holds is from before that. It stays a follower and says so back,
@@ -142,6 +156,10 @@ export class Session {
     // a server that restarted and has forgotten who led, which may have named some other page
     // to the empty seat on its way back. Only the first is a demotion; the second is reclaimed.
     if (this.reclaims(namedLeader, hello)) {
+      // It asks for its seat back and the role stays UNSETTLED until the server grants it.
+      // The page knows it is the leader, but the server must agree before a save can land,
+      // and a save let out here would be refused and stranded — the server has not processed
+      // the claim yet. The board is kept dirty and the grant's role frame lifts the hold.
       this.claim();
       return;
     }
@@ -164,7 +182,7 @@ export class Session {
   // server's answer settles it either way: a role frame naming this page leader confirms, and
   // one naming another page — its claim lost to a hand that arrived first — is obeyed.
   reclaims(namedLeader, hello) {
-    return !namedLeader && this.roleKnown && this.leader && !this.wasFollower && hello.claimed !== true;
+    return !namedLeader && this.settled && this.leader && !this.wasFollower && hello.claimed !== true;
   }
 
   // The server named this page leader and this page will not have it. It stays a follower,
@@ -195,9 +213,11 @@ export class Session {
       if (!leader) this.store.history.clear();
       this.setLeader(leader);
     }
-    // The first role the server sends settles the page. Until then nothing may save: a save
-    // sent before this page has an id names no page, and the server writes it as though
-    // nobody were connected.
+    // The role for THIS connection is settled. Until then nothing may save: a save sent
+    // before the server has named this page names no page the server knows, and is refused.
+    // It is published every time the hold was down rather than once, because it goes down
+    // again on every socket drop (see onClose) and each return must lift it.
+    this.settled = true;
     if (!this.roleKnown) {
       this.roleKnown = true;
       this.setRoleKnown();
@@ -237,13 +257,52 @@ export class Session {
   // leader stays a follower, and a leader that lost the server keeps its board until it can
   // save again. What the page was is kept on this side, so it is the same page when it
   // returns whatever the server remembers.
+  //
+  // The hold on saves comes DOWN again here, because the role is no longer settled for the
+  // connection that will carry them. A server that has restarted knows no page, and a save
+  // that left before the new hello — the heartbeat's "the server is back" save does exactly
+  // that, as the socket is still backing off — would be refused and left stranded. The hello
+  // lifts the hold again, by the role it names.
   onClose(socket) {
     if (socket !== this.socket) return;
     this.socket = null;
     if (this.closed) return;
+    this.dropped();
+  }
+
+  // The socket is gone and the page is staying: settle what a drop means. Its own doc is on
+  // onClose; this is the half that a socket found dead (see `beat`) runs as well, having
+  // already been forgotten.
+  dropped() {
+    if (this.roleKnown) {
+      this.roleKnown = false;
+      this.setRoleKnown(false);
+    }
     const wait = this.retry;
     this.retry = Math.min(RETRY_MAX_MS, this.retry * 2);
     this.retryTimer = this.setTimer(() => this.open(), wait);
+  }
+
+  // ---------- liveness ----------
+  // Called on every healthy heartbeat. On a socket that is not open there is nothing to
+  // prove — it is already reconnecting — so the count is left alone rather than reset: a
+  // socket that comes back and stays silent is still closed, rather than forgiven.
+  beat() {
+    if (!this.socket || this.socket.readyState !== 1) return;
+    this.beatsOut += 1;
+    if (this.beatsOut > BEATS_MISSED) {
+      // Nothing has come back for two whole intervals: this socket is dead and only this side
+      // knows it. It is forgotten FIRST, so its own close event and any late answer to the
+      // last beat are ignored on arrival (`socket !== this.socket`), then it is closed, and
+      // the drop is handled as every drop is: the hold on saves comes down and the reopen
+      // follows with backoff.
+      const dead = this.socket;
+      this.socket = null;
+      dead.close();
+      this.dropped();
+      return;
+    }
+    this.send({ beat: 1 });
   }
 
   // ---------- sending ----------

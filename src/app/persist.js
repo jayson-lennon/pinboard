@@ -60,6 +60,9 @@ export function installPersistence(host, { fetchFn = fetch, beacon = navigator.s
     timer = null;
     return true;
   };
+  // The hold is re-armed on every socket drop and lifted by the next hello, so a save the
+  // heartbeat asks for on "the server is back" is held here and resumed below, rather than
+  // racing the hello that re-names this page.
   onRoleKnown(() => {
     // Resume the SAME debounced save the hold interrupted, never a fresh immediate one: a
     // save fired here would serialize the board as it is at this instant and race the user's

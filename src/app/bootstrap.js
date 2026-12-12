@@ -73,19 +73,21 @@ export async function activateAll(host) {
   //     because its callbacks close over things that must already exist: the shell's overlay
   //     (step 3), the guard (step 1) and persistence's handle (step 2).
   const heartbeat = installHeartbeat({
-    // The offline edge also releases the save hold (host.setServerGone): with no server
-    // there is no hello coming, and a page must keep queueing its edits rather than lose
-    // them. The release changes no role — a follower stays a follower, and persistence's
-    // follower gate still stops its saves — and nothing it lets out can land, because every
-    // save needs a server to reach and this edge is the server being gone. It is the
-    // heartbeat that releases it and not the socket closing, because a socket flaps through
-    // every reconnect and a save let out in that gap could be a follower's. This line is the
-    // only place the two meet — the host's release and persistence's send are each
-    // unit-tested, and a page is never on screen with its role unsettled unless its server
-    // is gone, which is this edge.
-    onOffline: () => { shellHandles.offline.show(); host.setServerGone(); },
+    // The offline edge only shows the overlay. It does NOT release the hold on saves: that
+    // hold has one writer, the socket's hello, and a save let out here would reach a server
+    // that has not yet named this page's role for the connection — on a restarted server it
+    // is refused, and the board is left dirty with nothing to retry it. The heartbeat learns
+    // the server is back BEFORE the socket does (it probes every 2 s; the socket is backing
+    // off), so the save below is HELD, the board stays dirty, and the hello that follows
+    // lifts the hold and resumes it. A single device still lands its edit, a moment later.
+    onOffline: () => { shellHandles.offline.show(); },
     onOnline: () => { shellHandles.offline.hide(); persistApi.saveNow(); },
-    onAnswer: folderGuard.observe,
+    onAnswer: (folder) => {
+      folderGuard.observe(folder);
+      // The server answered over HTTP, so it is up: the socket must be able to answer too.
+      // Sync activates last (below), so on the very first probe there is no session yet.
+      syncHandles?.session.beat();
+    },
   });
 
   // 3c. The speaker notes layer: the overlay, the notes item layer, and the board-wide flag

@@ -321,23 +321,33 @@ test('a page hidden before the role is known sends no beacon', () => {
   r.restore();
 });
 
-test('a page whose server is gone resumes its held save, so it is not lost', async () => {
-  // Given a page whose role the server never named, with a change on the store held.
-  let known = false;
+test('a save held while the role is unsettled resumes on the debounce once a hello names it', async () => {
+  // Given a page whose socket dropped — its role unsettled for the new connection — with a
+  // change on the store, and the heartbeat asking for a save because the server is back.
+  let known = true;
   const r = rig({ roleKnown: () => known });
+  known = false;
   r.host.emit('change');
+  r.api.saveNow();
   for (const t of r.timers) t.fn();
   assert.equal(r.fetches.length, 0);
+  assert.equal(r.store.dirty, true);
 
-  // When the heartbeat reports the server gone.
+  // When the socket reconnects and its hello names this page's role.
   known = true;
   const before = r.timers.length;
   for (const fn of r.roleListeners) fn();
   await Promise.resolve();
 
-  // Then the save was resumed on the debounce, to go out as the single device's own.
+  // Then nothing went out at once, and the save was resumed on the debounce: one more timer.
   assert.equal(r.fetches.length, 0);
   assert.equal(r.timers.length, before + 1);
+  assert.equal(r.timers.at(-1).ms, 1000);
+
+  // And when it fires, the board lands.
+  await r.timers.at(-1).fn();
+  assert.equal(r.fetches.length, 1);
+  assert.equal(r.store.dirty, false);
 
   r.restore();
 });

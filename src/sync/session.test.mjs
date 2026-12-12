@@ -39,7 +39,7 @@ function rig() {
   const session = new Session({
     store,
     setLeader: (isLeader) => roles.push(isLeader),
-    setRoleKnown: () => known.push(true),
+    setRoleKnown: (knownNow = true) => known.push(knownNow),
     makeSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
     url: () => 'sync?folder=abc',
     applyView: (view) => views.push(view),
@@ -493,7 +493,7 @@ test('a role frame naming another page makes a follower that no hello promotes',
 // A leader that comes back to a server which has forgotten it reclaims its seat — unless
 // another page CLAIMED it, which is a hand on another device, and that it obeys.
 
-test('a leader named follower by a server that forgot it reclaims, and stays leader throughout', () => {
+test('a leader named follower by a server that forgot it reclaims, and is never a follower', () => {
   // Given a leader that connected once, and then its socket dropped.
   const r = rig();
   connected(r, { role: 'leader', fresh: true });
@@ -504,11 +504,13 @@ test('a leader named follower by a server that forgot it reclaims, and stays lea
   r.socket().open();
   r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: false }));
 
-  // Then it asked for its seat back, and was never published a follower.
+  // Then it asked for its seat back, and was never published a follower — but the role is
+  // unsettled until the grant, so nothing saves against a server that has not agreed.
   assert.deepEqual(r.socket().sent, [{ claim: 1 }]);
   assert.deepEqual(r.roles, []);
   assert.equal(r.session.leader, true);
   assert.equal(r.session.wasFollower, false);
+  assert.equal(r.session.roleKnown, false);
 });
 
 test('a leader named follower of a seat another page CLAIMED obeys, and does not reclaim', () => {
@@ -583,4 +585,183 @@ test('a leader on a flaky socket reclaims on every hello, never talking itself o
   assert.equal(claims.length, 3);
   assert.equal(r.session.wasFollower, false);
   assert.equal(r.session.leader, true);
+});
+
+// The hold on saves is per CONNECTION: it comes down when the socket drops and lifts when
+// the next hello names a role. Without that, the heartbeat's "the server is back" save —
+// which fires while the socket is still backing off — reaches a server that knows no page
+// and is refused.
+
+test('a socket drop unsettles the role, and the next hello settles it again', () => {
+  // Given a leader whose role is settled.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  assert.equal(r.session.roleKnown, true);
+  assert.equal(r.known.length, 1);
+
+  // When its socket drops.
+  r.socket().close();
+
+  // Then the role is no longer settled for the connection that will carry a save —
+  // and the page is still the leader, and was never published otherwise.
+  assert.equal(r.session.roleKnown, false);
+  assert.deepEqual(r.roles, []);
+  assert.equal(r.session.leader, true);
+
+  // And when it comes back and the hello names it, the hold lifts once more: the listener
+  // that resumes a held save has now run for this connection too.
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'leader', fresh: false }));
+  assert.equal(r.session.roleKnown, true);
+  // Settled twice — once per connection — and unsettled once, in between.
+  assert.deepEqual(r.known, [true, false, true]);
+});
+
+test('a socket drop on a follower unsettles the role without making it a leader', () => {
+  // Given a follower.
+  const r = rig();
+  connected(r, { role: 'follower', board: board(), seq: 1 });
+
+  // When its socket drops and it is told hello again, still a follower.
+  r.socket().close();
+  assert.equal(r.session.roleKnown, false);
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'follower', board: board('Newer'), seq: 2 }));
+
+  // Then it settled as a follower, and took the newer board.
+  assert.equal(r.session.roleKnown, true);
+  assert.equal(r.session.leader, false);
+  assert.equal(r.store.board.tabs[0].name, 'Newer');
+});
+
+test('a leader that reclaims waits for the grant before a save may leave', () => {
+  // Given a leader that led, whose socket dropped — so its role is unsettled.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.socket().close();
+  assert.equal(r.session.roleKnown, false);
+
+  // When it returns to a blank server that names it a follower of an unclaimed seat.
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: false }));
+
+  // Then it reclaimed and is still the leader — and the role is NOT yet settled, so the
+  // save the outage stranded is held until the server agrees.
+  assert.deepEqual(r.socket().sent, [{ claim: 1 }]);
+  assert.equal(r.session.leader, true);
+  assert.equal(r.session.roleKnown, false);
+
+  // And when the server grants it, the hold lifts.
+  r.socket().message({ role: 'leader', leader: 'page-7' });
+  assert.equal(r.session.roleKnown, true);
+  assert.deepEqual(r.known, [true, false, true]);
+});
+
+test('the page going away does not re-arm the hold, because nothing will lift it', () => {
+  // Given a leader with its role settled.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+
+  // When the page goes away, which closes the socket for good.
+  r.session.close();
+  r.sockets[0].fire('close');
+
+  // Then the role is as it was: the hold is re-armed only for a socket that will reopen.
+  assert.equal(r.session.roleKnown, true);
+  assert.equal(r.timers.length, 0);
+});
+
+// Liveness: a socket that is OPEN but dead — a network that dropped with no reset — is found
+// by the beat and closed, so the ordinary reopen takes over.
+
+test('a beat is sent on an open socket, and its answer resets the count', () => {
+  // Given a leader with an open socket.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+
+  // When the heartbeat beats twice, and the first is answered.
+  r.session.beat();
+  r.socket().message({ beat: 1 });
+  r.session.beat();
+
+  // Then two beats were sent, and nothing else was.
+  assert.deepEqual(r.socket().sent, [{ beat: 1 }, { beat: 1 }]);
+  assert.equal(r.sockets.length, 1);
+});
+
+test('a socket that swallows two beats is closed, and the page reconnects', () => {
+  // Given a leader with an open socket that has gone silent.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+
+  // When the heartbeat beats three times and nothing comes back.
+  r.session.beat();
+  r.session.beat();
+  r.session.beat();
+
+  // Then the dead socket was closed, a reopen was scheduled, and the hold came down — because
+  // the role is no longer settled for the connection that will carry a save.
+  assert.equal(r.sockets.length, 1);
+  assert.equal(r.sockets[0].readyState, 3);
+  assert.equal(r.timers.length, 1);
+  assert.equal(r.timers[0].ms, 500);
+  assert.equal(r.session.roleKnown, false);
+
+  // And when the reopen fires, a new socket is made and the page comes back.
+  r.timers[0].fn();
+  assert.equal(r.sockets.length, 2);
+});
+
+test('a dead socket is not forgiven for coming back silent', () => {
+  // Given a leader whose socket was closed for silence and has reopened.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  for (let i = 0; i < 3; i++) r.session.beat();
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'leader', fresh: false }));
+  r.socket().message({ beat: 1 });
+
+  // When it goes silent again.
+  r.session.beat();
+  r.session.beat();
+  r.session.beat();
+
+  // Then it is closed again: the count was reset by the answer, not by the reopen.
+  assert.equal(r.sockets[1].readyState, 3);
+  assert.equal(r.timers.length, 2);
+});
+
+test('a socket that is still connecting is left alone, and its silence is still counted', () => {
+  // Given a session whose socket has not opened yet.
+  const r = rig();
+  r.session.open();
+  assert.equal(r.socket().readyState, 0);
+
+  // When the heartbeat beats.
+  r.session.beat();
+
+  // Then nothing was sent and nothing was closed — and the beat was not counted as answered.
+  assert.deepEqual(r.socket().sent, []);
+  assert.equal(r.sockets.length, 1);
+  assert.equal(r.session.beatsOut, 0);
+});
+
+test('a late answer to a beat on a socket already given up is ignored', () => {
+  // Given a leader whose silent socket was closed for good.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  const dead = r.socket();
+  for (let i = 0; i < 3; i++) r.session.beat();
+  r.timers[0].fn();
+
+  // When the answer finally arrives on the dead socket, after a new one was made.
+  dead.message({ beat: 1 });
+
+  // Then the new socket's count was not touched by it.
+  assert.equal(r.session.socket, r.socket());
+  assert.equal(r.session.socket !== dead, true);
 });
