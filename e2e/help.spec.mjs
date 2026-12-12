@@ -121,7 +121,7 @@ test('the popup groups its bindings into sections', async ({ page, pinboard }) =
   expect(titles[0]).toBe('General');
   expect(titles).toContain('Draw tools');
   expect(titles).toContain('Selected items');
-  for (const t of ['Video', 'Audio', 'PDF', 'Note', 'Html']) expect(titles).not.toContain(t);
+  for (const t of ['Video', 'Audio', 'PDF', 'Label', 'Html']) expect(titles).not.toContain(t);
 });
 
 test('the popup follows the theme', async ({ page, pinboard }) => {

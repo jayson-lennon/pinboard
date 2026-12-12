@@ -20,11 +20,11 @@
 //   A connection stores no geometry: its endpoints are always the two items' centres, so a
 //   move, resize or rotate of either item moves the line with no stale value. A connection
 //   whose endpoints are not both on its own tab is dropped at load.
-// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
+// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'label', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
-//         text/color/fontSize/font/bold/italic (note: the note IS its content — no file; src is '') ,
+//         text/color/fontSize/font/bold/italic (label: the label IS its content — no file; src is '') ,
 //         importSize (optional): { w, h, fontSize? } — the box the item had when it was created
-//           (its file's natural fit, a note's default box at its default font). Never changed
+//           (its file's natural fit, a label's default box at its default font). Never changed
 //           afterwards; a double-click on a corner grip restores it. Absent on a board saved
 //           before the field existed, so the reset is a no-op there.
 //         highlights (pdf): the pdf.js viewer's own highlight annotations, serialised —
@@ -184,7 +184,7 @@ export function normalizeItem(it) {
 }
 
 // The size an item had at creation, or null when the stored value is not one. Only a finite
-// positive w and h count; fontSize is kept only when finite and positive (a note's).
+// positive w and h count; fontSize is kept only when finite and positive (a label's).
 export function normalizeImportSize(s) {
   if (!s || typeof s !== 'object') return null;
   const w = num(s.w, NaN), h = num(s.h, NaN);

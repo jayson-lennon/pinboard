@@ -706,7 +706,7 @@ label.item-ctl:has(.item-ctl-box:disabled) { color: var(--fg-dim); cursor: defau
 }
 
 /* The edge grip's block turns WITH the box — it is parallel to the edge it drags, so on a
-   rotated note it is rotated too. It is the one painted part that does not counter-rotate,
+   rotated label it is rotated too. It is the one painted part that does not counter-rotate,
    and it fills its hit area (it is a glyph, not a circle). */
 .handle[data-handle="e"] > .handle-grip {
   inset: 0; background: none; border: 0; box-shadow: none; border-radius: 0;
@@ -749,16 +749,16 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 }
 
 
-/* Note item: live text at its stored font size (never a CSS scale), wrapping inside the box.
+/* Label item: live text at its stored font size (never a CSS scale), wrapping inside the box.
    The box's height follows the text: the view reports it to the board (the image item's
-   `fit` path). An empty note shows a dim placeholder.
-   .item-note-text is the mounted wrapper and fills the box; .item-note-layer holds the text
-   (or the textarea) and .item-note-probe is an invisible sibling whose height IS the wrapped
+   `fit` path). An empty label shows a dim placeholder.
+   .item-label-text is the mounted wrapper and fills the box; .item-label-layer holds the text
+   (or the textarea) and .item-label-probe is an invisible sibling whose height IS the wrapped
    text's — the layer fills the box, so it cannot be measured itself. */
-.item-note .item-note-text { position: absolute; inset: 0; }
+.item-label .item-label-text { position: absolute; inset: 0; }
 
-.item-note .item-note-layer,
-.item-note .item-note-probe {
+.item-label .item-label-layer,
+.item-label .item-label-probe {
   position: absolute; left: 0; top: 0;
   width: 100%; height: 100%;
   padding: 6px 8px;
@@ -770,12 +770,12 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 }
 
 /* The probe is sized by its content, so its height is the text's own. */
-.item-note .item-note-probe { height: auto; visibility: hidden; pointer-events: none; }
+.item-label .item-label-probe { height: auto; visibility: hidden; pointer-events: none; }
 
-.item-note-text[data-empty="1"] .item-note-layer { color: var(--fg-dim); }
+.item-label-text[data-empty="1"] .item-label-layer { color: var(--fg-dim); }
 
-/* Editing (INTERACT): a textarea replaces the static text; it inherits the note's own font. */
-.item-note .item-note-input {
+/* Editing (INTERACT): a textarea replaces the static text; it inherits the label's own font. */
+.item-label .item-label-input {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
   margin: 0; padding: 6px 8px;
@@ -791,12 +791,12 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
   caret-color: currentColor;
 }
 
-.item-note .item-note-input::placeholder { color: var(--fg-dim); opacity: 1; }
+.item-label .item-label-input::placeholder { color: var(--fg-dim); opacity: 1; }
 
 /* The card item: a vertical stack of rows — text rows and image rows — inside the item's
    content box. The stack is the content AND its own measurement: it sizes to its rows, so a
    card's height is what its text and pictures need at the width it was given, and the board
-   applies that height through the note's `fit` path. The rows belong to the card, not to the
+   applies that height through the label's `fit` path. The rows belong to the card, not to the
    board, so the rules are keyed on the card's own classes (.card-*) and the content box. */
 .card-body { position: absolute; inset: 0; }
 .card-stack {
@@ -887,7 +887,7 @@ html[data-debug-handles="1"] .handle[data-kind="rotate"]::before {
 /* The image row's file picker: present for a programmatic click, never painted. */
 .card-file-input { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 
-/* The text-format mini toolbar: shared by a note and a card text row, shown while its item is
+/* The text-format mini toolbar: shared by a label and a card text row, shown while its item is
    interacted. It is mounted in #floating — a top-level layer in the chrome band, above strokes
    (z 5) and the rail (z 20) — so a stroke drawn over the item never paints over the toolbar:
    the toolbar is chrome, not content. The board positions it in SCREEN coordinates from the

@@ -59,10 +59,10 @@ test('PageUp on the first tab stays put', async ({ page, pinboard }) => {
 // PageDown at the end of the rail: the presenter's advance key must land on a fresh beat.
 // The three-way choice is unit-tested in src/shell/tab-rules.test.mjs; here is what only the
 // browser and the disk can show — the rail grows and the saved board agrees.
-const NOTE = { id: 'beat', type: 'note', src: '', x: 80, y: 120, w: 320, h: 48, rotation: 0, text: 'the last beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
+const NOTE = { id: 'beat', type: 'label', src: '', x: 80, y: 120, w: 320, h: 48, rotation: 0, text: 'the last beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
 
-test('PageDown on a last tab holding a note inserts a new tab and selects it', async ({ page, pinboard }) => {
-  // Given a board whose only tab holds a note, and its saved form
+test('PageDown on a last tab holding a label inserts a new tab and selects it', async ({ page, pinboard }) => {
+  // Given a board whose only tab holds a label, and its saved form
   pinboard.seedBoard([{ name: 'A', items: [NOTE] }]);
   await pinboard.openPage();
   const before = JSON.stringify(pinboard.savedBoard());
@@ -89,7 +89,7 @@ test('PageDown on an empty last tab changes nothing', async ({ page, pinboard })
 });
 
 test('PageDown enters an existing empty next tab rather than inserting', async ({ page, pinboard }) => {
-  // Given two tabs, the first holding a note and the second empty
+  // Given two tabs, the first holding a label and the second empty
   pinboard.seedBoard([{ name: 'A', items: [NOTE] }, { name: 'B' }]);
   await pinboard.openPage();
   // When PageDown is pressed

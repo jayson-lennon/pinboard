@@ -83,10 +83,10 @@ test('a link whose capture failed has no controls left, so its bar is unused', (
 
 // ---------- unused: a type or item with nothing to offer ----------
 
-for (const type of ['note', 'markdown', 'text']) {
+for (const type of ['label', 'markdown', 'text']) {
   test(`a ${type} item has no controls, so its bar is unused`, () => {
     // Given an item of a type that declares no controls
-    const it = item(type, { src: type === 'note' ? '' : 'pins/a.md' });
+    const it = item(type, { src: type === 'label' ? '' : 'pins/a.md' });
     // When the rule is applied
     // Then the bar is never drawn
     assert.deepEqual(controlBarState(it), UNUSED);
@@ -198,9 +198,9 @@ test('a link mid-capture has no chip text, though it is the item the address bel
   assert.deepEqual(chipLabel(it), CHIP_NONE);
 });
 
-test('a note has no chip text: it has no file', () => {
-  // Given a note
-  const it = item('note', { src: '' });
+test('a label has no chip text: it has no file', () => {
+  // Given a label
+  const it = item('label', { src: '' });
   // When the rule is applied
   // Then neither row has text
   assert.deepEqual(chipLabel(it), CHIP_NONE);

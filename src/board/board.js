@@ -36,7 +36,7 @@ export class Board {
     this.store = host.store();
     this.layer = document.getElementById('item-layer');
     this.dom = document.getElementById('board');
-    this.floating = document.getElementById('floating');   // top-level: the note toolbar lives here, above strokes
+    this.floating = document.getElementById('floating');   // top-level: the label toolbar lives here, above strokes
     this.camera = new Camera(this.store.tab.camera);
     this.views = new Map();     // item.id -> view
     this.selected = new Set();  // item ids
@@ -122,7 +122,7 @@ export class Board {
     for (const v of this.views.values()) v.destroy?.();
     this.views.clear();
     this.layer.innerHTML = '';
-    // The note toolbar lives outside the item layer; a view's destroy removes its own, but a
+    // The label toolbar lives outside the item layer; a view's destroy removes its own, but a
     // toolbar whose view is gone must not survive the tab switch.
     this.floating.innerHTML = '';
   }
@@ -249,7 +249,7 @@ export class Board {
     // focuses, so this element is the event's target. Two host-side handlers, in order:
     //   1. the view's own keys (a player's mark keys) — `view.onKey(e)` returns true when it
     //      took the key, and the event stops there;
-    //   2. an Escape the view did not take leaves INTERACT and clears the selection. (A note
+    //   2. an Escape the view did not take leaves INTERACT and clears the selection. (A label
     //      takes Escape itself, through its textarea's own handler, which stops the event
     //      long before it bubbles here.)
     // The app's capture-phase listener stands aside for an interacted item, so this is the
@@ -395,10 +395,10 @@ export class Board {
     const view = await mountItem(item, {
       devicePixelRatio: window.devicePixelRatio,
       board: this,
-      // A view whose content has its own height (a note's text) reports it here; the board
+      // A view whose content has its own height (a label's text) reports it here; the board
       // applies it to the model with NO emit — a normalisation, like the mount-time `fit`.
       onFit: (it, fit) => this.applyFit(it, fit),
-      // Leave INTERACT for one item while keeping it selected (a note's Escape key).
+      // Leave INTERACT for one item while keeping it selected (a label's Escape key).
       exitInteract: (it) => this.exitInteract(it),
       // A view that changes its own item's fields from a gesture (an audio item's range
       // drag) records ONE history entry and emits ONE change through these, rather than
@@ -434,21 +434,21 @@ export class Board {
     view.src = item.src;
     view.reloads = item.reloads || 0;
     this.views.set(item.id, view);
-    // A view whose content has its own height (a note's text) may report that the stored
+    // A view whose content has its own height (a label's text) may report that the stored
     // box disagrees with it. Apply it straight to the model and re-style this one wrapper
     // — with NO emit. It is a normalisation, not a user change:
     // it makes no history entry and does not mark the board dirty (every emit does both),
     // so the next real change is what persists it. The width guard drops a correction that
     // raced a resize while the view was still mounting: a stale fit is simply discarded.
     // A just-created item was centred on its nominal size; if its content's real height differs
-    // (an empty note is shorter than its default box), re-centre it on the real one so it lands
+    // (an empty label is shorter than its default box), re-centre it on the real one so it lands
     // where the user expects — before the pending edit opens.
     if (this.pendingEdit === item.id) { this._centreOn = item.h; this.applyFit(item, view.fit); if (item.h !== this._centreOn) item.y += (this._centreOn - item.h) / 2; this._centreOn = null; }
     else this.applyFit(item, view.fit);
     // The view may finish mounting AFTER a double-click set INTERACT (video/pdf/iframe
     // mounts are async), so re-apply the interact state now that the view exists.
     this.updateInteractClass(item);
-    // A just-created item (a note from `T`) goes straight into editing, now that its view exists.
+    // A just-created item (a label from `T`) goes straight into editing, now that its view exists.
     if (this.pendingEdit === item.id) {
       this.pendingEdit = null;
       this.enterEdit(item, { selectAll: true });
@@ -462,7 +462,7 @@ export class Board {
   applyFit(item, fit) {
     if (!fit || item.w !== fit.w) return false;
     if (Math.abs((fit.h ?? item.h) - item.h) < 0.5) return false;
-    // A view whose width is set independently (a note) keeps its TOP-LEFT CORNER where it is
+    // A view whose width is set independently (a label) keeps its TOP-LEFT CORNER where it is
     // when the content height changes under rotation: the box rotates about its centre, so a
     // height change alone would slide it. Re-solve x, y from the corner.
     const anchor = this.views.get(item.id)?.wantsEdgeGrip ? topLeftCorner(item) : null;
@@ -492,21 +492,21 @@ export class Board {
     const after = { ...patch };
     const view = this.views.get(item.id);
     const apply = (values) => { Object.assign(item, values); view?.refresh?.(); this.host.emit('change'); this.render(); };
-    this.store.history.push({ label: 'format note', undo: () => apply(before), redo: () => apply(after) });
+    this.store.history.push({ label: 'format label', undo: () => apply(before), redo: () => apply(after) });
     apply(after);
   }
 
-  // Create a blank item of a type that is made on the board (a note), at the viewport centre,
+  // Create a blank item of a type that is made on the board (a label), at the viewport centre,
   // straight into editing. The type supplies its size and defaults; the board supplies the
   // place and the model's normalisation. Works in any tool, exactly like a file drop.
   addBlank(type) {
     const size = type.initialSize(), defaults = type.defaults?.() || {};
     const record = { type: type.type, src: '', x: 0, y: 0, rotation: 0, ...size, ...defaults };
-    // The box a note is created at is a function of its font size (the text re-wraps), so a
-    // note's import size carries the font too: a reset puts both back.
+    // The box a label is created at is a function of its font size (the text re-wraps), so a
+    // label's import size carries the font too: a reset puts both back.
     const fontSize = defaults.fontSize;
     record.importSize = { w: size.w, h: size.h, ...(fontSize ? { fontSize } : {}) };
-    // A note takes the current stroke colour (one palette for strokes and notes): the draw
+    // A label takes the current stroke colour (one palette for strokes and labels): the draw
     // slice publishes it as the --stroke CSS variable on <html>.
     const stroke = getComputedStyle(document.documentElement).getPropertyValue('--stroke').trim();
     if (stroke && /^#[0-9a-f]{6}$/i.test(stroke)) record.color = stroke.toLowerCase();
@@ -518,7 +518,7 @@ export class Board {
     return this.add(item);
   }
 
-  // End interact for `item`, keeping it selected (a note's own Escape calls this). The
+  // End interact for `item`, keeping it selected (a label's own Escape calls this). The
   // view is told through setInteract → updateInteractClass → view.setInteract(false).
   exitInteract(item) {
     if (!this.isInteract(item)) return;
@@ -841,8 +841,8 @@ export class Board {
 
   // Put the toolbar 6px above the item's rotated top edge, left-aligned with the top-left
   // corner of that edge, clamped inside the viewport. The toolbar is upright whatever the
-  // item's rotation. When there is no room above — the note sits under the app's own toolbar,
-  // which spans the top of the window and sits above the board — flip it below the note. The
+  // item's rotation. When there is no room above — the label sits under the app's own toolbar,
+  // which spans the top of the window and sits above the board — flip it below the label. The
   // threshold is the chrome's real bottom edge, not a hard-coded number.
   placeToolbar(item, el) {
     // The item's four corners in screen space; the top edge is the lowest y.
@@ -874,14 +874,14 @@ export class Board {
   }
 
   // A double-click on a handle is a reset: a grip puts the item back to its import size (a
-  // note's font with it), a rotation zone sets the rotation to 0. Each is ONE history entry,
+  // label's font with it), a rotation zone sets the rotation to 0. Each is ONE history entry,
   // like a drag would have been, and a no-op when there is nothing to reset.
   onHandleDblClick(item, hd) {
     const view = this.views.get(item.id);
     const commit = (label, before, after) => {
       const it = item;
       // The emit persists the change and re-renders through the store listener; the view's
-      // resize re-measures a note's text at the restored font.
+      // resize re-measures a label's text at the restored font.
       const apply = (values) => { Object.assign(it, values); view?.resize?.(); this.host.emit('change'); };
       this.store.history.push({ label, undo: () => apply(before), redo: () => apply(after) });
       apply(after);
@@ -896,7 +896,7 @@ export class Board {
     const next = resetSize(item);
     if (!next) return;
     Object.assign(item, next);
-    // A note's real height is its text's: let the view re-measure at the restored font and
+    // A label's real height is its text's: let the view re-measure at the restored font and
     // width, then apply what it reports (which also keeps the top-left corner anchored).
     view?.resize?.();
     this.applyFit(item, view?.fit);
@@ -1234,7 +1234,7 @@ export class Board {
     // gets them); otherwise the item's wrapper (tabindex -1, set in makeWrapper) is focused
     // when nothing inside it already holds focus — keys are then addressed to the item and
     // the board's per-item listener forwards them to the view. A later click into the item's
-    // content (a note's textarea, a player) moves focus to that content.
+    // content (a label's textarea, a player) moves focus to that content.
     //
     // A sticky item takes the keyboard unconditionally. An Alt-hovered one takes it only when
     // no item is sticky — the sticky one owns the keyboard, and a hover over a second item
@@ -1301,7 +1301,7 @@ export class Board {
     this.pointer = {
       down: true, handle, item, moved: false, group,
       groupFrom: group ? group.map((it) => ({ item: it, x: it.x, y: it.y })) : null,
-      // The pointer-down snapshot carries the view's own grip fields (a note's fontSize) so a
+      // The pointer-down snapshot carries the view's own grip fields (a label's fontSize) so a
       // drag is always recomputed from the same start, and so applyGrip can read them.
       start: { ...b, item: snapshot(item, this.views.get(item.id)?.fields) },
       pointerId: e.pointerId,
@@ -1338,7 +1338,7 @@ export class Board {
     else if (isRotate(p.handle)) {
       it.rotation = rotation(p.start.item, p.start, b, e.shiftKey);
     } else if (view?.applyGrip) {
-      // A view with its own grip behaviour (a note: corner = font scale, edge = width) applies
+      // A view with its own grip behaviour (a label: corner = font scale, edge = width) applies
       // the drag itself, always from the pointer-down snapshot so nothing accumulates. For a
       // corner the board still supplies the proportional geometry, so that math has one home.
       const aspect = p.start.item.w / p.start.item.h;
@@ -1548,7 +1548,7 @@ export class Board {
   // its target first: two things must never move the camera at once.
   onWheel(e) {
     // THE rule, the wheel's half of it: the pointer is over an interacted item → the wheel
-    // is the content's (a PDF page, an html page, a scrollable note scrolls; the board does
+    // is the content's (a PDF page, an html page, a scrollable label scrolls; the board does
     // not zoom). Return BEFORE preventDefault so the event continues to the content. No
     // variant check — sticky and Alt-hover behave the same. (For an iframe item the event
     // is inside the frame and never reaches this listener at all; the gate matters for
@@ -1666,7 +1666,7 @@ export class Board {
     const scaleChanged = this._lastScale !== this.camera.scale;
     this._lastScale = this.camera.scale;
     const toolbar = this.floating.querySelector(Board.TOOLBARS);
-    // A pan moves the note on screen, so the toolbar must follow even at a fixed scale; a
+    // A pan moves the label on screen, so the toolbar must follow even at a fixed scale; a
     // zoom changes the handle sizes too. Either way, coalesce to one update per frame.
     if (scaleChanged || toolbar) {
       if (!this._handlesRaf) this._handlesRaf = requestAnimationFrame(() => { this._handlesRaf = 0; this.renderSelection(); });

@@ -54,7 +54,7 @@ test('the toolbar creates a blank card at the centre of the view', async ({ page
   await page.locator('.tool-btn[data-action="card"]').click();
 
   // Then a card exists, holding one empty text row, and the row is open for typing (creating
-  // a card puts it into INTERACT and focuses its text, exactly as creating a note does).
+  // a card puts it into INTERACT and focuses its text, exactly as creating a label does).
   await expect(page.locator('.card-body')).toHaveCount(1);
   await expect(page.locator('.item.item-card')).toHaveCount(1);
   const rows = (await card(page)).rows;
@@ -191,10 +191,10 @@ test('typing in a row lands in the row and triggers no board binding', async ({ 
   const input = wrapper(page).locator('.card-text-input');
   await expect(input).toHaveCount(1);
 
-  // When the user types "t" — the board's note key.
+  // When the user types "t" — the board's label key.
   await input.press('t');
 
-  // Then the letter is in the row and no note was created.
+  // Then the letter is in the row and no label was created.
   await expect(input).toHaveValue('t');
   await expect.poll(async () => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.length)).toBe(1);
 });
@@ -394,6 +394,6 @@ test('a card shows the shared text toolbar only while it is interacted', async (
   await expect(toolbar(page)).toHaveCount(1);
   await clickAway(page);
 
-  // Then the toolbar went with INTERACT — it is the note's toolbar, not a card copy.
+  // Then the toolbar went with INTERACT — it is the label's toolbar, not a card copy.
   await expect(toolbar(page)).toHaveCount(0);
 });

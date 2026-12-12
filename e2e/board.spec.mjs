@@ -792,7 +792,7 @@ test('choosing a drawing tool turns the spotlight off', async ({ page, pinboard 
 // the viewport, computed from the live camera the app actually applied.
 
 // The viewport centre, by the app's own camera maths, for the centre of the content as the
-// app holds it NOW. Items are read live from the store by id, never from the seed: a note's
+// app holds it NOW. Items are read live from the store by id, never from the seed: a label's
 // height follows its text, so the mount-time fit can change it between seeding and the key.
 const centreOnScreen = (page, ids, strokes = []) => page.evaluate(
   ({ ids, strokes }) => {
@@ -815,10 +815,10 @@ const centreOnScreen = (page, ids, strokes = []) => page.evaluate(
 const idsOf = (items) => items.map((i) => i.id);
 
 test('0 centers the view on the items on the tab', async ({ page, pinboard }) => {
-  // Given two notes a few hundred pixels apart, far from the origin the camera is looking at
+  // Given two labels a few hundred pixels apart, far from the origin the camera is looking at
   const items = [
-    { id: 'a', type: 'note', src: '', x: 4000, y: 3000, w: 320, h: 48, rotation: 0, text: 'far', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
-    { id: 'b', type: 'note', src: '', x: 4400, y: 3200, w: 320, h: 48, rotation: 0, text: 'further', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+    { id: 'a', type: 'label', src: '', x: 4000, y: 3000, w: 320, h: 48, rotation: 0, text: 'far', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+    { id: 'b', type: 'label', src: '', x: 4400, y: 3200, w: 320, h: 48, rotation: 0, text: 'further', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
   ];
   await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items }]);
   await pinboard.openPage();
@@ -836,8 +836,8 @@ test('0 centers the view on the items on the tab', async ({ page, pinboard }) =>
 });
 
 test('0 keeps the zoom', async ({ page, pinboard }) => {
-  // Given a note and the camera zoomed to 1.5
-  const items = [{ id: 'n', type: 'note', src: '', x: 1000, y: 800, w: 320, h: 48, rotation: 0, text: 'zoom me', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
+  // Given a label and the camera zoomed to 1.5
+  const items = [{ id: 'n', type: 'label', src: '', x: 1000, y: 800, w: 320, h: 48, rotation: 0, text: 'zoom me', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
   await pinboard.seedBoard([{ name: 'T', camera: { x: -200, y: -100, scale: 1.5 }, items }]);
   await pinboard.openPage();
   // When 0 is pressed
@@ -871,8 +871,8 @@ test('0 centers the view on the strokes when the tab holds only strokes', async 
 });
 
 test('0 lands a running zoom glide at its target before recentring', async ({ page, pinboard }) => {
-  // Given a note and one wheel notch whose glide is still running
-  const items = [{ id: 'n', type: 'note', src: '', x: 3000, y: 2000, w: 320, h: 48, rotation: 0, text: 'glide', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
+  // Given a label and one wheel notch whose glide is still running
+  const items = [{ id: 'n', type: 'label', src: '', x: 3000, y: 2000, w: 320, h: 48, rotation: 0, text: 'glide', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
   await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items }]);
   await pinboard.openPage();
   await page.mouse.wheel(0, -100);
@@ -888,8 +888,8 @@ test('0 lands a running zoom glide at its target before recentring', async ({ pa
 });
 
 test('the recentered camera is saved and survives a tab switch', async ({ page, pinboard }) => {
-  // Given two tabs, the first with a note far off-screen and the camera panned away
-  const items = [{ id: 'n', type: 'note', src: '', x: 5000, y: 4000, w: 320, h: 48, rotation: 0, text: 'remember me', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
+  // Given two tabs, the first with a label far off-screen and the camera panned away
+  const items = [{ id: 'n', type: 'label', src: '', x: 5000, y: 4000, w: 320, h: 48, rotation: 0, text: 'remember me', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }];
   await pinboard.seedBoard([
     { name: 'One', camera: { x: 0, y: 0, scale: 1 }, items },
     { name: 'Two', camera: { x: 10, y: 20, scale: 1 } },
@@ -1669,7 +1669,7 @@ test('with Alt held over an html item, a drag selects its text, and so does a se
 });
 
 // ---------- the hit-area union on a rotated item ----------
-// A rotated note's toolbar is placed beside it (90°) or above it (180°) in SCREEN space, so a
+// A rotated label's toolbar is placed beside it (90°) or above it (180°) in SCREEN space, so a
 // fixed padding around the item's box would miss it. The union is read from the live
 // positions. One test per angle, each a CASE of the same behaviour.
 const ROTATIONS = [
@@ -1678,9 +1678,9 @@ const ROTATIONS = [
   { deg: 180, why: 'the bar sits below the item, where the box test never looks' },
 ];
 for (const { deg, why } of ROTATIONS) {
-  test(`with Alt held, the toolbar of a note rotated ${deg}° keeps it in INTERACT — ${why}`, async ({ page, pinboard }) => {
-    // Given one note rotated through the hook, nothing selected, its bar placed for that angle
-    pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'note', x: 300, y: 320, w: 280, h: 160, text: 'rotated', fontSize: 20, rotation: deg }] }]);
+  test(`with Alt held, the toolbar of a label rotated ${deg}° keeps it in INTERACT — ${why}`, async ({ page, pinboard }) => {
+    // Given one label rotated through the hook, nothing selected, its bar placed for that angle
+    pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'label', x: 300, y: 320, w: 280, h: 160, text: 'rotated', fontSize: 20, rotation: deg }] }]);
     await pinboard.openPage();
     await page.mouse.click(40, 620);
     await expect(page.locator('.item.selected')).toHaveCount(0);
@@ -1693,7 +1693,7 @@ for (const { deg, why } of ROTATIONS) {
     // When the pointer moves onto the bar — wherever that angle put it
     const b = await bar.boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    // Then the note is still in INTERACT: the union is built from the bar's real position
+    // Then the label is still in INTERACT: the union is built from the bar's real position
     await expect(wrapper(page, 'n1')).toHaveClass(/interact/);
     await expect(bar).toHaveCount(1);
     // And leaving both drops it
@@ -1703,9 +1703,9 @@ for (const { deg, why } of ROTATIONS) {
   });
 }
 
-test('with Alt held, panning the board under a still pointer keeps the toolbar in the note\'s hit area', async ({ page, pinboard }) => {
-  // Given a note in INTERACT under a held Alt, the pointer resting on its toolbar
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'note', x: 300, y: 320, w: 280, h: 160, text: 'pan me', fontSize: 20 }] }]);
+test('with Alt held, panning the board under a still pointer keeps the toolbar in the label\'s hit area', async ({ page, pinboard }) => {
+  // Given a label in INTERACT under a held Alt, the pointer resting on its toolbar
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'label', x: 300, y: 320, w: 280, h: 160, text: 'pan me', fontSize: 20 }] }]);
   await pinboard.openPage();
   await page.mouse.click(40, 620);
   await expect(page.locator('.item.selected')).toHaveCount(0);
@@ -1771,11 +1771,11 @@ test('an unselected PDF held under Alt shows the amber outline outside its edge,
 
 // ---------- multi-item selection ----------
 
-// Two notes at known spots, seeded so no PDF viewer has to boot: the selection facts are
+// Two labels at known spots, seeded so no PDF viewer has to boot: the selection facts are
 // about the board, not about any item type's content.
-const twoNotes = () => [
-  { id: 'n1', type: 'note', src: '', x: 120, y: 160, w: 240, h: 48, rotation: 0, text: 'one', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
-  { id: 'n2', type: 'note', src: '', x: 520, y: 160, w: 240, h: 48, rotation: 0, text: 'two', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+const twoLabels = () => [
+  { id: 'n1', type: 'label', src: '', x: 120, y: 160, w: 240, h: 48, rotation: 0, text: 'one', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
+  { id: 'n2', type: 'label', src: '', x: 520, y: 160, w: 240, h: 48, rotation: 0, text: 'two', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false },
 ];
 
 // Shift-click an item's shield, through the real pointer path.
@@ -1788,8 +1788,8 @@ async function shiftClick(page, id) {
 const modelPos = (page) => page.evaluate(() => Object.fromEntries(document.getElementById('app').__pinboard.store.tab.items.map((i) => [i.id, { x: i.x, y: i.y }])));
 
 test('Shift-clicking a second item adds it to the selection, and a group shows no handles', async ({ page, pinboard }) => {
-  // Given two notes on the board, the first selected and its handles showing
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given two labels on the board, the first selected and its handles showing
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await expect(page.locator('.item-handles')).toHaveCount(1);
@@ -1803,8 +1803,8 @@ test('Shift-clicking a second item adds it to the selection, and a group shows n
 });
 
 test('Shift-clicking a selected item removes it from the selection', async ({ page, pinboard }) => {
-  // Given both notes selected
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given both labels selected
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');
@@ -1818,8 +1818,8 @@ test('Shift-clicking a selected item removes it from the selection', async ({ pa
 });
 
 test('Shift-pressing an item starts no drag and no pan', async ({ page, pinboard }) => {
-  // Given two notes, the first selected and the camera recorded
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given two labels, the first selected and the camera recorded
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   const cam = () => page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
@@ -1836,8 +1836,8 @@ test('Shift-pressing an item starts no drag and no pan', async ({ page, pinboard
 });
 
 test('dragging a selected member moves the whole selection and the new positions are saved', async ({ page, pinboard }) => {
-  // Given two notes both selected, with their screen boxes recorded
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given two labels both selected, with their screen boxes recorded
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');
@@ -1876,8 +1876,8 @@ test('dragging a selected member moves the whole selection and the new positions
 });
 
 test('a group drag is one undo entry that restores every member', async ({ page, pinboard }) => {
-  // Given two notes both selected, their start positions recorded
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given two labels both selected, their start positions recorded
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');
@@ -1894,8 +1894,8 @@ test('a group drag is one undo entry that restores every member', async ({ page,
 });
 
 test('a plain press on a member that never moves narrows the selection to that item', async ({ page, pinboard }) => {
-  // Given two notes both selected, the pointer parked on empty board
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given two labels both selected, the pointer parked on empty board
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');
@@ -1913,8 +1913,8 @@ test('a plain press on a member that never moves narrows the selection to that i
 });
 
 test('a plain press on an item outside the selection replaces it with that item', async ({ page, pinboard }) => {
-  // Given two notes both selected, and a third outside the group
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [...twoNotes(), { id: 'n3', type: 'note', src: '', x: 120, y: 400, w: 240, h: 48, rotation: 0, text: 'three', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }] }]);
+  // Given two labels both selected, and a third outside the group
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [...twoLabels(), { id: 'n3', type: 'label', src: '', x: 120, y: 400, w: 240, h: 48, rotation: 0, text: 'three', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }] }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');
@@ -1926,8 +1926,8 @@ test('a plain press on an item outside the selection replaces it with that item'
 });
 
 test('with a group selected, Alt enters no interact and the modifier chrome stays hidden', async ({ page, pinboard }) => {
-  // Given two notes both selected and the pointer parked on one of them
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given two labels both selected and the pointer parked on one of them
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');
@@ -1943,8 +1943,8 @@ test('with a group selected, Alt enters no interact and the modifier chrome stay
 });
 
 test('Shift-pressing an interacted item stays the content’s press and does not toggle it', async ({ page, pinboard }) => {
-  // Given a note double-clicked into sticky interact, so it holds the keyboard
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoNotes() }]);
+  // Given a label double-clicked into sticky interact, so it holds the keyboard
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: twoLabels() }]);
   await pinboard.openPage();
   await page.locator('.item[data-id="n1"]').dblclick({ force: true });
   await expect(page.locator('.item[data-id="n1"]')).toHaveClass(/interact/);
@@ -1956,8 +1956,8 @@ test('Shift-pressing an interacted item stays the content’s press and does not
 });
 
 test('the bracket keys move every selected item one z-level and keep their relative order', async ({ page, pinboard }) => {
-  // Given three notes in DOM order n1, n2, n3 with n1 and n2 selected
-  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [...twoNotes(), { id: 'n3', type: 'note', src: '', x: 120, y: 400, w: 240, h: 48, rotation: 0, text: 'three', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }] }]);
+  // Given three labels in DOM order n1, n2, n3 with n1 and n2 selected
+  await pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [...twoLabels(), { id: 'n3', type: 'label', src: '', x: 120, y: 400, w: 240, h: 48, rotation: 0, text: 'three', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false }] }]);
   await pinboard.openPage();
   await selectItem(page, 'n1');
   await shiftClick(page, 'n2');

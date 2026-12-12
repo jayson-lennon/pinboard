@@ -70,7 +70,7 @@ const pointsLine = (points) => {
 
 test('ITEM_TYPES is exactly the registry\'s list, in registry order', () => {
   // Given the registry lists one line per item type, most-specific first.
-  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card'];
+  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'label', 'card'];
 
   // When reading the model's list of item types.
   const types = ITEM_TYPES;
@@ -766,9 +766,9 @@ test('normalizeItem keeps a well-formed importSize', () => {
   assert.deepEqual(item.importSize, { w: 640, h: 480 });
 });
 
-test('normalizeItem keeps a note font inside its importSize', () => {
-  // Given a note whose import size records the font it was created at.
-  const raw = { id: 'n', type: 'note', src: '', w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
+test('normalizeItem keeps a label font inside its importSize', () => {
+  // Given a label whose import size records the font it was created at.
+  const raw = { id: 'n', type: 'label', src: '', w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -803,7 +803,7 @@ for (const [what, value] of IMPORT_JUNK) {
 
 test('normalizeItem drops a junk font from an otherwise valid importSize', () => {
   // Given an import size with a good box and a non-numeric font.
-  const raw = { id: 'n', type: 'note', src: '', w: 100, h: 100, importSize: { w: 320, h: 48, fontSize: 'big' } };
+  const raw = { id: 'n', type: 'label', src: '', w: 100, h: 100, importSize: { w: 320, h: 48, fontSize: 'big' } };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -835,7 +835,7 @@ test('serialize writes the importSize after the type’s own fields', () => {
 });
 
 test('serialize → normalize round-trips an importSize, font included', () => {
-  // Given a board holding one note with an import size that carries a font.
+  // Given a board holding one label with an import size that carries a font.
   const b = boardWith(textWith({ importSize: { w: 320, h: 48, fontSize: 16 } }));
 
   // When writing it to disk and loading it again.

@@ -45,13 +45,13 @@ test.describe('server offline', () => {
     await pinboard.openPage();
     await killAndWait(page, pinboard);
 
-    // When every kind of key is pressed in turn — a new tab, help, delete, a note, hide chrome
+    // When every kind of key is pressed in turn — a new tab, help, delete, a label, hide chrome
     for (const k of ['n', 'Shift+Slash', 'Delete', 't', 'h']) await page.keyboard.press(k);
 
-    // Then nothing changed: still one tab, no help panel, no note, chrome not hidden
+    // Then nothing changed: still one tab, no help panel, no label, chrome not hidden
     await expect(page.locator('#rail .tab')).toHaveCount(1);
     await expect(page.locator('.help-panel')).toHaveCount(0);
-    await expect(page.locator('.item-note')).toHaveCount(0);
+    await expect(page.locator('.item-label')).toHaveCount(0);
     expect(await page.evaluate(() => document.getElementById('app').dataset.hidden)).toBeUndefined();
   });
 

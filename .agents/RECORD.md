@@ -85,20 +85,20 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Item rotation pivots about the item's centre, and `x, y` remain the top-left corner in board space. BECAUSE: the user expects items to spin in place, and keeping `x, y` semantics stops existing boards from jumping.
 - (items) Rotation is dragged from an invisible zone just outside each corner, behind the resize grip. BECAUSE: a visible rotate grip is chrome on a recorded frame.
 - (ui) The current mode is not displayed anywhere. The shell writes it to `app[data-mode]` for styling only. BECAUSE: the user found the status strip was wasted space and navigates by the amber outline and the DRAW crosshair alone.
-- (items) A note measures its text height from the probe's offsetHeight, never its client rect. BECAUSE: a client rect is the tilted screen box, and reading it grew the note on each frame of a rotation.
+- (items) A label measures its text height from the probe's offsetHeight, never its client rect. BECAUSE: a client rect is the tilted screen box, and reading it grew the label on each frame of a rotation.
 - (items) A corner handle's hit area lives in the item's frame, clipped to outside the item so the cut faces inward. BECAUSE: the hit area must turn with the item so its inside cut never wanders.
 - (items) The corner handle's painted circle counter-rotates to stay upright. The edge grip's block alone turns with the item. BECAUSE: a painted circle must not turn or it changes screen size.
 - (items) Only the edge grip's block turns with the item. BECAUSE: the edge block must stay parallel to the edge it drags.
 - (items) A rotation zone reaches far further than a resize grip. BECAUSE: rotation is grabbed in the open board around the item where reach is free.
 - (items) The middle button never drives a handle. BECAUSE: a middle press is a pan anywhere, even over a handle.
 - (items) An item remembers its import size as `importSize`, and double-clicking a corner grip restores it. BECAUSE: the user needs a one-gesture way back to the original size during a show.
-- (items) A note's restored import size includes its font size. BECAUSE: a note's size is its text size, so restoring one without the other would be a half reset.
+- (items) A label's restored import size includes its font size. BECAUSE: a label's size is its text size, so restoring one without the other would be a half reset.
 - (items) Double-clicking a rotation zone sets rotation to 0. BECAUSE: upright is the angle the user needs to return to mid-show.
 - (items) Both double-click resets push one undo entry. BECAUSE: each is one gesture, and undo should reverse a gesture as one.
 - (ui) The rotate cursor is a curved-arrow image, not a hand. BECAUSE: the user wants the cursor to say "rotate", and no CSS keyword does.
 - (ui) `CONFIG.debugHandles` tints every handle's grab area and grip. BECAUSE: the user wants to visually confirm handle geometry while tuning it.
-- (items) A note's mini toolbar floats above the draw layer and the rail in screen coordinates. BECAUSE: the toolbar is chrome, not content, so a stroke over a note must not paint over it.
-- (items) A note's mini toolbar does not rotate with the note. BECAUSE: a toolbar that tilts with a rotated note is awkward to click.
+- (items) A label's mini toolbar floats above the draw layer and the rail in screen coordinates. BECAUSE: the toolbar is chrome, not content, so a stroke over a label must not paint over it.
+- (items) A label's mini toolbar does not rotate with the label. BECAUSE: a toolbar that tilts with a rotated label is awkward to click.
 - (ui) The tab rail supports duplicating the current tab with `Ctrl+Shift+D`, inserting the copy after itself. BECAUSE: the user builds several beats from the same material.
 - (ui) The board grid is a lattice of two crossing line families 60 px apart, drawn on a viewport canvas. BECAUSE: a rotated lattice is only tileable seamlessly at a few angles, so it is drawn rather than tiled.
 - (ui) The grid's phase is snapped to whole pixels. BECAUSE: a sub-pixel phase shimmers as the camera moves.
@@ -204,18 +204,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Every imported item with a file shows a chip outside its top-left corner naming the file, while interacted. BECAUSE: during a recording there is no other way to show which file an item is.
 - (items) The filename chip is pinned per item by a pushpin, and the pin is a persisted item field. BECAUSE: the user wants to choose which file names stay on screen, without a board-wide setting.
 - (items) An item's pinned flag is copied by duplicate and restored by undo, like any other item field. BECAUSE: the pin lives on the item, so it follows the item wherever it goes.
-- (items) A note is an item type whose text and formatting are stored on the item in `board.json`. BECAUSE: the user wants typed labels on the board itself, with the board folder the only home for content.
-- (items) A note has no file and is never imported. BECAUSE: a note is made on the board, so there is nothing to import.
-- (items) A note is created with `T` or a toolbar button, placed at the viewport centre. BECAUSE: a note is the first item made on the board rather than dropped.
-- (items) A note is edited by double-clicking it. BECAUSE: double-click is already the gesture that hands an item to its content.
-- (items) `Ctrl+Enter` ends a note's or card's edit session and leaves the item selected. BECAUSE: Escape reads as cancel, so finishing an edit needs its own deliberate chord.
-- (items) A note's corner grips change its font size and box proportionally. BECAUSE: this is how a text object behaves in every vector graphics package.
-- (items) A note's right-edge midpoint grip changes only its width so the text re-wraps. BECAUSE: the width is the only thing a user needs to control the wrapping.
-- (items) A note's height always follows its text. BECAUSE: a text box taller than its text is an empty box on a recorded frame.
-- (items) A note's text is live HTML at its stored font size, never a scaled image or CSS transform. BECAUSE: re-rendering glyphs at the real size is what keeps text crisp.
-- (items) A note's font size, face, colour, bold, and italic are set from a mini toolbar floating above the note. BECAUSE: the user does not want note-only controls in the shared toolbar.
-- (items) The note's mini toolbar shows only while the note is interacted. BECAUSE: interact chrome is keyed to interact alone, never to selection.
-- (items) A note's font face is one of three generic families, sans, serif, or mono, stored by name. BECAUSE: every system has them, so a board renders the same on any machine without loading fonts.
+- (items) A label is an item type whose text and formatting are stored on the item in `board.json`. BECAUSE: the user wants typed labels on the board itself, with the board folder the only home for content.
+- (items) A label has no file and is never imported. BECAUSE: a label is made on the board, so there is nothing to import.
+- (items) A label is created with `T` or a toolbar button, placed at the viewport centre. BECAUSE: a label is the first item made on the board rather than dropped.
+- (items) A label is edited by double-clicking it. BECAUSE: double-click is already the gesture that hands an item to its content.
+- (items) `Ctrl+Enter` ends a label's or card's edit session and leaves the item selected. BECAUSE: Escape reads as cancel, so finishing an edit needs its own deliberate chord.
+- (items) A label's corner grips change its font size and box proportionally. BECAUSE: this is how a text object behaves in every vector graphics package.
+- (items) A label's right-edge midpoint grip changes only its width so the text re-wraps. BECAUSE: the width is the only thing a user needs to control the wrapping.
+- (items) A label's height always follows its text. BECAUSE: a text box taller than its text is an empty box on a recorded frame.
+- (items) A label's text is live HTML at its stored font size, never a scaled image or CSS transform. BECAUSE: re-rendering glyphs at the real size is what keeps text crisp.
+- (items) A label's font size, face, colour, bold, and italic are set from a mini toolbar floating above the label. BECAUSE: the user does not want label-only controls in the shared toolbar.
+- (items) The label's mini toolbar shows only while the label is interacted. BECAUSE: interact chrome is keyed to interact alone, never to selection.
+- (items) A label's font face is one of three generic families, sans, serif, or mono, stored by name. BECAUSE: every system has them, so a board renders the same on any machine without loading fonts.
 - (ui) A plain mouse-wheel zoom glides from the current camera to its target over a configurable duration, zooming around the cursor. BECAUSE: a wheel notch is one large step that reads as a jump.
 - (ui) `Shift+wheel`, two-finger pan, and trackpad pinch apply at once. BECAUSE: the other wheel paths are gestures that must track the fingers or a pan nobody asked to animate.
 - (ui) A new wheel notch during a zoom glide extends the glide toward the new target instead of restarting it. BECAUSE: a restart would turn fast spinning into a series of separate jumps.
@@ -404,7 +404,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (connections) Deleting an item removes its connections in the same undo entry. BECAUSE: a line to nothing must not survive the item it names, and one undo must reverse the whole gesture.
 - (items) A card is a stack of text and image rows stored on the item, and its height follows them. BECAUSE: a quote or dated event must move, resize and duplicate as one object.
 - (items) A card image row stores a pins/ path, never an address. BECAUSE: the project folder must stay self-contained and portable.
-- (items) The note's text-formatting toolbar is shared items vocabulary, not the note's own. BECAUSE: a text row and a note need the same six format controls.
+- (items) The label's text-formatting toolbar is shared items vocabulary, not the label's own. BECAUSE: a text row and a label need the same six format controls.
 - (items) No item stores a date; a card's date is a text row. BECAUSE: the card is general purpose, so chronology is never a structure the board reads.
 - (server) The server binds the address `--bind` names, or `127.0.0.1` when no flag is given. BECAUSE: a presenter wants to reach a board from another machine, and the default must stay loopback-only.
 - (server) `--bind` takes an IP address, never a hostname. BECAUSE: a name resolves differently on every network, and the user asked for addresses only.
