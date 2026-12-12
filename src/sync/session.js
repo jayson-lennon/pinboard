@@ -128,21 +128,20 @@ export class Session {
   // The first frame: this page's role, the board on disk as the server read it, and the
   // leader's view.
   //
-  // The board on disk is taken by every page EXCEPT one that is resuming as leader, and the
-  // role is settled first because which of the two this is depends on it:
+  // The board on disk is taken by every page EXCEPT a leader, and the role is settled first
+  // because which of the two this is depends on it:
   //
-  //   a newcomer named leader (the first page ever)   the board it was served at boot and
-  //     the hello's board are two reads of one file; it applies the hello's, so what it holds
-  //     is what is on disk NOW, whatever happened to the file while it loaded
   //   a follower                                      its first paint must already be the
   //     leader's board
-  //   a leader RESUMING (it led before this socket)   keeps its own model. It is the only
-  //     writer, so it is AHEAD of the file by up to a second of unsaved edits, and taking
-  //     the file would discard them
+  //   a leader — the first page ever, or one RESUMING   keeps its own model. It is the only
+  //     writer, so it is AHEAD of the file by whatever was edited since its last save, and
+  //     taking the file would discard that. The first page is not a special case: it was
+  //     served its board by this same server, and it is live the moment the rail is up — a
+  //     paste or a keystroke lands in the model BEFORE this frame arrives, and the hello's
+  //     board was read at join, from before that edit
   onHello(hello) {
     this.seq = hello.seq ?? null;
     const namedLeader = hello.role === 'leader';
-    const resuming = namedLeader && this.settled && this.leader;
     // A page that has been a follower is never promoted by a hello. The server that says so
     // has forgotten this page — it restarted, or the disconnect outlasted its memory — and
     // the board this page holds is from before that. It stays a follower and says so back,
@@ -163,7 +162,7 @@ export class Session {
       this.claim();
       return;
     }
-    if (!resuming && hello.board) this.applyBoard(hello.board);
+    if (!namedLeader && hello.board) this.applyBoard(hello.board);
     // A board just applied, then the role: a follower's first paint must already be the
     // leader's board, and `become` lets input surfaces settle on a model that is final.
     this.become(namedLeader);

@@ -404,18 +404,28 @@ test('when the role is reported known, the published role is already the named o
 
 // The first page ever: named leader by a hello, with nobody's board to keep.
 
-test('a page named leader by its first hello takes the board the hello carries', () => {
-  // Given a session whose store holds what it was served at boot.
+// The first page ever: named leader by a hello. It was served its board by the same server,
+// and it is editable the moment the rail is up — before this frame arrives.
+
+test('a page named leader by its first hello keeps the board it holds and any edit made before it', () => {
+  // Given a session whose store holds what it was served at boot, and an edit made after the
+  // rail was up but before the socket's first frame — a paste, a keystroke.
   const r = rig();
   assert.equal(r.store.board.tabs[0].name, 'One');
+  r.store.board.tabs[0].name = 'Typed before the hello';
 
-  // When the hello names it leader, freshly, and carries the board on disk.
+  // When the hello names it leader, freshly, and carries the board on disk — which was read
+  // at join, from before that edit.
   connected(r, { role: 'leader', fresh: true, board: board('From the file'), seq: 2 });
 
-  // Then that board is applied: what the page holds is what is on disk now, whatever
-  // happened to the file while the page loaded.
-  assert.equal(r.store.board.tabs[0].name, 'From the file');
-  assert.equal(r.settled.length, 1);
+  // Then nothing was applied: the leader is the only writer and is AHEAD of the file, and
+  // taking the file would throw the edit away.
+  assert.equal(r.store.board.tabs[0].name, 'Typed before the hello');
+  assert.equal(r.settled.length, 0);
+  // And the role is settled — the page is the leader and the server has said so — so the
+  // hold on saves is lifted and the edit's save leaves as the board the page holds.
+  assert.equal(r.session.leader, true);
+  assert.equal(r.known.at(-1), true);
 });
 
 // A leader resuming: it led before this socket, and it is the only writer.
