@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-11 v0.10.0
+
 - Add `--bind` flag. Can now bind to any address.
 - Add speaker notes layer.
 - Add synced viewports using a leader/follower system.
