@@ -17,7 +17,10 @@
 //
 // The one element it does own is the OVERLAY: the translucent tint that says at a glance the
 // layer is on. It is the notes layer's frame — it holds the board's notes item layer (the
-// board appends to it) and sits above everything except the chrome.
+// board appends to it) and sits above everything except the chrome. It is a true overlay: the
+// canvas's items stay painted beneath the tint, unreachable, so a note is read against the
+// slide it belongs to. The board owns that half (the canvas item layer is made inert, never
+// hidden); this slice owns only the wash and the flag.
 import { bindBindings } from './keys.js';
 
 export class Notes {

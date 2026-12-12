@@ -14,7 +14,7 @@ const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium';
 // that exercise it and is OPT-IN: `just e2e-firefox` or `just e2e-one <spec> <grep> FF=1`.
 // It is not in `just test` (every default run passes `--project=chromium`) because three
 // unrelated specs fail deterministically on Firefox (the audio waveform, a corner-grip
-// double-click, a pasted link's chip) — see AGENTS.md.
+// double-click, a pasted link's chip).
 // Alt+wheel scrolls content only with mousewheel.with_alt.action=1, set here for the
 // throwaway profile the way a presenter sets it in about:config.
 const INTERACT_SPECS = /.*(board|label|audio|pdf|text|video)\.spec\.mjs$/;

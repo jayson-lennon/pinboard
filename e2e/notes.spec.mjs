@@ -1,13 +1,19 @@
 // The speaker notes layer: what only a browser can prove — that n shows and hides the layer
-// and its overlay, that the hidden layer is neither painted nor reachable, that a gesture on
-// one layer never touches the other, that both layers share the camera, where the layer sits
-// in the stack, and what lands in board.json. The model facts (the flag, its serialization,
-// what loads) are unit-tested in src/core/notes-layer.test.mjs. Each test seeds its own board.
+// and its overlay, that the hidden layer is painted but unreachable, that a gesture on one
+// layer never touches the other, that both layers share the camera, where the layer sits in
+// the stack, and what lands in board.json. The model facts (the flag, its serialization, what
+// loads) are unit-tested in src/core/notes-layer.test.mjs. Each test seeds its own board.
 import { test, expect, setTool, press, dropFiles, pasteClipboard } from './fixture.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { join } from 'node:path';
 
 const fx = (name, mimeType) => ({ name, mimeType, buffer: readFileSync(new URL('../test/fixtures/' + name, import.meta.url)) });
 const CHECKER = fx('checker.png', 'image/png');
+// A 4×4 opaque pure-green PNG, inline: the one colour a pixel is asserted against exactly, so
+// "is the canvas still painted under the overlay" is a fact about a known value and not about
+// how a theme's two near-blacks differ. It is written into the project's pins/ as green.png.
+const GREEN_PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 2, 0, 0, 0, 38, 147, 9, 41, 0, 0, 0, 15, 73, 68, 65, 84, 120, 218, 99, 96, 248, 207, 128, 64, 196, 113, 0, 158, 163, 15, 241, 220, 204, 216, 79, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
 // A URL nothing answers on: the server's probe is refused at once, offline, and the paste
 // stays a link item (the same arrangement paste.spec.mjs uses).
 const DEAD = 'http://127.0.0.1:1/notes-layer';
@@ -20,12 +26,29 @@ const overlayUp = (page) => page.evaluate(() => {
   return !!o && !o.hidden && getComputedStyle(o).display !== 'none';
 });
 const overlayColor = (page) => page.evaluate(() => getComputedStyle(document.querySelector('.notes-overlay')).backgroundColor);
-// A wrapper is on screen when the browser would paint AND hit-test it.
+// A wrapper's state on screen, as the browser itself decides it.
+//   live     painted, and a press on it lands on it
+//   ghost    painted, and a press on it falls through to what is beneath (the board)
+//   hidden   not painted at all
+// "Painted" is NOT read from computed styles: a wrapper under the notes overlay reports
+// visibility "visible" while the overlay is display:none, so that would call an unpainted
+// notes item painted. It is whether the wrapper's own box has area on screen — a
+// display:none ancestor gives it a 0×0 rect — and reachability is asked the only way that is
+// honest for `inert`, which no computed style reports: at a point INSIDE the wrapper that is
+// on screen, what would the browser hand a press to? The wrapper's centre is not that point
+// for every item: a dropped document is created at its natural size under the drop, and one
+// 640×800 dropped at y=400 has its centre exactly off the bottom of the viewport, where
+// elementFromPoint answers null. So the point is the centre clamped into the viewport.
 const itemState = (page, id) => page.evaluate((id) => {
   const el = document.querySelector(`.item[data-id="${id}"]`);
   if (!el) return 'MISSING';
-  const cs = getComputedStyle(el);
-  return cs.visibility === 'visible' && cs.pointerEvents !== 'none' ? 'live' : cs.visibility === 'hidden' ? 'hidden' : 'no-pointer';
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return 'hidden';
+  const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1);
+  const y = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1);
+  if (x < r.left || x > r.right || y < r.top || y > r.bottom) return 'off-screen';
+  const hit = document.elementFromPoint(x, y);
+  return hit && el.contains(hit) ? 'live' : 'ghost';
 }, id);
 // The element the browser would hand a press to at a screen point, as "what <which item>".
 const topAt = (page, x, y) => page.evaluate(([x, y]) => {
@@ -40,6 +63,18 @@ const flagOn = (page) => page.evaluate(() => document.getElementById('app').__pi
 
 // A label item record at board (x, y).
 const label = (id, x, y, extra = {}) => ({ id, type: 'label', src: '', x, y, w: 220, h: 48, rotation: 0, text: id, color: '#ffffff', fontSize: 16, font: 'sans', bold: false, italic: false, ...extra });
+
+// The colour of one screen pixel. The one reader for the fact only pixels can prove: that
+// the canvas is still painted under the notes layer's tint.
+const pixelAt = async (page, x, y) => {
+  const buf = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+  return page.evaluate(async (b64) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const c = document.createElement('canvas'); c.width = 1; c.height = 1;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  }, buf.toString('base64'));
+};
 
 // Drag from one screen point to another.
 async function drag(page, x0, y0, x1, y1, steps = 8) {
@@ -62,13 +97,15 @@ test('n shows the overlay and the speaker notes layer, and n again hides both', 
   // When n is pressed
   await press(page, 'n');
 
-  // Then the overlay is on screen with a tint, and the notes item is live while the canvas item is not
+  // Then the overlay is on screen with a tint, the notes item is live, and the canvas item
+  // is still painted but a press on it no longer lands on it
   expect(await overlayUp(page)).toBe(true);
   expect(await overlayColor(page)).not.toBe('rgba(0, 0, 0, 0)');
   expect(await itemState(page, 'n1')).toBe('live');
-  expect(await itemState(page, 'c')).toBe('hidden');
+  expect(await itemState(page, 'c')).toBe('ghost');
 
-  // And when n is pressed again, the overlay is gone and the canvas is back
+  // And when n is pressed again, the overlay is gone, the canvas item is live again, and the
+  // notes item is not painted at all — the notes layer lives inside the overlay, which is gone
   await press(page, 'n');
   expect(await overlayUp(page)).toBe(false);
   expect(await itemState(page, 'c')).toBe('live');
@@ -100,6 +137,44 @@ test('with the speaker notes layer on, a canvas item is not selected or dragged'
   // Then it was never selected and never moved
   await expect(page.locator('.item[data-id="c"]')).not.toHaveClass(/selected/);
   expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items[0].x)).toBe(x0);
+});
+
+test('with the speaker notes layer on, a canvas item is still painted beneath the overlay', async ({ page, pinboard }) => {
+  // Given a canvas image of one flat green, and a speaker notes item placed well away from it
+  // so nothing of the notes layer stands over the pixel that is read
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [{ id: 'g', type: 'image', src: 'pins/green.png', x: 100, y: 100, w: 200, h: 200, rotation: 0 }, label('n1', 800, 600, { notes: true })] }]);
+  writeFileSync(join(pinboard.root, 'pins', 'green.png'), GREEN_PNG);
+  await pinboard.openPage();
+  // When the pixel at the image's centre is read with the layer off, and then on. The first
+  // read is waited on, not taken at once: a seeded image is still loading when the app has
+  // booted, and its box is the item background until it has painted.
+  await page.waitForFunction(() => { const img = document.querySelector('.item[data-id="g"] img'); return !!img && img.complete && img.naturalWidth > 0; }, null, { timeout: 5000 });
+  const off = await pixelAt(page, 200, 200);
+  await press(page, 'n');
+  const on = await pixelAt(page, 200, 200);
+  // Then the image is painted in both: with the layer off it is its own colour exactly, and
+  // with the layer on it is still green under the warm tint — nothing like the board behind
+  expect(off).toEqual([0, 255, 0]);
+  expect(on[1]).toBeGreaterThan(on[0]);
+  expect(on[1]).toBeGreaterThan(on[2]);
+  expect(on[1]).toBeGreaterThan(120);
+  // And it is a ghost: painted, but a press on it does not land on it
+  expect(await itemState(page, 'g')).toBe('ghost');
+});
+
+test('a canvas item\'s pinned file name and command bar are not painted over the speaker notes layer', async ({ page, pinboard }) => {
+  // Given a canvas image whose file name is pinned, so its chip is shown whatever the mode
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'img', type: 'image', src: 'pins/checker.png', x: 100, y: 200, w: 200, h: 200, rotation: 0, pinned: true }] }]);
+  writeFileSync(join(pinboard.root, 'pins', 'checker.png'), CHECKER.buffer);
+  await pinboard.openPage();
+  const chrome = (sel) => page.locator(`.item[data-id="img"] ${sel}`);
+  await expect(chrome('.item-filename')).toBeVisible();
+  // When the speaker notes layer is turned on
+  await press(page, 'n');
+  // Then the chip is gone from the paint, and so is the command bar — neither shows through
+  // the overlay over a note
+  await expect(chrome('.item-filename')).toBeHidden();
+  await expect(chrome('.item-control-bar')).toBeHidden();
 });
 
 test('with the speaker notes layer on, the eraser removes no canvas stroke', async ({ page, pinboard }) => {
@@ -191,12 +266,15 @@ for (const type of TYPES) {
     await press(page, 'n');
     // When one item of this type is made, the way a user makes it
     await ROUTE[type](page);
-    // Then it is on the speaker notes layer: flagged in the model, and live on screen
+    // Then it is on the speaker notes layer: flagged in the model, and live on screen —
+    // waited on rather than read once, because the view is still mounting when the model
+    // first holds the item (waitOne), and a wrapper is created before its content is
     const item = await page.evaluate(() => { const it = document.getElementById('app').__pinboard.store.tab.items[0]; return { type: it.type, notes: it.notes, id: it.id }; });
     expect(item.type).toBe(type);
     expect(item.notes).toBe(true);
+    await page.waitForFunction((id) => document.querySelector(`.item[data-id="${id}"]`)?.getBoundingClientRect().width > 0, item.id, { timeout: 5000 });
     expect(await itemState(page, item.id)).toBe('live');
-    // And it is gone when the layer is turned off
+    // And it is not painted when the layer is turned off
     await press(page, 'n');
     expect(await itemState(page, item.id)).toBe('hidden');
   });

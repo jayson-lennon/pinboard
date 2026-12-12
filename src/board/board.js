@@ -113,12 +113,14 @@ export class Board {
   // The item layer an item's wrapper belongs to: each layer holds its own items.
   layerFor(item) { return isNotes(item) ? this.notesLayer : this.layer; }
 
-  // Is this item's layer the one showing? A hidden layer's items are not painted, not
-  // clickable and not hit-tested: this is the one predicate every path asks.
+  // Is this item's layer the one showing? A hidden layer's items are painted (the layer on
+  // top is an overlay) but unreachable: not clickable, not focusable, not hit-tested. This is
+  // the one predicate every path asks.
   onShowingLayer(item) { return isNotes(item) === this.notesShowing; }
 
   // The tab's items that are on the layer showing now — what every hit-test, selection
-  // gesture and connection consults. A hidden layer's items are simply not there.
+  // gesture and connection consults. A hidden layer's items are on screen but simply not
+  // there: a ghost the overlay is read against, never a thing a gesture can act on.
   visibleItems() { return this.store.tab.items.filter((it) => this.onShowingLayer(it)); }
 
   // The layer toggle, as it lands on the board. The notes slice owns the flag; this applies
@@ -144,7 +146,7 @@ export class Board {
     // the newly hidden layer are dropped; the rest are kept.
     const kept = new Set([...this.selected].filter((id) => this.onShowingLayer(this.itemById(id))));
     // Re-style every wrapper for the new layer before anything reads a box: the hidden
-    // layer's wrappers are made unreachable by the stylesheet (see board.css), so this is
+    // layer's wrappers are made unreachable here (inert, see syncLayerChrome), so this is
     // what takes them out of hit-testing.
     this.syncLayerChrome();
     if (kept.size !== this.selected.size) this.setSelection(kept);
@@ -183,10 +185,16 @@ export class Board {
   }
 
   // Write the layer flags the stylesheet reads. One attribute on each layer says whether it
-  // is the showing one; the stylesheet hides the other's wrappers entirely.
+  // is the showing one; the stylesheet takes the other's CHROME out of paint. The hidden
+  // layer's wrappers themselves stay painted — the layer on top is an overlay, and the one
+  // beneath is what a note is read against — so what makes them unreachable is `inert`, set
+  // here on the item LAYER: one attribute covers every wrapper in it, whatever a view has
+  // done to its own pointer-events, and the frame of an iframe item too.
   syncLayerChrome() {
     this.layer.dataset.layer = this.notesShowing ? 'hidden' : 'canvas';
+    this.layer.inert = this.notesShowing;
     this.notesLayer.dataset.layer = this.notesShowing ? 'notes' : 'hidden';
+    this.notesLayer.inert = !this.notesShowing;
   }
 
   // ---------- lifecycle ----------
@@ -712,7 +720,8 @@ export class Board {
     w.style.height = `${item.h}px`;
     // Within its own layer an item keeps its paint order. The layers themselves stack (the
     // notes layer's frame sits above every canvas band), so a notes item is never compared
-    // with a canvas one.
+    // with a canvas one. Both layers are on screen at once while the notes layer shows: the
+    // canvas beneath the notes' tint, as the ghost the notes are read against.
     w.style.zIndex = String(idx + 1);
     w.classList.toggle('selected', this.selected.has(item.id));
     w.classList.toggle('interact', this.isInteract(item));
@@ -899,7 +908,8 @@ export class Board {
     this.buildHitAreas(owners);
     if (this.selected.size !== 1) return;
     const item = this.itemById([...this.selected][0]);
-    // A selected item on a hidden layer shows no handles: there is nothing on screen to grab.
+    // A selected item on a hidden layer shows no handles: its layer is inert, so a handle
+    // would be painted and grab nothing.
     if (!item || !this.onShowingLayer(item)) return;
     const w = this.wrapperFor(item);
     const view = this.views.get(item.id);
@@ -944,8 +954,9 @@ export class Board {
     const out = [];
     for (const id of this.interactedIds()) {
       const it = this.itemById(id);
-      // ...and it must be on the layer showing: a bar for an item that is not painted would
-      // float over nothing. (setLayer ends every interact, so this holds by construction.)
+      // ...and it must be on the layer showing: the stylesheet hides a hidden layer's bar, so
+      // an owner here would have no bar to place. (setLayer ends every interact, so this
+      // holds by construction.)
       if (it && this.onShowingLayer(it) && this.views.get(it.id)?.toolbar) out.push(it);
     }
     return out;
@@ -1086,8 +1097,9 @@ export class Board {
   // pointer is over nothing, or when no pointer position is known yet.
   itemUnderPointer() {
     if (!this.pointerBoard) return null;
-    // Only the layer showing is hit-tested. A hidden layer's items are not under the pointer
-    // however exactly it sits on one: Alt over where a notes item is must not light it up.
+    // Only the layer showing is hit-tested. A hidden layer's items are on screen but are
+    // not under the pointer however exactly it sits on one: Alt over where a notes item is
+    // painted must not light it up.
     const byBox = itemAt(this.visibleItems(), this.pointerBoard);
     if (byBox) return byBox;
     if (!this.pointerScreen) return null;

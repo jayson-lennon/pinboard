@@ -57,6 +57,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 
 - (arch) pinboard is a local web app: a Rust binary serves a vanilla-JS front end embedded at compile time. BECAUSE: an embedded front end is what makes the binary installable without shipping `build/` per project.
 - (arch) All pinboard state is a single `board.json` in the project folder. BECAUSE: the user needs one folder that is the show and survives close or crash without browser-session state.
+
+- (arch) No board state is kept in the browser's `localStorage`. BECAUSE: the project folder is the whole show, so the browser may hold no private copy of it.
 - (server) The server implements HTTP Range responses for files under `pins/` and for the embedded assets. BECAUSE: video items seek to a stored start mark, which fails without range requests.
 - (server) `/save` writes `board.json` via a temp file and `os.replace`. BECAUSE: a crash mid-save must never leave a corrupt board.
 - (items) Every dropped, picked, or pasted file is copied into `pins/` and the item references the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
@@ -132,6 +134,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) A slice never imports another slice. BECAUSE: an import between slices is a merge collision waiting to happen, and `scripts/check_architecture.mjs` fails the build on one.
 - (arch) The only cross-slice edge is the contribution surface `app/host.js`. BECAUSE: every cross-slice need has to cross one file, so that file is the one place to look for it.
 - (arch) The contribution surface `app/host.js` carries cells, key rows, toolbar slots, mode, theme, toast, and the store. BECAUSE: every capability a slice needs from another has to cross one surface, so that surface names them all.
+- (arch) A slice that behaves differently as a follower reads its role from the host and never imports the sync slice. BECAUSE: the sync slice is an implementation like any other, so importing it is the collision the host prevents.
 - (build) The front end bundles no palette catalogue: `@shikijs/themes` is not a direct dependency and `build/` has no `chunks/` directory. BECAUSE: every palette lives in its theme's folder, so a catalogue only shipped files nothing reads.
 - (items) An item type is one directory under `src/items/<type>/` whose `index.js` is pure at import. BECAUSE: the model must stay importable in Node with no DOM, so only `mount` touches the DOM.
 - (items) A type's `index.js` owns its extensions, MIME match, initial size, persisted fields, key actions, and `mount`. BECAUSE: the type is the one place that knows all six, so the board never names a type.
@@ -159,6 +162,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (build) The front-end build runs inside `cargo build`: the assets crate's `build.rs` runs `node scripts/build.mjs` into `OUT_DIR`. BECAUSE: a committed bundle is a pin to refresh and a merge conflict on output, and building it costs seconds.
 - (build) The assets crate emits an `include_bytes!` table over `OUT_DIR`. BECAUSE: the table is what the binary serves, so the build has to end in one.
 - (build) Because the bundle is built on every compile, the embedded one cannot be stale. BECAUSE: there is no committed artifact to forget to refresh.
+
+- (arch) Undo and redo is one stack of plain entries over the model, never DOM or canvas nodes. BECAUSE: a history entry must survive every re-render and re-mount of its view.
+
+- (arch) The save is debounced. BECAUSE: a save per keystroke would rewrite the file far more often than a crash could lose work.
 - (ui) Pressing `S` with an item selected dims every other item and every stroke on the tab to a quarter opacity. BECAUSE: the user wants the recorded frame to draw the eye to the one item being shown.
 - (ui) Spotlight leaves the selected item and chrome untouched, is not persisted, and clears on tab switch. BECAUSE: a spotlight is for the camera, not for the board, so nothing about it is saved.
 - (keys) `?` opens a modal shortcuts popup listing every bound key, grouped by section. BECAUSE: the user wants to discover keybinds in-app without leaving the board.
@@ -258,6 +265,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (draw) The whole eraser sweep is one undo entry. BECAUSE: a sweep is one gesture that undo should reverse as one.
 - (arch) The front end probes the server with a heartbeat every 5 s. BECAUSE: one heartbeat means no request site needs to know the overlay exists.
 - (arch) A page reloads when a ping reports a project folder other than the one it loaded from. BECAUSE: the page's board belongs to its own folder, so showing it over another would overwrite it.
+
+- (arch) The folder token lives in the page's URL. BECAUSE: the hide-time save beacon cannot carry a header.
 - (arch) The first failed probe raises a full-screen overlay that blocks every input until a probe succeeds. BECAUSE: the user will not work on a board that is silently failing to save.
 - (ui) The server-offline overlay reads "Server offline. Restart pinboard server" and has no button. BECAUSE: the only fix is restarting the server, and a dismiss would let saves fail silently again.
 - (ui) The offline overlay lifts by itself when the server answers again. BECAUSE: the server being back is the whole condition, so the user should not have to dismiss what is already fixed.
@@ -266,7 +275,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) Each server slice's `activate` is called only from the binary's composition root. BECAUSE: one composition root is the one place the route table can be read.
 - (arch) No server slice imports another and there is no message bus. BECAUSE: a request/response server needs none of the TUI's actor machinery.
 - (server) The server answers `HEAD /ping` with 204, no body, and the served folder's token. BECAUSE: a page that reconnects must learn whether the server still serves its own folder.
+
+- (server) `GET /ping` answers with a token for the folder being served. BECAUSE: a page left open on one project must be able to tell when the port serves another.
 - (server) `POST /save` refuses a body naming a project folder other than the one being served. BECAUSE: a swap faster than the heartbeat must not let the old page write its board.
+
+- (server) The server writes only the connected leader's save, and refuses every other with 403. BECAUSE: a page the server has never seen, or a follower, must not reach the disk.
 - (server) The server is a Rust binary with the front-end build output embedded at compile time. BECAUSE: a cwd-relative `build/` made every project a 14 MB copy and left nothing installable.
 - (server) A project folder holds only `board.json`, `pins/`, and optionally `themes/`, `singlefile.json`, and `pins/.hashes.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
 - (server) The server never writes outside the project folder. BECAUSE: the user wants a project to be self-contained and portable, and a stray write would break that.
@@ -417,6 +430,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) Whatever is created while the speaker notes layer is on is created on it. BECAUSE: one rule covers every creation route with no per-type cases.
 - (ui) Nothing moves between layers after it is created. BECAUSE: the user chose no move control.
 - (ui) The speaker notes layer paints above everything except the toolbars and the tab bar. BECAUSE: the user wants it at the top of the board.
+- (ui) While the speaker notes layer shows, the canvas items stay painted beneath its tint and take no input. BECAUSE: a note is read against the slide it belongs to, and must never move it.
+- (ui) A hidden layer's items lose their chrome: outline, handles, file name, command bar. BECAUSE: chrome belongs to the layer being worked on, not the one showing through.
+- (ui) Canvas strokes and connections are not painted beneath the speaker notes layer. BECAUSE: the draw and connections slices build their view from the showing layer alone.
+- (ui) A notes item is not painted while the speaker notes layer is off. BECAUSE: the notes item layer lives inside the overlay, which is then gone.
+- (ui) Toggling the speaker notes layer changes no item, marks nothing dirty, and pushes no history entry. BECAUSE: which layer is showing is screen state, not board state.
+- (ui) Toggling the layer ends every gesture in flight and drops every interact. BECAUSE: nothing may carry on against items just hidden.
 - (ui) The speaker notes layer has a translucent light orange overlay. BECAUSE: the presenter must see at a glance that the layer is on.
 - (keys) The old `note` item type was renamed to `label` with no alias. BECAUSE: the user chose a clean break over a migration.
 - (arch) The stored `note` type id is no longer recognised, so an old board loads without its old text boxes. BECAUSE: there is no alias, by the user's decision.
@@ -426,3 +445,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (sync) Every change the leader saves appears on each follower without a reload. BECAUSE: the presenter's notes must match what is on screen.
 - (sync) A follower shows the leader's active tab and camera. BECAUSE: notes are placed in board space, so they are read only from the leader's framing.
 - (sync) Which layer is showing is decided per page. BECAUSE: a follower stays in the notes layer while the leader presents the canvas.
+- (sync) Every open page holds one socket to the server, over which boards travel only out of it. BECAUSE: a follower's board and the file on disk must be one value that cannot disagree.
+- (sync) The server writes the leader's save and only then hands the same bytes to every page. BECAUSE: a follower must never see a board the disk does not hold.
+- (sync) A page that joins is handed the board on disk as it joins. BECAUSE: the server keeps no copy of the board that could disagree with the file.
+- (sync) A page boots believing it is the leader and learns its role from its socket's first frame. BECAUSE: one device must work with no ceremony, and the server alone decides.
+- (sync) Nothing saves until the server has named the page's role. BECAUSE: a save naming no page is written as though nobody were connected.
+- (sync) An edit made before the page's role is known is held, never dropped. BECAUSE: dropping it would lose the first thing a presenter typed.
+- (sync) The held save goes out for a leader and is released as nothing for a follower. BECAUSE: only the leader's board may reach the file.
+- (sync) A follower's pointer and wheel events are stopped in the capture phase before any slice sees one. BECAUSE: one gate is safer than a check in each of a dozen handlers.
+- (sync) A follower may use the role control and the speaker notes toggle and nothing else. BECAUSE: those are the two things a presenter's second screen needs.
+- (sync) A follower's model is merged in place, never rebuilt. BECAUSE: the held objects must survive so views re-render instead of rebuilding.
+- (sync) A follower's undo stack is cleared when it is named a follower. BECAUSE: its entries would close over a model that every received board replaces.
+- (sync) A follower whose leader goes away stays a follower. BECAUSE: a notes device must never start writing the board because a presenter's laptop slept.
