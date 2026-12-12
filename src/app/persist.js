@@ -49,10 +49,11 @@ export function installPersistence(host, { fetchFn = fetch, beacon = navigator.s
   // Until the server has named this page's role, nothing is saved. A page boots believing it
   // is the leader (so one device needs no socket), and the theme applied at boot marks the
   // board dirty and schedules a save one second later. If that save left before the socket's
-  // first frame it would name no page — and the server writes a save from no connected page,
-  // so a follower opening on a slow load would overwrite the leader's board with the one it
-  // booted on. The save is HELD, not dropped: the role arrives in a moment, and the save then
-  // goes out or is dropped for good, by which role it names.
+  // first frame it would name no page — and the server refuses a save that is not the
+  // connected leader's, so it would fail, stay dirty, and be retried; worse, on a server that
+  // knew this page it could race its own hello. The save is HELD, not dropped: the role
+  // arrives in a moment, and the save then goes out or is dropped for good, by which role
+  // it names.
   const waiting = () => {
     if (roleKnown()) return false;
     clearTimer(timer);

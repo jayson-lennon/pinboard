@@ -47,8 +47,8 @@ export function activate(host) {
   // page token rides beside it so the server knows WHO is connecting.
   const url = () => {
     const folder = host.cell('bootFolder');
-    const own = `&t=${pageToken}`;
-    return folder == null ? `sync?folder=${own}` : `sync?folder=${encodeURIComponent(folder)}${own}`;
+    const own = `t=${pageToken}`;
+    return folder == null ? `sync?${own}` : `sync?folder=${encodeURIComponent(folder)}&${own}`;
   };
 
   // Put the leader's view into the model. The tab switches through the same events the

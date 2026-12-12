@@ -74,12 +74,15 @@ export async function activateAll(host) {
   //     (step 3), the guard (step 1) and persistence's handle (step 2).
   const heartbeat = installHeartbeat({
     // The offline edge also releases the save hold (host.setServerGone): with no server
-    // there is no hello and no other page, so this page is the only device and saves as one.
-    // It is the heartbeat that releases it and not the socket closing, because a socket
-    // flaps through every reconnect and a save let out in that gap could be a follower's.
-    // This line is the only place the two meet — the host's release and persistence's send
-    // are each unit-tested, and a page is never on screen with its role unnamed unless its
-    // server is gone, which is this edge.
+    // there is no hello coming, and a page must keep queueing its edits rather than lose
+    // them. The release changes no role — a follower stays a follower, and persistence's
+    // follower gate still stops its saves — and nothing it lets out can land, because every
+    // save needs a server to reach and this edge is the server being gone. It is the
+    // heartbeat that releases it and not the socket closing, because a socket flaps through
+    // every reconnect and a save let out in that gap could be a follower's. This line is the
+    // only place the two meet — the host's release and persistence's send are each
+    // unit-tested, and a page is never on screen with its role unsettled unless its server
+    // is gone, which is this edge.
     onOffline: () => { shellHandles.offline.show(); host.setServerGone(); },
     onOnline: () => { shellHandles.offline.hide(); persistApi.saveNow(); },
     onAnswer: folderGuard.observe,

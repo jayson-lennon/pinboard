@@ -45,14 +45,15 @@ function rig() {
     applyView: (view) => views.push(view),
     boardSettled: (board) => settled.push(board),
     onGone: () => gone.push(true),
+    pageToken: 'page-7',
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimer: () => {},
   });
   return { session, store, roles, views, gone, timers, settled, sockets, known, socket: () => sockets.at(-1) };
 }
 
-// The hello a server sends a page.
-const hello = (over = {}) => ({ hello: { id: 7, role: 'leader', leader: 7, board: null, seq: null, ...over } });
+// The hello a server sends a page. `fresh` is true when it is being NAMED leader now.
+const hello = (over = {}) => ({ hello: { id: 'page-7', role: 'leader', fresh: true, leader: 'page-7', board: null, seq: null, ...over } });
 const board = (name = 'Leader') => ({ version: 3, railSide: 'right', theme: 'sonokai', mode: 'dark', currentTab: 0, tabs: [{ id: 't1', name, camera: { x: 0, y: 0, scale: 1 }, items: [], strokes: [] }] });
 // Open the socket and let the server say hello, in one step.
 const connected = (r, over) => { r.session.open(); r.socket().open(); r.socket().message(hello(over)); };
@@ -64,9 +65,9 @@ test('open connects one socket and a hello names this page', () => {
   // When it opens and the server says hello
   connected(r);
 
-  // Then one socket was made, and the session knows its page id for its saves
+  // Then one socket was made, under the token this page chose before any socket existed
   assert.equal(r.sockets.length, 1);
-  assert.equal(r.session.page, 7);
+  assert.equal(r.session.page, 'page-7');
 });
 
 test('a hello naming this page leader leaves it a leader and publishes no change', () => {
@@ -100,6 +101,7 @@ test('the board is applied before the role is published', () => {
   const store = new Store({ tabs: [makeTab('One')] });
   const session = new Session({
     store,
+    pageToken: 'page-7',
     setLeader: (isLeader) => order.push(`role:${isLeader}`),
     makeSocket: () => socket,
     url: () => 'sync?folder=abc',
@@ -164,7 +166,7 @@ test('a received board is merged into the held objects, never replacing them', (
   const heldTab = store.board.tabs[0];
   const heldItem = heldTab.items[0];
   const socket = new FakeSocket();
-  const session = new Session({ store, setLeader: () => {}, makeSocket: () => socket, url: () => 'sync?folder=abc' });
+  const session = new Session({ store, pageToken: 'page-7', setLeader: () => {}, makeSocket: () => socket, url: () => 'sync?folder=abc' });
   session.open(); socket.open();
 
   // When the leader moves the item and saves
@@ -179,9 +181,9 @@ test('a received board is merged into the held objects, never replacing them', (
 test('a follower is told the leader view; a leader is not', () => {
   // Given one follower and one leader
   const follower = rig();
-  connected(follower, { id: 1, role: 'follower' });
+  connected(follower, { role: 'follower' });
   const leader = rig();
-  connected(leader, { id: 2, role: 'leader' });
+  connected(leader, { role: 'leader' });
 
   // When each is sent a view
   const view = { tab: 1, camera: { x: 5, y: 5, scale: 2 } };
@@ -225,7 +227,7 @@ test('a role frame from the server publishes the role', () => {
   assert.deepEqual(r.roles, [false]);
 
   // When the server says the claim succeeded
-  r.socket().message({ role: 'leader', leader: 7 });
+  r.socket().message({ role: 'leader', leader: 'page-7' });
 
   // Then the page is the leader now
   assert.deepEqual(r.roles, [false, true]);
@@ -235,8 +237,8 @@ test('a role frame from the server publishes the role', () => {
 test('a leader publishes its view on tab and camera events; a follower does not', () => {
   // Given a leader and a follower, each wired to publish on the store's view events
   const wire = (r) => r.store.on((kind) => { if (kind === 'tab' || kind === 'camera') r.session.publishView(); });
-  const leader = rig(); connected(leader, { id: 2, role: 'leader' }); wire(leader);
-  const follower = rig(); connected(follower, { id: 1, role: 'follower' }); wire(follower);
+  const leader = rig(); connected(leader, { role: 'leader' }); wire(leader);
+  const follower = rig(); connected(follower, { role: 'follower' }); wire(follower);
 
   // When each moves its camera and switches tab
   for (const r of [leader, follower]) { r.store.emit('camera'); r.store.emit('tab'); }
@@ -278,30 +280,6 @@ test('a send on a socket that is not open is dropped, never thrown', () => {
   assert.deepEqual(r.socket().sent, []);
 });
 
-test('the save URL names the folder and this page, so the server can tell a leader save', () => {
-  // Given a session that has been told its id
-  const r = rig();
-  connected(r, { id: 42 });
-
-  // When the save URL is built for a folder token
-  const url = r.session.saveUrl('a b');
-
-  // Then it carries both, encoded
-  assert.equal(url, 'save?folder=a%20b&page=42');
-});
-
-test('a page the socket has not named sends no page id on its saves', () => {
-  // Given a session whose socket has not answered yet
-  const r = rig();
-  r.session.open();
-
-  // When the save URL is built
-  const url = r.session.saveUrl('abc');
-
-  // Then it carries the folder alone, so the server treats the save as no connected page
-  assert.equal(url, 'save?folder=abc');
-});
-
 test('the leader going away tells the page and changes no role', () => {
   // Given a follower
   const r = rig();
@@ -331,7 +309,7 @@ test('the default timers are bound, so a browser does not reject them as an ille
   // Given a session built with no timers injected — the browser's own globals, which reject
   // a call with the wrong `this`
   const socket = new FakeSocket();
-  const session = new Session({ store: new Store({ tabs: [makeTab('One')] }), setLeader: () => {}, makeSocket: () => socket, url: () => 'sync?folder=abc' });
+  const session = new Session({ store: new Store({ tabs: [makeTab('One')] }), pageToken: 'page-7', setLeader: () => {}, makeSocket: () => socket, url: () => 'sync?folder=abc' });
 
   // When a reopen is scheduled (the socket closed) and then cleared (the page went away)
   session.open(); socket.open(); socket.close();
@@ -343,7 +321,7 @@ test('the default timers are bound, so a browser does not reject them as an ille
   assert.equal(session.closed, true);
 });
 
-test('becoming a follower clears the undo stack, and becoming the leader leaves it', () => {
+test('becoming a follower clears the undo stack, and leading again does not revive it', () => {
   // Given a leader with one undo entry
   const r = rig();
   connected(r, { role: 'leader' });
@@ -351,13 +329,13 @@ test('becoming a follower clears the undo stack, and becoming the leader leaves 
   assert.equal(r.store.history.canUndo, true);
 
   // When another page takes leadership
-  r.socket().message({ role: 'follower', leader: 9 });
+  r.socket().message({ role: 'follower', leader: 'page-9' });
 
   // Then there is nothing to undo — the entries closed over a board that is no longer this page's
   assert.equal(r.store.history.canUndo, false);
 
   // And when the page leads again, the stack is still empty rather than revived
-  r.socket().message({ role: 'leader', leader: 7 });
+  r.socket().message({ role: 'leader', leader: 'page-7' });
   assert.equal(r.store.history.canUndo, false);
 });
 
@@ -394,8 +372,8 @@ test('a role change after the hello does not report known again', () => {
   connected(r, { role: 'follower' });
 
   // When it takes leadership, and loses it again.
-  r.socket().message({ role: 'leader', leader: 7 });
-  r.socket().message({ role: 'follower', leader: 9 });
+  r.socket().message({ role: 'leader', leader: 'page-7' });
+  r.socket().message({ role: 'follower', leader: 'page-9' });
 
   // Then known was still reported the one time, at the hello.
   assert.equal(r.known.length, 1);
@@ -408,6 +386,7 @@ test('when the role is reported known, the published role is already the named o
   const store = new Store({ tabs: [makeTab('One')] });
   const session = new Session({
     store,
+    pageToken: 'page-7',
     setLeader: (isLeader) => { published = isLeader ? 'leader' : 'follower'; },
     setRoleKnown: () => { readAtLift = published; },
     makeSocket: () => new FakeSocket(),
@@ -417,22 +396,96 @@ test('when the role is reported known, the published role is already the named o
   // When the hello names this page a follower.
   session.open();
   session.socket.open();
-  session.socket.message({ hello: { id: 7, role: 'follower', leader: 3, board: null, seq: null } });
+  session.socket.message({ hello: { id: 'page-7', role: 'follower', leader: 'page-3', board: null, seq: null } });
 
   // Then the role read at that instant was already follower, so a released save is refused.
   assert.equal(readAtLift, 'follower');
 });
 
-test('a hello naming this page leader applies no board, even when it carries one', () => {
-  // Given a session whose store already holds a board, with nothing applied so far.
+// The first page ever: named leader by a hello, with nobody's board to keep.
+
+test('a page named leader by its first hello takes the board the hello carries', () => {
+  // Given a session whose store holds what it was served at boot.
   const r = rig();
-  const before = JSON.stringify(r.store.board);
-  assert.equal(r.settled.length, 0);
+  assert.equal(r.store.board.tabs[0].name, 'One');
 
-  // When the hello says leader and carries a board with a different name.
-  connected(r, { role: 'leader', board: board('From the file'), seq: 2 });
+  // When the hello names it leader, freshly, and carries the board on disk.
+  connected(r, { role: 'leader', fresh: true, board: board('From the file'), seq: 2 });
 
-  // Then nothing was applied: the leader keeps the board it was served.
+  // Then that board is applied: what the page holds is what is on disk now, whatever
+  // happened to the file while the page loaded.
+  assert.equal(r.store.board.tabs[0].name, 'From the file');
+  assert.equal(r.settled.length, 1);
+});
+
+// A leader resuming: it led before this socket, and it is the only writer.
+
+test('a leader resuming after a drop keeps the board it holds, however the hello reads', () => {
+  // Given a leader that connected once, and then unsaved edits landed in its model.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.store.board.tabs[0].name = `Unsaved`;
+
+  // When its socket drops and it comes back, and the hello carries the file's older board.
+  r.socket().close();
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'leader', fresh: false, board: board('From the file'), seq: 2 }));
+
+  // Then nothing was applied: the leader is ahead of the file and its edits are kept.
+  assert.equal(r.store.board.tabs[0].name, 'Unsaved');
   assert.equal(r.settled.length, 0);
-  assert.equal(JSON.stringify(r.store.board), before);
+});
+
+// A page that has been a follower is never promoted by a hello.
+
+test('a follower named leader by a hello stays a follower, takes the file, and releases', () => {
+  // Given a follower whose model holds the leader's board as it was before a disconnect.
+  const r = rig();
+  connected(r, { role: 'follower', board: board('Before'), seq: 1 });
+  assert.equal(r.store.board.tabs[0].name, 'Before');
+
+  // When the server — restarted, or out of memory of this page — names it leader, carrying
+  // a board saved since.
+  r.socket().close();
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'leader', fresh: true, board: board('Saved since'), seq: 4 }));
+
+  // Then it is still a follower, it now holds the file's board, and it told the server so.
+  assert.deepEqual(r.roles, [false]);
+  assert.equal(r.store.board.tabs[0].name, 'Saved since');
+  assert.deepEqual(r.socket().sent, [{ release: 1 }]);
+  assert.equal(r.session.leader, false);
+});
+
+test('a page that refused a promotion leads when its claim is confirmed, on the board it was handed', () => {
+  // Given a follower that refused a promotion and holds the file's board.
+  const r = rig();
+  connected(r, { role: 'follower', board: board('Saved since'), seq: 4 });
+  r.socket().message(hello({ role: 'leader', fresh: true, board: board('Older'), seq: 5 }));
+  assert.equal(r.session.leader, false);
+  assert.equal(r.store.board.tabs[0].name, 'Older');
+
+  // When someone presses the role control, and the server confirms the claim.
+  r.session.claim();
+  r.socket().message({ role: 'leader', leader: 'page-7' });
+
+  // Then it leads, on the board it was handed at the refusal, with nothing re-applied.
+  assert.equal(r.session.leader, true);
+  assert.equal(r.store.board.tabs[0].name, 'Older');
+});
+
+test('a role frame naming another page makes a follower that no hello promotes', () => {
+  // Given the leader, which claimed while another page claimed first.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.session.claim();
+
+  // When the server names the other page leader.
+  r.socket().message({ role: 'follower', leader: 'page-9' });
+
+  // Then this page is a follower, and it will not be promoted back by a hello.
+  assert.equal(r.session.leader, false);
+  assert.equal(r.session.wasFollower, true);
 });

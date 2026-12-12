@@ -143,10 +143,10 @@ export class Host {
     for (const fn of this._leaderListeners) fn(this._leader);
   }
   get leader() { return this._leader; }
-  // Has the server named this page's role? False until the sync socket's first frame, and
+  // Has this page's role been settled? False until the sync socket's first frame, and
   // forever true after. Persistence waits on it: a save sent before the role is known names
-  // no page, and the server writes a save from no connected page. A page whose socket never
-  // opens is released by the slice that owns the socket, not by this flag changing.
+  // no page, and the server refuses every save that is not the connected leader's. A page
+  // whose server is gone is released by the heartbeat's offline edge (setServerGone).
   // The server named this page's role. Listeners are not re-run: the role itself is
   // published through setLeader, and a listener that re-ran here would see a role it has
   // already been told.
@@ -160,10 +160,13 @@ export class Host {
     return () => this._roleKnownListeners.delete(fn);
   }
   get roleKnown() { return this._roleKnown; }
-  // The server is gone, so no hello is coming and no other page can exist: this page is
-  // the only device, and it saves as one. Released by the heartbeat's offline edge — the
-  // one component that knows the server is down — never by a socket closing, which flaps
-  // through every reconnect and would let a save out in the gap before a hello.
+  // The server is gone, so no hello is coming. The hold on saves is released — a page
+  // with no server still queues its edits and must not lose them — but the release lets
+  // nothing out that can land: every save needs a server to reach, and a page that was a
+  // follower is still one (host.leader is not touched here). Released by the heartbeat's
+  // offline edge — the one component that knows the server is down — never by a socket
+  // closing, which flaps through every reconnect and would let a save out in the gap before
+  // a hello.
   setServerGone() {
     this._roleKnown = true;
     for (const fn of this._roleKnownListeners) fn();

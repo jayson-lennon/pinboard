@@ -241,11 +241,4 @@ export class Session {
     // is written to, so a claim is never lost to a socket that is half gone.
     if (this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify(frame));
   }
-
-  // The save URL this page's saves go to: the folder token, and this page's own token so
-  // the server can tell the leader's save from any other page's.
-  saveUrl(folder) {
-    const own = this.page == null ? '' : `&page=${encodeURIComponent(this.page)}`;
-    return folder == null ? `save?folder=${own}` : `save?folder=${encodeURIComponent(folder)}${own}`;
-  }
 }
