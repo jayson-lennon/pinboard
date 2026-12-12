@@ -1,0 +1,41 @@
+/* // The notes slice: the speaker notes layer's overlay. */
+
+/* ---------- the overlay ----------
+   The translucent tint that says the speaker notes layer is on. It is the layer's FRAME: the
+   board's notes item layer (#notes-item-layer, owned by the board) lives inside it, so the
+   tint and the notes content show and hide as one subtree.
+
+   Where it sits: above every content band — the grid (z 0), canvas items (#item-layer z 1),
+   strokes (#draw-layer z 5) and connections above strokes (z 6) — and BELOW the chrome: the
+   rail (z 20), the toolbar (z 21) and the mini toolbars (#floating z 22). So notes content
+   is at the top of the board, and the toolbars and the tab bar stay above it. The help popup
+   (z 40) and the offline overlay (z 50) are modal and cover it like they cover everything.
+
+   The tint is a light orange, deliberately NOT a theme variable: it must read as the same
+   warm wash on a light board and a dark one, and it is not part of any theme's palette. It is
+   translucent on purpose — the canvas underneath stays visible through it, so a presenter
+   still sees the frame they are talking about. */
+.notes-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: rgba(255, 176, 82, 0.22);
+  /* The overlay is a tint, not a surface: it takes NO pointer events. #board (pan, marquee,
+     item presses) and the Konva stage (drawing) are its siblings BELOW it, so an overlay that
+     caught the pointer would make the whole board dead while the notes layer was showing.
+     With none here a press falls through to exactly the element it would have reached on the
+     canvas. The notes items are NOT skipped: the wrappers take pointer events back (a rule in
+     board.css, on the board's own .item), and pointer-events is inherited, so they must. */
+  pointer-events: none;
+}
+
+/* The notes item layer: the notes layer's counterpart of #item-layer. The board applies the
+   tab's camera to it with the same transform, so notes content moves and scales exactly as
+   the canvas does. A zero-size transformed origin like #item-layer, so children are placed
+   in board units. */
+#notes-item-layer {
+  position: absolute;
+  left: 0; top: 0;
+  width: 0; height: 0;
+  transform-origin: 0 0;
+}

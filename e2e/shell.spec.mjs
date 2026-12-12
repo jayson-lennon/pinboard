@@ -33,14 +33,14 @@ test('the rail and the toolbar are on screen at boot, and there is no status str
 });
 
 // The insert rule (after the CURRENT tab, named Tab <count+1>) and PageUp/PageDown are
-// unit-tested in src/shell/tab-rules.test.mjs. This is the one e2e proof that the key reaches
-// the verb, read from the rail.
-test('n adds a second tab to the rail and makes it active', async ({ page, pinboard }) => {
+// unit-tested in src/shell/tab-rules.test.mjs. New tab has no key — `n` is the speaker notes
+// layer now — so this is the one e2e proof that the rail's + button reaches the verb.
+test('the + button in the rail adds a second tab and makes it active', async ({ page, pinboard }) => {
   // Given one tab
   pinboard.seedBoard([{ name: 'Tab 1' }]);
   await pinboard.openPage();
-  // When n is pressed
-  await page.keyboard.press('n');
+  // When the + button is clicked
+  await page.locator('#rail .tab-add').click();
   // Then there are two tabs named Tab 1, Tab 2 and the second is active
   expect(await tabNames(page)).toEqual(['Tab 1', 'Tab 2']);
   expect(await activeTab(page)).toBe('Tab 2');

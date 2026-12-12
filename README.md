@@ -15,7 +15,8 @@ A local whiteboard for recording with multiple tabs. Arrange content on a tab an
 - Audio items with a custom waveform player (powered by [wavesurfer.js](https://wavesurfer.xyz)): scrub, drag a marked range, replay it — no native browser controls
 - Laser pointer
 - Shape drawing
-- Text input
+- Text labels
+- Speaker notes layer: a second layer on every tab for presenter remarks. Press `N` to toggle it — it is never recorded, because it is off at every load
 - Syntax highlighting
 - Multiple Themes
 - "Spotlight" mode dims everything except the selected item

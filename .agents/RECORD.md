@@ -409,3 +409,14 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) The server binds the address `--bind` names, or `127.0.0.1` when no flag is given. BECAUSE: a presenter wants to reach a board from another machine, and the default must stay loopback-only.
 - (server) `--bind` takes an IP address, never a hostname. BECAUSE: a name resolves differently on every network, and the user asked for addresses only.
 - (server) A server bound to a non-loopback address is reachable by anyone on that network, with no authentication. BECAUSE: pinboard is an end-user tool run on the user's own network, and securing it is the user's responsibility.
+- (ui) Every tab has two layers, the canvas and the speaker notes layer, and every item and stroke is on exactly one. BECAUSE: a presenter needs remarks in board space that never reach the recorded frame.
+- (ui) An item or stroke on the speaker notes layer carries a saved field saying so, written only when set. BECAUSE: a board with nothing on that layer must stay byte-identical to one saved before it existed.
+- (keys) `n` toggles the speaker notes layer, and new tab has no key. BECAUSE: the user wants one key for the presenter aid, and the rail's button and PageDown already make a tab.
+- (ui) The speaker notes layer's on/off state is never saved and starts off at every load. BECAUSE: a recording must never open with speaker notes on screen.
+- (ui) While the speaker notes layer is on, all input goes to it and none to the canvas. BECAUSE: a note-layer gesture must never erase or move canvas content.
+- (ui) Whatever is created while the speaker notes layer is on is created on it. BECAUSE: one rule covers every creation route with no per-type cases.
+- (ui) Nothing moves between layers after it is created. BECAUSE: the user chose no move control.
+- (ui) The speaker notes layer paints above everything except the toolbars and the tab bar. BECAUSE: the user wants it at the top of the board.
+- (ui) The speaker notes layer has a translucent light orange overlay. BECAUSE: the presenter must see at a glance that the layer is on.
+- (keys) The old `note` item type was renamed to `label` with no alias. BECAUSE: the user chose a clean break over a migration.
+- (arch) The stored `note` type id is no longer recognised, so an old board loads without its old text boxes. BECAUSE: there is no alias, by the user's decision.

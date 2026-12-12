@@ -1,7 +1,9 @@
 // The shell slice's key bindings, as pure data: tab keys, rename, hide-for-recording, the
 // shortcuts popup. Imports nothing, so app/bindings.js can read it from Node for the integrity tests.
+//
+// New tab has NO key. It was `n`; that key now toggles the speaker notes layer (the notes
+// slice). A tab is still made with the rail's + button, and PageDown at the end of the rail.
 export const KEY_BINDINGS = [
-  { slice: 'shell', keys: ['n'], when: 'always', desc: 'New tab (inserted after the current tab)' },
   { slice: 'shell', keys: ['ctrl+shift+d'], when: 'always', desc: 'Duplicate the current tab (items, strokes and camera; inserted after it)' },
   { slice: 'shell', keys: ['f2'], when: 'always', desc: 'Rename the current tab' },
   { slice: 'shell', keys: ['pageup'], when: 'always', desc: 'Previous tab' },

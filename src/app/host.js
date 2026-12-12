@@ -14,6 +14,8 @@
 //   setMode(mode, tool) / onMode(fn)       BOARD | INTERACT | DRAW, with the active tool
 //   setSpotlight(on) / onSpotlight(fn)     the board dims all but the selected item; the draw
 //                                          slice dims its stroke layer to match (screen state)
+//   setLayer(notes) / onLayer(fn)          which layer is showing: false is the canvas, true
+//                                          the speaker notes layer (screen state, never saved)
 //   onTheme(fn)                            the themes slice publishes each theme/mode change:
 //                                          fn(themeId, modeOfTheme, userMode, palettePair)
 //   toast(text)                            a transient message in the shell's toast area
@@ -33,6 +35,8 @@ export class Host {
     this._modeListeners = new Set();
     this._spotlightListeners = new Set();
     this._spotlight = false;     // screen state: true while the board dims all but the selection
+    this._layerListeners = new Set();
+    this._layer = false;         // screen state: true while the speaker notes layer is showing
     this._themeListeners = new Set();
     this._theme = null;           // the latest published theme facts, replayed to late subscribers
     this._toastFn = null;
@@ -99,6 +103,22 @@ export class Host {
     this._spotlightListeners.add(fn);
     fn(this._spotlight);
     return () => this._spotlightListeners.delete(fn);
+  }
+
+  // ---------- the showing layer (published by the notes slice; the board, draw and connections follow) ----------
+  // Which of a tab's two layers is showing: false is the canvas, true the speaker notes
+  // layer. Like the spotlight it is screen state and is never emitted on the store — a toggle
+  // marks nothing dirty, schedules no save and pushes no history entry — and the latest value
+  // is replayed to a late subscriber, so a slice that activates after the flag first moves
+  // still starts consistent with it.
+  setLayer(notes) {
+    this._layer = !!notes;
+    for (const fn of this._layerListeners) fn(this._layer);
+  }
+  onLayer(fn) {
+    this._layerListeners.add(fn);
+    fn(this._layer);
+    return () => this._layerListeners.delete(fn);
   }
 
   // ---------- theme (published by the themes slice; read by any) ----------

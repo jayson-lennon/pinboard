@@ -77,6 +77,34 @@
   z-index: 1;
 }
 
+/* ---------- the two layers ----------
+   Every tab has two layers, the canvas and the speaker notes layer, and each item is on
+   exactly one. Which one is showing is one data-layer attribute on each item layer, written
+   by the board (setLayer): "canvas", "notes", or "hidden" for the one that is not showing.
+
+   Both rules are the board's, because what they style is the board's own .item wrappers — the
+   notes item layer is the notes slice's ELEMENT, but the wrappers inside it are the board's
+   exactly as the canvas's are (the board creates, places and removes them).
+
+   A hidden layer's wrappers are not merely transparent: they are taken out of painting AND
+   hit-testing together. visibility:hidden removes the box from pointer hit-testing, and
+   pointer-events:none is re-asserted because a view may have set pointer-events:auto on its
+   own content (an interacted item's shield drops exactly that way) and a descendant's auto
+   WOULD still hit-test under a hidden ancestor's none. So while one layer shows, nothing on
+   the other can be clicked, Alt-hovered, marqueeed or dragged. */
+#item-layer[data-layer="hidden"] > .item,
+#notes-item-layer[data-layer="hidden"] > .item {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* And the notes wrappers take the pointer back: they sit inside the notes overlay, which is
+   pointer-events:none so that the board beneath it stays reachable (see the notes slice's
+   stylesheet). pointer-events is inherited, so without this a notes item could be seen but
+   never pressed. */
+#notes-item-layer > .item {
+  pointer-events: auto;
+}
 
 .item {
   position: absolute;

@@ -7,8 +7,8 @@ import { prettyKey } from '../core/keymap.js';
 
 // The order the popup shows the slice sections in, and what each binding's `slice` tag is called
 // on screen. A slice not listed here (a future slice) is appended after these, titled by name.
-const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'connections', 'import'];
-const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', connections: 'Connections', import: 'Add' };
+const SECTION_ORDER = ['app', 'shell', 'board', 'draw', 'connections', 'notes', 'import'];
+const SECTION_TITLE = { app: 'General', shell: 'Tabs', board: 'Items', draw: 'Draw tools', connections: 'Connections', notes: 'Speaker notes', import: 'Add' };
 
 // Pure. Group assembled bindings ({ slice, keys, when, desc }) into display order:
 // [{ title, bindings: [{ keys, desc }] }]). Grouping is by SCOPE:

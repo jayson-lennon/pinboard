@@ -76,9 +76,11 @@ export class Tabs {
   }
 
   // PageDown is the presenter's advance key. It enters the next tab when there is one; at the
-  // end of the rail it inserts a tab after a tab that holds content (the same route `n` takes,
-  // so the same undoless creation), and from an empty last tab it does nothing — the rail
-  // never grows two empty tabs in a row. The choice is the pure rule in tab-rules.js.
+  // end of the rail it inserts a tab after a tab that holds content (the same route the rail's
+  // + button takes, so the same undoless creation), and from an empty last tab it does nothing
+  // — the rail never grows two empty tabs in a row. The choice is the pure rule in
+  // tab-rules.js. These two — + and PageDown — are the only ways to make a new tab: it has
+  // no key of its own.
   pageDown() {
     const b = this.host.store().board;
     const action = pageDownAction(b);
@@ -258,7 +260,7 @@ export class Tabs {
     add.type = 'button';
     add.className = 'tab-add';
     add.textContent = '+';
-    add.title = 'New tab (N)';
+    add.title = 'New tab';
     add.addEventListener('click', () => this.newTab());
     this.rail.appendChild(add);
 

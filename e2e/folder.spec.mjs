@@ -25,7 +25,7 @@ test('a stale page reloads onto the other folder without writing into it', async
   // When another project's server takes this page's port, and the stale page makes an edit
   // whose save would land in the new folder
   await pinboard.serveFolder(other);
-  await page.keyboard.press('n');
+  await page.locator('#rail .tab-add').click();
   await expect(page.locator('#rail .tab')).toHaveCount(2);
 
   // Then the page reloads onto the other folder's board, and that board is untouched

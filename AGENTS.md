@@ -28,7 +28,7 @@ This guide covers the slice architecture, the host as the only cross-slice edge,
 
 ### The host is the only edge
 
-A slice imports only `core/`, itself, or an npm package. Anything it needs from another slice goes through `host`: `registerCell`/`cell` for a published value, `registerSlot` for a toolbar control, `setMode`/`onMode`, `onTheme`/`publishTheme`, `toast`, `store()`, `emit()`. A slice emits a named kind (`change`, `tab`, `camera`) with no payload another slice reads. An import between slices is a merge collision waiting to happen; the host is what keeps the branches independent. This applies to test files too. A consumer that can run before a cell's owner activates — the board mounts a restored board during its own activate, and `import` registers its lookups after it — passes `cell(key, onReady)` and is called with the value when the owner arrives, the way `onTheme` replays to a late subscriber; a plain `cell(key)` read before then is `undefined`, so a lookup that must not be lost waits rather than resolving to "nothing there".
+A slice imports only `core/`, itself, or an npm package. Anything it needs from another slice goes through `host`: `registerCell`/`cell` for a published value, `registerSlot` for a toolbar control, `setMode`/`onMode`, `onTheme`/`publishTheme`, `toast`, `store()`, `emit()`. Two screen-state flags are published the same way, each with a late-subscriber replay and never through the store: the spotlight (`setSpotlight`/`onSpotlight`) and which layer is showing (`setLayer`/`onLayer`). A slice emits a named kind (`change`, `tab`, `camera`) with no payload another slice reads. An import between slices is a merge collision waiting to happen; the host is what keeps the branches independent. This applies to test files too. A consumer that can run before a cell's owner activates — the board mounts a restored board during its own activate, and `import` registers its lookups after it — passes `cell(key, onReady)` and is called with the value when the owner arrives, the way `onTheme` replays to a late subscriber; a plain `cell(key)` read before then is `undefined`, so a lookup that must not be lost waits rather than resolving to "nothing there".
 
 ### `core` is pure
 
@@ -37,6 +37,18 @@ A slice imports only `core/`, itself, or an npm package. Anything it needs from 
 ### Item types are pure at import
 
 An item type is the one thing that is not a slice but lives like one: a directory under `src/items/` whose `index.js` is **pure at import** — it must import in Node with no `document`/`window`, because `core/state.js` imports every type. Everything DOM-touching lives in its `mount`. The registry in `src/items/index.js` lists one line per type, most-specific first (`markdown` precedes `text` because both claim `.md`); `state.js`, `board/`, and `import/` derive everything else from it.
+
+### Two Layers
+
+Every tab has two layers, the **canvas** and the **speaker notes layer**, and every item and every stroke is on exactly one of them. Nothing moves between them after it is created. A note is its own free-standing item on the notes layer — not a field carried by a content item — so every existing item type, and strokes, can be made there and everything that can be done to them on the canvas can be done to them on the notes layer.
+
+- **On disk** an item or stroke on the notes layer carries `notes: true` (read and written by `isNotes`/`withNotes` in `core/state.js`, last key, written only when set). The canvas is the *absence* of the field, so a board with nothing on the notes layer is saved byte for byte as it was before the layer existed.
+- **`n` toggles the layer** for the whole board. The flag is never saved, is off at every load, and survives a tab switch; each tab carries its own notes content. Toggling changes no item: nothing is emitted on the store, so it marks nothing dirty, schedules no save and pushes no history entry. New tab has no key — the rail's `+` and `PageDown` at the end of the rail make one.
+- **Input goes to the showing layer only.** While the notes layer is on, nothing on the canvas is painted or reachable: a canvas item cannot be clicked, Alt-hovered, marqueeed or dragged, and the eraser removes no canvas stroke — and the reverse while it is off. The selection never holds an item the showing layer does not display.
+- **Whatever is created while the layer is on is created on it.** One rule covers every creation route: the board's `add` and `addBlank` tag the record when the layer is showing, and the draw slice tags a live stroke — never a per-type case.
+- **Painting:** the notes layer is at the top, above everything except the toolbars and the tab bar, with a translucent light-orange overlay that says it is on.
+
+The structure, so a new slice routes things correctly: the board owns both item layers and writes one `data-layer` attribute on each (`hidden` for the one not showing); the stylesheet takes the hidden layer's wrappers out of painting and hit-testing. Every hit-test, selection gesture and connection goes through the board's `visibleItems()`/`onShowingLayer()` — never `store.tab.items` directly, or a hidden item becomes reachable. The notes overlay sits **inside `#board`** so a press on a notes item bubbles to the same drag, pan and marquee listeners the canvas uses, and it takes no pointer events itself so empty board still reaches them. A slice that paints or hit-tests per layer subscribes with `host.onLayer` and filters the model by `isNotes`.
 
 ### `activate()` at composition
 
@@ -60,7 +72,7 @@ A key press is handled in the **capture phase on `document`**. The listener's fi
 
 Each slice declares the **board's** key bindings in its own `keys.js` as pure data: `{ keys, desc, when, run }`. `when` is the binding's scope and is one of two values:
 
-- `'always'` — fires with nothing interacted, whether or not anything is selected (undo/redo, `?`, tabs, tools, theme).
+- `'always'` — fires with nothing interacted, whether or not anything is selected (undo/redo, `?`, tabs, tools, theme, the speaker notes layer).
 - `'selected'` — fires while the selection is non-empty, with nothing interacted. The board's item-manipulation keys (delete, duplicate, nudge, reorder, spotlight) live here: selection is the meta-level state for positioning and deletion.
 
 The key table is about the board only, and never names an item type. **An item's content keys are the item's own**: handled by its view on its own element (`keydown` on the wrapper, live only while the item is interacted), unit-tested as a pure function over a `{ key, shiftKey, … }` object, and documented where the item is — on its toolbar, as a tooltip. Video and audio handle `Home`/`End`/`Shift+Home` this way; the label handles `Escape`. An `Escape` the interacted item does not handle leaves INTERACT and clears the selection; with nothing interacted it does nothing.
@@ -89,7 +101,7 @@ A theme is a folder in `themes/` holding `theme.css` (a header naming its name a
 
 ### `board.json` Is the Only Home for Board State
 
-No board state in `localStorage`. Every item, stroke, camera, mark, mode, and theme lives in `board.json` in the project folder, written through `/save`, which is atomic (temp file + `os.replace`). The save is debounced; a test that reads the file waits on the file, never on a clock. Undo/redo is one stack of plain `{ label, undo(), redo() }` entries over the model — never DOM or Konva nodes in history.
+No board state in `localStorage`. Every item, stroke, camera, mark, mode, and theme lives in `board.json` in the project folder, written through `/save`, which is atomic (temp file + `os.replace`). The one thing that is deliberately not board state is which **layer** is showing (see Two Layers): it is a screen flag, never saved, so a recording never opens on the speaker notes. The save is debounced; a test that reads the file waits on the file, never on a clock. Undo/redo is one stack of plain `{ label, undo(), redo() }` entries over the model — never DOM or Konva nodes in history.
 
 ### A Page Belongs to One Project Folder
 
