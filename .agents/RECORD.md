@@ -415,6 +415,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (connections) A connection's bar shows while the pointer is over its line with the interact modifier held, or while the line is selected. BECAUSE: the bar is interact chrome, keyed to the same modifier as every item's.
 - (connections) A connection is made by the Connect tool: a press on one item and a release on another. BECAUSE: a press-and-release across two items is the gesture a graph is drawn with, and needs no selection first.
 - (connections) Deleting an item removes its connections in the same undo entry. BECAUSE: a line to nothing must not survive the item it names, and one undo must reverse the whole gesture.
+- (connections) The above-strokes setting applies to the canvas and the speaker notes connector layers together. BECAUSE: it is one saved board-wide setting, not one per layer.
+- (connections) No connection joins items on different layers. BECAUSE: the user stated there is no cross-layer connection.
 - (items) A card is a stack of text and image rows stored on the item, and its height follows them. BECAUSE: a quote or dated event must move, resize and duplicate as one object.
 - (items) A card image row stores a pins/ path, never an address. BECAUSE: the project folder must stay self-contained and portable.
 - (items) The label's text-formatting toolbar is shared items vocabulary, not the label's own. BECAUSE: a text row and a label need the same six format controls.
@@ -432,9 +434,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The speaker notes layer paints above everything except the toolbars and the tab bar. BECAUSE: the user wants it at the top of the board.
 - (ui) While the speaker notes layer shows, the canvas items stay painted beneath its tint and take no input. BECAUSE: a note is read against the slide it belongs to, and must never move it.
 - (ui) A hidden layer's items lose their chrome: outline, handles, file name, command bar. BECAUSE: chrome belongs to the layer being worked on, not the one showing through.
-- (ui) Canvas strokes and connections are not painted beneath the speaker notes layer. BECAUSE: the draw and connections slices build their view from the showing layer alone.
+- (ui) Canvas connections are painted beneath the speaker notes layer, and canvas strokes are not. BECAUSE: the connections slice builds one layer per board layer, and the draw slice builds its view from the showing layer alone.
 - (ui) A notes item is not painted while the speaker notes layer is off. BECAUSE: the notes item layer lives inside the overlay, which is then gone.
 - (ui) Toggling the speaker notes layer changes no item, marks nothing dirty, and pushes no history entry. BECAUSE: which layer is showing is screen state, not board state.
+- (ui) A connection is selectable, hoverable and deletable only while its layer is the one showing. BECAUSE: Delete must never act on a line the user cannot see.
+- (ui) The speaker notes layer's connections sit with its items, and the canvas's keep their own bands. BECAUSE: each board layer's connectors belong to that layer's stack.
 - (ui) Toggling the layer ends every gesture in flight and drops every interact. BECAUSE: nothing may carry on against items just hidden.
 - (ui) The speaker notes layer has a translucent light orange overlay. BECAUSE: the presenter must see at a glance that the layer is on.
 - (keys) The old `note` item type was renamed to `label` with no alias. BECAUSE: the user chose a clean break over a migration.

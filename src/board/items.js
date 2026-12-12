@@ -86,10 +86,11 @@ export function reorder(store, ids, dir) {
   let moved = false;
   for (const { id } of order) {
     const i = items.findIndex((x) => x.id === id);
-    // The partner is the NEAREST item on the SAME layer in the step's direction. The two
-    // layers are never shown together, so swapping with an item on the other one would move
-    // nothing the user can see — and would still push a history entry for a dead keypress.
-    // Paint order is therefore an order within a layer, never across both.
+    // The partner is the NEAREST item on the SAME layer in the step's direction. Only the
+    // showing layer can be acted on, and an item's place in its own layer is the only order
+    // that decides what covers what there — swapping with an item on the other layer would
+    // move nothing the user can change — and would still push a history entry for a dead
+    // keypress. Paint order is therefore an order within a layer, never across both.
     const layer = isNotes(items[i]);
     let j = i + step;
     while (j >= 0 && j < items.length && isNotes(items[j]) !== layer) j += step;

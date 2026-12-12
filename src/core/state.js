@@ -20,8 +20,9 @@
 //   A connection stores no geometry: its endpoints are always the two items' centres, so a
 //   move, resize or rotate of either item moves the line with no stale value. A connection
 //   whose endpoints are not both on its own tab is dropped at load, and so is one whose two
-//   ends are on different layers: the layers are never shown together, so a line between them
-//   could never be drawn.
+//   ends are on different layers: a connection belongs to ONE board layer, is drawn by that
+//   layer's own view and can be acted on only while that layer is showing, so a line between
+//   the two would belong to neither.
 // Item: { id, type: 'pdf'|'image'|'video'|'audio'|'html'|'markdown'|'text'|'link'|'label'|'card', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
 //         text/color/fontSize/font/bold/italic (label: the label IS its content — no file; src is '') ,
@@ -306,7 +307,7 @@ export function normalize(raw) {
       // A connection names two items on its own tab; one that does not is dropped, so the
       // invariant (no stored connection points at an absent item) holds the moment a board
       // is read. Both endpoints must be distinct ids that exist here, and be on the same
-      // layer: the layers are never shown together, so a line between them could not be drawn.
+      // layer: a connection belongs to one board layer alone, so one that straddles is dropped.
       const byId = new Map(items.map((i) => [i.id, i]));
       const connections = Array.isArray(t?.connections)
         ? t.connections.map(normalizeConnection).filter((c) => c && byId.has(c.from) && byId.has(c.to) && isNotes(byId.get(c.from)) === isNotes(byId.get(c.to)))

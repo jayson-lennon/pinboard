@@ -118,3 +118,12 @@ export function previewSegment(from, p) {
   const t = Math.min(len, exitDistance(from, ux, uy));
   return { start: { x: c.x + ux * t, y: c.y + uy * t }, end: { x: p.x, y: p.y } };
 }
+
+// The connections on ONE board layer: those whose two items are both in `items`. A
+// connection joins two items on a single layer — the model drops any that straddles — so a
+// layer's lines are exactly the ones both of whose ends are among that layer's items. The
+// two layers' sets never overlap and together are the tab's whole list.
+export function connectionsAmong(connections, items) {
+  const ids = new Set(items.map((it) => it.id));
+  return connections.filter((c) => ids.has(c.from) && ids.has(c.to));
+}
