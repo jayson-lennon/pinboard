@@ -11,10 +11,11 @@
    The notes one is inside the notes overlay (#notes-connection-layer, an anchor the notes
    slice keeps for it), and its one sibling there is #notes-item-layer, which is z 1 like
    the canvas's. So z 0 is below the notes items and z 2 above them. It does not use the
-   canvas's 6: that number is chosen against the stroke stage, which lives outside the notes
-   overlay, where the notes strokes are placed relative to these two is the draw slice's. The
-   two connector layers therefore sit the same way against their own items, and both follow
-   the one saved setting at once.
+   canvas's 6: that number is chosen against the canvas's stroke stage, a sibling of #board.
+   The notes layer's strokes are on a stage of their own ABOVE the whole overlay (the draw
+   slice's), so they are over these lines at either setting, and nothing inside the overlay
+   needs a number chosen against them. The two connector layers therefore sit the same way
+   against their own items, and both follow the one saved setting at once.
 
    Full-window, pointer-events: none — panning and item presses must reach the board exactly
    as before, and a line on the layer that is not showing must not be under the pointer. The

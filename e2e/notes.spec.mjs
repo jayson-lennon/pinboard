@@ -76,6 +76,22 @@ const pixelAt = async (page, x, y) => {
   }, buf.toString('base64'));
 };
 
+// Wait until the pixel at (x, y) no longer reads as `was`, an RGB triple read before a
+// screen change. The change is applied on a later frame (a toggle un-hides a stage; Konva
+// repaints on its own frame), so an after-read taken at once can land on a frame from before
+// it. Polled from outside the page — a page cannot screenshot itself — and the condition is
+// "it moved", never the value the test is about to assert.
+async function pixelChangedFrom(page, x, y, was) {
+  await expect.poll(async () => (await pixelAt(page, x, y)).join(','), { timeout: 3000 }).not.toBe(was.join(','));
+}
+
+// WHICH STAGE PAINTS A PIXEL. There is one Konva stage per layer: '#draw-layer' holds the
+// canvas's strokes and '#draw-layer-notes' the speaker notes layer's. A stage's own canvas is
+// transparent wherever its own strokes are not, whatever the other stage paints, so reading
+// one stage's canvas (getImageData on its 2d context, inside a waitForFunction because Konva
+// repaints on its own frame) says which stage paints there. The SCREEN's colour — pixelAt
+// below — does not: both stages are composited together, under the overlay.
+
 // Drag from one screen point to another.
 async function drag(page, x0, y0, x1, y1, steps = 8) {
   await page.mouse.move(x0, y0);
@@ -192,6 +208,27 @@ test('with the speaker notes layer on, the eraser removes no canvas stroke', asy
   expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo)).toBe(false);
 });
 
+test('one eraser sweep on the speaker notes layer removes its stroke and leaves a canvas stroke on the same line', async ({ page, pinboard }) => {
+  // Given a canvas stroke and a speaker notes stroke along the same line, the layer on
+  const line = (id, extra = {}) => ({ id, tool: 'line', color: '#ff3b30', width: 8, points: [300, 300, 700, 300], ...extra });
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, strokes: [line('c'), line('n', { notes: true })] }]);
+  await pinboard.openPage();
+  await press(page, 'n');
+  // When the eraser is dragged along the line's whole length
+  await setTool(page, 'e');
+  await drag(page, 280, 300, 720, 300);
+  // Then the sweep ran — it removed the notes stroke and left one undo entry for it —
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.strokes.length === 1, null, { timeout: 3000 });
+  const left = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes.map((s) => [s.id, s.notes === true]));
+  expect(left).toEqual([['c', false]]);
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo)).toBe(true);
+  // And undo puts the notes stroke back, on the speaker notes layer
+  await press(page, 'Control+z');
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.strokes.length === 2, null, { timeout: 3000 });
+  const back = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes.map((s) => [s.id, s.notes === true]));
+  expect(back).toEqual([['c', false], ['n', true]]);
+});
+
 test('with the layer off, a press on a canvas item reaches it and the notes item is not selected', async ({ page, pinboard }) => {
   // Given both layers holding an item at the same place, the layer off
   pinboard.seedBoard([{ name: 'T', items: [label('n1', 100, 100, { notes: true }), label('c', 100, 100)] }]);
@@ -218,6 +255,27 @@ test('with the speaker notes layer on, a notes item is draggable and empty board
   await drag(page, 900, 650, 820, 590);
   const cam1 = await page.evaluate(() => document.getElementById('app').__pinboard.board.camera.serialize());
   expect(cam1).not.toEqual(cam0);
+});
+
+test('a stroke cut short by the toggle is dropped, with nothing to undo on either layer', async ({ page, pinboard }) => {
+  // Given the pen tool, the speaker notes layer on, and a stroke begun and half drawn (not released)
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
+  await pinboard.openPage();
+  await press(page, 'n');
+  await setTool(page, 'p');
+  await page.mouse.move(300, 300);
+  await page.mouse.down();
+  await page.mouse.move(500, 400, { steps: 6 });
+  // When the layer is toggled mid-stroke, and the button is then released
+  await press(page, 'n');
+  await page.mouse.up();
+  // Then the stroke was never committed: no stroke is in the model on either layer, and
+  // the abandoned gesture left no history entry
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes.length)).toBe(0);
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.history.canUndo)).toBe(false);
+  // And nothing of it is left painted on the stage it was being drawn on. Waited on, not read
+  // once: the cancel rebuilds the stage and Konva paints a rebuild on its own frame.
+  await page.waitForFunction(() => document.querySelector('#draw-layer-notes canvas').getContext('2d').getImageData(400, 350, 1, 1).data[3] === 0, null, { timeout: 3000 });
 });
 
 test('an item drag cut short by the toggle is rolled back, with nothing to undo', async ({ page, pinboard }) => {
@@ -311,14 +369,17 @@ test('a stroke drawn while the speaker notes layer is on is on it', async ({ pag
   // Then the stroke carries the layer flag
   await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.strokes.length === 1, null, { timeout: 3000 });
   expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes[0].notes)).toBe(true);
-  // And it is painted: the pixel at the line's midpoint is opaque. Waited on, not slept on —
-  // Konva repaints on its own frame, so the model's "one stroke" lands before the pixel does.
-  const alphaAt = (page) => page.evaluate(() => document.querySelector('#draw-layer canvas').getContext('2d').getImageData(450, 400, 1, 1).data[3]);
-  await page.waitForFunction(() => document.querySelector('#draw-layer canvas').getContext('2d').getImageData(450, 400, 1, 1).data[3] > 200, null, { timeout: 3000 });
-  // And when the layer is turned off, that pixel is empty again
-  await press(page, 'n');
+  // And it is painted on the speaker notes layer's own stage, not the canvas's: the pixel at
+  // the line's midpoint is opaque there and empty on the canvas's stage. Waited on, not slept
+  // on — Konva repaints on its own frame, so the model's "one stroke" lands before the pixel.
+  await page.waitForFunction(() => document.querySelector('#draw-layer-notes canvas').getContext('2d').getImageData(450, 400, 1, 1).data[3] > 200, null, { timeout: 3000 });
+  // And the canvas's stage holds none of it
   await page.waitForFunction(() => document.querySelector('#draw-layer canvas').getContext('2d').getImageData(450, 400, 1, 1).data[3] === 0, null, { timeout: 3000 });
-  expect(await alphaAt(page)).toBe(0);
+  // And when the layer is turned off, the stroke is still in the model but no longer painted
+  await press(page, 'n');
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes[0].notes)).toBe(true);
+  expect(await overlayUp(page)).toBe(false);
+  expect(await page.evaluate(() => getComputedStyle(document.getElementById('draw-layer-notes')).display)).toBe('none');
 });
 
 // ---------- the model and the file ----------
@@ -385,6 +446,30 @@ test('a pan and a zoom move and scale the speaker notes layer exactly as they do
   expect(Math.round(cb.y)).toBe(Math.round(nb.y));
 });
 
+test('a pan and a zoom carry the two drawing stages together', async ({ page, pinboard }) => {
+  // Given one stroke on each layer at the same board position
+  const line = (id, extra = {}) => ({ id, tool: 'line', color: '#ff3b30', width: 8, points: [300, 300, 700, 300], ...extra });
+  pinboard.seedBoard([{ name: 'T', items: [label('c', 100, 600)], strokes: [line('c'), line('n', { notes: true })] }]);
+  await pinboard.openPage();
+  // When the board is panned, then zoomed with the wheel, and the glide has landed
+  await drag(page, 640, 650, 540, 590);
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -300);
+  await page.waitForFunction(() => {
+    const c = document.getElementById('app').__pinboard.board.camera;
+    return c.scale > 1.01 && document.getElementById('app').__pinboard.board.zoom === null;
+  }, null, { timeout: 5000 });
+  const tf = await page.evaluate(() => {
+    const d = document.getElementById('app').__pinboard.draw;
+    const one = (l) => ({ x: l.position().x, y: l.position().y, sx: l.scale().x, sy: l.scale().y });
+    return { canvas: one(d.layer), notes: one(d.notesLayer), camera: d.camera().serialize() };
+  });
+  // Then the two Konva layers carry the SAME transform, and it is the camera's
+  expect(tf.notes).toEqual(tf.canvas);
+  expect([tf.canvas.x, tf.canvas.y]).toEqual([tf.camera.x, tf.camera.y]);
+  expect(tf.canvas.sx).toBeCloseTo(tf.camera.scale, 9);
+});
+
 test('the layer flag survives a tab switch', async ({ page, pinboard }) => {
   // Given two tabs and the speaker notes layer on over the first
   pinboard.seedBoard([{ name: 'A' }, { name: 'B' }]);
@@ -405,18 +490,20 @@ test('the layer flag survives a tab switch', async ({ page, pinboard }) => {
 });
 
 test('the speaker notes layer paints above everything except the toolbars and the tab bar', async ({ page, pinboard }) => {
-  // Given a canvas stroke and a notes item whose paths cross, the layer on
+  // Given a notes item with a canvas stroke crossing it, the layer on. A canvas stroke is
+  // still painted under the overlay, so it is the one thing that could cover a notes item.
   pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, items: [label('n1', 300, 300, { notes: true, w: 400, h: 80, fontSize: 40 })], strokes: [{ id: 's', tool: 'line', color: '#ff3b30', width: 30, points: [200, 340, 900, 340] }] }]);
   await pinboard.openPage();
   await press(page, 'n');
   // When the pixel is read where the notes item's text sits over the stroke's path
   const under = await page.evaluate(() => {
-    // The stroke is a Konva canvas at z 5; the notes item is DOM. If DOM is on top, the
-    // browser hit-tests the notes item at that point even though a stroke is painted there.
+    // The stroke is a Konva canvas at z 5; the notes item is DOM, in the overlay's band. If
+    // DOM is on top, the browser hit-tests the notes item at that point even though a stroke
+    // is painted there.
     const el = document.elementFromPoint(500, 340);
     return el.closest('.item')?.dataset.id ?? 'none';
   });
-  // Then the notes item is what the browser finds there — it is above the strokes
+  // Then the notes item is what the browser finds there — it is above the canvas's strokes
   expect(under).toBe('n1');
   // And the rail and the toolbar are above the notes layer: each is still the top element
   // over its own area
@@ -424,6 +511,88 @@ test('the speaker notes layer paints above everything except the toolbars and th
   const overToolbar = await topAt(page, 640, 30);
   expect(overRail).toMatch(/^rail</);
   expect(overToolbar).toMatch(/^(tool-btn|toolbar)</);
+});
+
+test('the speaker notes layer\'s strokes paint above its overlay and below the chrome', async ({ page, pinboard }) => {
+  // Given a stroke on the speaker notes layer, the layer on
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, strokes: [{ id: 's', tool: 'line', color: '#00ff00', width: 30, points: [200, 340, 900, 340], notes: true }] }]);
+  await pinboard.openPage();
+  const before = await pixelAt(page, 500, 340);
+  await press(page, 'n');
+  // When the z-index of each band is read, and the screen colour where the stroke is
+  await pixelChangedFrom(page, 500, 340, before);
+  const z = await page.evaluate(() => Object.fromEntries(['draw-layer', 'notes-overlay-class', 'draw-layer-notes', 'rail'].map((id) => {
+    const el = id === 'notes-overlay-class' ? document.querySelector('.notes-overlay') : document.getElementById(id);
+    return [id === 'notes-overlay-class' ? 'overlay' : id, Number(getComputedStyle(el).zIndex)];
+  })));
+  // Then the notes strokes' stage is strictly above the overlay and strictly below the rail
+  expect(z['draw-layer-notes']).toBeGreaterThan(z.overlay);
+  expect(z['draw-layer-notes']).toBeLessThan(z.rail);
+  // And the stroke reads as its own colour on screen: the overlay does not tint it. Pure
+  // green, the one colour the warm overlay cannot produce (it adds red and blue), so a
+  // green that reads 0 red and 0 blue is above the wash and not under it.
+  const [r, g, b] = await pixelAt(page, 500, 340);
+  expect([r, b]).toEqual([0, 0]);
+  expect(g).toBeGreaterThan(200);
+});
+
+// ---------- what each stage paints ----------
+
+// The colour a screen pixel reads for an opaque colour under the overlay's wash. The wash is
+// read from the stylesheet at run time, never copied into this file: what a tinted stroke
+// must look like follows the overlay, so the test cannot drift from it.
+async function underWash(page, rgb) {
+  const wash = await page.evaluate(() => {
+    const c = getComputedStyle(document.querySelector('.notes-overlay')).backgroundColor.match(/[\d.]+/g).map(Number);
+    return { rgb: c.slice(0, 3), a: c[3] };
+  });
+  return rgb.map((v, i) => Math.round(v * (1 - wash.a) + wash.rgb[i] * wash.a));
+}
+
+test('with the speaker notes layer on, a canvas stroke stays painted beneath the overlay', async ({ page, pinboard }) => {
+  // Given a canvas stroke of pure blue — the wash adds no green to it, and blue is the colour
+  // the orange wash has least of — with the layer off
+  const BLUE = [0, 0, 255];
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, strokes: [{ id: 's', tool: 'line', color: '#0000ff', width: 30, points: [200, 340, 900, 340] }] }]);
+  await pinboard.openPage();
+  // When the pixel at the stroke's midpoint is read, the layer is turned on, and it is read
+  // again. The first read is waited on, not taken at once: Konva paints on its own frame, so
+  // the model's stroke lands before the pixel does.
+  await page.waitForFunction(() => document.querySelector('#draw-layer canvas').getContext('2d').getImageData(500, 340, 1, 1).data[3] > 200, null, { timeout: 3000 });
+  const off = await pixelAt(page, 500, 340);
+  await press(page, 'n');
+  await pixelChangedFrom(page, 500, 340, off);
+  const on = await pixelAt(page, 500, 340);
+  // Then with the layer off it is the stroke's colour exactly
+  expect(off).toEqual(BLUE);
+  // And with the layer on it is still the stroke — under the wash, not the board behind it
+  // and not the wash alone
+  expect(on).toEqual(await underWash(page, BLUE));
+});
+
+test('with the speaker notes layer off, a stroke on it is not on screen', async ({ page, pinboard }) => {
+  // Given a stroke on the speaker notes layer, where nothing else is painted, the layer off
+  // at boot as it always is
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 }, strokes: [{ id: 's', tool: 'line', color: '#00ff00', width: 30, points: [200, 340, 900, 340], notes: true }] }]);
+  await pinboard.openPage();
+  // When the screen is read where the stroke would be, and the notes stage's display style
+  const pixel = await pixelAt(page, 500, 340);
+  const display = await page.evaluate(() => getComputedStyle(document.getElementById('draw-layer-notes')).display);
+  // Then the stroke is nowhere on screen — the pixel is the board behind it, with no green
+  // in it — because the stage that holds it is not displayed
+  expect(pixel[1]).toBeLessThan(60);
+  expect(display).toBe('none');
+});
+
+test('with the speaker notes layer off, the notes strokes\' stage takes no pointer', async ({ page, pinboard }) => {
+  // Given the pen tool chosen while the speaker notes layer is off
+  pinboard.seedBoard([{ name: 'T' }]);
+  await pinboard.openPage();
+  await setTool(page, 'p');
+  // When the two stages' pointer-events are read
+  const pe = await page.evaluate(() => [document.getElementById('draw-layer').style.pointerEvents, document.getElementById('draw-layer-notes').style.pointerEvents]);
+  // Then the canvas's stage takes the pointer and the notes stage does not
+  expect(pe).toEqual(['auto', 'none']);
 });
 
 test('a saved speaker notes item is still on the layer after a reload', async ({ page, pinboard }) => {

@@ -9,6 +9,7 @@
 - Add synced viewports using a leader/follower system.
 - Canvas items are visible when the speaker note layer is active.
 - Connectors are now on their own layers. They will be visible in speaker notes view.
+- Drawings are now on independent layers. Canvas and speaker notes can both show drawings.
 
 ## 2026-12-09 v0.9.0
 
