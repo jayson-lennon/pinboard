@@ -70,11 +70,6 @@ const test = base.extend({
 // A leader on `page`, a follower beside it, over `tabs`. The seed is written and the leader
 // opens FIRST: the first page to open the board is the leader, so the order is the Given.
 async function pair({ page, followerPage, pinboard }, tabs) {
-  // A server that knows no page. A leader's seat is held for 30 s after its socket drops, and
-  // the previous test's pages are closed only at its teardown — so a page opening inside that
-  // window is named a follower of a test that has already ended. A fresh server is the one
-  // arrangement that makes each test independent of the last, whatever it left behind.
-  await pinboard.restartServer();
   pinboard.seedBoard(tabs);
   await pinboard.openPage();
   await roleSettled(page);

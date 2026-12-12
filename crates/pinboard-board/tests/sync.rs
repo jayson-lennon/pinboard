@@ -428,27 +428,32 @@ async fn the_leader_leaving_tells_no_page_it_leads() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_page_opening_while_a_departed_leaders_seat_is_held_is_a_follower() {
-    // Given a leader that went away a moment ago, its seat held for the grace period.
+    // Given a leader that went away a moment ago, its seat held — and a follower still
+    // connected, which is who the seat is held FOR.
     let live = live();
     let (leader, _) = Page::open(&live).await;
+    let (witness, _) = Page::open(&live).await;
     drop(leader);
 
     // When a page opens.
     let (page, hello) = Page::open(&live).await;
 
-    // Then it is a follower, and it cannot write.
+    // Then it is a follower, and it cannot write: nobody is promoted into a held seat.
     assert_eq!(at(&hello, &["role"]), "follower");
     let (status, _) = save(&live, Some(page.token()), SAVED).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(on_disk(&live), None);
+    drop(witness);
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn a_leader_that_returns_inside_the_grace_period_resumes_and_keeps_its_board() {
-    // Given a leader that saved, then dropped.
+    // Given a leader that saved, then dropped — while a follower stayed on the board, which
+    // is whose sake the seat is held for.
     let live = live();
     let (leader, _) = Page::open(&live).await;
+    let (_witness, _) = Page::open(&live).await;
     let token = leader.token().to_owned();
     save(&live, Some(&token), SAVED).await;
     drop(leader);
@@ -489,15 +494,17 @@ async fn a_follower_claiming_inside_the_grace_period_takes_the_seat() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_follower_that_reconnects_while_the_leader_is_away_stays_a_follower() {
-    // Given a leader and a follower; the leader goes away, and so does the follower.
+    // Given a leader and a follower; the leader goes away — its seat held — and a second
+    // follower stays, so the board is not empty and nothing is forgotten.
     let live = live();
     let (leader, _) = Page::open(&live).await;
+    let (witness, _) = Page::open(&live).await;
     let (follower, _) = Page::open(&live).await;
     let token = follower.token().to_owned();
     drop(follower);
     drop(leader);
 
-    // When the follower comes back. The seat is vacant and it is the only page.
+    // When the follower comes back. The leader's seat is still held.
     let (follower, hello) = Page::connect(&live, &token).await;
 
     // Then it is a follower still: reconnecting is not a claim.
@@ -505,14 +512,17 @@ async fn a_follower_that_reconnects_while_the_leader_is_away_stays_a_follower() 
     let (status, _) = save(&live, Some(follower.token()), SAVED).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(on_disk(&live), None);
+    drop(witness);
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn a_follower_that_reconnects_and_wants_to_lead_must_claim() {
-    // Given a leader and a follower; the leader goes away, and so does the follower.
+    // Given a leader and two followers; the leader goes away, and so does one follower, while
+    // the other stays — so the board is not empty and the departed are remembered.
     let live = live();
     let (leader, _) = Page::open(&live).await;
+    let (witness, _) = Page::open(&live).await;
     let (follower, _) = Page::open(&live).await;
     let token = follower.token().to_owned();
     drop(follower);
@@ -527,6 +537,7 @@ async fn a_follower_that_reconnects_and_wants_to_lead_must_claim() {
     assert_eq!(at(&follower.recv_json().await, &["role"]), "leader");
     let (status, _) = save(&live, Some(&token), SAVED).await;
     assert_eq!(status, StatusCode::OK);
+    drop(witness);
 }
 
 // ---------------------------------------------------------------- liveness
@@ -621,6 +632,70 @@ async fn a_claimed_seat_keeps_being_claimed_while_its_holder_drops_and_returns()
 
     // Then the seat is still claimed: a drop does not turn a hand into an accident.
     assert_eq!(at(&hello, &["claimed"]), true);
+}
+
+// ---------------------------------------------------------------- the last page leaving
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_page_opening_after_the_last_one_left_is_the_leader() {
+    // Given a leader that closed — a device reloading its one tab — moments ago.
+    let live = live();
+    let (leader, _) = Page::open(&live).await;
+    drop(leader);
+
+    // When a page opens.
+    let (page, hello) = Page::open(&live).await;
+
+    // Then it is the leader, with no click: nobody is on the board to hold the seat for.
+    assert_eq!(at(&hello, &["role"]), "leader");
+    let (status, _) = save(&live, Some(page.token()), SAVED).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(on_disk(&live).as_deref(), Some(SAVED));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_leader_returning_after_the_last_page_left_is_not_recognised() {
+    // Given a leader that saved, and was then the last page to leave.
+    let live = live();
+    let (leader, _) = Page::open(&live).await;
+    let token = leader.token().to_owned();
+    save(&live, Some(&token), SAVED).await;
+    drop(leader);
+
+    // When it comes back — inside what would have been its grace period.
+    let (leader, hello) = Page::connect(&live, &token).await;
+
+    // Then nothing is remembered: it is a NEW page, named leader because nobody else is
+    // there, and told so — so it takes the board from disk rather than trusting its own.
+    assert_eq!(at(&hello, &["role"]), "leader");
+    assert_eq!(at(&hello, &["fresh"]), true);
+    assert_eq!(at(&hello, &["claimed"]), false);
+    let (status, _) = save(&live, Some(leader.token()), OTHER).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_follower_returning_after_the_last_page_left_is_a_new_page_and_leads() {
+    // Given a leader and a follower, and the follower is the last to leave.
+    let live = live();
+    let (leader, _) = Page::open(&live).await;
+    let (follower, _) = Page::open(&live).await;
+    let token = follower.token().to_owned();
+    drop(leader);
+    drop(follower);
+
+    // When the old follower comes back.
+    let (follower, hello) = Page::connect(&live, &token).await;
+
+    // Then the server knows it not: it is the first page of a new board, and is named leader.
+    // (The PAGE still knows it was a follower, and refuses — see the session's tests. The
+    // server's half is only that it remembers nothing across an empty board.)
+    assert_eq!(at(&hello, &["role"]), "leader");
+    let (status, _) = save(&live, Some(follower.token()), SAVED).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 // ---------------------------------------------------------------- releasing

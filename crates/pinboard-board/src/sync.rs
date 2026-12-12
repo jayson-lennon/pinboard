@@ -314,7 +314,8 @@ impl Sync {
         };
         known.out = None;
         known.gone = Some(std::time::Instant::now());
-        if pages.leader.as_deref() == Some(token) {
+        let leader_left = pages.leader.as_deref() == Some(token);
+        if leader_left {
             pages.vacated = Some(std::time::Instant::now());
             tracing::debug!(token, "the leader left; its seat is held");
             // Tell every remaining page there is no leader to follow, so no follower believes
@@ -327,6 +328,19 @@ impl Sync {
             }
         } else {
             tracing::debug!(token, "a follower left");
+        }
+        // The grace period protects a leader that is coming back while OTHER pages are on the
+        // board: they must not be promoted into the gap, and it must resume. With this page
+        // gone there is nobody left to protect, and a held seat would only do harm — the next
+        // page to open the board would be named a follower of nobody, unable to edit, for the
+        // whole grace period. A device that reloads its one tab is exactly that page. So when
+        // the last socket closes the slate is wiped: no seat, no roles, nothing remembered.
+        if pages.known.values().all(|known| known.out.is_none()) {
+            pages.known.clear();
+            pages.leader = None;
+            pages.vacated = None;
+            pages.claimed = false;
+            tracing::debug!("the last page left; nothing is remembered");
         }
     }
 
