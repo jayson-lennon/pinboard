@@ -2,7 +2,7 @@
 
 
 /* ---------- the trail layer ----------
-   Top-most: above items (#item-layer z 1), strokes (#draw-layer z 5), chrome (z 20–21) and
+   Top-most: above every board layer (items and strokes alike), chrome (z 20–21) and
    toasts (z 30), so the laser can point AT the rail or the toolbar. Never a click target:
    pointer-events is none, and the slice only ever observes pointer events, never claims them. */
 #laser-layer {

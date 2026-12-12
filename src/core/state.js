@@ -34,8 +34,8 @@
 //         see normalizeHighlight(). Page-space, so they survive item resize/move/rotation. }
 // Every item and every stroke is on exactly one of a tab's two LAYERS: the canvas or the
 // speaker notes layer. The canvas is the default and is written nowhere; an item or stroke on
-// the speaker notes layer carries `notes: true` (optional, written only when set — see
-// isNotes / withNotes below). Nothing moves between the layers after it is created.
+// speaker notes layer carries `notes: true` (optional, written only when set — see
+// layers.js). Nothing moves between the layers after it is created.
 // Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [x0,y0,x1,y1,...], notes? }
 //   points is a flat array (Konva's native form). line/arrow/rect/ellipse use exactly
 //   two points: start corner, end corner.
@@ -55,6 +55,7 @@ export const SCHEMA_VERSION = 3;
 // cycle through this module. Re-exported here for the callers that already import them from state.
 export { resetIds, uid } from './ids.js';
 import { uid } from './ids.js';
+import { layerOf, onLayer } from './layers.js';
 // Every item type, from the registry — this module never names one. The registry's modules
 // are pure at import (their mount is the only DOM-touching export), so state stays importable
 // in Node. core imports items/ for this list alone; that is the one core→items edge and it is
@@ -118,23 +119,11 @@ function num(v, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// ---------- the speaker notes layer ----------
-// Every item and every stroke is on exactly one of a tab's two layers: the canvas or the
-// speaker notes layer. The canvas is the default and is stored as the ABSENCE of the field,
-// so a board with nothing on the notes layer is saved byte for byte as it was before the
-// layer existed. Read strictly — only the boolean true counts — so junk in a hand-edited
-// board (a string, a 1) loads on the canvas rather than hiding content a recording needs.
-
-// Is this item or stroke on the speaker notes layer?
-export function isNotes(x) { return x?.notes === true; }
-
-// `record` placed on the speaker notes layer: the same object with `notes: true`, or the
-// object itself when it already carries the flag. The one way anything is PUT on the layer —
-// at creation, by whichever route created it; nothing moves between layers afterwards.
-export function withNotes(record) {
-  if (!record || record.notes === true) return record;
-  return { ...record, notes: true };
-}
+// ---------- the layers ----------
+// Which layer a record is on is the vocabulary's (layers.js): layerOf reads it, onLayer
+// writes it, and the canvas is the absence of the marker. They are re-exported here for the
+// callers that already reach for the model module.
+export { layerOf, onLayer };
 
 // Highlights belong to PDF items only. A highlight is a pdf.js highlight ANNOTATION in the
 // viewer's own serialised shape (HighlightEditor.serialize()): page-space `quadPoints`
@@ -310,7 +299,7 @@ export function normalize(raw) {
       // layer: a connection belongs to one board layer alone, so one that straddles is dropped.
       const byId = new Map(items.map((i) => [i.id, i]));
       const connections = Array.isArray(t?.connections)
-        ? t.connections.map(normalizeConnection).filter((c) => c && byId.has(c.from) && byId.has(c.to) && isNotes(byId.get(c.from)) === isNotes(byId.get(c.to)))
+        ? t.connections.map(normalizeConnection).filter((c) => c && byId.has(c.from) && byId.has(c.to) && layerOf(byId.get(c.from)) === layerOf(byId.get(c.to)))
         : [];
       return {
         id: (t && typeof t.id === 'string' && t.id) || uid('tab'),

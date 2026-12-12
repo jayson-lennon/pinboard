@@ -2,7 +2,8 @@
 // to the DOM — they take the store (and the board's selection) and return what happened;
 // the board re-renders from the store afterwards. Each op records one history entry
 // ({ label, undo(), redo() } closures over the model — never DOM).
-import { uid, isNotes } from '../core/state.js';
+import { uid } from '../core/state.js';
+import { layerOf } from '../core/layers.js';
 import { detachItems, reattach } from '../core/links.js';
 import { freshCopy } from '../items/index.js';
 
@@ -91,9 +92,9 @@ export function reorder(store, ids, dir) {
     // that decides what covers what there — swapping with an item on the other layer would
     // move nothing the user can change — and would still push a history entry for a dead
     // keypress. Paint order is therefore an order within a layer, never across both.
-    const layer = isNotes(items[i]);
+    const layer = layerOf(items[i]);
     let j = i + step;
-    while (j >= 0 && j < items.length && isNotes(items[j]) !== layer) j += step;
+    while (j >= 0 && j < items.length && layerOf(items[j]) !== layer) j += step;
     if (i < 0 || j < 0 || j >= items.length) continue;
     if (selected.has(items[j].id)) continue;
     // Lift the item out and set it down at the partner's index. One formula for both

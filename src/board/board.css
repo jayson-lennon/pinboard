@@ -1,4 +1,4 @@
-/* // The board slice: the board surface, the grid canvas, the item layer, items (every type), the shield, selection handles. */
+/* // The board slice: the board surface, the grid canvas, the item wrappers, items (every type), the shield, selection handles. */
 
 
 /* ---------- board ---------- */
@@ -63,70 +63,37 @@
 }
 
 
-/* ---------- board: item layer + items ---------- */
+/* ---------- board: the surface, and items ---------- */
 #board { touch-action: none; }
 
 #board.dragging { cursor: grabbing; }
 
 
-#item-layer {
-  position: absolute;
-  left: 0; top: 0;
-  width: 0; height: 0;
-  transform-origin: 0 0;
-  z-index: 1;
-}
+/* ---------- the layers' items ----------
+   Every tab has two layers (core/layers.js) and each item is on exactly one. Each layer's
+   items band holds its own layer's wrappers, and the wrappers are this slice's exactly as
+   they always were — the board creates, places and removes them. (The BAND is the layer
+   stack's; see base.css for the structure of a sheet.)
 
-/* ---------- the two layers ----------
-   Every tab has two layers, the canvas and the speaker notes layer, and each item is on
-   exactly one. Which one is showing is one data-layer attribute on each item layer, written
-   by the board (setLayer): "canvas", "notes", or "hidden" for the one that is not showing.
+   A layer that is not showing is still PAINTED beneath the one that is: it is the ghost an
+   overlay is read against. It takes no input — the board makes the sheet inert, which no
+   descendant can opt out of, whatever a view sets on its own content and whatever runs inside
+   an iframe. What inert does NOT do is hide anything, and a non-showing layer's items must
+   not show their CHROME over the layer on top. The selection outline, the handles and the
+   INTERACT outline are class-driven, and a layer's release already drops those classes — but
+   the chip and the command bar are also shown by conditions that outlive a layer change (a
+   pin, a capture in flight), and an outline is one stale class away from painting over a
+   note. So the chrome is taken out of paint here, whatever class the wrapper holds: the
+   outline on the content, the handles, the filename chip and the command bar. A capture's
+   spinner is the one thing this hides that is a status rather than a control — a layer
+   nobody is working on is not where anyone is watching for it, and it is back the moment the
+   layer shows. */
+.board-layer[data-showing="false"] > .layer-items > .item > .item-content { outline: none; }
 
-   All the rules here are the board's, because what they style is the board's own .item
-   wrappers — the notes item layer is the notes slice's ELEMENT, but the wrappers inside it are
-   the board's exactly as the canvas's are (the board creates, places and removes them).
-
-   A HIDDEN layer is still PAINTED. The speaker notes layer is an overlay: while it is showing
-   the canvas stays on screen beneath its tint, because a presenter reads a note against the
-   slide it belongs to. (The reverse, the canvas showing over hidden notes, is the same rule
-   and simply keeps a board's notes from flashing off and on as the layer toggles.)
-
-   What a hidden layer loses is every route IN, and that is `inert` on the item layer itself,
-   set by the board (syncLayerChrome) — not a property here. pointer-events cannot do it: it
-   is inherited but a view may set it back to auto on its own content (an interacted item's
-   shield drops exactly that way), and content inside an iframe was never this document's to
-   reach. `inert` covers all of it at once — pointer hit-testing, focus, and the frame —
-   whatever a descendant says. So while one layer shows, nothing on the other can be clicked,
-   Alt-hovered, marqueeed, dragged or focused.
-
-   What `inert` does NOT do is hide anything, and a hidden layer's items must not show their
-   CHROME over the layer on top. The selection outline, the handles and the INTERACT outline
-   are class-driven and the board already drops those classes at the toggle (setLayer clears
-   the selection's hidden-layer members and ends every interact) — but the chip and the
-   command bar are also shown by conditions that outlive a toggle (a pin, a capture in
-   flight), and an outline is one stale class away from painting over a note. So the chrome
-   is taken out of paint here, whatever class the wrapper holds: the outline on the content,
-   the handles, the filename chip and the command bar. A capture's spinner is the one thing
-   this hides that is a status rather than a control — a hidden layer is not where anyone is
-   watching for it, and it is back the moment the layer is. */
-#item-layer[data-layer="hidden"] > .item > .item-content,
-#notes-item-layer[data-layer="hidden"] > .item > .item-content { outline: none; }
-
-#item-layer[data-layer="hidden"] > .item .item-handles,
-#item-layer[data-layer="hidden"] > .item .item-filename,
-#item-layer[data-layer="hidden"] > .item .item-control-bar,
-#notes-item-layer[data-layer="hidden"] > .item .item-handles,
-#notes-item-layer[data-layer="hidden"] > .item .item-filename,
-#notes-item-layer[data-layer="hidden"] > .item .item-control-bar {
+.board-layer[data-showing="false"] > .layer-items > .item .item-handles,
+.board-layer[data-showing="false"] > .layer-items > .item .item-filename,
+.board-layer[data-showing="false"] > .layer-items > .item .item-control-bar {
   display: none;
-}
-
-/* And the notes wrappers take the pointer back: they sit inside the notes overlay, which is
-   pointer-events:none so that the board beneath it stays reachable (see the notes slice's
-   stylesheet). pointer-events is inherited, so without this a notes item could be seen but
-   never pressed. */
-#notes-item-layer > .item {
-  pointer-events: auto;
 }
 
 .item {
@@ -592,8 +559,8 @@ label.item-ctl:has(.item-ctl-box:disabled) { color: var(--fg-dim); cursor: defau
 @media (prefers-reduced-motion: reduce) { .item-ctl-capture { animation-duration: 2s; } }
 
 /* The marquee: the rectangle a Shift+drag sweeps across empty board to select the items it
-   reaches. Inside #item-layer, so x/y/width/height are board units and the camera transform
-   carries it; the board sets those inline on every move and lifts it above every wrapper.
+   reaches. Inside the showing layer's items band, so x/y/width/height are board units and
+   the camera transform carries it; the board sets those inline on every move and lifts it above every wrapper.
    A translucent accent fill inside a solid accent border, so the items it is selecting stay
    legible through it. It never takes the pointer — the drag that draws it belongs to the
    board — and it exists only while the button is held. */
@@ -619,11 +586,12 @@ label.item-ctl:has(.item-ctl-box:disabled) { color: var(--fg-dim); cursor: defau
 
 .item.selected.interact > .item-content { outline-color: var(--amber); }
 
-/* Spotlight: while #item-layer carries .spotlight, every item that is not selected is
-   dimmed to a quarter. Opacity on the WRAPPER is the only dim that reaches inside an
+/* Spotlight: while an items band carries .spotlight, every item in it that is not selected
+   is dimmed to a quarter. Opacity on the WRAPPER is the only dim that reaches inside an
    iframe (PDF, HTML, text, markdown are opaque boxes). The selected item's shield and
-   handles live inside its own wrapper and are not affected. */
-#item-layer.spotlight .item:not(.selected) { opacity: 0.25; transition: opacity 160ms ease; }
+   handles live inside its own wrapper and are not affected. The board sets the class on
+   every layer's band together, so the rule is keyed on the band, whichever layer it is. */
+.layer-items.spotlight .item:not(.selected) { opacity: 0.25; transition: opacity 160ms ease; }
 
 .item-handles {
   position: absolute; inset: 0; pointer-events: none;

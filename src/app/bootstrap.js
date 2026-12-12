@@ -90,18 +90,20 @@ export async function activateAll(host) {
     },
   });
 
-  // 3c. The speaker notes layer: the overlay, the notes item layer, and the board-wide flag
-  //     for which layer is showing. BEFORE the board, by construction: the board's constructor
-  //     reads the notes item layer element out of the document, so it must already exist. The
-  //     flag is published through host.setLayer, and the board subscribes with host.onLayer,
-  //     which replays the current value to a late subscriber — so the board still learns it
-  //     even though the flag's first publish happened here, before the board existed.
-  const notesHandle = notes.activate(host);
 
-  // 4. The board publishes the camera, 'interacted' and 'add' cells that draw and import
-  //    read. It subscribes to onMode/onTheme/onLayer, which only fire later or replay, so it
-  //    is safe here.
+  // 4. The board publishes the camera, 'interacted' and 'add' cells that draw, connections
+  //    and import read, and the 'layers' cell: the stack of board layers. Every layer's
+  //    element is built inside the board's own event surface, from its layer value, before
+  //    any content slice activates — so draw, connections and notes each find their mounts
+  //    and the one showing fact waiting. It subscribes to onMode/onTheme, which only fire
+  //    later or replay, so it is safe here.
   const boardHandle = board.activate(host);
+
+  // 4b. The speaker notes layer's toggle. AFTER the board, by construction: the notes slice
+  //     reads the board's 'layers' cell at construction and flips the top layer's showing
+  //     through it. It builds no element of its own — a layer's element is the stack's — so
+  //     nothing of this slice needs to exist before the board's first render.
+  const notesHandle = notes.activate(host);
 
   // 5. Draw reads the camera cell at construction (applyCamera) and registers its toolbar
   //    slot. It owns setTool and calls host.setMode — the board's onMode listener is

@@ -1,30 +1,22 @@
 /* // The draw slice: the Konva stage, the colour swatches and stroke widths. */
 
 
-/* ---------- drawing layers (Konva) ----------
-   One stage per content layer, each holding its own strokes only: #draw-layer is the canvas's,
-   #draw-layer-notes the speaker notes layer's. Both are top-level, never CSS-transformed (the
-   camera is applied to the Konva layer inside each), and both take the pointer only while a
-   drawing tool is active (index.js toggles it).
+/* ---------- the strokes bands (Konva) ----------
+   One stage per board layer, each in its own layer's strokes band and holding that layer's
+   strokes only: #draw-layer is the canvas's, #draw-layer-notes the speaker notes layer's.
+   The bands are the layer stack's (base.css, .layer-strokes); this slice puts a Konva stage
+   into each. A stage is never CSS-transformed (the camera is applied to the Konva layer
+   inside it), which is what the band's plain full-size box is for.
 
-   The canvas's sits above items (#item-layer z 1) and below chrome (z 20+). It is NOT moved
-   or hidden when the speaker notes layer comes on: it stays painted underneath the notes
-   overlay (z 18, translucent), so the canvas's ink stays on screen tinted by it, exactly as
-   the canvas's items do.
-
-   The notes strokes' stage is in the overlay's own band: above the overlay, so notes ink is
-   at full colour over the tint, and below the rail (z 20) and the toolbar (z 21). It is
-   hidden while the speaker notes layer is off (index.js sets `hidden`), so it paints nothing
-   the recording could see. */
+   Inside a sheet the strokes band is above the connections and the items, so ink paints over
+   both; a sheet is a stacking context, so the same band is above them on every layer. The
+   stage takes the pointer only while a drawing tool is active AND its layer is the one
+   showing (index.js): a layer beneath the showing one is on screen, and its stage must not
+   be an invisible sheet taking every press. */
 #draw-layer,
 #draw-layer-notes {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
   pointer-events: none;
 }
-
-#draw-layer-notes { z-index: 19; }
 
 #draw-layer .konvajs-content,
 #draw-layer-notes .konvajs-content { position: absolute; }

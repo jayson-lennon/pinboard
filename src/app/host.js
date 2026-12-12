@@ -14,8 +14,9 @@
 //   setMode(mode, tool) / onMode(fn)       BOARD | INTERACT | DRAW, with the active tool
 //   setSpotlight(on) / onSpotlight(fn)     the board dims all but the selected item; the draw
 //                                          slice dims its stroke layer to match (screen state)
-//   setLayer(notes) / onLayer(fn)          which layer is showing: false is the canvas, true
-//                                          the speaker notes layer (screen state, never saved)
+//   (the layers)                            the board registers a 'layers' cell: the stack of
+//                                          board layers' read face. A content slice paints into
+//                                          a layer's mount; the notes slice toggles the top one
 //   setLeader(isLeader) / onLeader(fn)     whether this page is the leader: the one page whose
 //                                          edits and saves count (published by the sync slice;
 //                                          replayed to a late subscriber)
@@ -38,8 +39,6 @@ export class Host {
     this._modeListeners = new Set();
     this._spotlightListeners = new Set();
     this._spotlight = false;     // screen state: true while the board dims all but the selection
-    this._layerListeners = new Set();
-    this._layer = false;         // screen state: true while the speaker notes layer is showing
     this._leaderListeners = new Set();
     this._roleKnown = false;
     this._roleKnownListeners = new Set();
@@ -116,27 +115,11 @@ export class Host {
     return () => this._spotlightListeners.delete(fn);
   }
 
-  // ---------- the showing layer (published by the notes slice; the board, draw and connections follow) ----------
-  // Which of a tab's two layers is showing: false is the canvas, true the speaker notes
-  // layer. Like the spotlight it is screen state and is never emitted on the store — a toggle
-  // marks nothing dirty, schedules no save and pushes no history entry — and the latest value
-  // is replayed to a late subscriber, so a slice that activates after the flag first moves
-  // still starts consistent with it.
-  setLayer(notes) {
-    this._layer = !!notes;
-    for (const fn of this._layerListeners) fn(this._layer);
-  }
-  onLayer(fn) {
-    this._layerListeners.add(fn);
-    fn(this._layer);
-    return () => this._layerListeners.delete(fn);
-  }
-
   // ---------- leadership (published by the sync slice; read by any) ----------
   // Whether this page is the leader. It is NOT screen state like the spotlight: it decides
   // whether an edit may happen at all, so persistence, the key dispatcher and every input
   // surface read it. The latest value is remembered and replayed to a late subscriber, as
-  // onTheme and onLayer are, so a slice that subscribes after the socket answered still
+  // onTheme is, so a slice that subscribes after the socket answered still
   // starts in the right role.
   setLeader(isLeader) {
     this._leader = !!isLeader;
