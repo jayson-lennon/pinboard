@@ -64,3 +64,48 @@ test('each consumer waiting on a cell is called exactly once', () => {
   host.registerCell('other', () => {});
   assert.deepEqual({ a, b }, { a: 1, b: 1 });
 });
+
+test('a page is the leader until the sync slice says it is not', () => {
+  // Given a host nobody has told a role
+  const host = new Host(store);
+
+  // When its leadership is read
+  // Then it is the leader — a page alone on a board must behave as an editor from the first paint
+  assert.equal(host.leader, true);
+});
+
+test('leadership is published to every subscriber and replayed to a late one', () => {
+  // Given a host with one subscriber, which the replay has already called once
+  const host = new Host(store);
+  const heard = [];
+  host.onLeader((isLeader) => heard.push(isLeader));
+
+  // When the page is made a follower
+  host.setLeader(false);
+
+  // Then the subscriber heard the change, after the replay
+  assert.deepEqual(heard, [true, false]);
+  // And a late subscriber is told the current value at once
+  const late = [];
+  host.onLeader((isLeader) => late.push(isLeader));
+  assert.deepEqual(late, [false]);
+  assert.equal(host.leader, false);
+});
+
+test('the server being gone releases the role hold without re-publishing the role', () => {
+  // Given a host whose role the server has not named, with a listener on each.
+  const host = new Host(store);
+  let known = 0;
+  let roles = 0;
+  host.onRoleKnown(() => { known += 1; });
+  host.onLeader(() => { roles += 1; });
+  const rolesAfterSubscribe = roles;
+
+  // When the heartbeat reports the server gone.
+  host.setServerGone();
+
+  // Then the hold is released, and the role was not announced again.
+  assert.equal(host.roleKnown, true);
+  assert.equal(known, 1);
+  assert.equal(roles, rolesAfterSubscribe);
+});

@@ -205,12 +205,14 @@ pub async fn extract(project: &Project, pin_path: &str, tool_path: Option<&OsStr
         ffmpeg = %ffmpeg.display(),
         "extracting the first subtitle track",
     );
-    if !run_ffmpeg(&ffmpeg, &file, &output).await {
+    if !run_ffmpeg(&ffmpeg, &file, &output).await && !non_empty(&output).await {
         return SubsStatus::None;
     }
-    // The file on disk decides, never the exit status: `-n` makes `ffmpeg` exit 0 when
-    // the output already exists and write nothing, and the sidecar a user copied in
-    // while this ran is exactly the file that must not be replaced.
+    // The file on disk decides, never the exit status: `-n` refuses to overwrite an output
+    // that already exists and writes nothing, and the sidecar a user copied in while this
+    // ran is exactly the file that must not be replaced. Which exit code that refusal
+    // leaves behind is the tool's business, not this function's — it has been 0 and it is
+    // 239 on ffmpeg 9 — so a failed run with a file on disk is still a file on disk.
     if non_empty(&output).await {
         tracing::info!(pin = pin_path, "subtitle track extracted");
         SubsStatus::Done(srt_path(pin_path))
@@ -723,10 +725,13 @@ mod tests {
 
     /// A fake `ffmpeg` that records its run and then blocks until a `go` file appears beside
     /// it, so an extraction stays in flight for as long as a test needs. It honours `-n` the
-    /// way the real tool does: when the output is already there it exits 0 and writes nothing.
-    /// (That the REAL tool does this is proved by the real-extraction test, not here.)
+    /// way the real tool does: when the output is already there it refuses, exits non-zero,
+    /// and writes nothing. The exit code is deliberately not 0 — the real tool's has been 0
+    /// and is 239, and a fake that exits 0 would leave this suite blind to the status being
+    /// read from that code instead of from the file. (What the REAL tool does is proved by
+    /// the real-extraction test, not here.)
     fn blocking_ffmpeg() -> &'static str {
-        "echo run >> \"$(dirname \"$0\")/ffmpeg-ran\"\nwhile [ ! -f \"$(dirname \"$0\")/go\" ]; do sleep 0.02; done\nfor last; do :; done\nif [ -f \"$last\" ]; then exit 0; fi\nprintf 'late' > \"$last\"\n"
+        "echo run >> \"$(dirname \"$0\")/ffmpeg-ran\"\nwhile [ ! -f \"$(dirname \"$0\")/go\" ]; do sleep 0.02; done\nfor last; do :; done\nif [ -f \"$last\" ]; then echo 'exists' >&2; exit 239; fi\nprintf 'late' > \"$last\"\n"
     }
 
     #[rstest]
@@ -897,8 +902,8 @@ mod tests {
         let status = extract(&project_at(dir.path()), "pins/clip.mp4", None).await;
 
         // Then it is done — a sidecar is on disk either way — and the file is exactly the
-        // user's: the real `-n` refuses to overwrite and exits 0, so the status comes from
-        // the file, never from the exit code.
+        // user's: the real `-n` refuses to overwrite and exits non-zero (239 on ffmpeg 9),
+        // so the status comes from the file, never from the exit code.
         assert_eq!(status, SubsStatus::Done("pins/clip.mp4.srt".into()));
         assert_eq!(
             std::fs::read(dir.path().join("pins/clip.mp4.srt")).expect("sidecar"),

@@ -72,3 +72,10 @@ test('the mouse gestures line names pan, zoom, interact, the Alt hold and Shift-
   // Then it mentions each gesture the README sentence documents
   for (const word of ['pan', 'zoom', 'double-click', 'Alt', 'Shift-click']) assert.ok(MOUSE_GESTURES.includes(word), `footer lacks "${word}"`);
 });
+
+test('the mouse gestures line says how a follower takes leadership', () => {
+  // Given the footer text
+  // When it is read
+  // Then it names the role control and what a click on a follower does
+  for (const word of ['Leader | Follower', 'take leadership']) assert.ok(MOUSE_GESTURES.includes(word), `footer lacks "${word}"`);
+});

@@ -412,7 +412,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) Every tab has two layers, the canvas and the speaker notes layer, and every item and stroke is on exactly one. BECAUSE: a presenter needs remarks in board space that never reach the recorded frame.
 - (ui) An item or stroke on the speaker notes layer carries a saved field saying so, written only when set. BECAUSE: a board with nothing on that layer must stay byte-identical to one saved before it existed.
 - (keys) `n` toggles the speaker notes layer, and new tab has no key. BECAUSE: the user wants one key for the presenter aid, and the rail's button and PageDown already make a tab.
-- (ui) The speaker notes layer's on/off state is never saved and starts off at every load. BECAUSE: a recording must never open with speaker notes on screen.
+- (ui) The speaker notes layer's on/off state is never saved, starts off at every load, and is each page's own. BECAUSE: a recording must never open with speaker notes on, and a follower keeps its own layer choice.
 - (ui) While the speaker notes layer is on, all input goes to it and none to the canvas. BECAUSE: a note-layer gesture must never erase or move canvas content.
 - (ui) Whatever is created while the speaker notes layer is on is created on it. BECAUSE: one rule covers every creation route with no per-type cases.
 - (ui) Nothing moves between layers after it is created. BECAUSE: the user chose no move control.
@@ -420,3 +420,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The speaker notes layer has a translucent light orange overlay. BECAUSE: the presenter must see at a glance that the layer is on.
 - (keys) The old `note` item type was renamed to `label` with no alias. BECAUSE: the user chose a clean break over a migration.
 - (arch) The stored `note` type id is no longer recognised, so an old board loads without its old text boxes. BECAUSE: there is no alias, by the user's decision.
+- (sync) A page with no leader is the leader; any other page is a follower. BECAUSE: one device must work with no click, and a board needs exactly one writer.
+- (sync) Only a follower can take leadership, by the role control. BECAUSE: a leader's click has nothing to take, so it changes nothing.
+- (sync) A follower never saves and never edits the board. BECAUSE: the notes device exists to read, so nothing it does may reach `board.json`.
+- (sync) Every change the leader saves appears on each follower without a reload. BECAUSE: the presenter's notes must match what is on screen.
+- (sync) A follower shows the leader's active tab and camera. BECAUSE: notes are placed in board space, so they are read only from the leader's framing.
+- (sync) Which layer is showing is decided per page. BECAUSE: a follower stays in the notes layer while the leader presents the canvas.

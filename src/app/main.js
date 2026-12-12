@@ -82,6 +82,20 @@ async function main() {
       if (binding?.run) binding.run(e);
       return;
     }
+    // A follower owns none of the board's keys: its board is the leader's, and undo, a tool,
+    // a nudge or a new tab would change a board it does not command. ONE binding is still
+    // live — the speaker notes toggle, which is the reason a follower exists and touches no
+    // model — so the gate reads the binding, not the key: it is the notes slice's or nothing.
+    // The event is stopped either way, so neither a slice nor the browser acts on it.
+    if (!host.leader) {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = eventToKey(e);
+      if (!key) return;
+      const binding = lookup(host.bindings(), key, 'always');
+      if (binding?.slice === 'notes') binding.run(e);
+      return;
+    }
     // A key addressed to a text field is the field's — an interacted item's (a label's
     // textarea), or any other input the user is typing in (the tab-rename field). The DOM
     // target decides, before any binding is consulted: this listener is in the capture

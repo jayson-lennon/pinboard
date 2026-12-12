@@ -16,6 +16,9 @@
 //                                          slice dims its stroke layer to match (screen state)
 //   setLayer(notes) / onLayer(fn)          which layer is showing: false is the canvas, true
 //                                          the speaker notes layer (screen state, never saved)
+//   setLeader(isLeader) / onLeader(fn)     whether this page is the leader: the one page whose
+//                                          edits and saves count (published by the sync slice;
+//                                          replayed to a late subscriber)
 //   onTheme(fn)                            the themes slice publishes each theme/mode change:
 //                                          fn(themeId, modeOfTheme, userMode, palettePair)
 //   toast(text)                            a transient message in the shell's toast area
@@ -37,6 +40,14 @@ export class Host {
     this._spotlight = false;     // screen state: true while the board dims all but the selection
     this._layerListeners = new Set();
     this._layer = false;         // screen state: true while the speaker notes layer is showing
+    this._leaderListeners = new Set();
+    this._roleKnown = false;
+    this._roleKnownListeners = new Set();
+    // True until the sync slice says otherwise. A page that is alone on a board is its
+    // leader, and every slice must behave as an editor from the first paint — persistence
+    // saves, the board takes input — so the default is the single-device behaviour. A page
+    // that turns out to be a follower is told within its first moments on the socket.
+    this._leader = true;
     this._themeListeners = new Set();
     this._theme = null;           // the latest published theme facts, replayed to late subscribers
     this._toastFn = null;
@@ -119,6 +130,48 @@ export class Host {
     this._layerListeners.add(fn);
     fn(this._layer);
     return () => this._layerListeners.delete(fn);
+  }
+
+  // ---------- leadership (published by the sync slice; read by any) ----------
+  // Whether this page is the leader. It is NOT screen state like the spotlight: it decides
+  // whether an edit may happen at all, so persistence, the key dispatcher and every input
+  // surface read it. The latest value is remembered and replayed to a late subscriber, as
+  // onTheme and onLayer are, so a slice that subscribes after the socket answered still
+  // starts in the right role.
+  setLeader(isLeader) {
+    this._leader = !!isLeader;
+    for (const fn of this._leaderListeners) fn(this._leader);
+  }
+  get leader() { return this._leader; }
+  // Has the server named this page's role? False until the sync socket's first frame, and
+  // forever true after. Persistence waits on it: a save sent before the role is known names
+  // no page, and the server writes a save from no connected page. A page whose socket never
+  // opens is released by the slice that owns the socket, not by this flag changing.
+  // The server named this page's role. Listeners are not re-run: the role itself is
+  // published through setLeader, and a listener that re-ran here would see a role it has
+  // already been told.
+  setRoleKnown() {
+    this._roleKnown = true;
+    for (const fn of this._roleKnownListeners) fn();
+  }
+  onRoleKnown(fn) {
+    this._roleKnownListeners.add(fn);
+    if (this._roleKnown) fn();
+    return () => this._roleKnownListeners.delete(fn);
+  }
+  get roleKnown() { return this._roleKnown; }
+  // The server is gone, so no hello is coming and no other page can exist: this page is
+  // the only device, and it saves as one. Released by the heartbeat's offline edge — the
+  // one component that knows the server is down — never by a socket closing, which flaps
+  // through every reconnect and would let a save out in the gap before a hello.
+  setServerGone() {
+    this._roleKnown = true;
+    for (const fn of this._roleKnownListeners) fn();
+  }
+  onLeader(fn) {
+    this._leaderListeners.add(fn);
+    fn(this._leader);
+    return () => this._leaderListeners.delete(fn);
   }
 
   // ---------- theme (published by the themes slice; read by any) ----------

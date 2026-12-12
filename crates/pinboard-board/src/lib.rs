@@ -1,4 +1,5 @@
-//! The board slice: `POST /save`, the one writer of `board.json`.
+//! The board slice: `POST /save`, the one writer of `board.json`, and the sync socket that
+//! gives every open page a role and carries the leader's board to the followers.
 //!
 //! A port of `server.py`'s `_save`. The body must parse as JSON — any JSON, the server
 //! does not read it — and is written through a temp file and a rename, so a crash mid-save
@@ -11,9 +12,16 @@
 //! server has moved out from under — a tab left open on one project while another took the
 //! port — cannot write its board over the new project's `board.json`. The check is a string
 //! comparison against the token `Project` computed at startup; no path work happens here.
+//!
+//! Then the page. While a leader is connected, only the leader's save is written: a
+//! follower's is refused with 403 and nothing reaches disk. With no leader connected the
+//! save is written as it always was, so one device with no sync socket — and every script
+//! and test that posts a board — is unaffected. See [`sync`] for the roles.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod sync;
 
 use std::sync::Arc;
 
@@ -27,28 +35,37 @@ use serde::Deserialize;
 use std::io::Write as _;
 use tracing::instrument;
 
+use sync::Sync;
+
 /// The slice's handler state.
 #[derive(Clone)]
 pub struct BoardState {
     project: Arc<Project>,
+    sync: Arc<Sync>,
 }
 
-/// The save URL's query: the folder token the page recorded when it loaded.
+/// The save URL's query: the folder token the page recorded when it loaded, and the page's
+/// own id on the sync socket.
 #[derive(Debug, Deserialize)]
 struct SaveQuery {
     #[serde(default)]
     #[serde(rename = "folder")]
     folder: Option<String>,
+    /// The page's sync id, as its hello named it. Absent for a save from no connected page.
+    #[serde(default)]
+    page: Option<u64>,
 }
 
-/// Mount `POST /save`.
+/// Mount `POST /save` and `GET /sync`.
 pub fn activate(host: &mut SliceHost) {
     let state = BoardState {
         project: Arc::clone(host.project()),
+        sync: Arc::new(Sync::new()),
     };
     host.mount(
         axum::Router::new()
             .route("/save", axum::routing::post(save))
+            .route("/sync", axum::routing::get(sync::sync))
             .with_state(state),
     );
 }
@@ -75,10 +92,26 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
             }),
         );
     }
+    // The role, before the body is read for the same reason: a follower's save is a large
+    // read for nothing. A page the socket does not know (its hello was never answered, or
+    // it went away) is treated as no page at all.
+    let role = q.page.and_then(|page| state.sync.role_of(page));
+    match (role, state.sync.census().1) {
+        // A connected leader exists and this page is not it: refused, and the refusal is
+        // not the folder guard's shape (that one carries `folder` and reloads the page).
+        (Some(sync::Role::Follower), _) | (None, Some(_)) => {
+            tracing::debug!(page = ?q.page, "save from a follower; refused");
+            return json_error(
+                StatusCode::FORBIDDEN,
+                &serde_json::json!({ "error": "a follower cannot save the board" }),
+            );
+        }
+        // The leader, or nobody leading at all: the save is written.
+        _ => {}
+    }
 
-    // Unbounded: the Python read `Content-Length` bytes with no cap, and a board is the
-    // user's to grow; the server is single-user, on loopback unless the user binds an
-    // address themselves. `to_bytes` has no limit-free form, so
+    // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
+    // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
     // `usize::MAX` stands for "no limit"; a transport error mid-body still fails below.
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
@@ -91,13 +124,13 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
         }
     };
     // Any JSON is accepted; the server never reads the board, it only keeps it.
-    if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         tracing::debug!(bytes = bytes.len(), "not JSON; refused");
         return json_error(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "invalid JSON" }),
         );
-    }
+    };
     let project = state.project.clone();
     let size = bytes.len();
     let before = std::time::Instant::now();
@@ -109,6 +142,9 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
                 elapsed_ms = before.elapsed().as_millis() as u64,
                 "board.json written",
             );
+            // The file is the truth, so the board every page is shown is this one only now.
+            state.sync.saved(&parsed);
+            state.sync.announce();
             axum::Json(serde_json::json!({ "ok": true })).into_response()
         }
         Ok(Err(error)) => json_error(
