@@ -12,6 +12,7 @@
 // item was being interacted with. Nothing outside this slice knows a tool name.
 import Konva from 'konva';
 import { uid } from '../core/ids.js';
+import { isNotes, withNotes } from '../core/state.js';
 import { CONFIG } from '../core/keys.js';
 import { TOOLS, constrain, tooSmall, strokeHitSegment, isDrawingTool, modeFor } from './tools.js';
 import { bindBindings } from './keys.js';
@@ -56,6 +57,23 @@ export class DrawLayer {
     // one Konva layer, so the whole layer dims together; no stroke geometry is consulted.
     // Set on the LAYER, never per node: rebuild() recreates every node on each change.
     host.onSpotlight((on) => { this.layer.opacity(on ? 0.25 : 1); this.layer.batchDraw(); });
+
+    // The notes slice publishes which layer is showing. Only that layer's strokes have a
+    // node: the other layer's are not painted, and — because the eraser can only hit what has
+    // a node — cannot be erased. The value is replayed to this late subscriber, and the
+    // rebuild() at the end of this constructor already ran for the canvas (the flag is never
+    // saved, so it is off at boot), so this call is what keeps the two in step.
+    this.notesShowing = false;
+    host.onLayer((notes) => {
+      // A stroke or an eraser sweep in flight belongs to the layer being hidden. End it
+      // first, exactly as a blur does — before the flag moves, so the stroke is committed to
+      // (or the sweep's undo entry is recorded against) the layer it was drawn on, and never
+      // half of one and half of the other.
+      if (this.live) this.cancel();
+      this.endSweep();
+      this.notesShowing = !!notes;
+      this.rebuild();
+    });
 
     // The board is already in the store before any slice activates (main.js loads it first),
     // and nothing emits 'change' after boot — only 'camera' does, which moves the layer but
@@ -108,9 +126,12 @@ export class DrawLayer {
   markWidth(w) { document.querySelectorAll('.width-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.width) === w)); }
 
   // ---------- model → view ----------
+  // The strokes on the layer showing now: a hidden layer's strokes have no node here.
+  shownStrokes() { return this.store.tab.strokes.filter((s) => isNotes(s) === this.notesShowing); }
+
   rebuild() {
     this.layer.destroyChildren();
-    for (const s of this.store.tab.strokes) this.layer.add(nodeFor(s));
+    for (const s of this.shownStrokes()) this.layer.add(nodeFor(s));
     this.applyCamera();
   }
 
@@ -131,7 +152,11 @@ export class DrawLayer {
     const p = this.toBoard(this.stage.getPointerPosition());
     // Shapes (line/arrow/rect/ellipse) hold two points (start, end); seed both with the start.
     const pts = this.tool === 'freehand' ? [p.x, p.y] : [p.x, p.y, p.x, p.y];
-    this.live = { id: uid('st'), tool: this.tool, color: this.color, width: this.width, points: pts };
+    // A stroke drawn while the speaker notes layer is showing is drawn ON it — and one drawn
+    // on the canvas carries no flag at all, so a board with no notes strokes stays byte for
+    // byte what it was.
+    const stroke = { id: uid('st'), tool: this.tool, color: this.color, width: this.width, points: pts };
+    this.live = this.notesShowing ? withNotes(stroke) : stroke;
     this.liveNode = nodeFor(this.live, true);
     this.layer.add(this.liveNode);
   }
@@ -192,11 +217,17 @@ export class DrawLayer {
   // Remove every stroke the sweep segment a→b (board units) touches. Strokes only: items
   // are DOM below the Konva layer and are never consulted. Removed strokes are collected
   // on the sweep so pointer-up can push ONE undo entry for the whole gesture.
+  //
+  // Only the layer showing is erased. Its strokes are the only ones with a node, so the
+  // eraser could not reach the others anyway — but the layer flag is read HERE too, on the
+  // model: a sweep that straddles a toggle (n pressed mid-drag) must not go on eating the
+  // layer that was just hidden. The eraser on the canvas removes no speaker notes stroke.
   eraseSweepSegment(a, b) {
     const strokes = this.store.tab.strokes;
     const tol = 6 / this.camera().scale;
     let removedAny = false;
     for (let i = 0; i < strokes.length; i++) {
+      if (isNotes(strokes[i]) !== this.notesShowing) continue;
       if (!strokeHitSegment(strokes[i], a, b, tol)) continue;
       // The index is recorded against the array as it is NOW, so undo re-inserts ascending.
       this.sweep.removed.push({ stroke: strokes[i], idx: i });

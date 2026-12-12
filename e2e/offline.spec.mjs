@@ -45,13 +45,16 @@ test.describe('server offline', () => {
     await pinboard.openPage();
     await killAndWait(page, pinboard);
 
-    // When every kind of key is pressed in turn — a new tab, help, delete, a note, hide chrome
+    // When every kind of key is pressed in turn — the notes layer, help, delete, a label,
+    // hide chrome
     for (const k of ['n', 'Shift+Slash', 'Delete', 't', 'h']) await page.keyboard.press(k);
 
-    // Then nothing changed: still one tab, no help panel, no note, chrome not hidden
+    // Then nothing changed: still one tab, no help panel, no label, chrome not hidden, and
+    // the notes layer (a screen flag, read through the test hook) is still off
     await expect(page.locator('#rail .tab')).toHaveCount(1);
     await expect(page.locator('.help-panel')).toHaveCount(0);
-    await expect(page.locator('.item-note')).toHaveCount(0);
+    expect(await page.evaluate(() => document.getElementById('app').__pinboard.notes.showing)).toBe(false);
+    await expect(page.locator('.item-label')).toHaveCount(0);
     expect(await page.evaluate(() => document.getElementById('app').dataset.hidden)).toBeUndefined();
   });
 
@@ -84,7 +87,7 @@ test.describe('server offline', () => {
 
     // Then the overlay is gone within one offline interval, and the board is usable again
     await expect(overlay(page)).toHaveCount(0, LIFT);
-    await page.keyboard.press('n');
+    await page.locator('#rail .tab-add').click();
     await expect(page.locator('#rail .tab')).toHaveCount(2);
   });
 
@@ -94,7 +97,7 @@ test.describe('server offline', () => {
     // holds one tab
     pinboard.seedBoard([{ name: 'Tab 1' }]);
     await pinboard.openPage();
-    await page.keyboard.press('n');
+    await page.locator('#rail .tab-add').click();
     await expect(page.locator('#rail .tab')).toHaveCount(2);
     await pinboard.stopServer();
     await expect(overlay(page)).toBeVisible(APPEAR);

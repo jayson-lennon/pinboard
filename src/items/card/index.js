@@ -4,7 +4,7 @@
 // rows at whatever width the user gave it; a corner or edge drag changes the width and the
 // rows re-flow.
 //
-// A text row carries the note's own formatting fields (text, optional colour, size, face,
+// A text row carries the label's own formatting fields (text, optional colour, size, face,
 // bold, italic) and is edited where it sits while the card is interacted. The text-format
 // toolbar (items/text-format.js) formats the row being edited, and every row keeps its own
 // fields, so bolding one row never touches another. An image row is a `pins/` path, copied in
@@ -15,7 +15,7 @@
 // The contract half is pure and safe to import in Node (core/state.js imports every type).
 // `mount` is the only DOM-touching export.
 import { uid } from '../../core/ids.js';
-import { CARD_PLACEHOLDER, DEFAULT_FONT_SIZE, FAMILIES, NOTE_FONTS } from '../text-fonts.js';
+import { CARD_PLACEHOLDER, DEFAULT_FONT_SIZE, FAMILIES, LABEL_FONTS } from '../text-fonts.js';
 import { mountTextToolbar } from '../text-format.js';
 import { isSubmitKey, pinsUrl } from '../common.js';
 
@@ -36,7 +36,7 @@ const num = (v, fallback) => { const n = Number(v); return Number.isFinite(n) ? 
 const isColor = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
 // ---------- rows ----------
-// A text row is the note's record under a row id: the same six fields, with `color` optional —
+// A text row is the label's record under a row id: the same six fields, with `color` optional —
 // absent means "inherit the board's ink", which is what makes a card follow the theme. An
 // image row is an id and a `pins/` path.
 
@@ -47,7 +47,7 @@ export function textRow(over = {}) {
     text: typeof over.text === 'string' ? over.text : '',
     ...(isColor(over.color) ? { color: over.color.toLowerCase() } : {}),
     fontSize: Math.min(MAX_FONT, Math.max(FONT_MIN, num(over.fontSize, DEFAULT_FONT_SIZE))),
-    font: NOTE_FONTS.includes(over.font) ? over.font : 'sans',
+    font: LABEL_FONTS.includes(over.font) ? over.font : 'sans',
     bold: over.bold === true,
     italic: over.italic === true,
   };
@@ -111,9 +111,9 @@ export const controls = Object.freeze([
   { kind: 'action', id: 'add-image', verb: 'addImageRow', glyph: '\u25A3', label: 'Add an image row', title: 'Add image' },
 ]);
 
-// A stored face as a CSS family, falling back to sans. Shared with the note's rule by taking
+// A stored face as a CSS family, falling back to sans. Shared with the label's rule by taking
 // the same table.
-export function fontFamily(face) { return FAMILIES[NOTE_FONTS.includes(face) ? face : 'sans']; }
+export function fontFamily(face) { return FAMILIES[LABEL_FONTS.includes(face) ? face : 'sans']; }
 
 export function mount(item, ctx = {}) {
   const store = ctx.board?.store;
@@ -237,7 +237,7 @@ export function mount(item, ctx = {}) {
       autoSize(ta);
       reportFit();
     });
-    // Escape leaves editing and the card's INTERACT, exactly as a note's does, and so does
+    // Escape leaves editing and the card's INTERACT, exactly as a label's does, and so does
     // Ctrl+Enter, the deliberate finish. Stopping either here keeps it from the app's
     // bindings, which never see keys typed in a field.
     ta.addEventListener('keydown', (e) => {
@@ -500,7 +500,7 @@ export function mount(item, ctx = {}) {
       interacting = !!on;
       if (on) {
         // Creation hands the card { selectAll: true }: the first text row opens and its text
-        // is selected, so the user types straight over the placeholder, as a new note does.
+        // is selected, so the user types straight over the placeholder, as a new label does.
         if (opts?.selectAll) {
           const row = activeRow() ?? textRows()[0];
           if (row) { openAfterRender = row.id; render(); }

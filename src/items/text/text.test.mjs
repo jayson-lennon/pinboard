@@ -47,7 +47,7 @@ test('the text type lists exactly 40 extensions', () => {
 
 test('mime never claims a file, not even one reported as text/plain', () => {
   // Given a file the browser reports as text/plain — which could be anything.
-  const file = F('notes', 'text/plain');
+  const file = F('labels', 'text/plain');
 
   // When asking the text contract's mime rule.
   const claimed = text.mime(file);

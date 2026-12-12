@@ -14,7 +14,7 @@ export function cascade(n) {
 }
 
 // The five transform fields a move/resize/rotate can change. History entries store these.
-// `extraKeys` adds model fields a view's grip drag also changes (a note's fontSize), so the
+// `extraKeys` adds model fields a view's grip drag also changes (a label's fontSize), so the
 // drag's undo restores them together with the geometry.
 export function snapshot(item, extraKeys = []) {
   const s = { x: item.x, y: item.y, w: item.w, h: item.h, rotation: item.rotation };
@@ -63,7 +63,7 @@ export function resize(start, handle, dx, dy, aspect, mode = 'proportional') {
 //     (the item may be rotated), not the board's.
 //  2. The wrapper's CSS transform is `translate(x, y) rotate(deg)` with transform-origin at
 //     the CENTRE, so growing `w` with `x, y` held fixed slides the whole box: the centre moves
-//     by dw/2 along the rotated x-axis and the left edge goes with it (38 px for a 45° note
+//     by dw/2 along the rotated x-axis and the left edge goes with it (38 px for a 45° label
 //     widened by 100 px). So `x, y` are SOLVED from the left edge's midpoint, which stays put:
 //        L = (x + w/2, y + h/2) + R(θ)·(-w/2, 0)
 //        x = L.x - w/2 + (w/2)·cos θ ;  y = L.y - h/2 + (w/2)·sin θ
@@ -125,9 +125,9 @@ export function contentBounds(items, strokes = []) {
 }
 
 // Re-solve a box's x, y so its top-left corner sits at `anchor`, for a box whose HEIGHT just
-// changed under rotation (a note re-wrapping): with transform-origin at the centre, a height
+// changed under rotation (a label re-wrapping): with transform-origin at the centre, a height
 // change alone would slide the box. The corner is the anchor (not the edge's midpoint) so an
-// un-rotated note grows DOWNWARD from a fixed top, as a text object does. w and h are as given.
+// un-rotated label grows DOWNWARD from a fixed top, as a text object does. w and h are as given.
 export function anchorTopLeft(box, anchor) {
   const a = (box.rotation || 0) * Math.PI / 180;
   const c = Math.cos(a), s = Math.sin(a);
@@ -136,8 +136,8 @@ export function anchorTopLeft(box, anchor) {
 
 // The geometry that puts an item back to the box it had at import, or null when the item has
 // no import size (a board from before the field existed) — the caller does nothing then. The
-// TOP-LEFT CORNER stays where it is, for the same reason a note's re-wrap anchors there: the
-// box rotates about its centre, so a size change alone would slide it. A note's import size
+// TOP-LEFT CORNER stays where it is, for the same reason a label's re-wrap anchors there: the
+// box rotates about its centre, so a size change alone would slide it. A label's import size
 // carries a font size; it comes back with the box so the two land together (the view then
 // re-measures the text and the board applies that height, exactly as after a grip drag).
 export function resetSize(item) {

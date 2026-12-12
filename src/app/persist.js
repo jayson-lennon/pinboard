@@ -1,8 +1,8 @@
 // Persistence: the debounced save and the flush-on-hide.
 //
 // This is a plain module, not a slice: it owns no view, no keys, and no styles. app/main.js
-// calls installPersistence(host) FIRST, before any slice activates — board's persistCamera()
-// emits 'camera' and relies on a listener already being registered (contract Trap 4).
+// calls installPersistence(host) FIRST, before any slice activates, so no slice can emit a
+// change before there is a listener to schedule its save.
 //
 // Every save names the folder this page belongs to (the `folder` the caller passes in), so
 // the server can refuse a save from a page whose folder it no longer serves. The token comes

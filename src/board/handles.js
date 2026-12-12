@@ -11,7 +11,7 @@
 //             always resizes. It exists so rotation is reachable without any visible chrome
 //             on a recorded frame.
 //   resize  — one per corner, the visible grip: a circle centred on the corner, half of it
-//             overlapping the item. Plus, for a view that asks for it (a note), a right-edge
+//             overlapping the item. Plus, for a view that asks for it (a label), a right-edge
 //             midpoint grip that changes only the width.
 //
 // Sizes are SCREEN pixels, divided by the camera scale to get board units, so the grab area

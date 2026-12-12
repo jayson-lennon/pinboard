@@ -48,11 +48,11 @@ test('the insert index is currentTab + 1 and the name is Tab <count + 1>', () =>
 // The key's three outcomes as a pure rule over the board: enter, insert-and-enter, or nothing.
 // The DOM and key wiring are proved in e2e/shell.spec.mjs; here is the whole decision.
 
-const NOTE = { id: 'n1', type: 'note', src: '', x: 10, y: 10, w: 320, h: 48, rotation: 0, text: 'beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
+const NOTE = { id: 'n1', type: 'label', src: '', x: 10, y: 10, w: 320, h: 48, rotation: 0, text: 'beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
 const STROKE = { id: 's1', tool: 'freehand', color: '#ff3b30', width: 4, points: [0, 0, 40, 40] };
 
 test('PageDown enters the next tab even when that tab is empty', () => {
-  // Given two tabs, the first holding a note and the second empty, the first current
+  // Given two tabs, the first holding a label and the second empty, the first current
   const b = emptyBoard();
   b.tabs = [{ ...makeTab('A'), items: [NOTE] }, makeTab('B')];
   // When the PageDown decision is read
@@ -62,7 +62,7 @@ test('PageDown enters the next tab even when that tab is empty', () => {
 });
 
 test('PageDown enters a next tab that holds content', () => {
-  // Given two tabs both holding a note, the first current
+  // Given two tabs both holding a label, the first current
   const b = emptyBoard();
   b.tabs = [{ ...makeTab('A'), items: [NOTE] }, { ...makeTab('B'), items: [NOTE] }];
   // When the PageDown decision is read
@@ -71,7 +71,7 @@ test('PageDown enters a next tab that holds content', () => {
 });
 
 test('PageDown inserts a tab after a last tab that holds an item', () => {
-  // Given a two-tab board on the last tab, which holds a note
+  // Given a two-tab board on the last tab, which holds a label
   const b = emptyBoard();
   b.tabs = [makeTab('A'), { ...makeTab('B'), items: [NOTE] }];
   b.currentTab = 1;
@@ -98,7 +98,7 @@ test('PageDown does nothing on a last tab that is empty', () => {
 });
 
 test('PageDown never inserts beside an existing tab', () => {
-  // Given a three-tab board on the middle tab, all holding a note
+  // Given a three-tab board on the middle tab, all holding a label
   const b = emptyBoard();
   b.tabs = [{ ...makeTab('A'), items: [NOTE] }, { ...makeTab('B'), items: [NOTE] }, { ...makeTab('C'), items: [NOTE] }];
   b.currentTab = 1;

@@ -11,7 +11,7 @@ export const KEY_BINDINGS = [
   { slice: 'board', keys: ['['], when: 'selected', desc: 'Send the selected item(s) backward one level' },
   { slice: 'board', keys: [']'], when: 'selected', desc: 'Bring the selected item(s) forward one level' },
   { slice: 'board', keys: ['s'], when: 'selected', desc: 'Spotlight the selected item(s): dim everything else (toggle)' },
-  { slice: 'board', keys: ['t'], when: 'always', desc: 'Add a note at the centre of the view (and start editing it)' },
+  { slice: 'board', keys: ['t'], when: 'always', desc: 'Add a label at the centre of the view (and start editing it)' },
   { slice: 'board', keys: ['0'], when: 'always', desc: 'Recenter the view on everything on the tab (keep the zoom)' },
 ];
 

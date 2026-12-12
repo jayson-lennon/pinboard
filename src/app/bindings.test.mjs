@@ -151,6 +151,18 @@ test('an unbound key is not found', () => {
   assert.equal(lookup(BINDINGS, 'nope'), null);
 });
 
+test('n toggles the speaker notes layer: bound once, by the notes slice, and new tab has no key', () => {
+  // Given the assembled table
+  // When every binding keyed n is collected, and every shell binding's description is read
+  const keyed = BINDINGS.filter((b) => b.keys.includes('n'));
+  const shellDescs = BINDINGS.filter((b) => b.slice === 'shell').map((b) => b.desc);
+  // Then exactly one binding owns n, it is the notes slice's, and no shell binding makes a tab
+  assert.equal(keyed.length, 1);
+  assert.equal(keyed[0].slice, 'notes');
+  assert.equal(keyed[0].when, 'always');
+  assert.ok(!shellDescs.some((d) => /new tab/i.test(d)), 'new tab has no key: the rail button and PageDown make one');
+});
+
 test('the shortcuts popup is bound to Shift+/ (the ? key) in the always scope, by the shell', () => {
   // Given the assembled table
   // When "shift+/" is looked up with nothing selected

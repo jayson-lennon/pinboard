@@ -19,17 +19,23 @@
 //   width (optional; absent = DEFAULT_CONNECTION_WIDTH) }
 //   A connection stores no geometry: its endpoints are always the two items' centres, so a
 //   move, resize or rotate of either item moves the line with no stale value. A connection
-//   whose endpoints are not both on its own tab is dropped at load.
-// Item: { id, type: 'pdf'|'image'|'video'|'html'|'markdown'|'text'|'link'|'note', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
+//   whose endpoints are not both on its own tab is dropped at load, and so is one whose two
+//   ends are on different layers: the layers are never shown together, so a line between them
+//   could never be drawn.
+// Item: { id, type: 'pdf'|'image'|'video'|'audio'|'html'|'markdown'|'text'|'link'|'label'|'card', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
 //         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
-//         text/color/fontSize/font/bold/italic (note: the note IS its content — no file; src is '') ,
+//         text/color/fontSize/font/bold/italic (label: the label IS its content — no file; src is '') ,
 //         importSize (optional): { w, h, fontSize? } — the box the item had when it was created
-//           (its file's natural fit, a note's default box at its default font). Never changed
+//           (its file's natural fit, a label's default box at its default font). Never changed
 //           afterwards; a double-click on a corner grip restores it. Absent on a board saved
 //           before the field existed, so the reset is a no-op there.
 //         highlights (pdf): the pdf.js viewer's own highlight annotations, serialised —
 //         see normalizeHighlight(). Page-space, so they survive item resize/move/rotation. }
-// Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [x0,y0,x1,y1,...] }
+// Every item and every stroke is on exactly one of a tab's two LAYERS: the canvas or the
+// speaker notes layer. The canvas is the default and is written nowhere; an item or stroke on
+// the speaker notes layer carries `notes: true` (optional, written only when set — see
+// isNotes / withNotes below). Nothing moves between the layers after it is created.
+// Stroke: { id, tool: 'freehand'|'line'|'arrow'|'rect'|'ellipse', color, width, points: [x0,y0,x1,y1,...], notes? }
 //   points is a flat array (Konva's native form). line/arrow/rect/ellipse use exactly
 //   two points: start corner, end corner.
 //
@@ -111,6 +117,24 @@ function num(v, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// ---------- the speaker notes layer ----------
+// Every item and every stroke is on exactly one of a tab's two layers: the canvas or the
+// speaker notes layer. The canvas is the default and is stored as the ABSENCE of the field,
+// so a board with nothing on the notes layer is saved byte for byte as it was before the
+// layer existed. Read strictly — only the boolean true counts — so junk in a hand-edited
+// board (a string, a 1) loads on the canvas rather than hiding content a recording needs.
+
+// Is this item or stroke on the speaker notes layer?
+export function isNotes(x) { return x?.notes === true; }
+
+// `record` placed on the speaker notes layer: the same object with `notes: true`, or the
+// object itself when it already carries the flag. The one way anything is PUT on the layer —
+// at creation, by whichever route created it; nothing moves between layers afterwards.
+export function withNotes(record) {
+  if (!record || record.notes === true) return record;
+  return { ...record, notes: true };
+}
+
 // Highlights belong to PDF items only. A highlight is a pdf.js highlight ANNOTATION in the
 // viewer's own serialised shape (HighlightEditor.serialize()): page-space `quadPoints`
 // (8 numbers per box: 4 corners x,y), `rect`, `outlines`, `color` [r,g,b] 0..255 integers, `opacity`,
@@ -180,11 +204,13 @@ export function normalizeItem(it) {
     // Last: no type owns it and none may clobber it. Omitted when absent, so a board saved
     // before the field existed round-trips byte-identically and its reset is a no-op.
     ...(importSize ? { importSize } : {}),
+    // The speaker notes layer flag, last of all for the same reason: written only when set.
+    ...(it.notes === true ? { notes: true } : {}),
   };
 }
 
 // The size an item had at creation, or null when the stored value is not one. Only a finite
-// positive w and h count; fontSize is kept only when finite and positive (a note's).
+// positive w and h count; fontSize is kept only when finite and positive (a label's).
 export function normalizeImportSize(s) {
   if (!s || typeof s !== 'object') return null;
   const w = num(s.w, NaN), h = num(s.h, NaN);
@@ -216,6 +242,8 @@ export function normalizeStroke(s) {
     color: typeof s.color === 'string' ? s.color : '#ff3b30',
     width: Math.max(0.5, num(s.width, 4)),
     points: pts,
+    // The speaker notes layer flag, last: written only when set, like an item's.
+    ...(s.notes === true ? { notes: true } : {}),
   };
 }
 
@@ -277,10 +305,11 @@ export function normalize(raw) {
       const strokes = Array.isArray(t?.strokes) ? t.strokes.map(normalizeStroke).filter(Boolean) : [];
       // A connection names two items on its own tab; one that does not is dropped, so the
       // invariant (no stored connection points at an absent item) holds the moment a board
-      // is read. Both endpoints must be distinct ids that exist here.
-      const ids = new Set(items.map((i) => i.id));
+      // is read. Both endpoints must be distinct ids that exist here, and be on the same
+      // layer: the layers are never shown together, so a line between them could not be drawn.
+      const byId = new Map(items.map((i) => [i.id, i]));
       const connections = Array.isArray(t?.connections)
-        ? t.connections.map(normalizeConnection).filter((c) => c && ids.has(c.from) && ids.has(c.to))
+        ? t.connections.map(normalizeConnection).filter((c) => c && byId.has(c.from) && byId.has(c.to) && isNotes(byId.get(c.from)) === isNotes(byId.get(c.to)))
         : [];
       return {
         id: (t && typeof t.id === 'string' && t.id) || uid('tab'),
@@ -360,9 +389,11 @@ export function serialize(board) {
           ...(type ? type.serialize(it) : {}),
           // Same rule as `pinned`: a board from before the field existed must not grow a key.
           ...(it.importSize ? { importSize: serializeImportSize(it.importSize) } : {}),
+          // The speaker notes layer flag, last: written only when the item is on that layer.
+          ...(it.notes === true ? { notes: true } : {}),
         };
       }),
-      strokes: t.strokes.map((s) => ({ id: s.id, tool: s.tool, color: s.color, width: s.width, points: s.points })),
+      strokes: t.strokes.map((s) => ({ id: s.id, tool: s.tool, color: s.color, width: s.width, points: s.points, ...(s.notes === true ? { notes: true } : {}) })),
       // Written only when the tab holds any: a board with no connections must stay
       // byte-identical to one saved before the field existed.
       ...(t.connections && t.connections.length ? { connections: t.connections.map(serializeConnection) } : {}),

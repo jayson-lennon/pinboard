@@ -303,7 +303,7 @@ test('an un-rotated box re-anchored after a height change keeps x and y', () => 
   // When the box grows to 142 tall and x, y are re-solved.
   const r = anchorTopLeft({ ...BOX, h: 142 }, T);
 
-  // Then x and y are the original ones: an un-rotated note grows downward from a fixed top.
+  // Then x and y are the original ones: an un-rotated label grows downward from a fixed top.
   assert.ok(near({ x: r.x, y: r.y }, { x: 100, y: 120 }));
   assert.ok(near(T, { x: 100, y: 120 }));
 });
@@ -555,8 +555,8 @@ test('resetSize keeps the top-left corner fixed on a rotated item', () => {
   assert.ok(Math.abs(after.x - corner.x) < 1e-9 && Math.abs(after.y - corner.y) < 1e-9);
 });
 
-test('resetSize brings a note font back with the box', () => {
-  // Given a note-like item with a font in its import size
+test('resetSize brings a label font back with the box', () => {
+  // Given a label-like item with a font in its import size
   const it = { ...ITEM, rotation: 0, w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
   // When the size is reset
   const r = resetSize(it);

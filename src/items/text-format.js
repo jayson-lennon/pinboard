@@ -1,5 +1,5 @@
 // The text-format mini toolbar: font-size stepper, font face, colour, bold, italic. Shared
-// items vocabulary — a note's formatting controls and a card text row's are the same six
+// items vocabulary — a label's formatting controls and a card text row's are the same six
 // controls, built by this one module. The board mounts it in #floating (the chrome band above
 // strokes) and places it in screen coordinates so it stays upright.
 //
@@ -9,7 +9,7 @@
 // Every control goes through api.set({ field: value }) — the board records ONE history entry
 // per control use and tells the view to refresh. This module never touches the model itself.
 // Pure at import: nothing here touches the DOM until mountTextToolbar() is called.
-import { NOTE_FONTS as FONTS, FONT_LABELS, SIZE_LADDER, stepSize } from './text-fonts.js';
+import { LABEL_FONTS as FONTS, FONT_LABELS, SIZE_LADDER, stepSize } from './text-fonts.js';
 
 const FONT_MIN = SIZE_LADDER[0];
 const FONT_MAX = SIZE_LADDER[SIZE_LADDER.length - 1];
@@ -24,7 +24,7 @@ export function mountTextToolbar(api) {
   // A press on the toolbar must never start a board drag. Keys are NOT swallowed: the app's
   // capture-phase listener already stands aside while an item is interacted, so a key pressed
   // inside a control belongs to the item — and Escape has to reach the item's wrapper so the
-  // board can leave INTERACT. Swallowing it here left the note stuck after a toolbar click.
+  // board can leave INTERACT. Swallowing it here left the label stuck after a toolbar click.
   el.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   const btn = (label, cls, title, onClick) => {

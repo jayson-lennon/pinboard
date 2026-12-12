@@ -8,6 +8,7 @@ import { installHeartbeat } from './heartbeat.js';
 import { installFolderGuard } from './folder.js';
 import * as themes from '../themes/index.js';
 import * as shell from '../shell/index.js';
+import * as notes from '../notes/index.js';
 import * as board from '../board/index.js';
 import * as draw from '../draw/index.js';
 import * as laser from '../laser/index.js';
@@ -32,11 +33,10 @@ export async function activateAll(host) {
     onMismatch: () => reloadForFolder(host),
   });
 
-  // 2. Persistence. It listens to the store for 'change'/'camera' and schedules the save;
-  //    board.persistCamera() emits 'camera' during ITS activate and relies on a listener
-  //    already being registered (Trap 4 in the contract). It saves through the guard's
-  //    token, and a refused save is handed back to the guard as a mismatch. Its handle is
-  //    kept: the heartbeat (below) saves through it when the server comes back.
+  // 2. Persistence. It listens to the store for 'change'/'camera' and schedules the save, so
+  //    it must be installed before any slice can emit. It saves through the guard's token, and
+  //    a refused save is handed back to the guard as a mismatch. Its handle is kept: the
+  //    heartbeat (below) saves through it when the server comes back.
   const persistApi = persist.installPersistence(host, {
     folder: folderGuard.token,
     stale: folderGuard.stale,
@@ -66,8 +66,17 @@ export async function activateAll(host) {
     onAnswer: folderGuard.observe,
   });
 
+  // 3c. The speaker notes layer: the overlay, the notes item layer, and the board-wide flag
+  //     for which layer is showing. BEFORE the board, by construction: the board's constructor
+  //     reads the notes item layer element out of the document, so it must already exist. The
+  //     flag is published through host.setLayer, and the board subscribes with host.onLayer,
+  //     which replays the current value to a late subscriber — so the board still learns it
+  //     even though the flag's first publish happened here, before the board existed.
+  const notesHandle = notes.activate(host);
+
   // 4. The board publishes the camera, 'interacted' and 'add' cells that draw and import
-  //    read. It subscribes to onMode/onTheme, which only fire later, so it is safe here.
+  //    read. It subscribes to onMode/onTheme/onLayer, which only fire later or replay, so it
+  //    is safe here.
   const boardHandle = board.activate(host);
 
   // 5. Draw reads the camera cell at construction (applyCamera) and registers its toolbar
@@ -95,7 +104,7 @@ export async function activateAll(host) {
   // name both slices.
   laserHandle.attachUi(shellHandles.toolbar.handle('laser'));
 
-  return { shell: shellHandles, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, heartbeat, folderGuard };
+  return { shell: shellHandles, notes: notesHandle, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, heartbeat, folderGuard };
 }
 
 // The page is stale: its server serves another project folder. A reload is the whole fix —

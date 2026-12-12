@@ -17,7 +17,7 @@ const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium';
 // double-click, a pasted link's chip) — see AGENTS.md.
 // Alt+wheel scrolls content only with mousewheel.with_alt.action=1, set here for the
 // throwaway profile the way a presenter sets it in about:config.
-const INTERACT_SPECS = /.*(board|note|audio|pdf|text|video)\.spec\.mjs$/;
+const INTERACT_SPECS = /.*(board|label|audio|pdf|text|video)\.spec\.mjs$/;
 
 export default defineConfig({
   testDir: '.',

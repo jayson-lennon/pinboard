@@ -104,14 +104,14 @@
         },
         {
           "id": "it_a7",
-          "type": "note",
+          "type": "label",
           "src": "",
           "x": 5,
           "y": 6,
           "w": 320,
           "h": 48,
           "rotation": 0,
-          "text": "A note",
+          "text": "A label",
           "color": "#1b1d22",
           "fontSize": 16,
           "font": "sans",
@@ -129,7 +129,7 @@
           "rotation": 0
         },
         {
-          "id": "it_a7",
+          "id": "it_a9",
           "type": "link",
           "src": "https://example.com/",
           "x": 80,

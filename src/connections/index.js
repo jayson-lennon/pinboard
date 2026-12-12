@@ -12,6 +12,7 @@
 // It never reaches into the board or the draw slice: it reads the camera, the tool and the
 // store through the host, and it re-renders from the model on the board's three events.
 import { CONFIG } from '../core/keys.js';
+import { isNotes } from '../core/state.js';
 import { ConnectionLayer } from './overlay.js';
 import { mountBar, placeBar } from './bar.js';
 import { itemAtPoint, trimmedSegment, connectionAt, previewSegment } from './geometry.js';
@@ -45,11 +46,18 @@ export class Connections {
     // The last pointer position in screen px, and the line its Alt-hover is over (if any).
     this.pointer = null;
     this.hoverId = null;
+    // Which layer is showing (false is the canvas). A connection joins two items on ONE
+    // layer — the model drops any that straddles — so a line belongs to a layer exactly as
+    // its items do, and only the showing layer's lines are drawn or can be hit.
+    this.notesShowing = false;
 
+    // The items the overlay may draw between and the lines it may draw: the showing layer's.
+    // ONE getter feeds the overlay, the hit-test and the Connect tool, so the three cannot
+    // disagree about which items exist.
     this.layer = new ConnectionLayer(host, {
       camera: () => host.cell('camera')?.get(),
-      items: () => this.store.tab.items,
-      connections: () => this.store.tab.connections ?? [],
+      items: () => this.shownItems(),
+      connections: () => this.shownConnections(),
       above: () => this.store.board.connectionsAbove === true,
     });
 
@@ -75,6 +83,21 @@ export class Connections {
 
     this.buildUi();
     this.render();
+
+    // The notes slice publishes which layer is showing. Re-render for it: the other layer's
+    // lines leave the SVG and this one's arrive. A selected line on the layer being hidden
+    // is dropped — Delete must never act on a line the user cannot see — and a Connect
+    // gesture in flight is ended, since its two ends must be on one layer.
+    //
+    // Subscribed AFTER buildUi, never before: onLayer replays the current value at once, and
+    // the render below places the bar — so the bar must already exist when the replay lands.
+    host.onLayer((notes) => {
+      this.notesShowing = !!notes;
+      this.drag = null;
+      this.layer.clearPreview();
+      if (this.selected && !this.shownConnections().some((c) => c.id === this.selected)) this.selected = null;
+      this.render();
+    });
   }
 
   // ---------- the bar (in #floating, beside the item toolbars) ----------
@@ -97,6 +120,13 @@ export class Connections {
   applyStyle(id, field, value) {
     if (!style(this.store, id, field, value)) return;
     this.host.emit('change');
+  }
+
+  // ---------- which layer's content exists on screen ----------
+  shownItems() { return this.store.tab.items.filter((it) => isNotes(it) === this.notesShowing); }
+  shownConnections() {
+    const items = this.shownItems();
+    return (this.store.tab.connections ?? []).filter((c) => items.some((it) => it.id === c.from) && items.some((it) => it.id === c.to));
   }
 
   // ---------- render ----------
@@ -124,11 +154,11 @@ export class Connections {
   }
 
   rebuildHints() {
-    const byId = new Map(this.store.tab.items.map((it) => [it.id, it]));
+    const byId = new Map(this.shownItems().map((it) => [it.id, it]));
     const cam = this.host.cell('camera')?.get();
     this.hints = [];
     if (!cam) return;
-    for (const c of this.store.tab.connections ?? []) {
+    for (const c of this.shownConnections()) {
       const from = byId.get(c.from), to = byId.get(c.to);
       if (!from || !to) continue;
       const seg = trimmedSegment(from, to);
@@ -200,9 +230,10 @@ export class Connections {
     const cam = this.host.cell('camera')?.get();
     if (!cam) return null;
     const p = cam.toBoard(screen.x, screen.y);
-    if (itemAtPoint(this.store.tab.items, p)) return null;
+    const items = this.shownItems();
+    if (itemAtPoint(items, p)) return null;
     const tol = HIT_PX / cam.scale;
-    const hit = connectionAt(this.store.tab.connections ?? [], this.store.tab.items, p, tol);
+    const hit = connectionAt(this.shownConnections(), items, p, tol);
     return hit?.id ?? null;
   }
 
@@ -222,7 +253,7 @@ export class Connections {
   updatePreview(e) {
     if (!this.drag) { this.layer.clearPreview(); return; }
     const cam = this.host.cell('camera')?.get();
-    const from = this.store.tab.items.find((i) => i.id === this.drag.from);
+    const from = this.shownItems().find((i) => i.id === this.drag.from);
     if (!cam || !from) { this.layer.clearPreview(); return; }
     const p = cam.toBoard(e.clientX, e.clientY);
     // A draft connection takes the default look: accent, default width.
@@ -237,7 +268,8 @@ export class Connections {
     const cam = this.host.cell('camera')?.get();
     if (!cam) return;
     const p = cam.toBoard(e.clientX, e.clientY);
-    const to = itemAtPoint(this.store.tab.items, p);
+    // Both ends of the new line come from the showing layer, so it can never straddle.
+    const to = itemAtPoint(this.shownItems(), p);
     if (!to || to.id === drag.from) return;
     const c = add(this.store, drag.from, to.id);
     if (!c) return;

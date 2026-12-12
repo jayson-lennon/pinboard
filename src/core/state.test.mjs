@@ -70,7 +70,7 @@ const pointsLine = (points) => {
 
 test('ITEM_TYPES is exactly the registry\'s list, in registry order', () => {
   // Given the registry lists one line per item type, most-specific first.
-  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card'];
+  const registered = ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'label', 'card'];
 
   // When reading the model's list of item types.
   const types = ITEM_TYPES;
@@ -766,9 +766,9 @@ test('normalizeItem keeps a well-formed importSize', () => {
   assert.deepEqual(item.importSize, { w: 640, h: 480 });
 });
 
-test('normalizeItem keeps a note font inside its importSize', () => {
-  // Given a note whose import size records the font it was created at.
-  const raw = { id: 'n', type: 'note', src: '', w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
+test('normalizeItem keeps a label font inside its importSize', () => {
+  // Given a label whose import size records the font it was created at.
+  const raw = { id: 'n', type: 'label', src: '', w: 640, h: 96, fontSize: 32, importSize: { w: 320, h: 48, fontSize: 16 } };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -803,7 +803,7 @@ for (const [what, value] of IMPORT_JUNK) {
 
 test('normalizeItem drops a junk font from an otherwise valid importSize', () => {
   // Given an import size with a good box and a non-numeric font.
-  const raw = { id: 'n', type: 'note', src: '', w: 100, h: 100, importSize: { w: 320, h: 48, fontSize: 'big' } };
+  const raw = { id: 'n', type: 'label', src: '', w: 100, h: 100, importSize: { w: 320, h: 48, fontSize: 'big' } };
 
   // When normalising it.
   const item = normalizeItem(raw);
@@ -835,7 +835,7 @@ test('serialize writes the importSize after the type’s own fields', () => {
 });
 
 test('serialize → normalize round-trips an importSize, font included', () => {
-  // Given a board holding one note with an import size that carries a font.
+  // Given a board holding one label with an import size that carries a font.
   const b = boardWith(textWith({ importSize: { w: 320, h: 48, fontSize: 16 } }));
 
   // When writing it to disk and loading it again.
@@ -1917,6 +1917,36 @@ test('a board with connections is a fixed point across a load-and-save cycle', (
   // Then the second cycle changes nothing.
   assert.deepEqual(twice, once);
   assert.deepEqual(once.tabs[0].connections[0], { id: 'c', from: 'a', to: 'b', arrow: 'both', color: '#00ff00', width: 7 });
+});
+
+test('normalize drops a connection whose two ends are on different layers', () => {
+  // Given a board naming a connection between a canvas item and one on the speaker notes layer.
+  const b = normalize(emptyBoard());
+  b.tabs[0].items = [
+    { id: 'a', type: 'image', src: 'pins/a.png', x: 0, y: 0, w: 10, h: 10, rotation: 0 },
+    { id: 'b', type: 'image', src: 'pins/b.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, notes: true },
+  ];
+  b.tabs[0].connections = [{ id: 'c', from: 'a', to: 'b' }];
+  // When the board is loaded.
+  const out = normalize(b);
+  // Then the connection is gone: the layers are never shown together, so it could not be drawn.
+  assert.deepEqual(out.tabs[0].connections, []);
+  // And both items are still there, each on its own layer.
+  assert.deepEqual(out.tabs[0].items.map((i) => i.notes === true), [false, true]);
+});
+
+test('normalize keeps a connection whose two ends are on the same layer', () => {
+  // Given a board naming a connection between two items that are both on the speaker notes layer.
+  const b = normalize(emptyBoard());
+  b.tabs[0].items = [
+    { id: 'a', type: 'image', src: 'pins/a.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, notes: true },
+    { id: 'b', type: 'image', src: 'pins/b.png', x: 0, y: 0, w: 10, h: 10, rotation: 0, notes: true },
+  ];
+  b.tabs[0].connections = [{ id: 'c', from: 'a', to: 'b' }];
+  // When the board is loaded.
+  const out = normalize(b);
+  // Then the connection survives.
+  assert.deepEqual(out.tabs[0].connections.map((c) => c.id), ['c']);
 });
 
 test('normalizeConnection drops a connection whose two ids are the same', () => {

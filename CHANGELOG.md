@@ -3,6 +3,7 @@
 ## (development)
 
 - Add `--bind` flag. Can now bind to any address.
+- Add speaker notes layer.
 
 ## 2026-12-09 v0.9.0
 

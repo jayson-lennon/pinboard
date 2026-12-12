@@ -340,16 +340,16 @@ test('one eraser drag across three strokes is undone by a single Ctrl+Z', async 
 });
 
 test('an eraser drag across an item leaves the item untouched', async ({ page, pinboard }) => {
-  // Given a note at (500,350)-(700,430) and a line drawn across it
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'note', x: 500, y: 350, w: 200, h: 80, rotation: 0, text: 'keep' }] }]);
+  // Given a label at (500,350)-(700,430) and a line drawn across it
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'n1', type: 'label', x: 500, y: 350, w: 200, h: 80, rotation: 0, text: 'keep' }] }]);
   await pinboard.openPage();
   await setTool(page, 'l');
   await drag(page, 450, 390, 750, 390);
   await strokesAre(page, 1);
-  // When the eraser is dragged along the line, across the note
+  // When the eraser is dragged along the line, across the label
   await setTool(page, 'e');
   await drag(page, 450, 390, 750, 390);
-  // Then the line is gone and the note is still on the board and on screen
+  // Then the line is gone and the label is still on the board and on screen
   await strokesAre(page, 0);
   const items = await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.items.map((i) => i.id));
   expect(items).toEqual(['n1']);

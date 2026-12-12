@@ -4,9 +4,9 @@
 // arranged through the hook.
 import { test, expect, waitForSavedBoard } from './fixture.mjs';
 
-// Two note items side by side. Their ids are n1/n2; boxes 200×120 at (200,300) and (700,300).
+// Two label items side by side. Their ids are n1/n2; boxes 200×120 at (200,300) and (700,300).
 const NOTE = (id, x) => ({
-  id, type: 'note', src: '', x, y: 300, w: 200, h: 120, rotation: 0,
+  id, type: 'label', src: '', x, y: 300, w: 200, h: 120, rotation: 0,
   text: id, color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false,
 });
 const TWO = () => [{ name: 'T', items: [NOTE('n1', 200), NOTE('n2', 700)] }];
