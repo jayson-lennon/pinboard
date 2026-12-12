@@ -409,6 +409,78 @@ test('a label and a stroke made on the canvas carry no layer flag', async ({ pag
   expect(flags).toEqual([undefined, undefined, false, false]);
 });
 
+// ---------- the tool survives a layer switch ----------
+// A layer change moves WHICH stage a press lands on; it is not a tool change. The tool the
+// user chose keeps working, on the layer switched to, with no second click on the toolbar.
+
+// The alpha of one pixel on each layer's own stage: a stage's canvas is transparent wherever
+// its own strokes are not, so it says which layer painted there. Waited on, never slept on —
+// Konva repaints on its own frame.
+const paintedOn = (page, notes) => page.waitForFunction((notes) => {
+  const id = notes ? 'draw-layer-notes' : 'draw-layer';
+  return document.querySelector(`#${id} canvas`).getContext('2d').getImageData(450, 400, 1, 1).data[3] > 200;
+}, notes, { timeout: 3000 });
+const bareOn = (page, notes) => page.waitForFunction((notes) => {
+  const id = notes ? 'draw-layer-notes' : 'draw-layer';
+  return document.querySelector(`#${id} canvas`).getContext('2d').getImageData(450, 400, 1, 1).data[3] === 0;
+}, notes, { timeout: 3000 });
+
+// A line across the middle of the board: its midpoint (450,400) is the pixel each test reads.
+const LINE = (page) => drag(page, 300, 300, 600, 500);
+
+test('a drawing tool chosen on the canvas keeps drawing, on the speaker notes layer, after n', async ({ page, pinboard }) => {
+  // Given the line tool chosen while the canvas is showing
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
+  await pinboard.openPage();
+  await setTool(page, 'l');
+  // When the layer is switched with n, and a line is drawn with no further click on a tool
+  await press(page, 'n');
+  await LINE(page);
+  // Then the tool is still the line tool, on the page and on the toolbar
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.draw.tool)).toBe('line');
+  await expect(page.locator('.tool-btn[data-tool="line"]')).toHaveClass(/active/);
+  // And the line was made, on the speaker notes layer
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.strokes.length === 1, null, { timeout: 3000 });
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes[0].notes)).toBe(true);
+  // And it is painted on that layer's stage and on no other
+  await paintedOn(page, true);
+  await bareOn(page, false);
+});
+
+test('a drawing tool chosen on the speaker notes layer keeps drawing, on the canvas, after n', async ({ page, pinboard }) => {
+  // Given the speaker notes layer on, and the line tool chosen on it
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
+  await pinboard.openPage();
+  await press(page, 'n');
+  await setTool(page, 'l');
+  // When the layer is switched back with n, and a line is drawn with no further click
+  await press(page, 'n');
+  await LINE(page);
+  // Then the line was made, on the canvas
+  await page.waitForFunction(() => document.getElementById('app').__pinboard.store.tab.strokes.length === 1, null, { timeout: 3000 });
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.store.tab.strokes[0].notes)).toBe(undefined);
+  // And it is painted on the canvas's stage and on no other
+  await paintedOn(page, false);
+  await bareOn(page, true);
+});
+
+test('the crosshair follows the layer switched to, with the drawing tool unchanged', async ({ page, pinboard }) => {
+  // Given the pen tool chosen while the canvas is showing: its stage wears the crosshair
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
+  await pinboard.openPage();
+  await setTool(page, 'p');
+  const cursors = () => page.evaluate(() => [document.getElementById('draw-layer'), document.getElementById('draw-layer-notes')].map((el) => el.style.cursor));
+  expect(await cursors()).toEqual(['crosshair', 'default']);
+  // When the layer is switched with n
+  await press(page, 'n');
+  // Then the crosshair is on the speaker notes layer's stage and off the canvas's — the one
+  // place a press now draws says so
+  expect(await cursors()).toEqual(['default', 'crosshair']);
+  // And when it is switched back, so is the crosshair
+  await press(page, 'n');
+  expect(await cursors()).toEqual(['crosshair', 'default']);
+});
+
 test('a stroke drawn while the speaker notes layer is on is on it', async ({ page, pinboard }) => {
   // Given the speaker notes layer on
   pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);

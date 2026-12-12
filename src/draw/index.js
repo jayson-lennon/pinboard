@@ -99,13 +99,22 @@ export class DrawLayer {
       for (const layer of this.layers()) { layer.opacity(on ? 0.25 : 1); layer.batchDraw(); }
     });
 
-    // Nothing subscribes to the showing layer here. A layer that stops showing may have a
-    // stroke or an eraser sweep in flight on it: the stack runs this before it hides the
-    // layer, so the gesture is ended — the stroke is dropped, the sweep gets its undo entry
-    // — against the layer it was begun on, and never half of one and half of the other. What
-    // listens follows from which layer is showing, re-read by the next tool change or press.
+    // Nothing subscribes to the showing layer here; the stack tells this slice about a layer
+    // change at the two moments it needs one.
+    //
+    // BEFORE the fact moves, for the layer going away: a stroke or an eraser sweep in flight
+    // on it is ended, so the stroke is dropped and the sweep gets its undo entry against the
+    // layer it was begun on — never half of one and half of the other.
+    //
+    // AFTER the fact has moved, for the layer now shown: which stage listens, and which wears
+    // the crosshair, follow from the tool and the layer showing. Re-derived here, from the new
+    // fact — NOT in the release hook, where the fact still names the layer going away, and
+    // doing it there would leave the old stage listening and the new one dead until the next
+    // tool change. The tool itself is untouched by a layer change: what was chosen keeps
+    // working, on the layer switched to.
     for (const layer of this.layersApi.all) {
-      this.layersApi.onRelease(layer, () => { if (this.live) this.cancel(); this.endSweep(); this.syncListening(); });
+      this.layersApi.onRelease(layer, () => { if (this.live) this.cancel(); this.endSweep(); });
+      this.layersApi.onShown(layer, () => { this.syncListening(); this.syncCursor(); });
     }
 
     // The board is already in the store before any slice activates (main.js loads it first),

@@ -126,6 +126,7 @@ export class Board {
       // The top layer's showing is the notes slice's to decide; it is the one writer.
       toggleTop: () => this.toggleTopLayer(),
       onRelease: (layer, fn) => stack.onRelease(layer, fn),
+      onShown: (layer, fn) => stack.onShown(layer, fn),
     });
   }
 

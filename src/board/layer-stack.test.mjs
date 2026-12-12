@@ -159,6 +159,48 @@ test('a layer\'s release hooks run before it stops being shown, and not for the 
   assert.deepEqual(ran, [['canvas', 'still-showing'], ['notes', 'still-showing']]);
 });
 
+test('a layer\'s shown hooks run after it IS the one shown, and only for that layer', () => {
+  // Given a stack on the canvas, with a shown hook on each layer that records what the stack
+  // said at the moment it ran
+  const stack = new LayerStack(doc, el('div'));
+  const ran = [];
+  stack.onShown(CANVAS, () => ran.push(['canvas', stack.showing() === CANVAS ? 'is-showing' : 'not-yet']));
+  stack.onShown(NOTES, () => ran.push(['notes', stack.showing() === NOTES ? 'is-showing' : 'not-yet']));
+  // When the speaker notes layer is shown
+  stack.show(NOTES);
+  // Then only its hook ran, and it ran with the fact already moved
+  assert.deepEqual(ran, [['notes', 'is-showing']]);
+  // And when the canvas is shown again, only the canvas's hook runs, likewise
+  stack.show(CANVAS);
+  assert.deepEqual(ran, [['notes', 'is-showing'], ['canvas', 'is-showing']]);
+});
+
+test('the release hook of the layer going away runs before the fact moves, the shown hook after', () => {
+  // Given a stack with one hook of each kind on the canvas, both recording the showing layer
+  const stack = new LayerStack(doc, el('div'));
+  const order = [];
+  stack.onRelease(CANVAS, () => order.push(['release', stack.showing().id]));
+  stack.onShown(CANVAS, () => order.push(['shown', stack.showing().id]));
+  // When the speaker notes layer is shown, then the canvas again
+  stack.show(NOTES);
+  stack.show(CANVAS);
+  // Then the canvas's release ran while the canvas was still showing, and its shown hook ran
+  // once the canvas was showing again — so a release hook never sees the new fact, and a
+  // shown hook always does
+  assert.deepEqual(order, [['release', 'canvas'], ['shown', 'canvas']]);
+});
+
+test('a shown hook that is unsubscribed does not run', () => {
+  // Given a stack with a shown hook registered and then taken back
+  const stack = new LayerStack(doc, el('div'));
+  let ran = 0;
+  stack.onShown(NOTES, () => { ran++; })();
+  // When the speaker notes layer is shown
+  stack.show(NOTES);
+  // Then it did not run
+  assert.equal(ran, 0);
+});
+
 test('showing the layer that is already showing runs nothing and changes nothing', () => {
   // Given a stack with a release hook on the canvas.
   const stack = new LayerStack(doc, el('div'));

@@ -41,7 +41,8 @@ export class LayerStack {
   constructor(doc, host) {
     this.host = host;
     this.layers = new Map();      // layer value -> { layer, el, mounts, wash }
-    this.releases = new Map();    // layer value -> Set<fn>, run before the layer is hidden
+    this.releases = new Map();    // layer value -> Set<fn>, run before the layer stops being shown
+    this.showns = new Map();      // layer value -> Set<fn>, run after the layer is the one shown
     this._showing = null;
     for (const layer of LAYERS) this.layers.set(layer, this.build(doc, layer));
     // The lowest layer is showing at boot: the canvas, which is never saved as screen state
@@ -106,6 +107,7 @@ export class LayerStack {
     this.release(this._showing);
     this._showing = layer;
     this.apply();
+    this.shown(layer);
   }
 
   // The canvas showing, for a page that must hold no screen state (a follower). It is
@@ -125,13 +127,33 @@ export class LayerStack {
     for (const fn of this.releases.get(layer) ?? []) fn();
   }
 
-  // Register a callback the stack runs before `layer` stops being shown: a gesture in flight
-  // on it is ended there, by the slice that owns the gesture. It is the ONLY thing any slice
-  // is told about a layer change, and it runs before the fact moves.
+  // Run what was registered to run once a layer IS the one shown.
+  shown(layer) {
+    for (const fn of this.showns.get(layer) ?? []) fn();
+  }
+
+  // A layer change has two moments, and a slice is told about the one it needs:
+  //
+  //   onRelease  runs BEFORE the fact moves, for the layer that stops being shown. A gesture
+  //               in flight on it is ended there, by the slice that owns it, while the layer
+  //               is still the one the user sees.
+  //   onShown    runs AFTER the fact has moved, for the layer that is now shown. Whatever
+  //               follows from which layer is showing — what listens, what is live — is
+  //               re-derived there from the new fact. It must NOT be derived in a release
+  //               hook: there the fact still names the layer going away.
+  //
+  // These are the only things any slice is told about a layer change, and neither is told
+  // what to paint: a layer's content never depends on which one is showing.
   onRelease(layer, fn) {
     if (!this.releases.has(layer)) this.releases.set(layer, new Set());
     this.releases.get(layer).add(fn);
     return () => this.releases.get(layer)?.delete(fn);
+  }
+
+  onShown(layer, fn) {
+    if (!this.showns.has(layer)) this.showns.set(layer, new Set());
+    this.showns.get(layer).add(fn);
+    return () => this.showns.get(layer)?.delete(fn);
   }
 
   // Write the showing fact to the elements — all of it, in one place. A layer is shown

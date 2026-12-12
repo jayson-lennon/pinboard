@@ -449,6 +449,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) No slice is told which layer is showing when it decides what to paint. BECAUSE: paint must not depend on a toggle made for another layer.
 - (ui) Which layer is showing decides what takes input. BECAUSE: a toggle must never change what the layer beneath is showing.
 - (ui) Which layer is showing decides where new content is created. BECAUSE: a user creates on the layer they are looking at.
+- (ui) Switching layers leaves the chosen tool active, so it keeps working on the layer switched to. BECAUSE: a layer switch moves where a press lands, not which tool is held.
 - (arch) Which layer is showing is kept in exactly one place. BECAUSE: a copied flag is several places to fix and several to get wrong.
 - (arch) No slice keeps its own copy of which layer is showing. BECAUSE: copies disagree, and a toggle must not depend on which one is read.
 - (ui) A connection is on the layer of the items it joins. BECAUSE: a line has no content of its own that could sit on a layer.
