@@ -11,19 +11,24 @@
    is at the top of the board, and the toolbars and the tab bar stay above it. The help popup
    (z 40) and the offline overlay (z 50) are modal and cover it like they cover everything.
 
+   The overlay is z 18, not 19, to leave the band directly above it for the speaker notes
+   layer's STROKES (#draw-layer-notes, z 19, the draw slice's stage). They must be strictly
+   above the overlay — at the same z-index DOM order would put the overlay over them, and
+   notes ink would be tinted like the canvas it is written over — and still below the rail.
+
    The tint is a light orange, deliberately NOT a theme variable: it must read as the same
    warm wash on a light board and a dark one, and it is not part of any theme's palette. It is
-   translucent on purpose: the CANVAS is still painted underneath it — its items are on screen
-   the whole time the layer is on, as the ghost a note is read against — so a presenter still
-   sees the frame they are talking about. The board owns that (the canvas item layer is made
-   inert, not hidden: see the two-layers rules in board.css); this rule is only the wash over
-   it. What is NOT underneath is the canvas's ink: strokes and connections exist on screen for
-   the showing layer only (the draw and connections slices filter them), so a ghost is items
-   alone. */
+   translucent on purpose: the CANVAS is still painted underneath it — its items and its
+   strokes are on screen the whole time the layer is on, as the ghost a note is read against
+   — so a presenter still sees the frame they are talking about, ink included, tinted by the
+   wash. The board owns the items half (the canvas item layer is made inert, not hidden: see
+   the two-layers rules in board.css) and the draw slice owns the strokes half (the canvas's
+   stage is never hidden); this rule is only the wash over both. What is NOT underneath is
+   the canvas's connections: the connections slice draws the showing layer's alone. */
 .notes-overlay {
   position: absolute;
   inset: 0;
-  z-index: 19;
+  z-index: 18;
   background: rgba(255, 176, 82, 0.22);
   /* The overlay is a tint, not a surface: it takes NO pointer events. #board (pan, marquee,
      item presses) and the Konva stage (drawing) are its siblings BELOW it, so an overlay that

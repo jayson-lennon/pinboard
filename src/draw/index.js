@@ -1,13 +1,21 @@
-// The draw slice: the Konva layer, the tools, the toolbar buttons, and the tool keys.
+// The draw slice: the Konva layers, the tools, the toolbar buttons, and the tool keys.
 //
-// Trap avoidance: the Konva stage is a top-level element that is NEVER css-transformed.
-// The camera is applied to the Konva layer (layer.scale / layer.position), so Konva's own
-// pointer math stays correct. The stage has pointer-events:none unless a drawing tool is active.
+// Trap avoidance: each Konva stage is a top-level element that is NEVER css-transformed.
+// The camera is applied to the Konva layer inside it (layer.scale / layer.position), so
+// Konva's own pointer math stays correct. A stage has pointer-events:none unless a drawing
+// tool is active AND the stage is for the layer showing.
 //
 // Strokes are plain data in the board model (tab.strokes); Konva is a view rebuilt from it.
 //
+// Every tab has two layers, the canvas and the speaker notes layer (core/state.js: a stroke
+// is on the notes layer when it carries `notes: true`), and there is ONE STAGE PER LAYER:
+// `stage`/`layer` hold the canvas's strokes and `notesStage`/`notesLayer` the speaker notes
+// layer's. Each holds its own layer's strokes only, whatever layer is showing, so both sets
+// can be on screen at once — the canvas's under the notes overlay's tint, the notes layer's
+// in full colour above it.
+//
 // This slice OWNS setTool: a tool switch touches the board (a non-select tool clears the
-// selection), the Konva stage (listening on/off), and the mode — which it computes from the
+// selection), the Konva stages (listening on/off), and the mode — which it computes from the
 // board's 'interacted' cell so returning to the select tool lands back in INTERACT when an
 // item was being interacted with. Nothing outside this slice knows a tool name.
 import Konva from 'konva';
@@ -30,16 +38,31 @@ export class DrawLayer {
     this.liveNode = null;   // in-progress Konva node
     this.sweep = null;      // in-progress eraser sweep: { last, removed: [{ stroke, idx }] }
 
+    // The canvas's stage: the one above items, below chrome. `this.stage`/`this.layer` are
+    // this one, so every reader of the draw handle (the pan specs read `draw.layer`'s
+    // position and opacity) is reading the canvas's strokes.
     this.stage = new Konva.Stage({ container: document.getElementById('draw-layer'), listening: false });
     this.layer = new Konva.Layer();
     this.stage.add(this.layer);
+    // The speaker notes layer's stage: the one above the notes overlay. It is `hidden` until
+    // that layer is first shown (see onLayer), so a board that never toggles it paints
+    // nothing there — and the recording never sees notes ink.
+    this.notesStageEl = document.getElementById('draw-layer-notes');
+    this.notesStage = new Konva.Stage({ container: this.notesStageEl, listening: false });
+    this.notesLayer = new Konva.Layer();
+    this.notesStage.add(this.notesLayer);
     this.resize();
     window.addEventListener('resize', () => this.resize());
 
     // Strokes are authored in board coordinates; we feed Konva stage (screen) coords
-    // and convert with the camera.
-    this.stage.on('pointerdown', (e) => this.onDown(e));
-    this.stage.on('pointermove', (e) => this.onMove(e));
+    // and convert with the camera. Both stages take the same handlers: a press is a press,
+    // and which layer it lands on is decided by ONE rule — the stage for the layer showing
+    // is the only one that listens (syncListening), and the model-side checks below
+    // (onDown's flag, the eraser's filter) are the second lock on the same door.
+    for (const stage of this.stages()) {
+      stage.on('pointerdown', (e) => this.onDown(e));
+      stage.on('pointermove', (e) => this.onMove(e));
+    }
     // Finish strokes on window, not the stage: if the pointer is released over chrome
     // (rail/toolbar) Konva sees a mouseleave and never emits pointerup.
     window.addEventListener('pointerup', (e) => { if (this.live) this.onUp(e); else this.endSweep(); });
@@ -53,17 +76,21 @@ export class DrawLayer {
       if (kind === 'change') this.rebuild();
     });
 
-    // The board publishes the spotlight (dim everything but the selected item). Strokes are
-    // one Konva layer, so the whole layer dims together; no stroke geometry is consulted.
-    // Set on the LAYER, never per node: rebuild() recreates every node on each change.
-    host.onSpotlight((on) => { this.layer.opacity(on ? 0.25 : 1); this.layer.batchDraw(); });
+    // The board publishes the spotlight (dim everything but the selected item). No stroke
+    // geometry is consulted: the whole layer dims together, and both layers dim alike. Set on
+    // the LAYER, never per node: rebuild() recreates every node on each change.
+    host.onSpotlight((on) => {
+      for (const layer of this.layers()) { layer.opacity(on ? 0.25 : 1); layer.batchDraw(); }
+    });
 
-    // The notes slice publishes which layer is showing. Only that layer's strokes have a
-    // node: the other layer's are not painted, and — because the eraser can only hit what has
-    // a node — cannot be erased. The value is replayed to this late subscriber, and the
-    // rebuild() at the end of this constructor already ran for the canvas (the flag is never
-    // saved, so it is off at boot), so this call is what keeps the two in step.
+    // The notes slice publishes which layer is showing, and replays the current value to
+    // this late subscriber. Which one it is changes WHAT IS PAINTED ON EACH STAGE, not what
+    // is in the model: the canvas's stage is never hidden, and the notes stage is shown only
+    // while that layer is on (so the recording never sees notes ink). Input is decided by
+    // the flag alone — a stroke is created on the layer showing, and the eraser sweeps that
+    // layer's strokes only.
     this.notesShowing = false;
+    this.applyLayerShowing();
     host.onLayer((notes) => {
       // A stroke or an eraser sweep in flight belongs to the layer being hidden. End it
       // first, exactly as a blur does — before the flag moves, so the stroke is committed to
@@ -72,32 +99,72 @@ export class DrawLayer {
       if (this.live) this.cancel();
       this.endSweep();
       this.notesShowing = !!notes;
-      this.rebuild();
+      this.applyLayerShowing();
     });
 
     // The board is already in the store before any slice activates (main.js loads it first),
-    // and nothing emits 'change' after boot — only 'camera' does, which moves the layer but
-    // never populates it. So the view must render its loaded model itself, exactly as Board's
-    // constructor renders its items; a view that waits for an event stays empty until the
-    // first edit or tab switch.
+    // and nothing emits 'change' after boot — only 'camera' does, which moves the layers but
+    // never populates them. So the view must render its loaded model itself, exactly as
+    // Board's constructor renders its items; a view that waits for an event stays empty until
+    // the first edit or tab switch.
     this.rebuild();
   }
 
+  // Both stages, and both Konva layers, for the sweeps that must reach each alike (the
+  // camera, the spotlight, the resize).
+  stages() { return [this.stage, this.notesStage]; }
+  layers() { return [this.layer, this.notesLayer]; }
+
   resize() {
-    this.stage.width(window.innerWidth);
-    this.stage.height(window.innerHeight);
+    for (const stage of this.stages()) { stage.width(window.innerWidth); stage.height(window.innerHeight); }
+  }
+
+  // Put each stage's listening flag right for the tool and the layer showing. Listening is
+  // the ONE rule for which stage a press can land on: a drawing tool must be
+  // active, and the stage must be for the layer showing. The notes stage sits ABOVE the
+  // notes overlay, which takes no pointer events itself — so if it listened while the layer
+  // was off it would be an invisible sheet over the whole board, and a pan, a marquee or a
+  // notes item's drag would never start.
+  syncListening() {
+    const active = isDrawingTool(this.tool);
+    this.stage.listening(active && !this.notesShowing);
+    this.notesStage.listening(active && this.notesShowing);
+    this.stage.container().style.pointerEvents = active && !this.notesShowing ? 'auto' : 'none';
+    this.notesStage.container().style.pointerEvents = active && this.notesShowing ? 'auto' : 'none';
+  }
+
+  // Show the notes stage only while the speaker notes layer is on. The canvas's stage is
+  // left alone: it is painted whatever layer is showing, because the canvas's strokes stay
+  // on screen under the overlay's tint.
+  applyLayerShowing() {
+    this.notesStageEl.hidden = !this.notesShowing;
+    this.syncListening();
+    this.syncCursor();
+  }
+
+  // The crosshair says "a press here draws" — so it is on only for the stage that listens.
+  syncCursor() {
+    const active = isDrawingTool(this.tool);
+    for (const stage of this.stages()) {
+      const shown = stage === this.notesStage ? this.notesShowing : !this.notesShowing;
+      stage.container().style.cursor = active && shown ? 'crosshair' : 'default';
+    }
   }
 
   camera() { return this.host.cell('camera')?.get(); }
 
+  // Both Konva layers take the SAME camera, written in the same breath, so the two sets of
+  // strokes move and scale together and can never drift apart.
   applyCamera() {
     const c = this.camera();
     if (!c) return;
-    this.layer.scale({ x: c.scale, y: c.scale });
-    this.layer.position({ x: c.x, y: c.y });
-    // Keep stroke width constant on screen regardless of zoom (shapes only; Groups don't have it).
-    this.layer.getChildren().forEach((g) => (g.getChildren ? g.getChildren() : [g]).forEach((n) => n.strokeScaleEnabled?.(false)));
-    this.layer.batchDraw();
+    for (const layer of this.layers()) {
+      layer.scale({ x: c.scale, y: c.scale });
+      layer.position({ x: c.x, y: c.y });
+      // Keep stroke width constant on screen regardless of zoom (shapes only; Groups don't have it).
+      layer.getChildren().forEach((g) => (g.getChildren ? g.getChildren() : [g]).forEach((n) => n.strokeScaleEnabled?.(false)));
+      layer.batchDraw();
+    }
   }
 
   // The one place the active tool changes. Publishes the tool (the board follows it),
@@ -105,9 +172,8 @@ export class DrawLayer {
   setTool(tool) {
     this.tool = tool;
     const active = isDrawingTool(tool);
-    this.stage.listening(active);
-    this.stage.container().style.pointerEvents = active ? 'auto' : 'none';
-    this.stage.container().style.cursor = active ? 'crosshair' : 'default';
+    this.syncListening();
+    this.syncCursor();
     if (!active && this.live) this.cancel();
     // Leaving the eraser mid-sweep (a key like V or P) closes the gesture: the strokes it
     // already removed get their one undo entry rather than vanishing with no record.
@@ -126,14 +192,22 @@ export class DrawLayer {
   markWidth(w) { document.querySelectorAll('.width-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.width) === w)); }
 
   // ---------- model → view ----------
-  // The strokes on the layer showing now: a hidden layer's strokes have no node here.
-  shownStrokes() { return this.store.tab.strokes.filter((s) => isNotes(s) === this.notesShowing); }
+  // The canvas's strokes and the speaker notes layer's, each exactly as the model holds it.
+  canvasStrokes() { return this.store.tab.strokes.filter((s) => !isNotes(s)); }
+  notesStrokes() { return this.store.tab.strokes.filter((s) => isNotes(s)); }
 
+  // Rebuild both stages from the model. A rebuild is the same work per stage whatever layer
+  // is showing — each is filled from its own strokes — so a toggle re-renders nothing.
   rebuild() {
     this.layer.destroyChildren();
-    for (const s of this.shownStrokes()) this.layer.add(nodeFor(s));
+    for (const s of this.canvasStrokes()) this.layer.add(nodeFor(s));
+    this.notesLayer.destroyChildren();
+    for (const s of this.notesStrokes()) this.notesLayer.add(nodeFor(s));
     this.applyCamera();
   }
+
+  // The Konva layer for the layer showing now: where a stroke in flight is drawn.
+  liveLayer() { return this.notesShowing ? this.notesLayer : this.layer; }
 
   // ---------- pointer (stage coords = screen px) ----------
   toBoard(pos) { return this.camera().toBoard(pos.x, pos.y); }
@@ -143,13 +217,13 @@ export class DrawLayer {
     if (this.tool === 'eraser') {
       // A press erases what is under it at once (a click needs no movement), and the sweep
       // continues from here on every move until pointer-up.
-      const p = this.toBoard(this.stage.getPointerPosition());
+      const p = this.pointerOn(e);
       this.sweep = { last: p, removed: [] };
       this.eraseSweepSegment(p, p);
       return;
     }
     e.evt.preventDefault();
-    const p = this.toBoard(this.stage.getPointerPosition());
+    const p = this.pointerOn(e);
     // Shapes (line/arrow/rect/ellipse) hold two points (start, end); seed both with the start.
     const pts = this.tool === 'freehand' ? [p.x, p.y] : [p.x, p.y, p.x, p.y];
     // A stroke drawn while the speaker notes layer is showing is drawn ON it — and one drawn
@@ -158,7 +232,15 @@ export class DrawLayer {
     const stroke = { id: uid('st'), tool: this.tool, color: this.color, width: this.width, points: pts };
     this.live = this.notesShowing ? withNotes(stroke) : stroke;
     this.liveNode = nodeFor(this.live, true);
-    this.layer.add(this.liveNode);
+    this.liveLayer().add(this.liveNode);
+  }
+
+  // The press or move's position, in board units, read from the STAGE THAT RECEIVED IT. Only
+  // the stage for the layer showing listens, and it is the only one with a pointer position,
+  // so its reading is the press. (The event's target is the stage itself: its nodes do not
+  // listen, and a Stage's getStage() answers itself.)
+  pointerOn(e) {
+    return this.toBoard(e.target.getStage().getPointerPosition());
   }
 
   onMove(e) {
@@ -166,14 +248,14 @@ export class DrawLayer {
       // Eraser: test the whole segment since the last sample, not just this point. A fast
       // sweep jumps between pointer events, and a thin stroke in that gap would be skipped.
       e.evt.preventDefault();
-      const p = this.toBoard(this.stage.getPointerPosition());
+      const p = this.pointerOn(e);
       this.eraseSweepSegment(this.sweep.last, p);
       this.sweep.last = p;
       return;
     }
     if (!this.live) return;
     e.evt.preventDefault();
-    const p = this.toBoard(this.stage.getPointerPosition());
+    const p = this.pointerOn(e);
     if (this.live.tool === 'freehand') {
       const pts = this.live.points;
       const lx = pts[pts.length - 2], ly = pts[pts.length - 1];
@@ -184,7 +266,7 @@ export class DrawLayer {
       if (e.evt.shiftKey) this.live.points = constrain(this.live.tool, this.live.points);
     }
     this.liveNode = updateNode(this.liveNode, this.live) || this.liveNode;
-    this.layer.batchDraw();
+    this.liveLayer().batchDraw();
   }
 
   onUp(e) {
@@ -218,10 +300,13 @@ export class DrawLayer {
   // are DOM below the Konva layer and are never consulted. Removed strokes are collected
   // on the sweep so pointer-up can push ONE undo entry for the whole gesture.
   //
-  // Only the layer showing is erased. Its strokes are the only ones with a node, so the
-  // eraser could not reach the others anyway — but the layer flag is read HERE too, on the
-  // model: a sweep that straddles a toggle (n pressed mid-drag) must not go on eating the
-  // layer that was just hidden. The eraser on the canvas removes no speaker notes stroke.
+  // Only the layer showing is erased. Both layers' strokes are on screen while the notes
+  // layer is on — the canvas's under the overlay — so the model is the only thing that can
+  // tell them apart: the layer flag is read HERE, on each stroke. The other stage does not
+  // listen (syncListening), which keeps a press off it, and this filter is what keeps a
+  // sweep that straddles a toggle (n pressed mid-drag) from going on eating the layer that
+  // was just hidden. The eraser on the canvas removes no speaker notes stroke, and the
+  // eraser on the speaker notes layer removes no canvas stroke.
   eraseSweepSegment(a, b) {
     const strokes = this.store.tab.strokes;
     const tol = 6 / this.camera().scale;
