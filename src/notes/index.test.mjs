@@ -44,9 +44,11 @@ test('the layer is off at construction, its overlay is hidden, and it is inside 
     assert.equal(r.notes.showing, false);
     assert.equal(overlay.length, 1);
     assert.equal(overlay[0].hidden, true);
-    // And the overlay holds the notes item layer, so the two show and hide as one subtree
-    assert.equal(overlay[0].children.length, 1);
-    assert.equal(overlay[0].children[0].id, 'notes-item-layer');
+    // And the overlay holds the two layers other slices fill — the connections anchor and
+    // the notes item layer — so all of the speaker notes layer shows and hides as one subtree
+    assert.equal(overlay[0].children.length, 2);
+    assert.equal(overlay[0].children[0].id, 'notes-connection-layer');
+    assert.equal(overlay[0].children[1].id, 'notes-item-layer');
   } finally { r.restore(); }
 });
 

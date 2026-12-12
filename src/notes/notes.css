@@ -7,9 +7,11 @@
 
    Where it sits: above every content band — the grid (z 0), canvas items (#item-layer z 1),
    strokes (#draw-layer z 5) and connections above strokes (z 6) — and BELOW the chrome: the
-   rail (z 20), the toolbar (z 21) and the mini toolbars (#floating z 22). So notes content
-   is at the top of the board, and the toolbars and the tab bar stay above it. The help popup
-   (z 40) and the offline overlay (z 50) are modal and cover it like they cover everything.
+   rail (z 20), the toolbar (z 21) and the mini toolbars (#floating z 22). The canvas's
+   connections are among those bands and stay in them whatever this layer does, so the
+   overlay is above them exactly as it is above canvas items. So notes content is at the top
+   of the board, and the toolbars and the tab bar stay above it. The help popup (z 40) and
+   the offline overlay (z 50) are modal and cover it like they cover everything.
 
    The overlay is z 18, not 19, to leave the band directly above it for the speaker notes
    layer's STROKES (#draw-layer-notes, z 19, the draw slice's stage). They must be strictly
@@ -17,14 +19,14 @@
    notes ink would be tinted like the canvas it is written over — and still below the rail.
 
    The tint is a light orange, deliberately NOT a theme variable: it must read as the same
-   warm wash on a light board and a dark one, and it is not part of any theme's palette. It is
-   translucent on purpose: the CANVAS is still painted underneath it — its items and its
-   strokes are on screen the whole time the layer is on, as the ghost a note is read against
-   — so a presenter still sees the frame they are talking about, ink included, tinted by the
-   wash. The board owns the items half (the canvas item layer is made inert, not hidden: see
-   the two-layers rules in board.css) and the draw slice owns the strokes half (the canvas's
-   stage is never hidden); this rule is only the wash over both. What is NOT underneath is
-   the canvas's connections: the connections slice draws the showing layer's alone. */
+   warm wash on a light board and a dark one, and it is not part of any theme's palette. It
+   is translucent on purpose: the CANVAS is still painted underneath it — its items, its
+   strokes and its connections are on screen the whole time the layer is on, as the ghost a
+   note is read against — so a presenter still sees the frame they are talking about, ink
+   included, tinted by the wash. The board owns the items half (the canvas item layer is
+   made inert, not hidden: see the two-layers rules in board.css), the draw slice the strokes
+   half (the canvas's stage is never hidden) and the connections slice the lines half (the
+   canvas's connector layer stays in its bands); this rule is only the wash over all three. */
 .notes-overlay {
   position: absolute;
   inset: 0;
@@ -39,13 +41,30 @@
   pointer-events: none;
 }
 
+/* The connections slice's SVG mounts inside this, as the notes item layer's sibling. The
+   element itself is only an anchor: no painted box, and it takes no pointer events, so a
+   press falls through it exactly as it falls through the overlay. Which of it and the item
+   layer is above the other is the connections slice's rule, on its own SVG. */
+#notes-connection-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 /* The notes item layer: the notes layer's counterpart of #item-layer. The board applies the
    tab's camera to it with the same transform, so notes content moves and scales exactly as
    the canvas does. A zero-size transformed origin like #item-layer, so children are placed
-   in board units. */
+   in board units.
+
+   z 1, the same as #item-layer: the notes connector layer is this element's sibling and
+   places itself relative to it (below at z 0, above at z 2 — see the connections slice's
+   stylesheet), so the two sit the same way as the canvas's connector layer and #item-layer
+   do. Without a z-index here that order would rest on DOM order alone, which is not how the
+   canvas's is decided. */
 #notes-item-layer {
   position: absolute;
   left: 0; top: 0;
   width: 0; height: 0;
   transform-origin: 0 0;
+  z-index: 1;
 }

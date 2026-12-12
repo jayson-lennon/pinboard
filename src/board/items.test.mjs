@@ -342,8 +342,8 @@ test('reorder of an unknown id returns false', () => {
 });
 
 // ---------- reorder across the two layers ----------
-// Paint order is an order WITHIN a layer. The layers are never shown together, so an item's
-// partner is the nearest item on its own layer, never an invisible one on the other.
+// Paint order is an order WITHIN a layer. Only the showing layer can be acted on, so an
+// item's partner is the nearest item on its own layer, never one on the other.
 
 test('reorder forward skips an item on the other layer and moves past it', () => {
   // Given the canvas holding a and c, with a notes item between them in the array

@@ -1,9 +1,24 @@
-/* // The connections slice: the SVG overlay, the drawn lines, and the floating bar. */
+/* // The connections slice: the two SVG overlays, the drawn lines, and the floating bar. */
 
-/* ---------- the overlay ----------
-   A layer of its own: #item-layer is wiped by the board's teardown, #draw-layer is a Konva
-   stage that destroyChildren()s on every rebuild, so neither can host this SVG. Full-window,
-   pointer-events: none — panning and item presses must reach the board exactly as before. The
+/* ---------- the overlays ----------
+   Two SVGs, one per board layer, and the two rules below give each its place among its OWN
+   siblings: a layer of lines belongs under the items of the board layer it joins.
+
+   The canvas one is a child of #board, like #item-layer: #item-layer is z 1, the grid canvas
+   z 0 and #draw-layer z 5 (a sibling of #board). The SVG is appended after the grid, so
+   z 0 keeps it above the grid and below items; z 6 puts it above strokes.
+
+   The notes one is inside the notes overlay (#notes-connection-layer, an anchor the notes
+   slice keeps for it), and its one sibling there is #notes-item-layer, which is z 1 like
+   the canvas's. So z 0 is below the notes items and z 2 above them. It does not use the
+   canvas's 6: that number is chosen against the canvas's stroke stage, a sibling of #board.
+   The notes layer's strokes are on a stage of their own ABOVE the whole overlay (the draw
+   slice's), so they are over these lines at either setting, and nothing inside the overlay
+   needs a number chosen against them. The two connector layers therefore sit the same way
+   against their own items, and both follow the one saved setting at once.
+
+   Full-window, pointer-events: none — panning and item presses must reach the board exactly
+   as before, and a line on the layer that is not showing must not be under the pointer. The
    camera is applied to the inner <g> (see overlay.js), not to this element. */
 .connection-layer {
   position: absolute;
@@ -11,14 +26,12 @@
   top: 0;
   overflow: visible;
   pointer-events: none;
-  /* Two saved z-bands. Below items is the default (a dense graph must not cover the
-     documents it relates); above strokes is the recording mode. #item-layer is z 1, the
-     grid canvas z 0 and #draw-layer z 5. The SVG is appended after the grid, so z 0 keeps
-     it above the grid and below items; z 6 puts it above strokes. */
   z-index: 0;
 }
 
 .connection-layer.connection-above { z-index: 6; }
+
+.connection-layer[data-layer="notes"].connection-above { z-index: 2; }
 
 .connection .connection-line {
   fill: none;

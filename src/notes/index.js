@@ -17,12 +17,17 @@
 //
 // The one element it does own is the OVERLAY: the translucent tint that says at a glance the
 // layer is on. It is the notes layer's frame — it holds the board's notes item layer (the
-// board appends to it) and sits above everything except the chrome. It is a true overlay: the
-// canvas's items and strokes stay painted beneath the tint, unreachable, so a note is read
-// against the slide it belongs to, ink included. The board owns the items half (the canvas
-// item layer is made inert, never hidden) and the draw slice the strokes half (the notes
-// layer's strokes are on a stage of their own, directly above this overlay); this slice owns
-// only the wash and the flag.
+// board appends to it), the connections slice's notes layer (it appends its own SVG there)
+// and — in the band directly above it — the draw slice's notes stage, and sits above
+// everything except the chrome. Each slice's part of the speaker notes layer is therefore in
+// its own place: the two inside the overlay are in the one subtree that shows and hides as a
+// whole, and no slice reaches into another's to put it there (this slice builds the empty
+// elements, names them by id, and the owning slice finds its own). It is a true overlay: the
+// canvas's items, strokes and connections stay painted beneath the tint, unreachable, so a
+// note is read against the slide it belongs to, ink included. The board owns the items half
+// (the canvas item layer is made inert, never hidden), the draw slice the strokes half (the
+// notes layer's strokes are on a stage of their own, directly above this overlay) and the
+// connections slice the lines half; this slice owns only the wash and the flag.
 import { bindBindings } from './keys.js';
 
 export class Notes {
@@ -42,6 +47,14 @@ export class Notes {
     // item layer.
     const items = document.createElement('div');
     items.id = 'notes-item-layer';
+    // The connections slice's SVG mounts here, so the speaker notes layer's lines are inside
+    // the same overlay as its items. It is appended BEFORE the item layer: the two are then
+    // siblings in one stacking context, and DOM order is what puts the lines beneath the
+    // items unless the saved setting lifts them — the same two bands the canvas's lines have
+    // relative to the canvas's items (see the connections slice's stylesheet).
+    const connections = document.createElement('div');
+    connections.id = 'notes-connection-layer';
+    overlay.appendChild(connections);
     overlay.appendChild(items);
     // The overlay goes INSIDE #board, not beside it, and that placement is what makes the
     // notes layer behave exactly like the canvas. #board is the event surface: it tracks the

@@ -1,18 +1,29 @@
-// The connections overlay: an SVG layer that draws every connection on the current tab as
-// one straight segment between the two items' rotated-box boundaries, with optional
-// arrowheads. It is a VIEW — the model is the truth and every render is rebuilt from it.
+// The connections overlay: an SVG layer that draws connections as straight segments
+// between the two items' rotated-box boundaries, with optional arrowheads. It is a VIEW —
+// the model is the truth and every render is rebuilt from it.
 //
-// Two things make it a layer of its own rather than part of the board's item layer:
+// There is ONE per board layer. A tab has two layers, the canvas and the speaker notes, and
+// a connection joins two items on a single one of them — so each board layer's lines are
+// drawn by a layer of their own, in that board layer's own place in the stack. The canvas
+// layer is a child of #board; the notes layer is a child of an element the notes slice
+// keeps inside its overlay for it (#notes-connection-layer), beside the notes item layer, so
+// it shows and hides with the rest of the speaker notes layer. Neither layer is rebuilt, emptied or hidden because the
+// other one's board layer toggled: what each draws follows from the model alone.
+//
+// Why a layer of its own rather than a guest inside another:
 //   - #item-layer carries the camera transform AND is emptied by the board's teardown, and
 //     #draw-layer is a Konva stage that destroyChildren()s on every rebuild. Neither can host
 //     this SVG.
-//   - so this layer applies the camera itself (one SVG transform) and listens to the board's
+//   - #notes-item-layer is the same: a zero-size origin the board transforms and empties. An
+//     SVG inside it would take the camera transform twice — once in CSS, once on this
+//     layer's own <g> — so the notes layer is its SIBLING, not its child.
+//   - so each layer applies the camera itself (one SVG transform) and listens to the board's
 //     events to know when to redraw: 'change' (a model edit), 'tab' (a switch), and 'camera'
 //     (a pan/zoom glide — the ONLY signal that moves items without a change).
 //
-// Pointer events pass through: the SVG has pointer-events: none, so panning and item presses
-// behave exactly as before. A press on a line is found by the board's own pointer path (see
-// the Connect tool), not by hit-testing here.
+// Pointer events pass through: the SVGs have pointer-events: none, so panning and item
+// presses behave exactly as before. A press on a line is found by the board's own pointer
+// path (see the Connect tool), not by hit-testing here.
 //
 // Colour: a connection with no stored colour draws in var(--accent), so it follows the theme.
 
@@ -22,7 +33,12 @@ import { trimmedSegment, arrowHead } from './geometry.js';
 const NS = 'http://www.w3.org/2000/svg';
 
 export class ConnectionLayer {
-  constructor(host, { camera, items, connections, above }) {
+  // `notes` says which board layer this SVG draws for and where it mounts: false is the
+  // canvas, a child of #board; true is the speaker notes layer, a child of the element the
+  // notes slice keeps for it inside the notes overlay. It is fixed at construction — a layer never changes which board layer it
+  // draws for. The name is carried as a data attribute, so the two can be told apart on
+  // screen without depending on which was appended first.
+  constructor(host, { camera, items, connections, above, notes = false }) {
     this.host = host;
     this.camera = camera;
     this.items = items;
@@ -30,13 +46,14 @@ export class ConnectionLayer {
     this.above = above;      // () => bool: connections paint above strokes
     this.svg = document.createElementNS(NS, 'svg');
     this.svg.classList.add('connection-layer');
+    this.svg.dataset.layer = notes ? 'notes' : 'canvas';
     this.group = document.createElementNS(NS, 'g');
     // The live preview while a link is being dragged: a separate group so a full render()
     // (which empties `group`) never touches it, and the two share the camera transform.
     this.preview = document.createElementNS(NS, 'g');
     this.preview.classList.add('connection-preview-group');
     this.svg.append(this.group, this.preview);
-    document.getElementById('board').appendChild(this.svg);
+    (notes ? document.getElementById('notes-connection-layer') : document.getElementById('board')).appendChild(this.svg);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }

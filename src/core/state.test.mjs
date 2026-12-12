@@ -1929,7 +1929,7 @@ test('normalize drops a connection whose two ends are on different layers', () =
   b.tabs[0].connections = [{ id: 'c', from: 'a', to: 'b' }];
   // When the board is loaded.
   const out = normalize(b);
-  // Then the connection is gone: the layers are never shown together, so it could not be drawn.
+  // Then the connection is gone: it would belong to neither board layer, so it could not be drawn.
   assert.deepEqual(out.tabs[0].connections, []);
   // And both items are still there, each on its own layer.
   assert.deepEqual(out.tabs[0].items.map((i) => i.notes === true), [false, true]);
