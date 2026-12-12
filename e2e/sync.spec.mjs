@@ -289,3 +289,45 @@ test('a follower opening on a changed board cannot overwrite it, however slow it
   // Then the file still holds the leader's board, untouched.
   expect(pinboard.savedBoard().tabs[0].items[0].x).toBe(103);
 });
+
+// The page is live the moment the rail is up, and the socket's first frame — the one that
+// names its role — is still on its way. An edit made in that window must outlive the frame:
+// the hello carries the board as it was on disk at join, which is from BEFORE the edit. The
+// frame is held back here rather than raced, because a click and a keypress usually land
+// after it; what must not depend on timing is tested without timing.
+test('an edit made before the page has its role is kept, on a page opened alone', async ({ page, pinboard }) => {
+  // Given a board opened on one page, with a label at x=100, whose socket is connected but
+  // has not yet been told its role
+  pinboard.seedBoard([tab([label('a', 100, 100)])]);
+  // The socket is real: it connects, and everything the page sends leaves. Only the first
+  // frame from the server is held — the page's own listener is held back and handed the real
+  // event when the test lets it go.
+  await page.addInitScript(() => {
+    const Real = window.WebSocket;
+    window.__heldHello = null;
+    window.WebSocket = class extends Real {
+      addEventListener(type, listener, options) {
+        if (type !== 'message') { super.addEventListener(type, listener, options); return; }
+        super.addEventListener(type, (e) => {
+          if (this.__seen) { listener.call(this, e); return; }
+          this.__seen = true;
+          e.stopImmediatePropagation();
+          window.__heldHello = () => listener.call(this, e);
+        }, options);
+      }
+    };
+  });
+  await pinboard.openPage();
+  await page.waitForFunction(() => typeof window.__heldHello === 'function', null, { timeout: 10000 });
+  expect(await page.evaluate(() => document.getElementById('app').__pinboard.host.roleKnown)).toBe(false);
+
+  // When the label is nudged, and only then is the page told it is the leader
+  await page.locator('.item[data-id="a"] .item-shield').click({ force: true });
+  await page.keyboard.press('ArrowRight');
+  await page.evaluate(() => window.__heldHello());
+  await settledRole(page);
+
+  // Then the nudge survives the hello: it is still on screen, and it is what the file holds
+  await expect.poll(async () => (await itemBox(page, 'a'))?.x).toBeGreaterThan(100);
+  await expect.poll(() => pinboard.savedBoard()?.tabs?.[0]?.items?.[0]?.x).toBe(101);
+});
