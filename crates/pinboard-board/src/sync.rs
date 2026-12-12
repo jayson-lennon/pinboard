@@ -24,10 +24,12 @@
 //!   `{"view":{…}}`    the leader's active tab and camera, forwarded to every follower
 //!
 //! What each page receives:
-//!   `{"hello":{"id":T,"role":"leader"|"follower","leader":T|null,"fresh":true|false,"board":{…}|null,"seq":n,"view":{…}?}}`
+//!   `{"hello":{"id":T,"role":"leader"|"follower","leader":T|null,"fresh":true|false,"claimed":true|false,"board":{…}|null,"seq":n,"view":{…}?}}`
 //!                     the first frame: the page's own token, its role, the leader's token,
 //!                     whether this page is being NAMED leader now rather than resuming as
-//!                     one, board.json as it is on disk, and the leader's view when there is one
+//!                     one, whether the leader holds the seat because a page CLAIMED it (a
+//!                     hand on the role control) rather than was named to it, board.json as
+//!                     it is on disk, and the leader's view when there is one
 //!   `{"role":"leader"|"follower","leader":N}`   this page took leadership, or lost it to another
 //!   `{"role":null,"leader":null}`               the leader went away; every follower keeps its role
 //!   `{"board":{…},"seq":n}`   a save landed; every FOLLOWER gets the board as written
@@ -133,6 +135,12 @@ struct Pages {
     /// this instant the seat is still the departed leader's: no page is promoted into it,
     /// and the leader that returns resumes. After it the seat is vacant for real.
     vacated: Option<std::time::Instant>,
+    /// Whether the leader holds the seat because a page CLAIMED it — a hand on the role
+    /// control — rather than because it was the first page, or resumed after a drop. It is
+    /// what tells a leader that comes back to a server which has forgotten it whether its
+    /// demotion was someone's click (which it obeys) or the server's blank memory (which it
+    /// reclaims from). See [`Sync::claim`].
+    claimed: bool,
 }
 
 impl Pages {
@@ -198,6 +206,9 @@ pub struct Welcome {
     /// was taken and given back — rather than resuming as the leader it already was. A page
     /// named leader now takes the board from disk; one resuming keeps its own.
     pub fresh: bool,
+    /// Whether the leader holds the seat because a page claimed it (a hand on the role
+    /// control) rather than was named to it.
+    pub claimed: bool,
     /// The leader's token, when one holds leadership.
     pub leader: Option<String>,
     /// How many boards have been saved since the server started.
@@ -215,6 +226,7 @@ impl Welcome {
         hello.insert("id".into(), json!(self.token));
         hello.insert("role".into(), json!(self.role.as_str()));
         hello.insert("fresh".into(), json!(self.fresh));
+        hello.insert("claimed".into(), json!(self.claimed));
         hello.insert("leader".into(), json!(self.leader));
         hello.insert("board".into(), board.cloned().unwrap_or(Value::Null));
         hello.insert("seq".into(), json!(self.seq));
@@ -256,6 +268,9 @@ impl Sync {
             None => {
                 let role = if pages.leader.is_none() {
                     pages.leader = Some(token.clone());
+                    // Named to an empty seat: the first page, or the first to return to a
+                    // server that restarted. Nobody's hand is behind it.
+                    pages.claimed = false;
                     Role::Leader
                 } else {
                     Role::Follower
@@ -277,6 +292,7 @@ impl Sync {
                 token,
                 role,
                 fresh,
+                claimed: pages.claimed,
                 leader: pages.leader.clone(),
                 seq: self.seq.load(Ordering::SeqCst),
                 view: locked(&self.view).clone(),
@@ -331,6 +347,7 @@ impl Sync {
         }
         let from = pages.leader.take();
         pages.vacated = None;
+        pages.claimed = true;
         pages.leader = Some(token.to_owned());
         if let Some(known) = pages.known.get_mut(token) {
             known.role = Role::Leader;
@@ -371,6 +388,7 @@ impl Sync {
         }
         pages.leader = None;
         pages.vacated = None;
+        pages.claimed = false;
         tracing::debug!(token, "a page named leader released the seat");
         // The frame the leader's departure sends: no leader now. Every other page keeps its
         // own role, so the frame names none.

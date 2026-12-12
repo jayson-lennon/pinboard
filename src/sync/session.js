@@ -1,11 +1,17 @@
 // The sync session: one page's side of the socket, as a state machine with no DOM.
 //
 // The server decides the role (see crates/pinboard-board/src/sync.rs for the wire), and
-// this side checks it. A page becomes the leader in exactly two ways: it is the first page
-// ever to open the board, or a human pressed the role control on that page. So a page that
-// has been a follower REFUSES a hello that names it leader — a server that has forgotten it
-// (a restart, a long disconnect) would otherwise hand it a board nobody has seen since — and
-// stays a follower until someone presses the control.
+// this side checks it against what it knows and the server may not: its own history. A page
+// becomes the leader in exactly two ways: it is the first page ever to open the board, or a
+// human pressed the role control on that page. Two rules keep that true across a server that
+// has forgotten everything (a restart, a long disconnect):
+//
+//   a page that has been a follower REFUSES a hello that names it leader — it would otherwise
+//   hold a seat nobody gave it, on a board from before it went away — and stays a follower
+//
+//   a page that LED, and is named follower by a hello whose seat nobody claimed, RECLAIMS —
+//   the server's blank memory demoted it, not a hand. A seat another page CLAIMED is a hand
+//   on another device, and that it obeys.
 //
 // This class holds the socket, reads what arrives, and calls back with what each frame MEANS:
 //   onRole(leader)        this page is the leader or a follower
@@ -131,12 +137,34 @@ export class Session {
       this.refuse(hello);
       return;
     }
+    // The mirror: this page led before this socket, and a hello names it a follower. That is
+    // either a hand on another device — the seat's holder CLAIMED it, and the click wins — or
+    // a server that restarted and has forgotten who led, which may have named some other page
+    // to the empty seat on its way back. Only the first is a demotion; the second is reclaimed.
+    if (this.reclaims(namedLeader, hello)) {
+      this.claim();
+      return;
+    }
     if (!resuming && hello.board) this.applyBoard(hello.board);
     // A board just applied, then the role: a follower's first paint must already be the
     // leader's board, and `become` lets input surfaces settle on a model that is final.
     this.become(namedLeader);
     // A leader's view that was already waiting: put it on screen over the board just applied.
     if (!this.leader && hello.view) this.onView(hello.view);
+  }
+
+  // Must this page take its seat back rather than accept the hello? True for a page that led
+  // before this socket, is named a follower now, and has never been a follower by anyone's
+  // choice — and whose seat was not CLAIMED by another page.
+  //
+  // It stays the leader while it asks: the role is not published and `wasFollower` is not
+  // set, because nothing here is a demotion. The page IS the leader; only the server has yet
+  // to be told. Were it marked a follower here, a socket that dropped again before the claim
+  // was answered would be refused its own seat by the follower rule on the next hello. The
+  // server's answer settles it either way: a role frame naming this page leader confirms, and
+  // one naming another page — its claim lost to a hand that arrived first — is obeyed.
+  reclaims(namedLeader, hello) {
+    return !namedLeader && this.roleKnown && this.leader && !this.wasFollower && hello.claimed !== true;
   }
 
   // The server named this page leader and this page will not have it. It stays a follower,

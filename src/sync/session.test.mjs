@@ -489,3 +489,98 @@ test('a role frame naming another page makes a follower that no hello promotes',
   assert.equal(r.session.leader, false);
   assert.equal(r.session.wasFollower, true);
 });
+
+// A leader that comes back to a server which has forgotten it reclaims its seat — unless
+// another page CLAIMED it, which is a hand on another device, and that it obeys.
+
+test('a leader named follower by a server that forgot it reclaims, and stays leader throughout', () => {
+  // Given a leader that connected once, and then its socket dropped.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.socket().close();
+  r.timers[0].fn();
+
+  // When it comes back and the hello names it a follower of a seat nobody claimed.
+  r.socket().open();
+  r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: false }));
+
+  // Then it asked for its seat back, and was never published a follower.
+  assert.deepEqual(r.socket().sent, [{ claim: 1 }]);
+  assert.deepEqual(r.roles, []);
+  assert.equal(r.session.leader, true);
+  assert.equal(r.session.wasFollower, false);
+});
+
+test('a leader named follower of a seat another page CLAIMED obeys, and does not reclaim', () => {
+  // Given a leader whose socket dropped while someone clicked the control on another page.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.socket().close();
+  r.timers[0].fn();
+
+  // When it comes back and the hello names it a follower of a claimed seat.
+  r.socket().open();
+  r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: true }));
+
+  // Then it is a follower, it sent nothing, and it will not be promoted back by a hello.
+  assert.deepEqual(r.socket().sent, []);
+  assert.deepEqual(r.roles, [false]);
+  assert.equal(r.session.leader, false);
+  assert.equal(r.session.wasFollower, true);
+});
+
+test('a leader that reclaims keeps its board, however the hello reads', () => {
+  // Given a leader with unsaved edits, whose socket dropped.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.store.board.tabs[0].name = 'Unsaved';
+  r.socket().close();
+  r.timers[0].fn();
+
+  // When it comes back named a follower, and the hello carries an older board.
+  r.socket().open();
+  r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: false, board: board('From the file'), seq: 3 }));
+
+  // Then nothing was applied: the reclaim is not a demotion, and its edits are kept.
+  assert.equal(r.store.board.tabs[0].name, 'Unsaved');
+  assert.equal(r.settled.length, 0);
+});
+
+test('a leader that reclaims is settled by the answer: a loss is obeyed', () => {
+  // Given a leader that reclaimed its seat on a hello.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  r.socket().close();
+  r.timers[0].fn();
+  r.socket().open();
+  r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: false }));
+
+  // When the server answers that another page holds the seat — a hand got there first.
+  r.socket().message({ role: 'follower', leader: 'page-9' });
+
+  // Then it is a follower, and its undo stack is gone.
+  assert.equal(r.session.leader, false);
+  assert.equal(r.session.wasFollower, true);
+});
+
+test('a leader on a flaky socket reclaims on every hello, never talking itself out of its seat', () => {
+  // Given a leader that reclaimed once and had its socket drop again before any answer.
+  const r = rig();
+  connected(r, { role: 'leader', fresh: true });
+  for (let i = 0; i < 3; i++) {
+    r.socket().close();
+    r.timers.at(-1).fn();
+    r.socket().open();
+    r.socket().message(hello({ role: 'follower', leader: 'page-9', claimed: false }));
+  }
+
+  // When the server finally confirms it.
+  r.socket().message({ role: 'leader', leader: 'page-7' });
+
+  // Then it claimed once per hello — on every socket it opened, not just the last — was
+  // never a follower, and it leads.
+  const claims = r.sockets.flatMap((socket) => socket.sent).filter((frame) => 'claim' in frame);
+  assert.equal(claims.length, 3);
+  assert.equal(r.session.wasFollower, false);
+  assert.equal(r.session.leader, true);
+});

@@ -529,6 +529,63 @@ async fn a_follower_that_reconnects_and_wants_to_lead_must_claim() {
     assert_eq!(status, StatusCode::OK);
 }
 
+// ---------------------------------------------------------------- whether the seat was claimed
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_seat_a_page_is_named_to_is_not_claimed() {
+    // Given the first page, named leader because nobody else was.
+    let live = live();
+    let (_leader, leader_hello) = Page::open(&live).await;
+    assert_eq!(at(&leader_hello, &["claimed"]), false);
+
+    // When a second page connects, and reads who leads.
+    let (_follower, hello) = Page::open(&live).await;
+
+    // Then the holder did not claim: a leader that returns to this hello reclaims.
+    assert_eq!(at(&hello, &["claimed"]), false);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_seat_a_follower_takes_by_claiming_is_claimed() {
+    // Given a leader and a follower.
+    let live = live();
+    let (leader, _) = Page::open(&live).await;
+    let (mut claimant, _) = Page::open(&live).await;
+
+    // When the follower claims, and the old leader drops and returns.
+    claimant.send_json(json!({ "claim": 1 })).await;
+    let token = leader.token().to_owned();
+    drop(leader);
+    let (_leader, hello) = Page::connect(&live, &token).await;
+
+    // Then the hello names it a follower of a CLAIMED seat: a hand took it, and it obeys.
+    assert_eq!(at(&hello, &["role"]), "follower");
+    assert_eq!(at(&hello, &["claimed"]), true);
+    assert_eq!(at(&hello, &["leader"]), json!(claimant.token()));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_claimed_seat_keeps_being_claimed_while_its_holder_drops_and_returns() {
+    // Given a follower that claimed, and then drops.
+    let live = live();
+    let (_first, _) = Page::open(&live).await;
+    let (mut claimant, _) = Page::open(&live).await;
+    claimant.send_json(json!({ "claim": 1 })).await;
+    let token = claimant.token().to_owned();
+    drop(claimant);
+
+    // When it comes back, and a page opens beside it.
+    let (_claimant, own) = Page::connect(&live, &token).await;
+    assert_eq!(at(&own, &["role"]), "leader");
+    let (_other, hello) = Page::open(&live).await;
+
+    // Then the seat is still claimed: a drop does not turn a hand into an accident.
+    assert_eq!(at(&hello, &["claimed"]), true);
+}
+
 // ---------------------------------------------------------------- releasing
 
 #[rstest::rstest]
