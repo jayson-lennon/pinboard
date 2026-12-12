@@ -1,0 +1,8 @@
+/* The sync slice: the role control. The follower gate is script-only (it stops events; it
+   styles nothing), so the one rule here marks the control. */
+
+/* A follower's control is the one live thing on the page: it must read as pressable while
+   everything around it is inert, so it keeps its hover and pointer. */
+.role-btn { cursor: pointer; }
+
+.role-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }

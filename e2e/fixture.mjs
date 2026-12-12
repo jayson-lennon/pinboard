@@ -75,14 +75,32 @@ export const test = base.extend({
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
+    const gate = (target, name) => {
+      target.on('pageerror', (e) => errors.push(`${name} pageerror: ` + e.message));
+      target.on('console', (m) => { if (m.type() === 'error') errors.push(`${name} console.error: ` + m.text()); });
+    };
+    gate(page, 'page');
     await use(page);
     await context.close();
     // The gate: a printed error is not a test result. Any error fails THIS test — except the
     // ones this test named in advance and why.
     const unexpected = errors.filter((e) => !allowConsoleError.some((frag) => e.includes(frag)));
     expect(unexpected, 'page errors / console.error during the test').toEqual([]);
+  },
+
+  // A SECOND page in the test's own browser context: the same server, the same project, the
+  // same cookies — the notes device beside the presentation device. Unused by every spec but
+  // the sync one, which asks for it by name. Its errors feed the same gate as the first page's,
+  // so a follower that throws fails the test as surely as a leader that does.
+  otherPage: async ({ page }, use) => {
+    const context = page.context();
+    const other = await context.newPage();
+    const errors = [];
+    other.on('pageerror', (e) => errors.push('other pageerror: ' + e.message));
+    other.on('console', (m) => { if (m.type() === 'error') errors.push('other console.error: ' + m.text()); });
+    await use(other);
+    await other.close();
+    expect(errors, 'page errors / console.error on the second page').toEqual([]);
   },
 
   // What a spec drives the app through: the project, the URL, and the setup verbs.

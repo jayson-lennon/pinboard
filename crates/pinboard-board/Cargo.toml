@@ -3,9 +3,10 @@ name = "pinboard-board"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The board slice: POST /save, the one writer of board.json, through a temp file and a rename."
+description = "The board slice: POST /save, the one writer of board.json, and the sync socket that gives every open page its role and carries the leader's board to the followers."
 
 [dependencies]
+futures-util = { workspace = true }
 marked-path = { workspace = true }
 pinboard-host = { workspace = true }
 axum = { workspace = true }
@@ -16,9 +17,12 @@ tempfile = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+futures-util = { workspace = true }
+tokio-tungstenite = { workspace = true }
 rstest = { workspace = true }
 tower = { workspace = true }
 http-body-util = { workspace = true }
+reqwest = { workspace = true }
 
 [lints]
 workspace = true

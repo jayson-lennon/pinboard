@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Boot order (see src/app/bootstrap.js). core first; app last.
-export const SLICE_ORDER = ['core', 'shell', 'board', 'draw', 'connections', 'laser', 'notes', 'items', 'import', 'themes', 'app'];
+export const SLICE_ORDER = ['core', 'shell', 'board', 'draw', 'connections', 'laser', 'notes', 'items', 'import', 'themes', 'sync', 'app'];
 
 // The root each slice owns: a selector keyed on one of these belongs to that slice alone.
 export const SLICE_ROOTS = {
@@ -22,6 +22,7 @@ export const SLICE_ROOTS = {
   laser: [/#laser-layer\b/, /\.laser-btn\b/, /\.laser-chip\b/],
   notes: [/#notes-/, /\.notes-/],
   themes: [/\.mode-btn\b/, /\.theme-select\b/],
+  sync: [/\.role-btn\b/],
 };
 
 export function sliceCssPath(root, s) {

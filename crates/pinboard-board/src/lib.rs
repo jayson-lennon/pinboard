@@ -1,4 +1,5 @@
-//! The board slice: `POST /save`, the one writer of `board.json`.
+//! The board slice: `POST /save`, the one writer of `board.json`, and the sync socket that
+//! gives every open page a role and carries the leader's board to the followers.
 //!
 //! A port of `server.py`'s `_save`. The body must parse as JSON — any JSON, the server
 //! does not read it — and is written through a temp file and a rename, so a crash mid-save
@@ -11,9 +12,16 @@
 //! server has moved out from under — a tab left open on one project while another took the
 //! port — cannot write its board over the new project's `board.json`. The check is a string
 //! comparison against the token `Project` computed at startup; no path work happens here.
+//!
+//! Then the page. ONLY the connected leader's save is written; every other save is refused
+//! with 403 and nothing reaches disk — a follower's, a page the server has never seen, a
+//! save that names no page, and any save at all while no leader is connected. There is no
+//! state of the server in which a page that is not the leader can write. See [`sync`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod sync;
 
 use std::sync::Arc;
 
@@ -27,28 +35,38 @@ use serde::Deserialize;
 use std::io::Write as _;
 use tracing::instrument;
 
+use sync::Sync;
+
 /// The slice's handler state.
 #[derive(Clone)]
 pub struct BoardState {
     project: Arc<Project>,
+    sync: Arc<Sync>,
 }
 
-/// The save URL's query: the folder token the page recorded when it loaded.
+/// The save URL's query: the folder token the page recorded when it loaded, and the page's
+/// own id on the sync socket.
 #[derive(Debug, Deserialize)]
 struct SaveQuery {
     #[serde(default)]
     #[serde(rename = "folder")]
     folder: Option<String>,
+    /// The page's token, the same one its socket presented. A save naming no page, or a page
+    /// that is not the connected leader, is refused.
+    #[serde(default)]
+    page: Option<String>,
 }
 
-/// Mount `POST /save`.
+/// Mount `POST /save` and `GET /sync`.
 pub fn activate(host: &mut SliceHost) {
     let state = BoardState {
         project: Arc::clone(host.project()),
+        sync: Arc::new(Sync::new()),
     };
     host.mount(
         axum::Router::new()
             .route("/save", axum::routing::post(save))
+            .route("/sync", axum::routing::get(sync::sync))
             .with_state(state),
     );
 }
@@ -75,10 +93,27 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
             }),
         );
     }
+    // The role, before the body is read for the same reason: a refused save is a large
+    // read for nothing. ONLY the connected leader's save is written. A page the server does
+    // not know — its hello was never answered, it went away, or it never had a socket — is
+    // refused like a follower, and so is a save that names no page: with no leader connected
+    // nothing is written, so there is no state of the server in which a follower's save, or
+    // a stale page's, can land. The refusal is not the folder guard's shape (that one
+    // carries `folder` and reloads the page).
+    let leader = q
+        .page
+        .as_deref()
+        .is_some_and(|page| state.sync.is_leader(page));
+    if !leader {
+        tracing::debug!(page = ?q.page, "save from a page that is not the leader; refused");
+        return json_error(
+            StatusCode::FORBIDDEN,
+            &serde_json::json!({ "error": "only the leader can save the board" }),
+        );
+    }
 
-    // Unbounded: the Python read `Content-Length` bytes with no cap, and a board is the
-    // user's to grow; the server is single-user, on loopback unless the user binds an
-    // address themselves. `to_bytes` has no limit-free form, so
+    // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
+    // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
     // `usize::MAX` stands for "no limit"; a transport error mid-body still fails below.
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
@@ -90,9 +125,18 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
             );
         }
     };
-    // Any JSON is accepted; the server never reads the board, it only keeps it.
-    if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
-        tracing::debug!(bytes = bytes.len(), "not JSON; refused");
+    // Any JSON is accepted; the server never reads the board, it only keeps it. The body
+    // has to be text as well as JSON, because what is written is also forwarded to the
+    // followers as it is.
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        tracing::debug!("not UTF-8; refused");
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &serde_json::json!({ "error": "invalid JSON" }),
+        );
+    };
+    if serde_json::from_str::<serde_json::Value>(text).is_err() {
+        tracing::debug!(bytes = text.len(), "not JSON; refused");
         return json_error(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "invalid JSON" }),
@@ -101,14 +145,25 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
     let project = state.project.clone();
     let size = bytes.len();
     let before = std::time::Instant::now();
-    let write = tokio::task::spawn_blocking(move || write_board_atomically(&project, &bytes));
+    // One allocation, moved to the pool and handed back whole: a board can run to hundreds
+    // of megabytes, and the write must not cost a second copy of it.
+    let write = tokio::task::spawn_blocking(move || {
+        write_board_atomically(&project, &bytes).map(|()| bytes)
+    });
     match write.await {
-        Ok(Ok(())) => {
+        Ok(Ok(bytes)) => {
             tracing::debug!(
                 bytes = size,
                 elapsed_ms = before.elapsed().as_millis() as u64,
                 "board.json written",
             );
+            // The file is the truth, so the board every follower is shown is these very
+            // bytes. It was UTF-8 a moment ago and the pool only read it, so this cannot
+            // fail; if it somehow did, the followers are told nothing rather than told a
+            // board nobody wrote.
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                state.sync.announce(text);
+            }
             axum::Json(serde_json::json!({ "ok": true })).into_response()
         }
         Ok(Err(error)) => json_error(

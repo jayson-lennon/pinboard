@@ -64,3 +64,50 @@ test('each consumer waiting on a cell is called exactly once', () => {
   host.registerCell('other', () => {});
   assert.deepEqual({ a, b }, { a: 1, b: 1 });
 });
+
+test('a page is the leader until the sync slice says it is not', () => {
+  // Given a host nobody has told a role
+  const host = new Host(store);
+
+  // When its leadership is read
+  // Then it is the leader — a page alone on a board must behave as an editor from the first paint
+  assert.equal(host.leader, true);
+});
+
+test('leadership is published to every subscriber and replayed to a late one', () => {
+  // Given a host with one subscriber, which the replay has already called once
+  const host = new Host(store);
+  const heard = [];
+  host.onLeader((isLeader) => heard.push(isLeader));
+
+  // When the page is made a follower
+  host.setLeader(false);
+
+  // Then the subscriber heard the change, after the replay
+  assert.deepEqual(heard, [true, false]);
+  // And a late subscriber is told the current value at once
+  const late = [];
+  host.onLeader((isLeader) => late.push(isLeader));
+  assert.deepEqual(late, [false]);
+  assert.equal(host.leader, false);
+});
+
+test('the hold is lifted and re-armed by the socket alone, and listeners run only as it lifts', () => {
+  // Given a page whose role has been named once, with a listener counting the lifts.
+  const host = new Host(store);
+  let lifts = 0;
+  host.onRoleKnown(() => { lifts += 1; });
+  host.setRoleKnown();
+  assert.equal(lifts, 1);
+  assert.equal(host.roleKnown, true);
+
+  // When its socket drops and it is named again, twice over.
+  host.setRoleKnown(false);
+  host.setRoleKnown();
+  host.setRoleKnown(false);
+  host.setRoleKnown();
+
+  // Then each return lifted it once — three lifts in all — and a drop alone ran nothing.
+  assert.equal(lifts, 3);
+  assert.equal(host.roleKnown, true);
+});

@@ -25,6 +25,7 @@ export default [
         DOMParser: 'readonly', XMLSerializer: 'readonly', Path2D: 'readonly', ImageData: 'readonly',
         screen: 'readonly', innerWidth: 'readonly', innerHeight: 'readonly', devicePixelRatio: 'readonly',
         Node: 'readonly', NodeFilter: 'readonly', TextDecoder: 'readonly', TextEncoder: 'readonly', matchMedia: 'readonly', HTMLIFrameElement: 'readonly',
+        WebSocket: 'readonly',
         process: 'readonly',
         // Browser globals used inside page.evaluate callbacks (which run in the page).
         atob: 'readonly', btoa: 'readonly',

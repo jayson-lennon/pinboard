@@ -48,6 +48,17 @@ export function activate(host) {
   function cycleMode(mode) { applyThemeState(mode, store.board.theme).then(publish); }
   function pickTheme(id) { applyThemeState(store.board.mode, id).then(publish); }
 
+  // A board that arrived from the leader carries its own theme and mode. Put them on screen
+  // through the registry's own apply — the same call a click makes — but write nothing back
+  // and emit nothing: those are an edit, and this page is only following. `apply` announces
+  // through themes.onChange, so every slice hears it exactly as it hears a click.
+  function adoptArrived() {
+    const { theme, mode } = store.board;
+    if (theme === themes.current && mode === themes.mode) return;
+    themes.setMode(mode, theme).catch((e) => console.warn('pinboard: theme could not be applied:', e?.message || e));
+  }
+  store.on((kind) => { if (kind === 'change') adoptArrived(); });
+
   host.registerSlot('themes', (toolbar) => controls.mount(toolbar));
 
   // Boot: discover from build/themes/ (GET /themes — no manifest), apply the saved choice,

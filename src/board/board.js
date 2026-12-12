@@ -100,6 +100,9 @@ export class Board {
     // After the first render, never before: setLayer re-renders, and a replay that landed
     // first would render a board whose camera has not been applied yet.
     host.onLayer((notes) => this.setLayer(notes));
+    // The role, last for the same reason: a page that boots as a follower is told so after
+    // every slice exists, and surrendering re-renders.
+    host.onLeader((isLeader) => { if (!isLeader) this.surrender(); });
   }
 
   // ---------- the two layers ----------
@@ -205,9 +208,25 @@ export class Board {
       return;
     }
     if (kind === 'change') this.render();
-    // A pan or zoom moves the item's right edge on screen, so the capture bar — anchored
-    // there, and kept inside the viewport — follows the camera without a full render.
-    if (kind === 'camera') this.positionControlBars();
+    // A camera that moved in the MODEL — the leader's camera, arriving on a follower — is
+    // adopted here. On a leader this finds its own camera already equal to the model's
+    // (persistCamera writes the model from it before emitting), so it changes nothing.
+    if (kind === 'camera') {
+      this.adoptCamera();
+      this.positionControlBars();
+    }
+  }
+
+  // Take the tab's saved camera as this board's camera, keeping the camera OBJECT (views and
+  // the draw slice hold it) and re-applying it to every layer.
+  adoptCamera() {
+    const saved = this.store.tab.camera;
+    const moved = saved.x !== this.camera.x || saved.y !== this.camera.y || saved.scale !== this.camera.scale;
+    if (!moved) return;
+    this.camera.x = saved.x;
+    this.camera.y = saved.y;
+    this.camera.scale = saved.scale;
+    this.applyCamera();
   }
 
   // Keep every capture bar on screen. The bar hangs from the item's top-right corner, which
@@ -659,6 +678,18 @@ export class Board {
       const it = this.itemById(id);
       if (it) this.setInteract(it, Interact.NONE); else this.interact.delete(id);
     }
+  }
+
+  // A follower holds no screen state. When this page stops leading — its leadership was
+  // taken while a drag, an edit or a selection was live — every gesture is rolled back as
+  // the layer toggle rolls one back, interact ends (which returns the keyboard to the
+  // board and closes an open editor), and the selection empties. Without this an editor
+  // could hold focus on a page that is now a follower, and its first keystroke after the
+  // page leads again would land in an edit nobody opened.
+  surrender() {
+    this.cancelGestures();
+    this.clearInteract();
+    this.clearSelection();
   }
 
   // Put `item` into editing: sticky INTERACT (the shield drops, the view's setInteract(true)

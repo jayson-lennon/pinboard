@@ -101,7 +101,17 @@ A theme is a folder in `themes/` holding `theme.css` (a header naming its name a
 
 ### `board.json` Is the Only Home for Board State
 
-No board state in `localStorage`. Every item, stroke, camera, mark, mode, and theme lives in `board.json` in the project folder, written through `/save`, which is atomic (temp file + `os.replace`). The one thing that is deliberately not board state is which **layer** is showing (see Two Layers): it is a screen flag, never saved, so a recording never opens on the speaker notes. The save is debounced; a test that reads the file waits on the file, never on a clock. Undo/redo is one stack of plain `{ label, undo(), redo() }` entries over the model — never DOM or Konva nodes in history.
+No board state in `localStorage`. Every item, stroke, camera, mark, mode, and theme lives in `board.json` in the project folder, written through `/save`, which is atomic (temp file + `os.replace`). **Only the leader's saves are written** (see Leader and Followers): the server refuses any other page's. The one thing that is deliberately not board state is which **layer** is showing (see Two Layers): it is a screen flag, never saved, so a recording never opens on the speaker notes. The save is debounced; a test that reads the file waits on the file, never on a clock. Undo/redo is one stack of plain `{ label, undo(), redo() }` entries over the model — never DOM or Konva nodes in history. A follower's stack is always empty, and taking leadership clears it: its entries close over the model as it was, and a follower's model is replaced by every board it receives.
+
+### Leader and Followers
+
+A board may be open on several devices at once: one presents, the others show the speaker notes. Every page is exactly one of **leader** or **follower**, and the **server** is the only authority on which — a page never decides its own role. The first page to connect is the leader, so one device behaves exactly as it did before any of this existed; every later page is a follower. A follower takes leadership through a toolbar control; the old leader is told it is a follower in the same moment, with no reload on either side. A leader's click on the control does nothing, and a follower whose leader goes away stays a follower.
+
+**Only the leader edits and only the leader saves.** A follower's model is never edited locally: it only receives. Every change the leader makes that produces a save is forwarded to each follower over its socket and merged into the live model in place (the held objects survive, so the views re-render rather than rebuild), then announced through the store's own `tab` and `change` events. The leader's active tab and camera arrive the same way, as values in the model, so a follower follows them through the paths it already has.
+
+The protocol is one websocket per page at `/sync`, described in full at the top of `crates/pinboard-board/src/sync.rs`. The board travels only **out** of the server: the leader saves through `/save` as it always did, the server writes the file, and only then hands the same bytes to every page. So a follower's board and the file on disk are one value that cannot disagree. A page that joins is handed the `board.json` on disk as it joins, never a copy held in memory.
+
+A page boots believing it is the leader and learns otherwise from its socket's first frame. **Nothing saves until the server has named the page's role**, because a save that names no page is written as though nobody were connected. Persistence holds that save rather than dropping it; the role is published *before* the hold lifts, so a page named follower releases nothing. A follower's remaining input is the role control and the speaker notes toggle and nothing else: a capture-phase gate stops every pointer and wheel event before any slice sees one, and the key dispatcher lets a follower that one binding. A slice that behaves differently as a follower reads `host.onLeader`; none of them imports the sync slice.
 
 ### A Page Belongs to One Project Folder
 
@@ -131,6 +141,8 @@ Important:
 ### The E2E Harness
 
 Specs import `test` and `expect` from `e2e/fixture.mjs`, never from `@playwright/test`. The fixture provides the `pinboard` handle and the setup verbs, and a spec never spells a port, a base URL, or an on-disk path. **Any page error or `console.error` fails the test that was running** — the fixture collects them and asserts at teardown; nothing is merely printed. The tier serves the binary, so `just test` and `just e2e` build first.
+
+**A second page is a fixture, not a `newPage()`.** A spec that needs two pages on one server (the notes device beside the presentation device) asks for `otherPage`: it opens a second page in the test's own browser context, over the same server and project, and its errors feed the same gate as the first page's. A page a spec opens by hand owns no gate, so an error on it fails nothing — a third page is a new fixture, not a `context().newPage()` in the spec.
 
 **The tier never leaves loopback, and two things want to.** Every recipe that starts Playwright (`just e2e`, `just e2e-one`, `just test`) does so through `scripts/e2e-hermetic.sh`, which runs it in a user + network namespace holding only `lo`; on a host that refuses an unprivileged namespace the wrapper says so on stderr and runs plainly, so a log that lacks that line is a log from an isolated run. The namespace is the wall, and the harness keeps what hits it few:
 

@@ -43,12 +43,19 @@ export class Tabs {
   // ---------- rail geometry (side + width) ----------
   // The one place the board's rail facts land on the page. --rail-w is read by the rail
   // and the hide-for-recording slide, so writing it here moves both.
+  //
+  // The width is clamped to half THIS window on the page. It is written back into the model
+  // only while this page is the leader: a follower's model is the leader's, and a clamp
+  // against a smaller notes screen would be a local edit — one that would be saved, as a
+  // changed rail width, the moment the page took leadership. A follower shows the clamped
+  // width and keeps the leader's value.
   applyRailGeometry() {
     const b = this.host.store().board;
-    b.railWidth = clampRailWidth(b.railWidth, window.innerWidth / 2);
+    const width = clampRailWidth(b.railWidth, window.innerWidth / 2);
+    if (this.host.leader) b.railWidth = width;
     const app = document.getElementById('app');
     app.dataset.railSide = b.railSide;
-    app.style.setProperty('--rail-w', `${b.railWidth}px`);
+    app.style.setProperty('--rail-w', `${width}px`);
   }
   setRailSide(side) {
     this.host.store().board.railSide = side === 'left' ? 'left' : 'right';
@@ -192,6 +199,9 @@ export class Tabs {
   // ---------- render ----------
   render() {
     const b = this.host.store().board;
+    // First, because the rail's own width decides how its bars are laid out. This is also
+    // how a board received from the leader moves the rail: it arrives as a 'change'.
+    this.applyRailGeometry();
     this.rail.innerHTML = '';
     b.tabs.forEach((t, i) => {
       const el = document.createElement('div');

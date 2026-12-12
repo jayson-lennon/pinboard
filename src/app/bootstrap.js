@@ -13,6 +13,7 @@ import * as board from '../board/index.js';
 import * as draw from '../draw/index.js';
 import * as laser from '../laser/index.js';
 import * as connections from '../connections/index.js';
+import * as sync from '../sync/index.js';
 import * as importer from '../import/index.js';
 import { CONFIG } from '../core/keys.js';
 
@@ -37,9 +38,20 @@ export async function activateAll(host) {
   //    it must be installed before any slice can emit. It saves through the guard's token, and
   //    a refused save is handed back to the guard as a mismatch. Its handle is kept: the
   //    heartbeat (below) saves through it when the server comes back.
+  //
+  //    It reads leadership from the HOST, not from the sync slice's handle: the sync slice
+  //    activates last, and every save between here and there must already be gated by the
+  //    role. The host's flag is true until the socket says otherwise, so a page alone on its
+  //    board saves from its first change, exactly as it always did. The page id is read from
+  //    the sync handle through a late-bound closure — null until the socket's hello names it.
+  let syncHandles = null;
   const persistApi = persist.installPersistence(host, {
     folder: folderGuard.token,
     stale: folderGuard.stale,
+    leader: () => host.leader,
+    page: () => syncHandles?.session.page ?? null,
+    roleKnown: () => host.roleKnown,
+    onRoleKnown: (fn) => host.onRoleKnown(fn),
     onRefused: folderGuard.refuse,
   });
 
@@ -61,9 +73,21 @@ export async function activateAll(host) {
   //     because its callbacks close over things that must already exist: the shell's overlay
   //     (step 3), the guard (step 1) and persistence's handle (step 2).
   const heartbeat = installHeartbeat({
-    onOffline: () => shellHandles.offline.show(),
+    // The offline edge only shows the overlay. It does NOT release the hold on saves: that
+    // hold has one writer, the socket's hello, and a save let out here would reach a server
+    // that has not yet named this page's role for the connection — on a restarted server it
+    // is refused, and the board is left dirty with nothing to retry it. The heartbeat learns
+    // the server is back BEFORE the socket does (it probes every 2 s; the socket is backing
+    // off), so the save below is HELD, the board stays dirty, and the hello that follows
+    // lifts the hold and resumes it. A single device still lands its edit, a moment later.
+    onOffline: () => { shellHandles.offline.show(); },
     onOnline: () => { shellHandles.offline.hide(); persistApi.saveNow(); },
-    onAnswer: folderGuard.observe,
+    onAnswer: (folder) => {
+      folderGuard.observe(folder);
+      // The server answered over HTTP, so it is up: the socket must be able to answer too.
+      // Sync activates last (below), so on the very first probe there is no session yet.
+      syncHandles?.session.beat();
+    },
   });
 
   // 3c. The speaker notes layer: the overlay, the notes item layer, and the board-wide flag
@@ -97,6 +121,16 @@ export async function activateAll(host) {
   // 7. Import reads the 'add' cell on every drop; the board registered it in step 4.
   const importHandles = importer.activate(host);
 
+  // 8. The sync slice opens the socket that decides whether this page is the leader. LAST,
+  //    by construction: its first frame can name this page a follower and hand it the
+  //    leader's board in the same moment, and every slice that must react — the board, which
+  //    re-renders; persistence, which stops saving; the toolbar, which marks the control —
+  //    has to exist and be listening first. Its role control is a toolbar slot, so it is
+  //    registered before the shell renders the slots below. And persistence HOLDS every save
+  //    until this frame lands: a page boots believing it leads, so the sync slice has to be
+  //    the thing that says otherwise before the boot save's debounce runs out.
+  syncHandles = sync.activate(host);
+
   // The shell renders every registered slot now that all slices have had their turn.
   shellHandles.toolbar.render(host);
   // The laser's slot handles (its button and colour chip) exist only now that it is mounted;
@@ -104,7 +138,7 @@ export async function activateAll(host) {
   // name both slices.
   laserHandle.attachUi(shellHandles.toolbar.handle('laser'));
 
-  return { shell: shellHandles, notes: notesHandle, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, heartbeat, folderGuard };
+  return { shell: shellHandles, notes: notesHandle, board: boardHandle, draw: drawHandle, connections: connectionsHandle, laser: laserHandle, import: importHandles, sync: syncHandles, heartbeat, folderGuard };
 }
 
 // The page is stale: its server serves another project folder. A reload is the whole fix —
