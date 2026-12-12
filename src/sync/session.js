@@ -1,7 +1,13 @@
 // The sync session: one page's side of the socket, as a state machine with no DOM.
 //
-// The server decides the role (see crates/pinboard-board/src/sync.rs for the wire). This
-// class holds the socket, reads what arrives, and calls back with what each frame MEANS:
+// The server decides the role (see crates/pinboard-board/src/sync.rs for the wire), and
+// this side checks it. A page becomes the leader in exactly two ways: it is the first page
+// ever to open the board, or a human pressed the role control on that page. So a page that
+// has been a follower REFUSES a hello that names it leader — a server that has forgotten it
+// (a restart, a long disconnect) would otherwise hand it a board nobody has seen since — and
+// stays a follower until someone presses the control.
+//
+// This class holds the socket, reads what arrives, and calls back with what each frame MEANS:
 //   onRole(leader)        this page is the leader or a follower
 //   onBoard(board, seq)   the leader saved; here is the board
 //   onView(view)          the leader moved; followers get its tab and camera
@@ -23,10 +29,12 @@ const RETRY_MS = 500;
 const RETRY_MAX_MS = 8000;
 
 export class Session {
-  // deps: { store, setLeader, makeSocket, url, boardCells, onGone, applyView, timers }
+  // deps: { store, setLeader, makeSocket, url, pageToken, onGone, applyView, timers }
   //   setLeader(isLeader)   the host's publication
   //   makeSocket(url)       returns a socket with addEventListener/close/send
-  //   url()                 the sync URL, carrying the folder token
+  //   url()                 the sync URL, carrying the folder token and this page's token
+  //   pageToken             this page's identity, made once per page load: the same value
+  //                         names its saves, so a save is attributed before any hello
   //   applyView(view)       a follower puts the leader's tab and camera on screen
   //   boardSettled(board)   called after a received board is in the model and the slices
   //                         have re-rendered, so a view can be applied over the NEW board
@@ -35,7 +43,8 @@ export class Session {
   // object (`this.setTimer(...)`), and a browser timer function invoked with the wrong `this`
   // is rejected as an illegal invocation.
   // setRoleKnown() is called ONCE, when the server has named this page's role.
-  constructor({ store, setLeader, setRoleKnown = () => {}, makeSocket, url, applyView = () => {}, boardSettled = () => {}, onGone = () => {}, setTimer = setTimeout.bind(globalThis), clearTimer = clearTimeout.bind(globalThis) }) {
+  constructor({ store, setLeader, setRoleKnown = () => {}, makeSocket, url, pageToken, applyView = () => {}, boardSettled = () => {}, onGone = () => {}, setTimer = setTimeout.bind(globalThis), clearTimer = clearTimeout.bind(globalThis) }) {
+    if (!pageToken) throw new Error('a session needs a page token');
     this.store = store;
     this.setLeader = setLeader;
     this.setRoleKnown = setRoleKnown;
@@ -48,8 +57,11 @@ export class Session {
     this.clearTimer = clearTimer;
     this.socket = null;        // the open socket, or null while closed
     this.leader = true;        // mirrored from the host, so sends know what to do
-    this.page = null;          // this page's id on the server, as its hello named it
+    this.page = pageToken;     // this page's identity on the server. Its own token, known
+                               // before the socket opens, so a save is never unattributed
     this.roleKnown = false;    // has the server named this page's role yet?
+    this.wasFollower = false;  // has this page EVER been a follower? Once true it stays true:
+                               // the only way back to leader is the role control
     this.seq = null;           // the save count of the last board applied
     this.retry = RETRY_MS;     // the current reopen wait
     this.pendingView = null;   // a view that arrived before this page's first board
@@ -93,23 +105,49 @@ export class Session {
     if (frame.view) { this.onView(frame.view); return; }
   }
 
-  // The first frame: this page's id, its role, the server's board and the leader's view.
+  // The first frame: this page's role, the board on disk as the server read it, and the
+  // leader's view.
+  //
+  // The board on disk is taken by every page EXCEPT one that is resuming as leader, and the
+  // role is settled first because which of the two this is depends on it:
+  //
+  //   a newcomer named leader (the first page ever)   the board it was served at boot and
+  //     the hello's board are two reads of one file; it applies the hello's, so what it holds
+  //     is what is on disk NOW, whatever happened to the file while it loaded
+  //   a follower                                      its first paint must already be the
+  //     leader's board
+  //   a leader RESUMING (it led before this socket)   keeps its own model. It is the only
+  //     writer, so it is AHEAD of the file by up to a second of unsaved edits, and taking
+  //     the file would discard them
   onHello(hello) {
-    this.page = hello.id ?? null;
     this.seq = hello.seq ?? null;
-    // A FOLLOWER's board first, THEN the role: its first paint must already be the leader's
-    // board, and `become` lets input surfaces settle on a model that is final.
-    //
-    // A page named LEADER applies nothing. It holds the board it was served from disk, and
-    // the hello's copy is a second read of the same file — one that, under load, can land
-    // either side of the page's own first save, which the theme applies at boot. Reconciling
-    // that over a board that is already rendering re-renders it for nothing, and mid-render
-    // is exactly when a view is rebuilding its element. The leader's model is the truth the
-    // server is about to be told; it does not take one from the server.
-    if (hello.board && hello.role !== 'leader') this.applyBoard(hello.board);
-    this.become(hello.role === 'leader');
+    const namedLeader = hello.role === 'leader';
+    const resuming = namedLeader && this.roleKnown && this.leader;
+    // A page that has been a follower is never promoted by a hello. The server that says so
+    // has forgotten this page — it restarted, or the disconnect outlasted its memory — and
+    // the board this page holds is from before that. It stays a follower and says so back,
+    // so the server stops believing it leads; only the role control makes a leader.
+    if (namedLeader && this.wasFollower) {
+      this.refuse(hello);
+      return;
+    }
+    if (!resuming && hello.board) this.applyBoard(hello.board);
+    // A board just applied, then the role: a follower's first paint must already be the
+    // leader's board, and `become` lets input surfaces settle on a model that is final.
+    this.become(namedLeader);
     // A leader's view that was already waiting: put it on screen over the board just applied.
     if (!this.leader && hello.view) this.onView(hello.view);
+  }
+
+  // The server named this page leader and this page will not have it. It stays a follower,
+  // takes the board on disk (this page's is stale — that is the whole reason it refuses),
+  // and asks the server for the one role it will accept. The claim below is NOT a claim to
+  // lead: it is this page telling the server which page it is, so the server can correct
+  // its own table; what it answers names this page a follower.
+  refuse(hello) {
+    if (hello.board) this.applyBoard(hello.board);
+    this.become(false);
+    this.send({ release: 1 });
   }
 
   // The server said which page leads. Publishing it is the whole effect on the slices: every
@@ -123,6 +161,7 @@ export class Session {
     // passes must already read the truth — so a page named follower is a follower before
     // anything it held can leave. (The other order sent a follower's boot save out the
     // moment its hello said follower.)
+    if (!leader) this.wasFollower = true;
     if (leader !== this.leader) {
       this.leader = leader;
       if (!leader) this.store.history.clear();
@@ -139,9 +178,9 @@ export class Session {
 
   // A saved board. The server forwards its own write, so this is exactly what is on disk.
   onBoard(board, seq) {
-    // A board this page already has is not applied twice. The leader gets its own saves
-    // echoed back; applying them would re-render for nothing — and, mid-edit, would rewrite
-    // the item being typed in.
+    // A board this page already has is not applied twice, and a leader applies none: the
+    // server does not send one (it made the board and already holds it), but a frame in
+    // flight during a role change can still land.
     if (this.leader || (this.seq != null && seq === this.seq)) return;
     this.seq = seq;
     this.applyBoard(board);
@@ -166,8 +205,10 @@ export class Session {
   }
 
   // The socket closed — the server went away, or this page's connection dropped. Reopen
-  // with backoff. A role is NOT changed here: a follower that lost its leader stays a
-  // follower, and a leader that lost the server keeps its board until it can save again.
+  // with backoff, under the SAME token. A role is NOT changed here: a follower that lost its
+  // leader stays a follower, and a leader that lost the server keeps its board until it can
+  // save again. What the page was is kept on this side, so it is the same page when it
+  // returns whatever the server remembers.
   onClose(socket) {
     if (socket !== this.socket) return;
     this.socket = null;
@@ -201,10 +242,10 @@ export class Session {
     if (this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify(frame));
   }
 
-  // The save URL this page's saves go to: the folder token, and this page's own id so the
-  // server can tell the leader's save from a follower's.
+  // The save URL this page's saves go to: the folder token, and this page's own token so
+  // the server can tell the leader's save from any other page's.
   saveUrl(folder) {
-    const own = this.page == null ? '' : `&page=${this.page}`;
+    const own = this.page == null ? '' : `&page=${encodeURIComponent(this.page)}`;
     return folder == null ? `save?folder=${own}` : `save?folder=${encodeURIComponent(folder)}${own}`;
   }
 }

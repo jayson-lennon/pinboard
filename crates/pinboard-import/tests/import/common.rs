@@ -36,8 +36,6 @@ pub const PAGE_PNG: &[u8] = b"\x89PNG fake but labelled";
 /// too so a test can read a file back through `GET` or seed a board through `/save`.
 pub struct Serve {
     pub dir: TempDir,
-    /// The served folder's token, which `POST /save` must name.
-    pub folder: String,
     pub router: Router,
 }
 
@@ -55,7 +53,6 @@ impl Serve {
     pub fn with_tool_path(tool_path: Option<Arc<OsStr>>) -> (Self, Handles) {
         let dir = tempfile::tempdir().expect("tempdir");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
-        let folder = project.folder_token().to_owned();
         let calls = Arc::default();
         let runner_result = Arc::new(Mutex::new(Ok(DEFAULT_FAKE_PAGE.into())));
         let requests = Arc::default();
@@ -69,7 +66,6 @@ impl Serve {
         pinboard_import::activate_with_probe(&mut host, runner, tool_path);
         let serve = Self {
             dir,
-            folder,
             router: host.finish(),
         };
         let handles = Handles {
@@ -86,7 +82,6 @@ impl Serve {
         runner: Arc<dyn pinboard_import::capture::CaptureRunner>,
     ) -> (Self, Handles) {
         let project = Arc::new(Project::open(dir.path()).expect("open"));
-        let folder = project.folder_token().to_owned();
         let calls = Arc::default();
         let runner_result = Arc::new(Mutex::new(Ok(DEFAULT_FAKE_PAGE.into())));
         let requests = Arc::default();
@@ -96,7 +91,6 @@ impl Serve {
         pinboard_import::activate_with(&mut host, runner);
         let serve = Self {
             dir,
-            folder,
             router: host.finish(),
         };
         let handles = Handles {
@@ -127,10 +121,11 @@ impl Serve {
         (status, body)
     }
 
-    /// `POST /save` naming this server's own folder — how a test seeds a board.
-    pub async fn save(&self, body: &[u8]) -> (StatusCode, Vec<u8>) {
-        self.post(&format!("/save?folder={}", self.folder), body)
-            .await
+    /// Put a board.json on disk, as a test's arrangement. A real one is written only by the
+    /// leader's save over the sync socket (`pinboard-board` tests that); these tests are
+    /// about what an import may and may not touch, and they start from the file existing.
+    pub fn seed_board(&self, body: &[u8]) {
+        std::fs::write(self.path("board.json"), body).expect("write board.json");
     }
 
     pub async fn post(&self, path: &str, body: &[u8]) -> (StatusCode, Vec<u8>) {

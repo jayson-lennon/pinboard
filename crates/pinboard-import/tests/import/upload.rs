@@ -102,7 +102,7 @@ async fn import_missing_name_is_400() {
 async fn import_never_writes_outside_pins() {
     // Given a saved board.json.
     let (serve, _handles) = Serve::fake();
-    serve.save(br#"{"sentinel": true}"#).await;
+    serve.seed_board(br#"{"sentinel": true}"#);
 
     // When uploading under the name "../board.json".
     serve.post("/import?name=../board.json", b"pwn").await;
@@ -256,7 +256,7 @@ async fn hash_lookup_ignores_symlink_outside_pins() {
     // Given board.json and a symlink in pins/ pointing at it.
     let (serve, _handles) = Serve::fake();
     let sentinel = br#"{"sentinel": "hash-symlink"}"#;
-    serve.save(sentinel).await;
+    serve.seed_board(sentinel);
     std::fs::create_dir_all(serve.path("pins")).expect("mkdir pins");
     std::os::unix::fs::symlink(serve.path("board.json"), serve.path("pins/sneaky.txt"))
         .expect("symlink");

@@ -3,7 +3,9 @@
 // Every open page holds one socket to the server (session.js holds the protocol;
 // crates/pinboard-board/src/sync.rs is the server's side). The server names the first page
 // to connect the leader and every later one a follower, and moves leadership only when a
-// follower asks. This slice owns three things and nothing else:
+// follower asks. A page is KNOWN to the server by a token it makes once per page load: a
+// page that reconnects is the page it was, so a follower that comes back is a follower.
+// This slice owns three things and nothing else:
 //
 //   THE ROLE. Published through host.setLeader, with the replay-to-a-late-subscriber the
 //   spotlight and the showing layer have. Every slice that behaves differently as a
@@ -33,11 +35,20 @@ export function activate(host) {
   const app = document.getElementById('app');
   const store = host.store();
 
+  // This page's identity, made once per page load and never kept anywhere: the same token
+  // opens the socket again after a drop and names every save. It is what lets the server
+  // tell a page that comes back from a page that is new, which is the whole of why a
+  // follower is never promoted by reconnecting. It is not a secret — it only has to be
+  // unique among the pages of one server.
+  const pageToken = makePageToken();
+
   // The socket URL. The folder token rides in the query, as a save's does, so the server
-  // refuses a page whose project was swapped out from under it before the upgrade.
+  // refuses a page whose project was swapped out from under it before the upgrade, and the
+  // page token rides beside it so the server knows WHO is connecting.
   const url = () => {
     const folder = host.cell('bootFolder');
-    return folder == null ? 'sync?folder=' : `sync?folder=${encodeURIComponent(folder)}`;
+    const own = `&t=${pageToken}`;
+    return folder == null ? `sync?folder=${own}` : `sync?folder=${encodeURIComponent(folder)}${own}`;
   };
 
   // Put the leader's view into the model. The tab switches through the same events the
@@ -67,6 +78,7 @@ export function activate(host) {
     setRoleKnown: () => host.setRoleKnown(),
     makeSocket: (u) => new WebSocket(u),
     url,
+    pageToken,
     applyView,
   });
 
@@ -114,5 +126,22 @@ export function activate(host) {
   // leader until the connection times out.
   window.addEventListener('pagehide', () => session.close());
 
-  return { session, claim: () => session.claim() };
+  return { session, claim: () => session.claim(), pageToken };
+}
+
+// This page's token: 16 random bytes in hex, behind a letter so the server accepts it
+// (non-empty, 128 bytes or fewer, letters, digits, dash and underscore only).
+//
+// crypto.getRandomValues is the one crypto function that does not need a secure context, so
+// it exists on every page that can load the app — a device reaching the server by a LAN
+// address over plain http included, where randomUUID and crypto.subtle do not. If it is
+// missing anyway the page cannot be told apart from another, and a page with no identity
+// must not join a board: the error is thrown rather than a shared token quietly used.
+function makePageToken() {
+  const bytes = new Uint8Array(16);
+  if (!globalThis.crypto?.getRandomValues) throw new Error('no randomness for a page token');
+  globalThis.crypto.getRandomValues(bytes);
+  let out = 'p';
+  for (const b of bytes) out += b.toString(16).padStart(2, '0');
+  return out;
 }

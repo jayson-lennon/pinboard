@@ -27,6 +27,10 @@ struct Running {
     address: String,
     port: u16,
     stdout: Arc<Mutex<Vec<String>>>,
+    /// A page holding the leader's seat, opened by [`Running::with_leader`]. It lives on
+    /// its own thread until the server does; dropping the join handle would detach it, so
+    /// the server's death ends the thread and never the other way round.
+    leader: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Running {
@@ -43,6 +47,55 @@ impl Running {
             _ => self.address.clone(),
         };
         format!("http://{host}:{}{path}", self.port)
+    }
+
+    /// Open the board as its one page, which makes this the leader — what a browser
+    /// opening the board is. Only the leader's save is written, so a test that saves needs
+    /// one. The page's token, which its saves must name, is what comes back.
+    fn with_leader(mut self) -> (Self, String) {
+        let host = match self.address.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+            _ => self.address.clone(),
+        };
+        let client = reqwest::blocking::Client::new();
+        let folder = client
+            .head(self.url("/ping"))
+            .send()
+            .expect("HEAD ping")
+            .headers()
+            .get("x-pinboard-folder")
+            .expect("the ping names the folder")
+            .to_str()
+            .expect("utf8")
+            .to_owned();
+        let token = "the-one-page".to_owned();
+        let url = format!("ws://{host}:{}/sync?folder={folder}&t={token}", self.port);
+        let (ready, is_ready) = std::sync::mpsc::channel::<()>();
+        let leader = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            rt.block_on(async move {
+                use futures_util::StreamExt as _;
+                let (mut socket, _response) = tokio_tungstenite::connect_async(url)
+                    .await
+                    .expect("open /sync");
+                let hello = socket.next().await.expect("a frame").expect("ok");
+                assert!(
+                    matches!(hello, tokio_tungstenite::tungstenite::Message::Text(_)),
+                    "the first frame is the hello"
+                );
+                // Held open, reading whatever comes so the server's writes never block.
+                let _ = ready.send(());
+                while let Some(Ok(_frame)) = socket.next().await {}
+            });
+        });
+        is_ready
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the leader page came up");
+        self.leader = Some(leader);
+        (self, token)
     }
 
     /// The first stdout line starting with `prefix`.
@@ -103,6 +156,7 @@ fn launch_on(args: &[&str], cwd: &Path, address: &str, port: u16) -> Running {
                 address: address.to_owned(),
                 port,
                 stdout: lines,
+                leader: None,
             };
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -232,8 +286,10 @@ fn dir_serves_another_folder_from_an_unrelated_cwd() {
         .to_str()
         .expect("utf8")
         .to_owned();
+    // The save is the leader's: a browser opening the board is what makes one.
+    let (running, page) = running.with_leader();
     client
-        .post(running.url(&format!("/save?folder={folder}")))
+        .post(running.url(&format!("/save?folder={folder}&page={page}")))
         .body(r#"{"ok": 1}"#)
         .send()
         .expect("POST save");

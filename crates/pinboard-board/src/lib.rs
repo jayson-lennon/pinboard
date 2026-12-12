@@ -13,10 +13,10 @@
 //! port — cannot write its board over the new project's `board.json`. The check is a string
 //! comparison against the token `Project` computed at startup; no path work happens here.
 //!
-//! Then the page. While a leader is connected, only the leader's save is written: a
-//! follower's is refused with 403 and nothing reaches disk. With no leader connected the
-//! save is written as it always was, so one device with no sync socket — and every script
-//! and test that posts a board — is unaffected. See [`sync`] for the roles.
+//! Then the page. ONLY the connected leader's save is written; every other save is refused
+//! with 403 and nothing reaches disk — a follower's, a page the server has never seen, a
+//! save that names no page, and any save at all while no leader is connected. There is no
+//! state of the server in which a page that is not the leader can write. See [`sync`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -51,9 +51,10 @@ struct SaveQuery {
     #[serde(default)]
     #[serde(rename = "folder")]
     folder: Option<String>,
-    /// The page's sync id, as its hello named it. Absent for a save from no connected page.
+    /// The page's token, the same one its socket presented. A save naming no page, or a page
+    /// that is not the connected leader, is refused.
     #[serde(default)]
-    page: Option<u64>,
+    page: Option<String>,
 }
 
 /// Mount `POST /save` and `GET /sync`.
@@ -92,22 +93,23 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
             }),
         );
     }
-    // The role, before the body is read for the same reason: a follower's save is a large
-    // read for nothing. A page the socket does not know (its hello was never answered, or
-    // it went away) is treated as no page at all.
-    let role = q.page.and_then(|page| state.sync.role_of(page));
-    match (role, state.sync.census().1) {
-        // A connected leader exists and this page is not it: refused, and the refusal is
-        // not the folder guard's shape (that one carries `folder` and reloads the page).
-        (Some(sync::Role::Follower), _) | (None, Some(_)) => {
-            tracing::debug!(page = ?q.page, "save from a follower; refused");
-            return json_error(
-                StatusCode::FORBIDDEN,
-                &serde_json::json!({ "error": "a follower cannot save the board" }),
-            );
-        }
-        // The leader, or nobody leading at all: the save is written.
-        _ => {}
+    // The role, before the body is read for the same reason: a refused save is a large
+    // read for nothing. ONLY the connected leader's save is written. A page the server does
+    // not know — its hello was never answered, it went away, or it never had a socket — is
+    // refused like a follower, and so is a save that names no page: with no leader connected
+    // nothing is written, so there is no state of the server in which a follower's save, or
+    // a stale page's, can land. The refusal is not the folder guard's shape (that one
+    // carries `folder` and reloads the page).
+    let leader = q
+        .page
+        .as_deref()
+        .is_some_and(|page| state.sync.is_leader(page));
+    if !leader {
+        tracing::debug!(page = ?q.page, "save from a page that is not the leader; refused");
+        return json_error(
+            StatusCode::FORBIDDEN,
+            &serde_json::json!({ "error": "only the leader can save the board" }),
+        );
     }
 
     // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
@@ -123,28 +125,45 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
             );
         }
     };
-    // Any JSON is accepted; the server never reads the board, it only keeps it.
-    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        tracing::debug!(bytes = bytes.len(), "not JSON; refused");
+    // Any JSON is accepted; the server never reads the board, it only keeps it. The body
+    // has to be text as well as JSON, because what is written is also forwarded to the
+    // followers as it is.
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        tracing::debug!("not UTF-8; refused");
         return json_error(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "invalid JSON" }),
         );
     };
+    if serde_json::from_str::<serde_json::Value>(text).is_err() {
+        tracing::debug!(bytes = text.len(), "not JSON; refused");
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &serde_json::json!({ "error": "invalid JSON" }),
+        );
+    }
     let project = state.project.clone();
     let size = bytes.len();
     let before = std::time::Instant::now();
-    let write = tokio::task::spawn_blocking(move || write_board_atomically(&project, &bytes));
+    // One allocation, moved to the pool and handed back whole: a board can run to hundreds
+    // of megabytes, and the write must not cost a second copy of it.
+    let write = tokio::task::spawn_blocking(move || {
+        write_board_atomically(&project, &bytes).map(|()| bytes)
+    });
     match write.await {
-        Ok(Ok(())) => {
+        Ok(Ok(bytes)) => {
             tracing::debug!(
                 bytes = size,
                 elapsed_ms = before.elapsed().as_millis() as u64,
                 "board.json written",
             );
-            // The file is the truth, so the board every page is shown is this one only now.
-            state.sync.saved(&parsed);
-            state.sync.announce();
+            // The file is the truth, so the board every follower is shown is these very
+            // bytes. It was UTF-8 a moment ago and the pool only read it, so this cannot
+            // fail; if it somehow did, the followers are told nothing rather than told a
+            // board nobody wrote.
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                state.sync.announce(text);
+            }
             axum::Json(serde_json::json!({ "ok": true })).into_response()
         }
         Ok(Err(error)) => json_error(
