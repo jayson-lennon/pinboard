@@ -82,20 +82,43 @@
    exactly one. Which one is showing is one data-layer attribute on each item layer, written
    by the board (setLayer): "canvas", "notes", or "hidden" for the one that is not showing.
 
-   Both rules are the board's, because what they style is the board's own .item wrappers — the
-   notes item layer is the notes slice's ELEMENT, but the wrappers inside it are the board's
-   exactly as the canvas's are (the board creates, places and removes them).
+   All the rules here are the board's, because what they style is the board's own .item
+   wrappers — the notes item layer is the notes slice's ELEMENT, but the wrappers inside it are
+   the board's exactly as the canvas's are (the board creates, places and removes them).
 
-   A hidden layer's wrappers are not merely transparent: they are taken out of painting AND
-   hit-testing together. visibility:hidden removes the box from pointer hit-testing, and
-   pointer-events:none is re-asserted because a view may have set pointer-events:auto on its
-   own content (an interacted item's shield drops exactly that way) and a descendant's auto
-   WOULD still hit-test under a hidden ancestor's none. So while one layer shows, nothing on
-   the other can be clicked, Alt-hovered, marqueeed or dragged. */
-#item-layer[data-layer="hidden"] > .item,
-#notes-item-layer[data-layer="hidden"] > .item {
-  visibility: hidden;
-  pointer-events: none;
+   A HIDDEN layer is still PAINTED. The speaker notes layer is an overlay: while it is showing
+   the canvas stays on screen beneath its tint, because a presenter reads a note against the
+   slide it belongs to. (The reverse, the canvas showing over hidden notes, is the same rule
+   and simply keeps a board's notes from flashing off and on as the layer toggles.)
+
+   What a hidden layer loses is every route IN, and that is `inert` on the item layer itself,
+   set by the board (syncLayerChrome) — not a property here. pointer-events cannot do it: it
+   is inherited but a view may set it back to auto on its own content (an interacted item's
+   shield drops exactly that way), and content inside an iframe was never this document's to
+   reach. `inert` covers all of it at once — pointer hit-testing, focus, and the frame —
+   whatever a descendant says. So while one layer shows, nothing on the other can be clicked,
+   Alt-hovered, marqueeed, dragged or focused.
+
+   What `inert` does NOT do is hide anything, and a hidden layer's items must not show their
+   CHROME over the layer on top. The selection outline, the handles and the INTERACT outline
+   are class-driven and the board already drops those classes at the toggle (setLayer clears
+   the selection's hidden-layer members and ends every interact) — but the chip and the
+   command bar are also shown by conditions that outlive a toggle (a pin, a capture in
+   flight), and an outline is one stale class away from painting over a note. So the chrome
+   is taken out of paint here, whatever class the wrapper holds: the outline on the content,
+   the handles, the filename chip and the command bar. A capture's spinner is the one thing
+   this hides that is a status rather than a control — a hidden layer is not where anyone is
+   watching for it, and it is back the moment the layer is. */
+#item-layer[data-layer="hidden"] > .item > .item-content,
+#notes-item-layer[data-layer="hidden"] > .item > .item-content { outline: none; }
+
+#item-layer[data-layer="hidden"] > .item .item-handles,
+#item-layer[data-layer="hidden"] > .item .item-filename,
+#item-layer[data-layer="hidden"] > .item .item-control-bar,
+#notes-item-layer[data-layer="hidden"] > .item .item-handles,
+#notes-item-layer[data-layer="hidden"] > .item .item-filename,
+#notes-item-layer[data-layer="hidden"] > .item .item-control-bar {
+  display: none;
 }
 
 /* And the notes wrappers take the pointer back: they sit inside the notes overlay, which is

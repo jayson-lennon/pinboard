@@ -13,8 +13,13 @@
 
    The tint is a light orange, deliberately NOT a theme variable: it must read as the same
    warm wash on a light board and a dark one, and it is not part of any theme's palette. It is
-   translucent on purpose — the canvas underneath stays visible through it, so a presenter
-   still sees the frame they are talking about. */
+   translucent on purpose: the CANVAS is still painted underneath it — its items are on screen
+   the whole time the layer is on, as the ghost a note is read against — so a presenter still
+   sees the frame they are talking about. The board owns that (the canvas item layer is made
+   inert, not hidden: see the two-layers rules in board.css); this rule is only the wash over
+   it. What is NOT underneath is the canvas's ink: strokes and connections exist on screen for
+   the showing layer only (the draw and connections slices filter them), so a ghost is items
+   alone. */
 .notes-overlay {
   position: absolute;
   inset: 0;
