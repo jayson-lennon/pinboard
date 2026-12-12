@@ -3,19 +3,24 @@
 // word is "connection"; the CSS prefix is `.connection-`.
 //
 // It owns:
-//   - the two SVG overlays (overlay.js) that paint the lines: one per board layer;
+//   - one SVG view (overlay.js) per board layer, mounted in that layer's own connections
+//     mount, painting that layer's lines;
 //   - the Connect tool: a press on one item and a release on another makes one connection;
 //   - selection of a line (a press on its drawn segment) and Delete for it;
 //   - the floating bar (bar.js) with the arrowhead, colour and thickness controls;
 //   - the board-wide save/paint-order toggle.
 //
-// It never reaches into the board or the draw slice: it reads the camera, the tool and the
-// store through the host, and it re-renders from the model on the board's three events.
+// It never reaches into the board or the draw slice: it reads the camera, the tool, the
+// layer stack and the store through the host, and it re-renders from the model on the
+// board's three events. What each view PAINTS follows from the model alone — every layer's
+// lines are on screen with that layer's items, whatever layer is showing. What can be ACTED
+// ON (selected, hovered, restyled, deleted, joined by the Connect tool) is the showing
+// layer's, read from the stack at the moment of use and never kept here.
 import { CONFIG } from '../core/keys.js';
-import { isNotes } from '../core/state.js';
+import { CANVAS, NOTES, layerOfConnection, onLayers, connectionsOn } from '../core/layers.js';
 import { ConnectionLayer } from './overlay.js';
 import { mountBar, placeBar } from './bar.js';
-import { itemAtPoint, trimmedSegment, connectionAt, previewSegment, connectionsAmong } from './geometry.js';
+import { itemAtPoint, trimmedSegment, connectionAt, previewSegment } from './geometry.js';
 import { add, remove, style } from './model.js';
 import { bindBindings } from './keys.js';
 
@@ -46,30 +51,27 @@ export class Connections {
     // The last pointer position in screen px, and the line its Alt-hover is over (if any).
     this.pointer = null;
     this.hoverId = null;
-    // Which layer is showing (false is the canvas). It decides what can be ACTED ON — a
-    // line can be selected, hovered, restyled or deleted only while its layer is the one
-    // showing — and never what is drawn: both layers' lines are always on screen with their
-    // own layer's items.
-    this.notesShowing = false;
 
-    // One SVG per board layer. Each is fed that layer's items and that layer's lines, and
-    // nothing here reads which layer is showing: the canvas layer keeps its lines while the
-    // speaker notes layer is on, and the notes layer's lines are inside the notes overlay,
-    // which is shown and hidden by the notes slice. The canvas layer is also where the
-    // Connect tool's preview is drawn; the tool only joins items on the showing layer, so
-    // while that is the notes layer the preview belongs on the notes layer instead.
+
+    // One view per board layer, each mounted in its own layer's connections mount and fed
+    // that layer's items and that layer's lines. Nothing here reads which layer is showing
+    // to decide what is drawn: a layer's lines are on screen with its items for as long as
+    // the layer is, and the stack is what shows and hides layers. The Connect tool's preview
+    // is drawn on the showing layer's view — the tool only joins items on one layer.
+    this.layersApi = host.cell('layers');
     const camera = () => host.cell('camera')?.get();
     const above = () => this.store.board.connectionsAbove === true;
-    this.layer = new ConnectionLayer(host, {
-      camera, above, notes: false,
-      items: () => this.layerItems(false),
-      connections: () => this.layerConnections(false),
-    });
-    this.notesLayer = new ConnectionLayer(host, {
-      camera, above, notes: true,
-      items: () => this.layerItems(true),
-      connections: () => this.layerConnections(true),
-    });
+    this.viewsByLayer = new Map();
+    for (const layer of this.layersApi.all) {
+      this.viewsByLayer.set(layer, new ConnectionLayer(host, {
+        layer, mount: this.layersApi.mount(layer, 'connections'), camera, above,
+        items: () => onLayers(layer, this.store.tab.items),
+        connections: () => connectionsOn(layer, this.store.tab.connections ?? [], this.store.tab.items),
+      }));
+    }
+    // The canvas's view, and the speaker notes layer's, by the names the pan specs read.
+    this.layer = this.viewsByLayer.get(CANVAS);
+    this.notesLayer = this.viewsByLayer.get(NOTES);
 
     // The board's three events are the only signals this overlay gets. 'change' is a model
     // edit, 'tab' a switch, and 'camera' the one event that moves items without a change
@@ -77,7 +79,7 @@ export class Connections {
     this.store.on((kind) => {
       if (kind === 'tab') { this.selected = null; this.drag = null; this.render(); return; }
       if (kind === 'change') { this.render(); return; }
-      if (kind === 'camera') { this.layer.applyCamera(); this.notesLayer.applyCamera(); }
+      if (kind === 'camera') { for (const v of this.views()) v.applyCamera(); }
     });
 
     // The theme can change a default-coloured line (it derives from --accent); the SVG
@@ -89,36 +91,34 @@ export class Connections {
     // toolbar) still lands here, exactly like the draw slice finishes a stroke.
     window.addEventListener('pointerup', (e) => this.pointerUp(e));
     window.addEventListener('pointermove', (e) => { if (this.drag) this.updatePreview(e); });
-    window.addEventListener('pointercancel', () => { this.drag = null; this.previewLayer().clearPreview(); });
+    window.addEventListener('pointercancel', () => { this.drag = null; this.previewView().clearPreview(); });
 
     this.buildUi();
     this.render();
 
-    // The notes slice publishes which layer is showing. What is DRAWN does not depend on
-    // it — each SVG is fed its own board layer alone, and the notes overlay's own visibility
-    // is the notes slice's — so nothing is rebuilt here. What changes is what can be acted
-    // on: a selected line or an Alt-hovered one on the layer being hidden is dropped, since
-    // Delete must never act on a line the user cannot see, and a Connect gesture in flight
-    // is ended, because its two ends must be on one layer. The hints and the bar follow, as
-    // they are built from the showing layer.
-    //
-    // Subscribed AFTER buildUi, never before: onLayer replays the current value at once, and
-    // this settles the bar — so the bar must already exist when the replay lands.
-    host.onLayer((notes) => {
-      this.notesShowing = !!notes;
-      this.drag = null;
-      this.previewLayer().clearPreview();
-      if (this.selected && !this.shownConnections().some((c) => c.id === this.selected)) this.selected = null;
-      // The emphasis is cleared on BOTH layers: the flag has already moved, so the layer the
-      // hover was on is no longer the one setActiveLine would pick.
-      if (this.hoverId && !this.shownConnections().some((c) => c.id === this.hoverId)) {
-        this.hoverId = null;
-        this.layer.setActive(null, false);
-        this.notesLayer.setActive(null, false);
-      }
-      this.rebuildHints();
-      this.placeSelectedBar();
-    });
+    // Nothing subscribes to the showing layer. A layer that stops showing may hold a line
+    // the user is acting on: the stack runs this BEFORE it hides the layer, while the line is
+    // still the one the user sees. A Connect gesture in flight is ended, because its two ends
+    // must be on one layer; a selected or Alt-hovered line on the layer is dropped, since
+    // Delete must never act on a line the user cannot see. Nothing is re-rendered — what is
+    // drawn did not depend on which layer is showing — only the hints and the bar, which are
+    // built from what can be acted on.
+    for (const layer of this.layersApi.all) {
+      this.layersApi.onRelease(layer, () => {
+        this.drag = null;
+        // This runs BEFORE the stack moves the showing fact, so previewView() still answers the
+        // layer being released: the preview being cleared is the one on the layer the user is
+        // still looking at.
+        this.previewView().clearPreview();
+        // A line's layer is its endpoints': derived by the vocabulary, never read off the record.
+        const gone = (id) => !!id && layerOfConnection(this.connectionById(id), this.store.tab.items) === layer;
+        if (gone(this.selected)) { this.selected = null; }
+        if (gone(this.hoverId)) { this.hoverId = null; }
+        this.setActiveLine(this.selected, !!this.selected);
+        this.rebuildHints();
+        this.placeSelectedBar();
+      });
+    }
   }
 
   // ---------- the bar (in #floating, beside the item toolbars) ----------
@@ -143,22 +143,21 @@ export class Connections {
     this.host.emit('change');
   }
 
-  // ---------- the two board layers ----------
-  // The items on one board layer. This is what an SVG is fed, so it never consults which
-  // layer is showing.
-  layerItems(notes) { return this.store.tab.items.filter((it) => isNotes(it) === notes); }
-
-  // The connections on one board layer: those whose two items are both on it.
-  layerConnections(notes) { return connectionsAmong(this.store.tab.connections ?? [], this.layerItems(notes)); }
+  // ---------- the board layers ----------
+  // Every view, one per layer.
+  views() { return [...this.viewsByLayer.values()]; }
 
   // The items on the layer SHOWING — what the hit-test, the hints and the Connect tool
-  // consult. A line on the other layer is on screen, but it is not under the pointer however
+  // consult. A line on another layer is on screen, but it is not under the pointer however
   // exactly it sits beneath one: nothing on a layer that is not showing can be acted on.
-  shownItems() { return this.layerItems(this.notesShowing); }
-  shownConnections() { return this.layerConnections(this.notesShowing); }
+  shownItems() { return onLayers(this.layersApi.showing(), this.store.tab.items); }
 
-  // The SVG the Connect tool's preview line is drawn on: the showing layer's.
-  previewLayer() { return this.notesShowing ? this.notesLayer : this.layer; }
+  shownConnections() {
+    return connectionsOn(this.layersApi.showing(), this.store.tab.connections ?? [], this.store.tab.items);
+  }
+
+  // The view the Connect tool's preview line is drawn on: the showing layer's.
+  previewView() { return this.viewsByLayer.get(this.layersApi.showing()); }
 
   // ---------- render ----------
   render() {
@@ -177,21 +176,21 @@ export class Connections {
 
   // Rebuild BOTH layers from the model. Neither depends on which layer is showing, so this
   // is the same work whether it follows a model edit, a tab switch or a theme change.
-  renderLayers() { this.layer.render(); this.notesLayer.render(); }
+  renderLayers() { for (const v of this.views()) v.render(); }
 
-  // The selected line's emphasis, on whichever SVG holds it: a line is only ever selected
-  // on the showing layer, so exactly one of the two is told.
+  // The selected line's emphasis, on whichever view holds it. A line is only ever selected
+  // on the layer showing, so exactly one view is told: the one for the line's layer — which
+  // a line does not carry, its endpoints do (layerOfConnection).
   setActiveLine(id, on) {
-    this.layer.setActive(on && !this.notesShowing ? id : null, on);
-    this.notesLayer.setActive(on && this.notesShowing ? id : null, on);
+    const owner = id ? layerOfConnection(this.connectionById(id), this.store.tab.items) : null;
+    for (const [layer, view] of this.viewsByLayer) view.setActive(on && layer === owner ? id : null, on);
   }
 
   // Repaint the lines from the LIVE items without rebuilding the DOM or touching history.
   // The board calls this on every drag/resize/rotate frame: moving an item changes the
   // connection geometry, and the store emits nothing until the mouse is released.
   refresh() {
-    this.layer.draw();
-    this.notesLayer.draw();
+    for (const v of this.views()) v.draw();
     this.rebuildHints();
     this.placeSelectedBar();
   }
@@ -294,7 +293,7 @@ export class Connections {
   // The live preview line: from the from-item's boundary toward the pointer, while a press
   // is down. Called on the press and on every pointer move during the drag.
   updatePreview(e) {
-    const preview = this.previewLayer();
+    const preview = this.previewView();
     if (!this.drag) { preview.clearPreview(); return; }
     const cam = this.host.cell('camera')?.get();
     const from = this.shownItems().find((i) => i.id === this.drag.from);
@@ -307,7 +306,7 @@ export class Connections {
   pointerUp(e) {
     const drag = this.drag;
     this.drag = null;
-    this.previewLayer().clearPreview();
+    this.previewView().clearPreview();
     if (!drag || e.button !== 0) return;
     const cam = this.host.cell('camera')?.get();
     if (!cam) return;

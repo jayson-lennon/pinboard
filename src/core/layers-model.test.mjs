@@ -1,10 +1,11 @@
-// The speaker notes layer on the pure model: every item and stroke is on exactly one of a
-// tab's two layers, the flag is written only when set, and a board with nothing on that layer
-// is byte-identical to one saved before the layer existed. No DOM, no board — the tier that
-// can observe a model fact for free.
+// The speaker notes layer's marker on the pure model: every item and stroke is on exactly one
+// of a tab's two layers (core/layers.js), that the marker is written only when set, and that a board
+// with nothing on the speaker notes layer is byte-identical to one saved before the layer
+// existed. No DOM, no board — the tier that can observe a model fact for free.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { History, isNotes, makeTab, normalize, normalizeItem, normalizeStroke, serialize, withNotes } from './state.js';
+import { History, makeTab, normalize, normalizeItem, normalizeStroke, serialize } from './state.js';
+import { CANVAS, NOTES, layerOf, onLayer } from './layers.js';
 import { freshCopy, types } from '../items/index.js';
 
 // An image item on the canvas, as the app writes it.
@@ -14,34 +15,34 @@ const STROKE = { id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points: 
 
 // ---------- the flag ----------
 
-test('withNotes puts a record on the speaker notes layer', () => {
+test('onLayer puts a record on a layer by giving it that layer\'s marker', () => {
   // Given a plain item record.
   const item = { ...IMAGE };
   // When it is placed on the speaker notes layer.
-  const out = withNotes(item);
+  const out = onLayer(NOTES, item);
   // Then the copy carries the flag, and the original is untouched.
-  assert.equal(isNotes(out), true);
+  assert.equal(layerOf(out), NOTES);
   assert.equal(out.notes, true);
   assert.equal(item.notes, undefined);
 });
 
-test('withNotes returns a record already on the layer as itself', () => {
+test('onLayer returns a record already on the layer as itself', () => {
   // Given a record that is already on the speaker notes layer.
-  const on = withNotes({ ...IMAGE });
+  const on = onLayer(NOTES, { ...IMAGE });
   // When it is placed on the layer again.
-  const out = withNotes(on);
+  const out = onLayer(NOTES, on);
   // Then it is the very same object, with no second flag.
   assert.equal(out, on);
   assert.deepEqual(Object.keys(out).filter((k) => k === 'notes'), ['notes']);
 });
 
-test('isNotes is false for a canvas record, for junk, and for nothing', () => {
+test('layerOf answers the canvas for a canvas record, for junk, and for nothing', () => {
   // Given a canvas record, one flagged with junk, and no record at all.
   const junk = { ...IMAGE, notes: 'yes' };
-  // When each is asked whether it is on the speaker notes layer.
-  const answers = [isNotes(IMAGE), isNotes(junk), isNotes({ ...IMAGE, notes: 1 }), isNotes(null), isNotes(undefined)];
-  // Then none is.
-  assert.deepEqual(answers, [false, false, false, false, false]);
+  // When each is asked which layer it is on.
+  const answers = [IMAGE, junk, { ...IMAGE, notes: 1 }, null, undefined].map((r) => layerOf(r) === CANVAS);
+  // Then each is on the canvas.
+  assert.deepEqual(answers, [true, true, true, true, true]);
 });
 
 // ---------- load: strict read, last key ----------
@@ -52,7 +53,7 @@ test('normalizeItem keeps an item on the speaker notes layer, with the flag as i
   // When it is loaded.
   const item = normalizeItem(raw);
   // Then it is on that layer, and the flag is written after every other field.
-  assert.equal(isNotes(item), true);
+  assert.equal(layerOf(item), NOTES);
   assert.equal(Object.keys(item).at(-1), 'notes');
 });
 
@@ -62,7 +63,7 @@ test('normalizeItem loads an item with a junk layer flag on the canvas', () => {
   // When each is loaded.
   const out = junk.map((r) => normalizeItem(r));
   // Then none is on the speaker notes layer, and none carries the key at all.
-  for (const it of out) { assert.equal(isNotes(it), false); assert.equal('notes' in it, false); }
+  for (const it of out) { assert.equal(layerOf(it), CANVAS); assert.equal('notes' in it, false); }
 });
 
 test('normalizeStroke keeps a stroke on the speaker notes layer, with the flag as its last key', () => {
@@ -71,7 +72,7 @@ test('normalizeStroke keeps a stroke on the speaker notes layer, with the flag a
   // When it is loaded.
   const stroke = normalizeStroke(raw);
   // Then it is on that layer, and the flag is written after every other field.
-  assert.equal(isNotes(stroke), true);
+  assert.equal(layerOf(stroke), NOTES);
   assert.equal(Object.keys(stroke).at(-1), 'notes');
 });
 
@@ -81,7 +82,7 @@ test('normalizeStroke loads a stroke with a junk layer flag on the canvas', () =
   // When each is loaded.
   const out = junk.map((r) => normalizeStroke(r));
   // Then none is on the speaker notes layer, and none carries the key at all.
-  for (const s of out) { assert.equal(isNotes(s), false); assert.equal('notes' in s, false); }
+  for (const s of out) { assert.equal(layerOf(s), CANVAS); assert.equal('notes' in s, false); }
 });
 
 test('normalize keeps each layer\'s content on its own layer and drops nothing else', () => {
@@ -92,8 +93,8 @@ test('normalize keeps each layer\'s content on its own layer and drops nothing e
   // Then all four are there: two on the canvas and two on the speaker notes layer.
   assert.equal(t.items.length, 2);
   assert.equal(t.strokes.length, 2);
-  assert.deepEqual(t.items.map(isNotes), [false, true]);
-  assert.deepEqual(t.strokes.map(isNotes), [false, true]);
+  assert.deepEqual(t.items.map(layerOf), [CANVAS, NOTES]);
+  assert.deepEqual(t.strokes.map(layerOf), [CANVAS, NOTES]);
 });
 
 // ---------- save: written only when set, byte-identical otherwise ----------
@@ -137,8 +138,8 @@ test('the layer flag survives a tab duplicate through freshCopy', () => {
   const c1 = freshCopy(structuredClone(on));
   const c2 = freshCopy(structuredClone(off));
   // Then the copy is on its original's layer, with a new id.
-  assert.equal(isNotes(c1), true);
-  assert.equal(isNotes(c2), false);
+  assert.equal(layerOf(c1), NOTES);
+  assert.equal(layerOf(c2), CANVAS);
   assert.notEqual(c1.id, on.id);
 });
 
@@ -151,7 +152,7 @@ test('every registered item type carries the layer flag through load and save', 
   const out = records.map((r) => JSON.parse(serialize(normalize({ tabs: [{ items: [r] }] }))).tabs[0].items[0]);
   // Then every one is still on the speaker notes layer — no type's own fields clobber it.
   assert.equal(out.length, types().length);
-  for (const it of out) assert.equal(isNotes(it), true, it.type);
+  for (const it of out) assert.equal(layerOf(it), NOTES, it.type);
 });
 
 // ---------- history: undo and redo keep the layer ----------
@@ -170,7 +171,7 @@ test('undo and redo of an add put a notes item back on the notes layer', () => {
   // Then the item was gone and is back — on the speaker notes layer it was created on.
   assert.equal(afterUndo, 0);
   assert.equal(tab.items.length, 1);
-  assert.equal(isNotes(tab.items[0]), true);
+  assert.equal(layerOf(tab.items[0]), NOTES);
 });
 
 test('undo and redo of a move leave a notes stroke on the notes layer', () => {
@@ -187,7 +188,7 @@ test('undo and redo of a move leave a notes stroke on the notes layer', () => {
   history.undo();
   history.redo();
   // Then the stroke still carries its layer: history entries hold the same object.
-  assert.equal(isNotes(stroke), true);
+  assert.equal(layerOf(stroke), NOTES);
   assert.deepEqual(stroke.points, moved);
 });
 

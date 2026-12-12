@@ -1,7 +1,8 @@
 // The board slice: camera (pan/zoom), item layer, selection, handles, and the interaction
 // shield. It is type-blind — it mounts every item through the registry and names no type.
 //
-// DOM per item (all inside #item-layer, which carries the camera CSS transform):
+// DOM per item (all inside the showing layer's items mount, which carries the camera CSS
+// transform — see "the layers" below):
 //   .item (wrapper: position + rotation via CSS transform; width/height = item.w/h)
 //     .item-content  (the view's element: img / video / iframe / pdf)
 //     .item-shield   (transparent; intercepts pointer events so the board can pan/drag)
@@ -25,9 +26,10 @@ import * as ops from './items.js';
 import { snapshot, resize as resizeGeometry, resizeMode, resizeWidth, topLeftCorner, anchorTopLeft, rotation, modifierHeld, contentBounds, resetSize, itemAt, rectContains, rectsUnion, rectOfPoints, rectOfBox } from './geometry.js';
 import { handlesFor, isRotate } from './handles.js';
 import { controlBarState, chipLabel } from './chip.js';
-import { isNotes, withNotes } from '../core/state.js';
+import { CANVAS, LAYERS, NOTES, layerOf, onLayer, onLayers } from '../core/layers.js';
 import { toggleSelection } from './selection.js';
 import { dragRect, marqueeSelection } from './marquee.js';
+import { LayerStack } from './layer-stack.js';
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'];
 
@@ -35,14 +37,23 @@ export class Board {
   constructor(host) {
     this.host = host;
     this.store = host.store();
-    // The two item layers: the canvas's and the speaker notes layer's. Both are the same
-    // kind of thing — a zero-size origin the camera transforms, holding wrappers placed in
-    // board units — and an item's wrapper lives in the one for ITS layer. The notes layer's
-    // sits inside the notes slice's overlay (the notes slice builds both; this slice fills
-    // the item layer), so the overlay's tint and the notes content show and hide together.
-    this.layer = document.getElementById('item-layer');
-    this.notesLayer = document.getElementById('notes-item-layer');
     this.dom = document.getElementById('board');
+    // ---------- the layers ----------
+    // Every board layer's element is built here, inside the board's own event surface, from
+    // its layer value by one builder (layer-stack.js). The canvas and the speaker notes layer
+    // are two instances of the same thing: neither this slice nor any other builds a layer's
+    // element by hand, and the code below never branches on which layer it is holding.
+    //
+    // The stack owns the one showing fact. It is read — here, at the point where input or
+    // creation is decided — and never kept: no field on this board says which layer is
+    // showing. What is PAINTED never asks; each layer paints its own content whatever is
+    // showing, which is why nothing on a layer can vanish because another one was toggled.
+    this.stack = new LayerStack(document, this.dom);
+    // Each layer's items mount: a zero-size origin the camera transforms, holding wrappers
+    // placed in board units. A wrapper lives in the one for ITS layer.
+    this.itemLayers = new Map(LAYERS.map((l) => [l, this.stack.mount(l, 'items')]));
+    this.itemLayers.get(CANVAS).id = 'item-layer';
+    this.itemLayers.get(NOTES).id = 'notes-item-layer';
     this.floating = document.getElementById('floating');   // top-level: the label toolbar lives here, above strokes
     this.camera = new Camera(this.store.tab.camera);
     this.views = new Map();     // item.id -> view
@@ -61,14 +72,11 @@ export class Board {
     // box, rebuilt by renderSelection. itemUnderPointer() falls back to it.
     this.hitAreas = new Map();
     this.spotlight = false;     // screen state, like INTERACT: never written to the store
-    // Which layer is showing: false is the canvas, true the speaker notes layer. Screen
-    // state like the spotlight — never in the store, never saved, off at every load. The
-    // notes slice is the one writer (through host.setLayer); setLayer() is where it lands.
-    this.notesShowing = false;
     this.tool = 'select';
     this.modifier = CONFIG.interactModifier;
-    // The grid canvas sits behind the item layer and is redrawn from the camera.
-    this.grid = new GridLayer(this.dom, () => getComputedStyle(this.dom).getPropertyValue('--bg-grid').trim());
+    // The grid is the canvas layer's: its canvas sits in that layer's grid mount, behind the
+    // layer's items, and is redrawn from the camera.
+    this.grid = new GridLayer(this.stack.mount(CANVAS, 'grid'), () => getComputedStyle(this.dom).getPropertyValue('--bg-grid').trim());
     this.grid.setAngle(CONFIG.gridAngle);
     this._onResize = () => this.grid.resize();
     this.pendingEdit = null;   // item id to put straight into editing once its view has mounted
@@ -90,67 +98,44 @@ export class Board {
 
     this.bind();
     this.store.on((kind) => this.onStore(kind));
-    // The notes slice publishes which layer is showing, and replays the current value to this
-    // late subscriber. It is the canvas at boot, because the flag is never saved; the replay
-    // is what keeps this slice in step if that ever changed. The flag is in place before the
-    // first render, so the first paint is already for the right layer.
-    this.syncLayerChrome();
     this.render();
     this.applyCamera();
-    // After the first render, never before: setLayer re-renders, and a replay that landed
-    // first would render a board whose camera has not been applied yet.
-    host.onLayer((notes) => this.setLayer(notes));
+    // A gesture in flight on a layer that is about to stop showing is rolled back by this
+    // board, through the stack's release hook — before the layer is hidden, so nothing is
+    // left half-done in the model against items the user can no longer see.
+    for (const layer of LAYERS) this.stack.onRelease(layer, () => this.releaseLayer(layer));
     // The role, last for the same reason: a page that boots as a follower is told so after
     // every slice exists, and surrendering re-renders.
     host.onLeader((isLeader) => { if (!isLeader) this.surrender(); });
+    // The layers' read face: what every other slice reaches a layer through. It is registered
+    // after the stack exists and before any content slice activates.
+    host.registerCell('layers', this.layerFace());
   }
 
-  // ---------- the two layers ----------
-  // Both item layers, for a sweep or a flag that must reach every wrapper whatever layer it
-  // is on.
-  layers() { return [this.layer, this.notesLayer]; }
+  // ---------- the read face ----------
+  // What the rest of the app is given. A content slice takes a layer's mount and paints into
+  // it; whoever gates input or creation reads `showing` at the moment of use. There is no
+  // event here and nothing to subscribe to: a layer change is not announced, because nothing
+  // that paints depends on it.
+  layerFace() {
+    const stack = this.stack;
+    return Object.freeze({
+      all: LAYERS,
+      showing: () => stack.showing(),
+      mount: (layer, kind) => stack.mount(layer, kind),
+      // The top layer's showing is the notes slice's to decide; it is the one writer.
+      toggleTop: () => this.toggleTopLayer(),
+      onRelease: (layer, fn) => stack.onRelease(layer, fn),
+      onShown: (layer, fn) => stack.onShown(layer, fn),
+    });
+  }
 
-  // The item layer an item's wrapper belongs to: each layer holds its own items.
-  layerFor(item) { return isNotes(item) ? this.notesLayer : this.layer; }
-
-  // Is this item's layer the one showing? A hidden layer's items are painted (the layer on
-  // top is an overlay) but unreachable: not clickable, not focusable, not hit-tested. This is
-  // the one predicate every path asks.
-  onShowingLayer(item) { return isNotes(item) === this.notesShowing; }
-
-  // The tab's items that are on the layer showing now — what every hit-test, selection
-  // gesture and connection consults. A hidden layer's items are on screen but simply not
-  // there: a ghost the overlay is read against, never a thing a gesture can act on.
-  visibleItems() { return this.store.tab.items.filter((it) => this.onShowingLayer(it)); }
-
-  // The layer toggle, as it lands on the board. The notes slice owns the flag; this applies
-  // it. It changes NO item: the model is untouched, nothing is emitted, and so nothing is
-  // marked dirty and no history entry is pushed. What changes is screen state only —
-  // which wrappers are shown, and what can be reached.
-  setLayer(notes) {
-    const next = !!notes;
-    // An unchanged value is a no-op — which is what the replay at boot is, and what a
-    // re-entrant publish would be. Nothing re-renders, so nothing can observe a half-toggled
-    // board.
-    if (next === this.notesShowing) return;
-    this.notesShowing = next;
-    // Any gesture in flight belongs to the layer being hidden: a drag, a pan or a marquee
-    // carried on by muscle memory would act on items the user can no longer see. Each one is
-    // ended as its own cancel path ends it — so nothing is left half-done in the model.
-    this.cancelGestures();
-    // Interact is screen state keyed to an item that can be seen and pressed. A sticky item
-    // on the layer being hidden would otherwise keep the KEYBOARD — every board key would
-    // be swallowed by an invisible item — so every interact ends here.
-    this.clearInteract();
-    // The selection holds nothing the new layer does not display. Its members that are on
-    // the newly hidden layer are dropped; the rest are kept.
-    const kept = new Set([...this.selected].filter((id) => this.onShowingLayer(this.itemById(id))));
-    // Re-style every wrapper for the new layer before anything reads a box: the hidden
-    // layer's wrappers are made unreachable here (inert, see syncLayerChrome), so this is
-    // what takes them out of hit-testing.
-    this.syncLayerChrome();
-    if (kept.size !== this.selected.size) this.setSelection(kept);
-    else this.render();
+  // Show the top layer, or the canvas again. The notes slice's key lands here. It changes
+  // NO item: the model is untouched, nothing is emitted, so nothing is marked dirty and no
+  // history entry is pushed. The stack hides and shows the layers' elements; every gesture
+  // on a layer that stops showing has been released first.
+  toggleTopLayer() {
+    this.stack.show(this.stack.showing() === NOTES ? CANVAS : NOTES);
     // The camera moved for nothing, but the pointer may now be over a different item.
     this.pointerBoard = null; this.pointerScreen = null;
     this.resolveHoverInteract();
@@ -184,20 +169,49 @@ export class Board {
     this.dom.classList.remove('dragging');
   }
 
-  // Write the layer flags the stylesheet reads. One attribute on each layer says whether it
-  // is the showing one; the stylesheet takes the other's CHROME out of paint. The hidden
-  // layer's wrappers themselves stay painted — the layer on top is an overlay, and the one
-  // beneath is what a note is read against — so what makes them unreachable is `inert`, set
-  // here on the item LAYER: one attribute covers every wrapper in it, whatever a view has
-  // done to its own pointer-events, and the frame of an iframe item too.
-  syncLayerChrome() {
-    this.layer.dataset.layer = this.notesShowing ? 'hidden' : 'canvas';
-    this.layer.inert = this.notesShowing;
-    this.notesLayer.dataset.layer = this.notesShowing ? 'notes' : 'hidden';
-    this.notesLayer.inert = !this.notesShowing;
+  // A layer is about to stop showing, and the stack runs this before it does — while the
+  // layer is still what the user sees. Any gesture in flight belongs to it: a drag, a pan or
+  // a marquee carried on by muscle memory would act on items the user can no longer see.
+  // Interact is screen state keyed to an item that can be seen and pressed: a sticky item on
+  // the layer would otherwise keep the KEYBOARD, so every interact ends here. The selection
+  // holds nothing the layer does not display: its members on it are dropped, the rest kept.
+  releaseLayer(layer) {
+    this.cancelGestures();
+    this.clearInteract();
+    const kept = new Set([...this.selected].filter((id) => layerOf(this.itemById(id)) !== layer));
+    if (kept.size !== this.selected.size) this.setSelection(kept);
   }
 
-  // ---------- lifecycle ----------
+  // ---------- the layers ----------
+  // Every layer's items mount, for a sweep or a flag that must reach every wrapper whatever
+  // layer it is on.
+  layers() { return LAYERS.map((l) => this.itemLayers.get(l)); }
+
+  // The items mount an item's wrapper belongs to: each layer holds its own items.
+  layerFor(item) { return this.itemLayers.get(layerOf(item)); }
+
+  // The layer showing now. Read from the stack at every use — the one place it lives.
+  showing() { return this.stack.showing(); }
+
+  // Is this item's layer the one showing? A layer beneath the showing one is painted — it is
+  // the overlay's ghost — but unreachable: not clickable, not focusable, not hit-tested. This
+  // is the one predicate every input path asks.
+  onShowingLayer(item) { return layerOf(item) === this.showing(); }
+
+  // The tab's items that are on the layer showing now — what every hit-test, selection
+  // gesture and connection consults. Another layer's items are on screen but are simply not
+  // there: a ghost the overlay is read against, never a thing a gesture can act on.
+  visibleItems() { return onLayers(this.showing(), this.store.tab.items); }
+
+  // End every gesture the board has in flight, as if the pointer were lifted somewhere it
+  // could never be released. An item drag is the one that matters: it has been writing
+  // straight to the model with nothing recorded yet (the history entry and the save are both
+  // made on release), so simply dropping it would leave the item moved with no undo and no
+  // save — a change a layer change must never make. It is rolled back to the exact state it
+  // had at pointer-down, the same snapshot a drag is always recomputed from, so the model is
+  // what it was before the gesture began. A group drag puts every member back. A pan has
+  // published nothing that is not already the camera's own (and a pan is not undoable), and
+  // the marquee's rectangle is screen state that endMarquee discards.
   onStore(kind) {
     if (kind === 'tab') {
       // A zoom glide belongs to the tab being left; the camera is replaced on the next
@@ -211,8 +225,8 @@ export class Board {
       this.selected = new Set();
       this.teardown(); this.render(); this.applyCamera();
       this.host.setMode('BOARD');
-      // The layer flag is deliberately NOT touched: which layer is showing is board-wide
-      // screen state and survives a tab switch. Each tab's own notes content is what changes.
+      // Which layer is showing is deliberately NOT touched: it is the stack's, board-wide
+      // screen state, and survives a tab switch. Each tab's own content is what changes.
       return;
     }
     if (kind === 'change') this.render();
@@ -253,8 +267,7 @@ export class Board {
   teardown() {
     for (const v of this.views.values()) v.destroy?.();
     this.views.clear();
-    this.layer.innerHTML = '';
-    this.notesLayer.innerHTML = '';
+    for (const layer of this.layers()) layer.innerHTML = '';
     // The label toolbar lives outside the item layer; a view's destroy removes its own, but a
     // toolbar whose view is gone must not survive the tab switch.
     this.floating.innerHTML = '';
@@ -317,8 +330,8 @@ export class Board {
       }
     }
     items.forEach((item, idx) => {
-      // An item's wrapper lives in the layer for ITS layer, so it must never be looked for in
-      // the other one — and if an item were somehow in both, the stale twin goes.
+      // An item's wrapper lives in the layer for ITS layer, so it is looked for in that one
+      // and nowhere else; a stale twin in another layer's mount is removed, never reused.
       const layer = this.layerFor(item);
       let w = layer.querySelector(`:scope > .item[data-id="${item.id}"]`);
       for (const other of this.layers()) {
@@ -661,10 +674,9 @@ export class Board {
     // slice publishes it as the --stroke CSS variable on <html>.
     const stroke = getComputedStyle(document.documentElement).getPropertyValue('--stroke').trim();
     if (stroke && /^#[0-9a-f]{6}$/i.test(stroke)) record.color = stroke.toLowerCase();
-    // Whatever is created while the speaker notes layer is showing is created ON it: one
-    // rule for every creation route, with no per-type case. On the canvas the record carries
-    // no flag at all.
-    const item = normalizeItem(this.notesShowing ? withNotes(record) : record);
+    // Whatever is created is created on the layer showing: one rule for every creation
+    // route, with no per-type case. On the canvas the record carries no marker at all.
+    const item = normalizeItem(onLayer(this.showing(), record));
     if (!item) return null;
     const centre = this.camera.toBoard(window.innerWidth / 2, window.innerHeight / 2);
     item.x = centre.x - item.w / 2; item.y = centre.y - item.h / 2;
@@ -698,6 +710,7 @@ export class Board {
     this.cancelGestures();
     this.clearInteract();
     this.clearSelection();
+    this.stack.reset();
   }
 
   // Put `item` into editing: sticky INTERACT (the shield drops, the view's setInteract(true)
@@ -718,17 +731,12 @@ export class Board {
     w.style.transform = `translate(${item.x}px, ${item.y}px) rotate(${item.rotation}deg)`;
     w.style.width = `${item.w}px`;
     w.style.height = `${item.h}px`;
-    // Within its own layer an item keeps its paint order. The layers themselves stack (the
-    // notes layer's frame sits above every canvas band), so a notes item is never compared
-    // with a canvas one. Both layers are on screen at once while the notes layer shows: the
-    // canvas beneath the notes' tint, as the ghost the notes are read against.
+    // Within its own layer an item keeps its paint order. The layers themselves stack, so an
+    // item is never compared with one on another layer. A layer beneath the showing one stays
+    // on screen — the ghost an overlay is read against — in its own order.
     w.style.zIndex = String(idx + 1);
     w.classList.toggle('selected', this.selected.has(item.id));
     w.classList.toggle('interact', this.isInteract(item));
-    // Which layer this wrapper's item is on: the stylesheet reads the LAYER's data-layer to
-    // decide whether the wrapper is shown, so a class per item is not needed for hiding. It
-    // is set for the one rule that must know an item is a notes item while it IS shown.
-    w.classList.toggle('item-notes', isNotes(item));
     // The chip is refreshed here, on every render, so undo/redo and a duplicate come out
     // right with no separate wiring: the model is the only source of its text and state.
     this.styleFilenameChip(w, item);
@@ -954,9 +962,9 @@ export class Board {
     const out = [];
     for (const id of this.interactedIds()) {
       const it = this.itemById(id);
-      // ...and it must be on the layer showing: the stylesheet hides a hidden layer's bar, so
-      // an owner here would have no bar to place. (setLayer ends every interact, so this
-      // holds by construction.)
+      // ...and it must be on the layer showing: a hidden layer's items show no chrome, so an
+      // owner here would have no bar to place. (A layer's release ends every interact on it,
+      // so this holds by construction.)
       if (it && this.onShowingLayer(it) && this.views.get(it.id)?.toolbar) out.push(it);
     }
     return out;
@@ -1702,11 +1710,11 @@ export class Board {
       m.el = document.createElement('div');
       m.el.className = 'item-marquee';
       // Above every wrapper: items carry z-index 1..n (styleWrapper), so n+1 is the top of
-      // the item stack, and the rectangle is inside an item layer, so it is in board units.
-      // It goes in the layer showing, so a marquee on the speaker notes layer is drawn above
-      // the notes content — and never on the canvas.
+      // the item stack, and the rectangle is inside an items mount, so it is in board units.
+      // It goes in the layer showing, so a marquee on one layer is drawn above that layer's
+      // content — and never on another.
       m.el.style.zIndex = String(this.store.tab.items.length + 2);
-      this.notesShowing ? this.notesLayer.appendChild(m.el) : this.layer.appendChild(m.el);
+      this.stack.mount(this.showing(), 'items').appendChild(m.el);
       this.dom.setPointerCapture?.(e.pointerId);
     }
     const to = this.camera.toBoard(e.clientX, e.clientY);
@@ -1716,8 +1724,8 @@ export class Board {
     m.el.style.height = `${r.y1 - r.y0}px`;
     // The selection is recomputed from the press-time base on EVERY move, so an item the
     // rectangle has left drops out while an earlier member never does.
-    // Only the layer showing is swept: a rectangle on the canvas must not reach through to
-    // the notes items that happen to lie under it.
+    // Only the layer showing is swept: a rectangle on one layer must not reach through to
+    // another layer's items that happen to lie under it.
     const next = marqueeSelection(this.visibleItems(), r, m.base);
     if (!sameIds(this.selected, next)) this.setSelection(next);
   }
@@ -1842,14 +1850,14 @@ export class Board {
   }
 
   applyCamera() {
-    // Both item layers take the SAME camera, written in the same breath, so the speaker
-    // notes layer moves and scales exactly as the canvas does — a pan or a zoom is one
-    // transform applied twice, never two that can drift.
+    // Every layer's items mount takes the SAME camera, written in the same breath, so the
+    // layers move and scale exactly together — a pan or a zoom is one transform applied to
+    // each, never several that can drift.
     const transform = `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.camera.scale})`;
-    this.layer.style.transform = transform;
-    this.layer.style.transformOrigin = '0 0';
-    this.notesLayer.style.transform = transform;
-    this.notesLayer.style.transformOrigin = '0 0';
+    for (const layer of this.layers()) {
+      layer.style.transform = transform;
+      layer.style.transformOrigin = '0 0';
+    }
     // The grid is a viewport canvas (see grid.js): it follows the camera with its phase
     // snapped to whole pixels, redraws once per frame at most, and skips work when nothing
     // that changes the picture has changed.
@@ -1897,11 +1905,11 @@ export class Board {
   }
 
   // Add one item to the tab. Every creation route ends here — the T key, a drop, a paste, the
-  // picker — so it is the one place the rule "whatever is created while the speaker notes layer
-  // is showing is created on it" is applied. (addBlank tags its record before normalising;
-  // this covers every other caller, which hands a plain record.)
+  // picker — so it is the one place the rule "whatever is created is created on the layer
+  // showing" is applied. (addBlank tags its record before normalising; this covers every
+  // other caller, which hands a plain record.)
   add(item) {
-    const r = ops.add(this.store, this.notesShowing ? withNotes(item) : item);
+    const r = ops.add(this.store, onLayer(this.showing(), item));
     this.setSelection(new Set([r.id]));
     this.host.emit('change');
     return r;

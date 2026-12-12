@@ -63,7 +63,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) `/save` writes `board.json` via a temp file and `os.replace`. BECAUSE: a crash mid-save must never leave a corrupt board.
 - (items) Every dropped, picked, or pasted file is copied into `pins/` and the item references the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
 - (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive.
-- (items) Drawings are one Konva stage per content layer, the canvas's rendered above items. BECAUSE: both layers' strokes must be on screen at once, each in its own band of the stack.
+- (items) Drawings are one stage per board layer, painted above that layer's items. BECAUSE: both layers' strokes must be on screen at once, each in its own sheet.
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
 - (items) Holding Alt puts the item under the cursor into INTERACT and shows every item's command bar. BECAUSE: the user wants every item's controls on demand while only the hovered one becomes interactive.
 - (items) A double-clicked item drops its shield and takes the amber INTERACT outline, and stays interacted until click-away. BECAUSE: double-click is the gesture that hands an item to its content.
@@ -435,14 +435,24 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) While the speaker notes layer shows, the canvas items stay painted beneath its tint and take no input. BECAUSE: a note is read against the slide it belongs to, and must never move it.
 - (ui) A hidden layer's items lose their chrome: outline, handles, file name, command bar. BECAUSE: chrome belongs to the layer being worked on, not the one showing through.
 - (ui) Canvas strokes stay painted beneath the speaker notes layer's overlay and take no input. BECAUSE: a note is read against the slide's ink, as it is against the slide's items.
-- (ui) Canvas connections are painted beneath the speaker notes layer. BECAUSE: the connections slice builds one layer per board layer.
-- (ui) A notes item is not painted while the speaker notes layer is off. BECAUSE: the notes item layer lives inside the overlay, which is then gone.
-- (ui) The speaker notes layer's strokes are painted only while the layer is on. BECAUSE: they live in the overlay's band, which the recording must never show.
+- (ui) Canvas connections are painted beneath the speaker notes layer. BECAUSE: the whole canvas sheet sits under the whole speaker notes sheet.
+- (ui) A notes item is not painted while the speaker notes layer is off. BECAUSE: its whole layer is hidden as one element.
+- (ui) The speaker notes layer's strokes are painted only while the layer is on. BECAUSE: they are inside that layer's element, which is hidden.
 - (ui) Toggling the speaker notes layer changes no item, marks nothing dirty, and pushes no history entry. BECAUSE: which layer is showing is screen state, not board state.
 - (ui) A connection is selectable, hoverable and deletable only while its layer is the one showing. BECAUSE: Delete must never act on a line the user cannot see.
-- (ui) The speaker notes layer's connections sit with its items, and the canvas's keep their own bands. BECAUSE: each board layer's connectors belong to that layer's stack.
+- (ui) Each layer's connections are painted with that layer's own items. BECAUSE: a line belongs to the sheet of the items it joins.
 - (ui) Toggling the layer ends every gesture in flight and drops every interact. BECAUSE: nothing may carry on against items just hidden.
 - (ui) The speaker notes layer has a translucent light orange overlay. BECAUSE: the presenter must see at a glance that the layer is on.
+- (ui) Each board layer owns one element holding everything on it. BECAUSE: the user sees layers as separate sheets, and a sheet is never partly hidden.
+- (ui) Every layer's element is built by one piece of code from the layer's value. BECAUSE: a layer that is a special case can drift from the others.
+- (ui) Each content slice paints one view per board layer. BECAUSE: a view built for one layer never asks what another layer is doing.
+- (ui) No slice is told which layer is showing when it decides what to paint. BECAUSE: paint must not depend on a toggle made for another layer.
+- (ui) Which layer is showing decides what takes input. BECAUSE: a toggle must never change what the layer beneath is showing.
+- (ui) Which layer is showing decides where new content is created. BECAUSE: a user creates on the layer they are looking at.
+- (ui) Switching layers leaves the chosen tool active, so it keeps working on the layer switched to. BECAUSE: a layer switch moves where a press lands, not which tool is held.
+- (arch) Which layer is showing is kept in exactly one place. BECAUSE: a copied flag is several places to fix and several to get wrong.
+- (arch) No slice keeps its own copy of which layer is showing. BECAUSE: copies disagree, and a toggle must not depend on which one is read.
+- (ui) A connection is on the layer of the items it joins. BECAUSE: a line has no content of its own that could sit on a layer.
 - (keys) The old `note` item type was renamed to `label` with no alias. BECAUSE: the user chose a clean break over a migration.
 - (arch) The stored `note` type id is no longer recognised, so an old board loads without its old text boxes. BECAUSE: there is no alias, by the user's decision.
 - (sync) A page with no leader is the leader; any other page is a follower. BECAUSE: one device must work with no click, and a board needs exactly one writer.

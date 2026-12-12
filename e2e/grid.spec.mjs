@@ -48,10 +48,13 @@ test('the grid canvas sits behind the item layer and takes no pointer events', a
   // Given an empty board
   pinboard.seedBoard([{ name: 'T' }]);
   await pinboard.openPage();
-  // When the board's first child and its stacking are read
-  const facts = await page.evaluate(() => { const b = document.getElementById('board'); const c = b.querySelector('.grid-canvas'); return { first: b.firstElementChild === c, pe: getComputedStyle(c).pointerEvents, itemLayerAfter: (c.compareDocumentPosition(document.getElementById('item-layer')) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, w: c.width, h: c.height }; });
-  // Then it is first, transparent to the mouse, before the items, and viewport-sized
-  expect(facts.first).toBe(true);
+  // When the canvas layer's sheet, and the grid's place among that sheet's mounts, are read
+  const facts = await page.evaluate(() => { const sheet = document.querySelector('.board-layer[data-layer="canvas"]'); const mounts = [...sheet.children].filter((el) => el.classList.contains('layer-grid') || el.classList.contains('layer-connections') || el.classList.contains('layer-items') || el.classList.contains('layer-strokes')); const c = sheet.querySelector('.grid-canvas'); return { gridMountFirst: mounts[0] === c.parentElement, inBoard: !!c.closest('#board'), pe: getComputedStyle(c).pointerEvents, itemLayerAfter: (c.compareDocumentPosition(document.getElementById('item-layer')) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, w: c.width, h: c.height }; });
+  // Then its mount is the first of the canvas layer's mounts — so the grid is under everything
+  // else the canvas paints — it is inside the board, transparent to the mouse, before the
+  // items, and viewport-sized
+  expect(facts.gridMountFirst).toBe(true);
+  expect(facts.inBoard).toBe(true);
   expect(facts.pe).toBe('none');
   expect(facts.itemLayerAfter).toBe(true);
   expect(facts.w).toBe(1280);

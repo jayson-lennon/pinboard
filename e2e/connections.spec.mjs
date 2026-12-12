@@ -14,12 +14,18 @@ const TWO = () => [{ name: 'T', items: [NOTE('n1', 200), NOTE('n2', 700)] }];
 // The two connector layers, one per board layer, told apart by their data-layer attribute.
 const CANVAS = '.connection-layer[data-layer="canvas"]';
 const NOTES = '.connection-layer[data-layer="notes"]';
+// The BAND a layer's connections are mounted in. A connector SVG sits inside its layer's
+// connections band, and the band — not the SVG — is what is ordered against that layer's
+// items and strokes (base.css, the structure of a sheet). So the SVG is read for what it
+// carries (its lines, its class) and its band is read for where it paints.
+const bandOf = (layer) => `.layer-connections:has(> ${layer})`;
+const BAND = { canvas: bandOf(CANVAS), notes: bandOf(NOTES) };
 // How many lines one connector layer has ON SCREEN, and its place in the stack. A line is
 // on screen when its box has area: the notes overlay is hidden with its whole subtree, and a
 // display:none ancestor gives every node in it a 0×0 rect, so a node the notes layer holds
 // while hidden is correctly not counted.
 const onScreen = (page, layer) => page.locator(`${layer} .connection`).evaluateAll((els) => els.filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0; }).length);
-const zOf = (page, layer) => page.locator(layer).evaluate((el) => Number(getComputedStyle(el).zIndex));
+const zOf = (page, layer) => page.locator(`.layer-connections:has(> ${layer})`).evaluate((el) => Number(getComputedStyle(el).zIndex));
 
 const connections = (page) => page.evaluate(() => document.getElementById('app').__pinboard.store.tab.connections.map((c) => ({ ...c })));
 const activeTool = (page) => page.evaluate(() => document.querySelector('.tool-btn.active')?.dataset.tool ?? null);
@@ -412,17 +418,18 @@ test('connections paint below items by default and above strokes after the toggl
   await connect(page, 'n1', 'n2');
   await expect.poll(async () => (await connections(page)).length).toBe(1);
 
-  // When the layer's z-index and the item layer's are compared, before and after the toggle.
-  const belowZ = await zOf(page, CANVAS);
-  const itemZ = await page.evaluate(() => Number(getComputedStyle(document.getElementById('item-layer')).zIndex));
+  // When the canvas's three bands are compared, before and after the toggle: its connections
+  // band, its items band and its strokes band.
+  const bands = () => page.evaluate(() => ['.layer-connections', '.layer-items', '.layer-strokes'].map((c) => Number(getComputedStyle(document.querySelector(`.board-layer[data-layer="canvas"] > ${c}`)).zIndex)));
+  const below = await bands();
   await page.keyboard.press('g');
   await expect.poll(() => page.locator(CANVAS).evaluate((el) => el.classList.contains('connection-above'))).toBe(true);
-  const aboveZ = await zOf(page, CANVAS);
-  const drawZ = await page.evaluate(() => Number(getComputedStyle(document.getElementById('draw-layer')).zIndex));
+  const above = await bands();
 
-  // Then below-by-default sits under items, and the toggle sits above strokes.
-  expect(belowZ).toBeLessThan(itemZ);
-  expect(aboveZ).toBeGreaterThan(drawZ);
+  // Then below-by-default the connections band sits under items, and after the toggle it sits
+  // above strokes — the same band, moved by the one setting.
+  expect(below[0]).toBeLessThan(below[1]);
+  expect(above[0]).toBeGreaterThan(above[2]);
 });
 
 // ---------- the two connector layers ----------
@@ -474,20 +481,23 @@ test('each connector layer paints only its own board layer\'s connections, on ev
   await expect(page.locator(`${NOTES} .connection[data-id="cb"]`)).toHaveCount(1);
 });
 
-test('the notes connector layer is inside the speaker notes overlay, and the canvas one inside the board', async ({ page, pinboard }) => {
+test('each connector layer is inside its own board layer\'s sheet, and each sheet inside the board', async ({ page, pinboard }) => {
   // Given a connection on each board layer
   pinboard.seedBoard(BOTH());
   await pinboard.openPage();
 
-  // When each connector layer's ancestors are read
-  const homes = await page.evaluate(([canvas, notes]) => ({
-    canvas: document.querySelector(canvas).parentElement.id,
-    notes: document.querySelector(notes).parentElement.id,
-    notesInOverlay: !!document.querySelector(notes).closest('.notes-overlay'),
+  // When each connector layer's parent, and the sheet that parent is in, are read
+  const homes = await page.evaluate(([canvas, notes]) => [canvas, notes].map((sel) => {
+    const svg = document.querySelector(sel);
+    return { mount: svg.parentElement.className, sheet: svg.closest('.board-layer')?.dataset.layer, inBoard: !!svg.closest('#board') };
   }), [CANVAS, NOTES]);
 
-  // Then the canvas layer is a child of the board, and the notes layer is inside the overlay
-  expect(homes).toEqual({ canvas: 'board', notes: 'notes-connection-layer', notesInOverlay: true });
+  // Then each is mounted in a connections band, inside the sheet of its OWN layer, and both
+  // sheets are inside the board — so neither layer's lines live in the other's element
+  expect(homes).toEqual([
+    { mount: 'layer-connections', sheet: 'canvas', inBoard: true },
+    { mount: 'layer-connections', sheet: 'notes', inBoard: true },
+  ]);
 });
 
 test('with the speaker notes layer on, a press on a canvas connection selects nothing and Delete removes nothing', async ({ page, pinboard }) => {
@@ -564,14 +574,14 @@ test('with the speaker notes layer off, a press on a notes connection reaches th
 });
 
 test('the above-strokes setting moves both connector layers, each against its own board layer\'s items', async ({ page, pinboard }) => {
-  // Given a connection on each board layer, with the speaker notes layer on, and the
-  // z-index of every connector layer and every item layer
+  // Given a connection on each board layer, with the speaker notes layer on, and the z-index
+  // of every connector band and every items band
   pinboard.seedBoard(BOTH());
   await pinboard.openPage();
   await press(page, 'n');
-  // The z-index of, in order: the canvas connector layer, the notes connector layer, the
-  // canvas item layer and the notes item layer.
-  const z = () => page.evaluate((sels) => sels.map((sel) => Number(getComputedStyle(document.querySelector(sel)).zIndex)), [CANVAS, NOTES, '#item-layer', '#notes-item-layer']);
+  // The z-index of, in order: the canvas connector band, the notes connector band, the
+  // canvas items band and the notes items band.
+  const z = () => page.evaluate((sels) => sels.map((sel) => Number(getComputedStyle(document.querySelector(sel)).zIndex)), [BAND.canvas, BAND.notes, '#item-layer', '#notes-item-layer']);
   const before = await z();
 
   // When the paint-order key is pressed
@@ -580,9 +590,9 @@ test('the above-strokes setting moves both connector layers, each against its ow
   await expect.poll(() => page.locator(NOTES).evaluate((el) => el.classList.contains('connection-above'))).toBe(true);
   const after = await z();
 
-  // Then each connector layer moved, and each sits the same way against its OWN items: the
+  // Then each connector band moved, and each sits the same way against its OWN items: the
   // canvas lines go from under the canvas items to above them, and so do the notes lines
-  // against the notes items
+  // against the notes items — one setting, one rule, right on both layers
   expect(after[0]).not.toBe(before[0]);
   expect(after[1]).not.toBe(before[1]);
   expect(before[0]).toBeLessThan(before[2]);
