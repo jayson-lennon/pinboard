@@ -2,6 +2,10 @@
 
 ## (development)
 
+## 2026-12-12 v0.10.1
+
+- Internal refactor to more reliable layering system.
+
 ## 2026-12-11 v0.10.0
 
 - Add `--bind` flag. Can now bind to any address.
