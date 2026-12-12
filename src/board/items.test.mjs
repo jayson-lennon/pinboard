@@ -341,6 +341,56 @@ test('reorder of an unknown id returns false', () => {
   assert.equal(r, false);
 });
 
+// ---------- reorder across the two layers ----------
+// Paint order is an order WITHIN a layer. The layers are never shown together, so an item's
+// partner is the nearest item on its own layer, never an invisible one on the other.
+
+test('reorder forward skips an item on the other layer and moves past it', () => {
+  // Given the canvas holding a and c, with a notes item between them in the array
+  const s = storeWith(item('a'), item('n', 0, 0, { notes: true }), item('c'));
+  // When a is brought forward
+  ops.reorder(s, new Set(['a']), 1);
+  // Then a moved above c, the next item on its layer: it was lifted past c, and the notes
+  // item between them in the array moved up one slot toward where a came from
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['n', 'c', 'a']);
+  // And every item is still on the layer it was created on
+  assert.deepEqual(s.tab.items.map((i) => i.notes === true), [true, false, false]);
+});
+
+test('reorder backward on the speaker notes layer moves a notes item below another notes item', () => {
+  // Given a canvas item above two notes items in the array
+  const s = storeWith(item('c'), item('n1', 0, 0, { notes: true }), item('n2', 0, 0, { notes: true }));
+  // When n2 is sent backward
+  ops.reorder(s, new Set(['n2']), -1);
+  // Then n2 moved below its partner n1, and the canvas item above them did not move: it is
+  // not between the two, on either layer
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['c', 'n2', 'n1']);
+});
+
+test('reorder of the only item on its layer returns false and records nothing', () => {
+  // Given one canvas item and two notes items
+  const s = storeWith(item('a'), item('n1', 0, 0, { notes: true }), item('n2', 0, 0, { notes: true }));
+  // When the canvas item is brought forward
+  const r = ops.reorder(s, new Set(['a']), 1);
+  // Then there was nothing on its layer to pass, so nothing moved and nothing is undoable
+  assert.equal(r, false);
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['a', 'n1', 'n2']);
+  assert.equal(s.history.canUndo, false);
+});
+
+test('a cross-layer reorder is one history entry whose undo restores the order', () => {
+  // Given the canvas holding a and c, with a notes item between them
+  const s = storeWith(item('a'), item('n', 0, 0, { notes: true }), item('c'));
+  ops.reorder(s, new Set(['a']), 1);
+  // When it is undone, then redone
+  s.history.undo();
+  const undone = s.tab.items.map((i) => i.id);
+  s.history.redo();
+  // Then the first pass put the array back exactly, and the second moved a again
+  assert.deepEqual(undone, ['a', 'n', 'c']);
+  assert.deepEqual(s.tab.items.map((i) => i.id), ['n', 'c', 'a']);
+});
+
 test('reorder forward with a group moves every member one level and keeps their order', () => {
   // Given five items in order a, b, c, d, e with b and c selected
   const s = storeWith(item('a'), item('b'), item('c'), item('d'), item('e'));

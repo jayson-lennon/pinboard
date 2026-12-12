@@ -148,7 +148,7 @@ export function activate(host) {
   async function onPaste(e) {
     const cd = e.clipboardData;
     // A paste addressed to a text field belongs to that field — an interacted item's (a
-    // note's textarea, a viewer), or any other input the user is typing in (the tab-rename
+    // label's textarea, a viewer), or any other input the user is typing in (the tab-rename
     // field), which is not an item at all. The target decides, not the interact state.
     if (!cd || isTextInput(e.target) || host.cell('interacted')?.get()) return;
     const form = classify([...cd.types], (t) => cd.getData(t), [...(cd.files || [])]);

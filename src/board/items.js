@@ -2,7 +2,7 @@
 // to the DOM — they take the store (and the board's selection) and return what happened;
 // the board re-renders from the store afterwards. Each op records one history entry
 // ({ label, undo(), redo() } closures over the model — never DOM).
-import { uid } from '../core/state.js';
+import { uid, isNotes } from '../core/state.js';
 import { detachItems, reattach } from '../core/links.js';
 import { freshCopy } from '../items/index.js';
 
@@ -86,10 +86,21 @@ export function reorder(store, ids, dir) {
   let moved = false;
   for (const { id } of order) {
     const i = items.findIndex((x) => x.id === id);
-    const j = i + step;
+    // The partner is the NEAREST item on the SAME layer in the step's direction. The two
+    // layers are never shown together, so swapping with an item on the other one would move
+    // nothing the user can see — and would still push a history entry for a dead keypress.
+    // Paint order is therefore an order within a layer, never across both.
+    const layer = isNotes(items[i]);
+    let j = i + step;
+    while (j >= 0 && j < items.length && isNotes(items[j]) !== layer) j += step;
     if (i < 0 || j < 0 || j >= items.length) continue;
     if (selected.has(items[j].id)) continue;
-    [items[i], items[j]] = [items[j], items[i]];
+    // Lift the item out and set it down at the partner's index. One formula for both
+    // directions: everything between the two shifts one slot toward where it came from, so
+    // the item ends up on the partner's far side and nothing else moves. (With an adjacent
+    // partner this is exactly the old plain swap, which is what the tests above pin.)
+    const [lifted] = items.splice(i, 1);
+    items.splice(j, 0, lifted);
     moved = true;
   }
   if (!moved) return false;

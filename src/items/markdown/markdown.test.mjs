@@ -229,7 +229,7 @@ test('renderMarkdown: a fence with an unknown language falls through to markdown
   assert.equal(plain, true);
 });
 
-test('renderMarkdown: the notes fixture yields exactly two fences', async () => {
+test('renderMarkdown: the notes.md fixture yields exactly two fences', async () => {
   // Given the notes.md fixture rendered with the default palette.
   const html = await renderMarkdown(fixture('notes.md'), DEFAULT_PALETTE, IO());
 

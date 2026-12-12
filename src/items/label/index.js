@@ -1,5 +1,5 @@
-// Note item: editable text that lives ON the item, in board.json. The one item type with no
-// file: it is created on the board (`T` or the Note button), never imported, and its text and
+// Label item: editable text that lives ON the item, in board.json. The one item type with no
+// file: it is created on the board (`T` or the Label button), never imported, and its text and
 // formatting are plain fields on the item record.
 //
 // It behaves like a text object in a vector graphics package:
@@ -12,13 +12,13 @@
 // is crisp at every size.
 //
 // The contract half is pure and safe to import in Node. `mount` is the only DOM-touching export.
-import { FAMILIES, PLACEHOLDER, NOTE_FONTS, DEFAULT_TEXT_COLOR, DEFAULT_FONT_SIZE } from '../text-fonts.js';
+import { FAMILIES, PLACEHOLDER, LABEL_FONTS, DEFAULT_TEXT_COLOR, DEFAULT_FONT_SIZE } from '../text-fonts.js';
 import { mountTextToolbar } from '../text-format.js';
 import { isSubmitKey } from '../common.js';
 
-export const type = 'note';
+export const type = 'label';
 
-// A note claims no file: it has no extension and no MIME type, so forFile() never returns it.
+// A label claims no file: it has no extension and no MIME type, so forFile() never returns it.
 export const extensions = [];
 export const keys = [];
 
@@ -30,14 +30,14 @@ export const DEFAULT_COLOR = DEFAULT_TEXT_COLOR;
 const MIN_FONT = 4;
 const MAX_FONT = 400;
 
-export const FONTS = NOTE_FONTS;
+export const FONTS = LABEL_FONTS;
 export const FONT_MIN = MIN_FONT;
 export const FONT_MAX = MAX_FONT;
 
 const num = (v, fallback) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
 
 // The six persisted fields, in on-disk order. Junk repairs to the default rather than throwing:
-// a board is never blocked by one bad note.
+// a board is never blocked by one bad label.
 export function normalize(n) {
   return {
     text: typeof n?.text === 'string' ? n.text : '',
@@ -53,7 +53,7 @@ export function serialize(it) {
   return { text: it.text ?? '', color: it.color ?? DEFAULT_COLOR, fontSize: it.fontSize ?? 16, font: it.font ?? 'sans', bold: it.bold === true, italic: it.italic === true };
 }
 
-// A new note: empty, default size, default formatting. (Its colour is overridden with the
+// A new label: empty, default size, default formatting. (Its colour is overridden with the
 // current stroke colour by whatever creates it.)
 export const defaults = () => normalize({});
 
@@ -69,12 +69,12 @@ export function mount(item, ctx = {}) {
   // The mounted element. It holds the text layer (wiped on every render) and, as a SIBLING of
   // that layer, the measuring probe — so re-rendering can never remove the probe.
   const el = document.createElement('div');
-  el.className = 'item-note-text';
+  el.className = 'item-label-text';
   const text = document.createElement('div');
-  text.className = 'item-note-layer';
+  text.className = 'item-label-layer';
   // The measuring probe: same font, padding and width as the text, but sized by its content.
   const probe = document.createElement('div');
-  probe.className = 'item-note-probe';
+  probe.className = 'item-label-probe';
   probe.setAttribute('aria-hidden', 'true');
   el.append(text, probe);
 
@@ -111,7 +111,7 @@ export function mount(item, ctx = {}) {
     probe.style.fontStyle = styled.style.fontStyle;
     probe.textContent = item.text || PLACEHOLDER;
     // The LAYOUT height, never getBoundingClientRect(): the probe lives inside the item's
-    // rotated wrapper, and a client rect is the tilted SCREEN box — a 34px note reads 236px
+    // rotated wrapper, and a client rect is the tilted SCREEN box — a 34px label reads 236px
     // at 45°. Feeding that back through fit grew the box on every rotate frame, and with it
     // (handles are clamped to min(w, h)) every handle. offsetHeight ignores transforms.
     const h = probe.offsetHeight;
@@ -133,7 +133,7 @@ export function mount(item, ctx = {}) {
     el.dataset.empty = '0';
     el.classList.add('editing');
     ta = document.createElement('textarea');
-    ta.className = 'item-note-input';
+    ta.className = 'item-label-input';
     ta.value = item.text;
     ta.placeholder = PLACEHOLDER;
     ta.rows = 1;
@@ -141,7 +141,7 @@ export function mount(item, ctx = {}) {
     applyStyles(ta);
     // Every keystroke lands in the model at once, so a save during the edit keeps what was typed.
     ta.addEventListener('input', () => { item.text = ta.value; reportFit(); });
-    // Escape leaves editing (the board's exitInteract keeps the note selected), and so does
+    // Escape leaves editing (the board's exitInteract keeps the label selected), and so does
     // Ctrl+Enter: the deliberate finish, as opposed to Escape the universal cancel. Stopping
     // either key here keeps it from the app's bindings, which never see keys typed in a field.
     ta.addEventListener('keydown', (e) => {
@@ -166,14 +166,14 @@ export function mount(item, ctx = {}) {
     if (after === before) return;
     // ONE history entry per editing session, never per keystroke (the limit is 200 entries).
     const setText = (t) => { item.text = t; renderStatic(); reportFit(); };
-    store?.history.push({ label: 'edit note', undo: () => setText(before), redo: () => setText(after) });
+    store?.history.push({ label: 'edit label', undo: () => setText(before), redo: () => setText(after) });
     ctx.emit?.();
     ctx.onFit && reportFit();
   }
 
   renderStatic();
 
-  // The mini toolbar: built once, placed by the board while the note is the selected item.
+  // The mini toolbar: built once, placed by the board while the label is the selected item.
   // It calls back into the board's api (never the model directly); after any change the view
   // re-renders, so syncing here keeps the controls showing the item's true state.
   let tbApi = { get: () => item, set() {}, palette: () => [] };
@@ -203,7 +203,7 @@ export function mount(item, ctx = {}) {
 
   const view = {
     el,
-    kind: 'note',
+    kind: 'label',
     // Model fields a grip drag changes beyond the geometry: snapshotted with it for undo.
     fields: ['fontSize'],
     applyGrip,

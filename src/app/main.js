@@ -58,7 +58,7 @@ async function main() {
   // textarea, its player, whatever it is), which decides what its keys do. If none is, these
   // are the board's keys: the app runs the key's binding and STOPS the event, so nothing
   // downstream — a focused element, the page — also acts on a key the board has taken.
-  // There is no text-input special case: a note is interacted while it is typed in, so its
+  // There is no text-input special case: a label is interacted while it is typed in, so its
   // keys never come near this lookup.
   // The cell that puts the app into the 'selected' scope. It counts the item selection AND
   // a selected connection: a line selected while no item is selected must still reach Delete.
@@ -67,7 +67,7 @@ async function main() {
   });
   const onKeydown = (e) => {
     // While the server is offline the overlay is modal with NO escape: every key is swallowed
-    // before anything else looks at it, so a note that held focus cannot keep taking text
+    // before anything else looks at it, so a label that held focus cannot keep taking text
     // under the overlay and Escape cannot close help or anything else run.
     if (host.cell('offline')?.get()) { e.preventDefault(); e.stopPropagation(); return; }
     // While the shortcuts popup is open it is modal: only the two chords that close it reach
@@ -82,7 +82,7 @@ async function main() {
       if (binding?.run) binding.run(e);
       return;
     }
-    // A key addressed to a text field is the field's — an interacted item's (a note's
+    // A key addressed to a text field is the field's — an interacted item's (a label's
     // textarea), or any other input the user is typing in (the tab-rename field). The DOM
     // target decides, before any binding is consulted: this listener is in the capture
     // phase, so without this it would run the board's keys over the user's typing.

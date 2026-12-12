@@ -8,10 +8,10 @@
 // not DISPLAYED anywhere — the interacted item's amber outline and the draw cursor are the
 // on-screen signals — so nothing here formats a label.
 //
-// Key bindings it owns: n (new tab), f2 (rename), pageup/pagedown (prev / next tab, where
-// next inserts a tab at the end of the rail when the current tab holds content),
-// ctrl+shift+d (duplicate tab), shift+delete (delete tab), h (hide chrome),
-// shift+/ (shortcuts popup; escape closes it).
+// Key bindings it owns: f2 (rename), pageup/pagedown (prev / next tab, where next inserts a
+// tab at the end of the rail when the current tab holds content), ctrl+shift+d (duplicate
+// tab), shift+delete (delete tab), h (hide chrome), shift+/ (shortcuts popup; escape closes
+// it). New tab has no key: the rail's + button and PageDown at the end of the rail make one.
 import { Tabs } from './tabs.js';
 import { RailResize } from './rail-resize.js';
 import { Hide } from './hide.js';
@@ -47,7 +47,6 @@ export function activate(host) {
 
   const board = host.store().board;
   host.attachBindings(bindBindings({
-    n: () => tabs.newTab(),
     'ctrl+shift+d': () => tabs.duplicate(),
     f2: () => tabs.renameCurrent(),
     pageup: () => tabs.select(board.currentTab - 1),

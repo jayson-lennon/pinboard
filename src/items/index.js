@@ -16,12 +16,12 @@ import * as video from './video/index.js';
 import * as audio from './audio/index.js';
 import * as html from './html/index.js';
 import * as link from './link/index.js';
-import * as note from './note/index.js';
+import * as label from './label/index.js';
 import * as card from './card/index.js';
 
-// `note` and `card` claim no file (no extensions, no MIME), so their position never matters to
+// `label` and `card` claim no file (no extensions, no MIME), so their position never matters to
 // forFile(); last keeps the file types' order intact.
-const TYPES = [markdown, text, pdf, image, video, audio, html, link, note, card];
+const TYPES = [markdown, text, pdf, image, video, audio, html, link, label, card];
 
 import { placeholder } from './common.js';
 import { uid } from '../core/ids.js';

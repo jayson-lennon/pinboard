@@ -11,6 +11,7 @@ import { KEY_BINDINGS as boardBindings } from '../board/keys.js';
 import { KEY_BINDINGS as drawBindings } from '../draw/keys.js';
 import { KEY_BINDINGS as connectionBindings } from '../connections/keys.js';
 import { KEY_BINDINGS as laserBindings } from '../laser/keys.js';
+import { KEY_BINDINGS as notesBindings } from '../notes/keys.js';
 import { KEY_BINDINGS as importBindings } from '../import/keys.js';
 
 // app's own bindings: undo/redo, save. Their run is bound in main.js (they need the store
@@ -30,6 +31,7 @@ export const BINDINGS = [
   ...drawBindings,
   ...connectionBindings,
   ...laserBindings,
+  ...notesBindings,
   ...importBindings,
 ];
 

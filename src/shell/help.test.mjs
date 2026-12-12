@@ -46,6 +46,17 @@ test('a binding with an unknown scope is grouped under its slice, never as its o
   assert.equal(out[0].bindings[0].items, false);
 });
 
+test('the notes slice has its own titled section, between Connections and Add', () => {
+  // Given the notes binding beside the connections and import bindings
+  const bindings = [binding('connections', ['g']), binding('notes', ['n']), binding('import', ['f3'])];
+  // When they are grouped
+  const out = sections(bindings);
+  // Then the notes key sits under a section titled for what it is — Speaker notes, not a
+  // heading made from the directory name — in its place in the display order
+  assert.deepEqual(out.map((s) => s.title), ['Connections', 'Speaker notes', 'Add']);
+  assert.deepEqual(out[1].bindings[0].keys, ['n']);
+});
+
 test('a section entry carries the binding\'s keys and description untouched', () => {
   // Given a binding with two keys and a description
   const bindings = [binding('shell', ['shift+/', 'escape'], 'always', 'Show keyboard shortcuts')];

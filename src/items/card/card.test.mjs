@@ -80,7 +80,7 @@ test('a text row is created with an id, a kind and the default formatting', () =
   // When a text row is made afresh.
   const row = card.textRow();
 
-  // Then it has an id, the text kind, and the note's defaults, with no colour of its own.
+  // Then it has an id, the text kind, and the label's defaults, with no colour of its own.
   assert.match(row.id, /^cr_/);
   assert.equal(row.kind, 'text');
   assert.equal(row.text, '');

@@ -2,7 +2,7 @@
 // the content element. A view must never throw because of a bad file — it renders
 // a placeholder instead (Decision Rules).
 
-export const TYPE_LABEL = { pdf: 'PDF', image: 'Image', video: 'Video', audio: 'Audio', html: 'HTML', markdown: 'Markdown', text: 'Text', link: 'Link', note: 'Note', card: 'Card' };
+export const TYPE_LABEL = { pdf: 'PDF', image: 'Image', video: 'Video', audio: 'Audio', html: 'HTML', markdown: 'Markdown', text: 'Text', link: 'Link', label: 'Label', card: 'Card' };
 
 export function placeholder(item, title, hint = '') {
   const el = document.createElement('div');
@@ -31,7 +31,7 @@ export function placeholder(item, title, hint = '') {
 }
 
 // The key that finishes a text edit session and hands the keyboard back to the board.
-// A note's and a card row's editor are both terminated by it, so the predicate lives here
+// A label's and a card row's editor are both terminated by it, so the predicate lives here
 // rather than in either type. Ctrl only: `Meta+Enter` is not the same gesture, and a plain
 // `Enter` is a newline. Pure, so the unit tier drives it.
 export function isSubmitKey(e) {

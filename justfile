@@ -25,15 +25,35 @@ build:
 # what this recipe is for. V=2 adds the polls at trace; V=0 is the binary's own default
 # (info), for when you only want the access log. RUST_LOG=… overrides all of it (the binary
 # reads it verbatim).
-[doc("Build if needed, then serve DIR (default: the current folder) at http://localhost:PORT (default 8765), with debug logging. V=2 for trace, V=0 for info.")]
-serve DIR="." PORT="8765" V="1": build
+#
+# ADDRESS is the interface to listen on, as an IP address, and is passed to the binary's
+# `--bind`: without it the board is reachable from this machine only, at the localhost URL
+# above. With it, the URL is http://ADDRESS:PORT — from another machine on the network. Such
+# a board has no authentication: anyone who can reach the port can use it. V comes before
+# ADDRESS, so an address is the fourth argument: `just serve . 8765 1 192.168.1.5`.
+#
+# The address goes into an array inside the recipe, never pasted into the command line: the
+# binary refuses any value that is not an IP address, but a pasted value is shell source
+# first — `just serve . 8765 1 '127.0.0.2; echo x'` would run the `echo`. In the array it is
+# one argument to the binary, whatever it holds, and no argument at all when empty.
+[doc("Build if needed, then serve DIR (default: the current folder) at http://localhost:PORT (default 8765), with debug logging. ADDRESS is passed to --bind: an IP address to listen on, so other machines can reach the board. V=2 for trace, V=0 for info.")]
+serve DIR="." PORT="8765" V="1" ADDRESS="": build
     #!/usr/bin/env bash
     set -euo pipefail
     bin="{{ absolute_path('target/debug/pinboard') }}"
+    # V must be a number before it is compared, because the address is the argument after it
+    # and `just serve . 8765 192.168.1.5` would otherwise read the address as V and serve on
+    # the default address without a word.
+    if [[ ! '{{V}}' =~ ^[0-9]+$ ]]; then
+        echo "just serve: '{{V}}' is not a verbosity (0, 1 or 2). The address is the FOURTH argument: just serve DIR PORT V ADDRESS" >&2
+        exit 1
+    fi
     flags=""
     if [[ '{{V}}' -gt 0 ]]; then flags="$(printf 'v%.0s' $(seq 1 '{{V}}'))"; fi
+    bind=()
+    if [[ -n '{{ADDRESS}}' ]]; then bind=(--bind '{{ADDRESS}}'); fi
     mkdir -p '{{DIR}}'
-    cd '{{DIR}}' && exec "$bin" {{PORT}} ${flags:+"-$flags"}
+    cd '{{DIR}}' && exec "$bin" {{PORT}} "${bind[@]}" ${flags:+"-$flags"}
 
 # ---- lint ----
 

@@ -9,14 +9,14 @@ const F = (name, type = '') => ({ name, type });
 
 // ---------- the list ----------
 
-test('the registry lists markdown, text, pdf, image, video, html, link, note and card, in that order', () => {
+test('the registry lists markdown, text, pdf, image, video, html, link, label and card, in that order', () => {
   // Given the registry.
   // When listing every type's name.
   const names = types().map((t) => t.type);
 
   // Then the order is the one forFile() relies on: markdown precedes text because both claim .md,
-  // and note is last because it claims no file at all.
-  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card']);
+  // and label is last because it claims no file at all.
+  assert.deepEqual(names, ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'label', 'card']);
 });
 
 test('every type in the registry exports the full contract', () => {
@@ -57,7 +57,7 @@ test('byName returns null for an unknown type', () => {
 
 // ---------- purity at import ----------
 
-for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'note', 'card']) {
+for (const name of ['markdown', 'text', 'pdf', 'image', 'video', 'audio', 'html', 'link', 'label', 'card']) {
   test(`${name}/index.js imports in Node with no DOM`, () => {
     // Given a Node process with no `document`, `window` or `navigator`.
     // When importing the type's index.js.
@@ -216,13 +216,13 @@ test('forFile: an HTML file with no extension is recognised by its MIME type', (
   assert.equal(t?.type, 'html');
 });
 
-test('forFile: a note is never a file item, whatever the name or MIME type', () => {
-  // Given files that might be mistaken for a note — a .note extension and a bare text/plain.
+test('forFile: a label is never a file item, whatever the name or MIME type', () => {
+  // Given files that might be mistaken for a label — a .label extension, a file NAMED note, and a bare text/plain.
   const files = [F('x.note'), F('note', 'text/plain'), F('notes.txt', 'text/plain')];
 
   // When asking the registry about each.
-  // Then none resolves to a note: a note has no file, so it claims no extension and no MIME type.
-  for (const f of files) assert.notEqual(forFile(f)?.type, 'note', f.name);
+  // Then none resolves to a label: a label has no file, so it claims no extension and no MIME type.
+  for (const f of files) assert.notEqual(forFile(f)?.type, 'label', f.name);
 });
 
 // ---------- the .md ordering rule ----------

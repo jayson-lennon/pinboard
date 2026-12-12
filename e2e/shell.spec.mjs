@@ -33,14 +33,14 @@ test('the rail and the toolbar are on screen at boot, and there is no status str
 });
 
 // The insert rule (after the CURRENT tab, named Tab <count+1>) and PageUp/PageDown are
-// unit-tested in src/shell/tab-rules.test.mjs. This is the one e2e proof that the key reaches
-// the verb, read from the rail.
-test('n adds a second tab to the rail and makes it active', async ({ page, pinboard }) => {
+// unit-tested in src/shell/tab-rules.test.mjs. New tab has no key — `n` is the speaker notes
+// layer now — so this is the one e2e proof that the rail's + button reaches the verb.
+test('the + button in the rail adds a second tab and makes it active', async ({ page, pinboard }) => {
   // Given one tab
   pinboard.seedBoard([{ name: 'Tab 1' }]);
   await pinboard.openPage();
-  // When n is pressed
-  await page.keyboard.press('n');
+  // When the + button is clicked
+  await page.locator('#rail .tab-add').click();
   // Then there are two tabs named Tab 1, Tab 2 and the second is active
   expect(await tabNames(page)).toEqual(['Tab 1', 'Tab 2']);
   expect(await activeTab(page)).toBe('Tab 2');
@@ -59,10 +59,10 @@ test('PageUp on the first tab stays put', async ({ page, pinboard }) => {
 // PageDown at the end of the rail: the presenter's advance key must land on a fresh beat.
 // The three-way choice is unit-tested in src/shell/tab-rules.test.mjs; here is what only the
 // browser and the disk can show — the rail grows and the saved board agrees.
-const NOTE = { id: 'beat', type: 'note', src: '', x: 80, y: 120, w: 320, h: 48, rotation: 0, text: 'the last beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
+const NOTE = { id: 'beat', type: 'label', src: '', x: 80, y: 120, w: 320, h: 48, rotation: 0, text: 'the last beat', color: '#1b1d22', fontSize: 16, font: 'sans', bold: false, italic: false };
 
-test('PageDown on a last tab holding a note inserts a new tab and selects it', async ({ page, pinboard }) => {
-  // Given a board whose only tab holds a note, and its saved form
+test('PageDown on a last tab holding a label inserts a new tab and selects it', async ({ page, pinboard }) => {
+  // Given a board whose only tab holds a label, and its saved form
   pinboard.seedBoard([{ name: 'A', items: [NOTE] }]);
   await pinboard.openPage();
   const before = JSON.stringify(pinboard.savedBoard());
@@ -89,7 +89,7 @@ test('PageDown on an empty last tab changes nothing', async ({ page, pinboard })
 });
 
 test('PageDown enters an existing empty next tab rather than inserting', async ({ page, pinboard }) => {
-  // Given two tabs, the first holding a note and the second empty
+  // Given two tabs, the first holding a label and the second empty
   pinboard.seedBoard([{ name: 'A', items: [NOTE] }, { name: 'B' }]);
   await pinboard.openPage();
   // When PageDown is pressed

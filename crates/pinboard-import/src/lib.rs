@@ -178,9 +178,10 @@ pub fn activate_with_probe(
             .with_state(state)
             // An upload's body IS the dropped file, and axum refuses any `Bytes` body over
             // its 2 MB default before the handler runs. The Python read `Content-Length`
-            // bytes with no cap, the user drops files of hundreds of megabytes, and the
-            // server is local-only, so the limit is off here — and only here: this is the
-            // one route that extracts `Bytes`.
+            // bytes with no cap, and the user drops files of hundreds of megabytes, so the
+            // limit is off here — and only here: this is the one route that extracts `Bytes`.
+            // The server is single-user and listens on loopback unless the user binds a
+            // network address themselves; the request cap is not where a boundary would live.
             .layer(axum::extract::DefaultBodyLimit::disable()),
     );
 }

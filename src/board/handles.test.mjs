@@ -99,11 +99,11 @@ test('at 25% zoom both handles are clamped: the grip by the shorter edge, the zo
 });
 
 test('the clamp keeps a live ring between the grip and the zone on a short item', () => {
-  // Given a note-like item, 34px tall on screen, where the grip fully clamps
-  const note = { ...ITEM, w: 320, h: 34 };
+  // Given a label-like item, 34px tall on screen, where the grip fully clamps
+  const label = { ...ITEM, w: 320, h: 34 };
   // When its handles are listed at any zoom
   for (const scale of [1, 0.5, 0.25]) {
-    const list = handlesFor(note, { scale });
+    const list = handlesFor(label, { scale });
     const r = list.find((h) => h.name === 'rotate-se').size;
     const g = list.find((h) => h.name === 'se').size;
     // Then the zone is strictly larger than the grip, so a ring between them stays live

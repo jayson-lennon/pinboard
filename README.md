@@ -15,7 +15,8 @@ A local whiteboard for recording with multiple tabs. Arrange content on a tab an
 - Audio items with a custom waveform player (powered by [wavesurfer.js](https://wavesurfer.xyz)): scrub, drag a marked range, replay it — no native browser controls
 - Laser pointer
 - Shape drawing
-- Text input
+- Text labels
+- Speaker notes layer: a second layer on every tab for presenter remarks. Press `N` to toggle it — it is never recorded, because it is off at every load
 - Syntax highlighting
 - Multiple Themes
 - "Spotlight" mode dims everything except the selected item
@@ -47,6 +48,18 @@ npm ci
 cargo build --release -p pinboard
 ./target/release/pinboard --dir ~/show
 ```
+
+The board is then at `http://localhost:8765`, reachable from this machine only. To reach it
+from another machine on the network, name the address to listen on with `--bind`, and open
+`http://<that address>:8765` there:
+
+```sh
+./target/release/pinboard --dir ~/show --bind 192.168.1.5
+```
+
+`--bind` takes an IP address, never a name, and may carry its own port (`--bind
+192.168.1.5:9000`). A board bound to a network address has no password: anyone who can reach
+the port can read and edit it, so bind one only on a network you trust.
 
 ## Contributing
 
