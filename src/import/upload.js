@@ -29,6 +29,28 @@ export async function upload(file) {
   return imported(await r.json()); // { path: "pins/<name>", fps }
 }
 
+// Write a dropped subtitle file as a video's sidecar: under the exact `<video>.srt` name
+// in pins/, replacing whatever sat there — never as an item, and never under its own name.
+// `video` is the video's pins path; `null` when the drop did not say which video, and the
+// server finds the ONE video with the file's stem. Resolves `{ path }`, the sidecar's pins
+// path. Rejects with the server's reason when there is no such video or several —
+// "no video with that name", "several videos with that name" — so a toast can say why
+// nothing was written. The de-dupe lookup is skipped: a sidecar's bytes are the user's
+// choice and replace the file that is there, whatever it held.
+//
+// `deps` is { fetch } so the unit tests drive the request with a fake.
+export async function uploadSidecar(file, video, { deps = {} } = {}) {
+  const f = deps.fetch || fetch;
+  const q = video ? `sidecar=${encodeURIComponent(video)}` : 'sidecar=';
+  const r = await f(`import?${q}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+  if (!r.ok) {
+    let reason = `import failed (${r.status})`;
+    try { reason = (await r.json()).error || reason; } catch { /* not JSON: the status says it */ }
+    throw new Error(reason);
+  }
+  return imported(await r.json());
+}
+
 // Copy a LOCAL file into pins/ by its path. The browser cannot read an arbitrary path, so the
 // server does the copy; a missing file, a directory, or a relative path is a non-OK reply.
 export async function importByPath(path) {

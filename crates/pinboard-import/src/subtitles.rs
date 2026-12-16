@@ -7,7 +7,10 @@
 //!
 //! The one source of captions is the sidecar `<video>.srt` in `pins/`. A `.vtt` beside the
 //! video is honoured too, as a file the user put there; extraction always writes the `.srt`
-//! name, so a user's own captions are never confused with the tool's.
+//! name, so a user's own captions are never confused with the tool's. A subtitle file the
+//! user drops beside its video is written under that one name, whatever its own extension
+//! was — see [`store_sidecar`] — and it replaces whatever sat there, because the user chose
+//! these captions over whatever extraction had written.
 //!
 //! Nothing here is required, and nothing here is on the import's path. A machine without
 //! `ffmpeg`, a file with no subtitle stream, an image track the tool cannot turn into text,
@@ -26,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
-use pinboard_host::Project;
+use pinboard_host::{Project, sanitize, write_pin_exact};
 use tracing::instrument;
 
 /// How long `ffmpeg` may work on one extraction before it is killed. Cutting a text track
@@ -107,6 +110,15 @@ impl Subs {
         SubsStatus::Running
     }
 
+    /// Record a sidecar the server itself just wrote under `pin_path` — one the user
+    /// dropped, landed by [`store_sidecar`](self::store_sidecar). The table answers
+    /// `Done` for it from then on, and an extraction in flight never claims the file: its
+    /// result lands only while the table still says `Running`, and this has replaced that.
+    pub fn note_stored(&self, pin_path: &str, sidecar: &str) {
+        self.lock()
+            .insert(pin_path.to_owned(), SubsStatus::Done(sidecar.to_owned()));
+    }
+
     /// Start an extraction of `pin_path`'s first subtitle track unless one is already
     /// running, done, or settled as none. The result lands in the table when the extraction
     /// ends, and the caller is answered through [`status`](Self::status) meanwhile.
@@ -168,6 +180,60 @@ async fn existing_sidecar(project: &Project, pin_path: &str) -> Option<String> {
     }
     let vtt = vtt_path(pin_path);
     is_file(project.file_of(&vtt).as_ref()).await.then_some(vtt)
+}
+
+/// Write a subtitle file the user dropped as `pin_path`'s sidecar, replacing whatever is
+/// there. The bytes land under the one name — `<video>.srt` — through a temp file and a
+/// rename, so a reader never sees half a file; a `.vtt` that was the sidecar until now is
+/// removed, so the video is not left with two and the lookup never answers the one the user
+/// just replaced. Whether the video's captions are on is the user's saved setting and is
+/// never touched here.
+///
+/// `Some` with the sidecar's `pins/` path once the bytes are on disk; `None` when the video's
+/// name sanitises to nothing or the write failed — the caller refuses the upload then. The
+/// name is built from the video's own file name, so nothing from the upload's name reaches
+/// the disk.
+pub async fn store_sidecar(project: &Project, pin_path: &str, data: Vec<u8>) -> Option<String> {
+    let video = sanitize(pin_path)?;
+    write_pin_exact(project, &format!("{video}.srt"), data).await?;
+    // The `.vtt` that may have been the sidecar until now. Removed and not mourned: the
+    // `.srt` is looked up first, so it would be found again only if the `.srt` went away.
+    if let Some(vtt) = project.file_of(&vtt_path(pin_path)) {
+        let _ = tokio::fs::remove_file(vtt).await;
+    }
+    Some(srt_path(pin_path))
+}
+
+/// The videos in `pins/` whose stem is `stem` — the file name up to its extension, compared
+/// case-insensitively — as `pins/` paths in sorted order. This is how a subtitle file
+/// dropped on its own finds its video: by name, exactly as a paired drop pairs them. Reads
+/// the directory off the request thread; an unreadable `pins/` is no videos.
+pub async fn videos_with_stem(project: &Project, stem: &str) -> Vec<String> {
+    let Ok(listing) = tokio::fs::read_dir(project.pins()).await else {
+        return Vec::new();
+    };
+    list_videos(listing, stem).await
+}
+
+/// The video names in one directory listing whose stem matches.
+async fn list_videos(mut listing: tokio::fs::ReadDir, stem: &str) -> Vec<String> {
+    let wanted = stem.to_lowercase();
+    let mut found = Vec::new();
+    while let Ok(Some(entry)) = listing.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if stem_of(&name).is_some_and(|s| s == wanted) && crate::is_video_file(&name) {
+            found.push(format!("pins/{name}"));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A file name up to its last dot, lowercased — `Movie.mkv` → `movie`. `None` when the name
+/// has no extension or nothing before it.
+fn stem_of(name: &str) -> Option<String> {
+    let (stem, _) = name.rsplit_once('.')?;
+    (!stem.is_empty()).then(|| stem.to_lowercase())
 }
 
 /// Whether `path` is a regular file, read off the blocking pool.

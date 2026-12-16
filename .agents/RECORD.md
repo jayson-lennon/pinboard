@@ -367,12 +367,20 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A `.mkv` file is a video item, claimed by extension rather than by the browser's MIME guess. BECAUSE: a MIME-guessed item is never probed, so it has no measured frame rate and no thumbnails.
 - (items) A video's subtitles are fields on the video item, not an item of their own. BECAUSE: they must follow the video through move, resize, and duplicate with no link to maintain.
 - (items) A video's subtitle box is stored as fractions of the picture's width and height. BECAUSE: resizing the video must carry the box and its text with it.
-- (items) A video's subtitles are off until the item's caption toggle turns them on. BECAUSE: a file having subtitles does not mean the user wants them on screen.
+- (items) A video's subtitles are off until the item's caption toggle turns them on. BECAUSE: they are simply not shown by default; there is no technical reason.
 - (items) A video's caption toggle is a saved setting and not an undo step. BECAUSE: it is a choice about the item, like the capture scripts checkbox, not board content.
 - (items) Every subtitle box move or resize on a video is one undo entry. BECAUSE: one gesture is one step of history.
 - (server) A video's subtitle sidecar is `<video>.srt` beside it in `pins/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
 - (server) A video's first embedded subtitle track is extracted to its sidecar when none exists. BECAUSE: the user chose no button, so extraction runs unasked the first time the video is asked about.
 - (server) A video's subtitles are looked up by pins path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.
+- (import) A dropped subtitle file is a sidecar, never an item. BECAUSE: the video is the only thing shown, so its captions must not appear on the board as a file.
+- (import) A subtitle file pairs with a video by stem up to the video's extension. BECAUSE: a language tag would make one file the sidecar of several videos.
+- (import) A dropped sidecar replaces the one already beside the video. BECAUSE: the user chose these captions over whatever extraction had written.
+- (import) A subtitle file dropped alone attaches to the one video with the same stem in pins. BECAUSE: adding captions to a video already on the board should not need a reload.
+- (import) A dropped subtitle file lands under the video's name plus .srt. BECAUSE: the server looks for one name, and the user's file must be found first.
+- (import) A subtitle file dropped alone with no or several same-stem videos is a toast and nothing written. BECAUSE: a wrong guess would put captions under the wrong video.
+- (import) No import route writes a video's caption toggle. BECAUSE: whether captions show is the user's setting, not a fact about which file arrived.
+- (server) A subtitle file is written as a video's sidecar under an exact name, replacing in place. BECAUSE: a colliding name stepped aside would leave the video looking for a file that is not there.
 - (items) Video and audio volume is a saved setting on the item, written only when non-default. BECAUSE: a level is a choice about the item, like captions, not board content.
 - (items) A player's volume and mute are not undo steps. BECAUSE: one gesture on a slider is a setting, and undo must skip it.
 - (items) The volume icon is the mute button and has a muted and an unmuted state. BECAUSE: the user asked for one control to show and toggle mute.

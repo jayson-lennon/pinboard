@@ -3,7 +3,7 @@
 // loop runs without a clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { imported, importByJob, importByPath, lookupStrip, lookupSubs, upload } from './upload.js';
+import { imported, importByJob, importByPath, lookupStrip, lookupSubs, upload, uploadSidecar } from './upload.js';
 
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 
@@ -247,4 +247,61 @@ test('importByPath returns the copied path and its rate', async () => {
   const r = await withFetch(async () => ok({ path: 'pins/clip.webm', bytes: 9, fps: 24 }), () => importByPath('/tmp/clip.webm'));
   // Then the result carries both
   assert.deepEqual(r, { path: 'pins/clip.webm', fps: 24, strip: null });
+});
+
+// ---------- a dropped subtitle file, as a sidecar ----------
+
+test('uploadSidecar names the video and the dropped file, and resolves the sidecar path', async () => {
+  // Given a server that writes the sidecar under the video's name.
+  const calls = [];
+  const fetch = async (url, init) => { calls.push({ url, method: init?.method, body: init?.body }); return ok({ path: 'pins/movie.mkv.srt', bytes: 12 }); };
+  const file = { name: 'movie.vtt' };
+
+  // When the file is sent as that video's sidecar.
+  const r = await uploadSidecar(file, 'pins/movie.mkv', { deps: { fetch } });
+
+  // Then one POST names both, the body is the file itself, and the path is the server's.
+  assert.deepEqual(calls, [{ url: 'import?sidecar=pins%2Fmovie.mkv&name=movie.vtt', method: 'POST', body: file }]);
+  assert.equal(r.path, 'pins/movie.mkv.srt');
+});
+
+test('uploadSidecar with no video sends a blank sidecar, so the server finds it by stem', async () => {
+  // Given a server that answers by stem.
+  const calls = [];
+  const fetch = async (url) => { calls.push(url); return ok({ path: 'pins/movie.mp4.srt', bytes: 3 }); };
+
+  // When the file is sent with no video named.
+  await uploadSidecar({ name: 'movie.srt' }, null, { deps: { fetch } });
+
+  // Then the sidecar key is present and blank, which is what tells the server to look.
+  assert.deepEqual(calls, ['import?sidecar=&name=movie.srt']);
+});
+
+const REFUSALS = [
+  [404, { error: 'no video with that name' }, /no video with that name/],
+  [409, { error: 'several videos with that name' }, /several videos with that name/],
+  [400, { error: 'not a video in pins' }, /not a video in pins/],
+];
+
+for (const [status, body, reason] of REFUSALS) {
+  test(`uploadSidecar rejects with the server's reason on a ${status}`, async () => {
+    // Given a server that refuses the sidecar with a reason.
+    const fetch = async () => ({ ok: false, status, json: async () => body });
+
+    // When the file is sent.
+    // Then it rejects with that reason, so a toast can say why nothing was written.
+    await assert.rejects(uploadSidecar({ name: 'movie.srt' }, null, { deps: { fetch } }), reason);
+  });
+}
+
+test('uploadSidecar never consults the de-dupe lookup: a sidecar replaces what is there', async () => {
+  // Given a server that answers every request.
+  const calls = [];
+  const fetch = async (url, init) => { calls.push({ url, method: init?.method || 'GET' }); return ok({ path: 'pins/movie.mkv.srt', bytes: 1 }); };
+
+  // When the file is sent as a sidecar.
+  await uploadSidecar({ name: 'movie.srt' }, 'pins/movie.mkv', { deps: { fetch } });
+
+  // Then there was exactly one request, and it was the POST — no hash lookup first.
+  assert.deepEqual(calls, [{ url: 'import?sidecar=pins%2Fmovie.mkv&name=movie.srt', method: 'POST' }]);
 });

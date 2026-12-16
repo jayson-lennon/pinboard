@@ -1,7 +1,13 @@
 // The import slice: drop, paste, and the file picker. It is TYPE-BLIND — it asks the
-// registry which type wants a file (`forFile`), clipboard text (`forText`), or clipboard
-// HTML (`forHtml`), uploads the bytes, and asks that type how big a new item is (`create`).
-// No item type is named anywhere in this file.
+// registry which type wants a file (`forFile`), which file is a type's SIDECAR
+// (`forSidecar`), clipboard text (`forText`), or clipboard HTML (`forHtml`), uploads the
+// bytes, and asks that type how big a new item is (`create`). No item type is named
+// anywhere in this file.
+//
+// A subtitle file dropped with a video of the same stem is never an item: it is written as
+// the video's sidecar (`<video>.srt` in pins/), replacing whatever sat there, and the video
+// reads it as captions. Whether the captions are ON is the user's saved setting, and no
+// route here ever writes it. See sidecar.js for the pairing.
 //
 // Placing an item on the board is the board's job: the board publishes an `add` cell
 // (item, screenPoint | null → placed item, at the point, or at the viewport centre).
@@ -18,7 +24,8 @@
 // Key binding it owns: i (open the file picker).
 import { byName, forFile, forHtml, forText } from '../items/index.js';
 import { normalizeItem } from '../core/state.js';
-import { upload, importByPath, importByUrl, importByJob, lookupStrip, lookupSubs } from './upload.js';
+import { upload, uploadSidecar, importByPath, importByUrl, importByJob, lookupStrip, lookupSubs } from './upload.js';
+import { partitionDrop } from './sidecar.js';
 import { startCapture } from './capture.js';
 import { classify } from './clipboard.js';
 import { isTextInput } from '../core/keymap.js';
@@ -61,11 +68,17 @@ const mightBePath = (text) => text.startsWith('/') || text.startsWith('~');
 //
 // Dependencies are injected — the same seam startCapture uses — so the unit tier drives
 // this with fakes and no document.
-export async function importOne(file, { upload: put, importing, toast, add, at }) {
+// `sidecar` is a subtitle file dropped with this file and paired with it by stem. It is
+// written as the video's sidecar between the video's upload and the item's placement: the
+// upload replies with the video's pins path — which a de-duplicated re-drop is the only
+// way to learn — and the view mounts on the `add` that follows, so its first ask at mount
+// finds the file. The sidecar's own failure is its own toast; the video still imports.
+export async function importOne(file, { upload: put, importing, toast, add, at, sidecar = null, putSidecar = uploadSidecar }) {
   if (!forFile(file)) return;
   const done = importing.begin();
   try {
     const pairs = await importFiles([file], put);
+    if (sidecar) await writeSidecar(sidecar, pairs[0]?.item.src, { putSidecar, toast });
     for (const { item, strip } of pairs) {
       const live = add({ ...item }, at);
       // Where a video's thumbnail sheet stands rides along as a transient on the LIVE item —
@@ -81,16 +94,57 @@ export async function importOne(file, { upload: put, importing, toast, add, at }
   }
 }
 
+// Write one dropped subtitle file as the sidecar of the video at `src`, refusing nothing
+// silently: a refusal is a toast naming the subtitle file and the server's reason.
+async function writeSidecar(sidecar, src, { putSidecar, toast }) {
+  try {
+    await putSidecar(sidecar, src ?? null);
+  } catch (error) {
+    toast(`Couldn't add subtitles \`${sidecar.name}\`: ${error?.message || error}`);
+  }
+}
+
+// A subtitle file dropped with no video in the drop: offered to the server with no video
+// named, so it attaches to the one video in pins/ with the same stem, or the server's
+// reason becomes the toast. One count under the importing indicator, released in finally.
+// When it lands, every mounted view of that video is told to read it — through the board's
+// cell, which is undefined until the board activates (it never is, by the time a drop
+// arrives), so a missing cell is simply no view to tell.
+export async function importLoneSidecar(file, { putSidecar = uploadSidecar, importing, toast, landed }) {
+  const done = importing.begin();
+  try {
+    const { path } = await putSidecar(file, null);
+    landed?.(videoOf(path));
+  } catch (error) {
+    toast(`Couldn't add subtitles \`${file.name}\`: ${error?.message || error}`);
+  } finally {
+    done();
+  }
+}
+
+// The video a written sidecar belongs to: its own name without the `.srt` the server
+// appended. `pins/movie.mkv.srt` → `pins/movie.mkv`.
+export const videoOf = (sidecarPath) => sidecarPath.replace(/\.srt$/, '');
+
 export function activate(host) {
   const picker = document.getElementById('file-input');
   const app = document.getElementById('app');
   const importing = host.cell('importing');
 
-  // Each file imports on its own (one upload, one item), then the board places it: at
-  // the pointer for a drop, at the viewport centre for paste and the picker.
+  // A drop: partitioned by the registry, so a subtitle file never becomes an item. Each
+  // paired sidecar precedes its video in that order and is handed to the video's import,
+  // which writes it between the upload and the placement. A lone sidecar goes to the
+  // server on its own. Every file is still one counted import.
   async function addFiles(files, at) {
-    for (const f of files) {
-      await importOne(f, { upload, importing, toast: (t) => host.toast(t), add: host.cell('add'), at });
+    let pending = null;
+    for (const entry of partitionDrop(files)) {
+      if (entry.kind === 'sidecar') { pending = entry.file; continue; }
+      if (entry.kind === 'lone') {
+        await importLoneSidecar(entry.file, { importing, toast: (t) => host.toast(t), landed: (src) => host.cell('subsLanded')?.(src) });
+        continue;
+      }
+      await importOne(entry.file, { upload, importing, toast: (t) => host.toast(t), add: host.cell('add'), at, sidecar: pending });
+      pending = null;
     }
     host.emit('change');
   }

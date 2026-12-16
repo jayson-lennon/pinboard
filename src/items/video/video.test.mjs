@@ -34,6 +34,14 @@ for (const ext of EXTENSIONS) {
   });
 }
 
+test('the video type declares .srt and .vtt as its sidecars, not its extensions', () => {
+  // Given the video contract.
+  // When reading its sidecar table.
+  // Then it is exactly the two subtitle formats the server reads, and neither is an extension.
+  assert.deepEqual(video.sidecars, ['srt', 'vtt']);
+  assert.equal(video.extensions.includes('srt'), false);
+});
+
 test('mime claims a file the browser reports as video/mp4', () => {
   // Given a file reported as video/mp4.
   const file = F('clip', 'video/mp4');

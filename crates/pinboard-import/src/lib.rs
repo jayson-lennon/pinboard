@@ -14,6 +14,7 @@
 //! | POST   | `path=<local path>`      | copy a local file in by its path          |
 //! | POST   | `url=<addr>&job=1`       | start a capture job ([`capture`])         |
 //! | POST   | `url=<addr>`             | download a remote image                   |
+//! | POST   | `sidecar[=&<video>]`     | a dropped subtitle file, as a video's sidecar |
 //! | POST   | (otherwise)              | an upload: the body is the bytes          |
 //!
 //! Every writer lands in `pins/` through the host's writers, never anywhere else.
@@ -206,6 +207,10 @@ pub struct ImportQuery {
     pub strip: Option<String>,
     /// `subs=<pins path>` (GET): where that video's subtitles stand.
     pub subs: Option<String>,
+    /// `sidecar=<pins path of a video>` (POST): the body is a subtitle file the user
+    /// dropped for that video. Present and blank, the server finds the one video in
+    /// `pins/` with the file name's stem.
+    pub sidecar: Option<String>,
 }
 
 /// The one `{"error": …}` shape with a detail, as the Python's `_json` sent it.
@@ -346,6 +351,11 @@ async fn post_import(
         tracing::debug!("import by image url");
         return import_url(&state, url).await;
     }
+    if let Some(video) = &q.sidecar {
+        tracing::Span::current().record("by", "sidecar");
+        tracing::debug!("import as a video's sidecar");
+        return import_sidecar(&state, video, &q, body).await;
+    }
     let name = q.name.as_deref().unwrap_or("");
     tracing::Span::current().record("by", "upload");
     tracing::debug!(name, "import by upload");
@@ -355,6 +365,70 @@ async fn post_import(
         None => error(StatusCode::BAD_REQUEST, "missing filename", None),
     }
     .into_response()
+}
+
+/// `POST /import?sidecar=<video>&name=<file>`: a subtitle file the user dropped, written
+/// as that video's sidecar under the exact `<video>.srt` name, replacing whatever sat
+/// there. With `sidecar` present and blank the video is not named: the one video in
+/// `pins/` whose stem matches the dropped file's is found, and 404 (no video) or 409
+/// (several) names the dropped file when the match is not unique — so the client can say
+/// why in a toast and nothing is written. The reply is the usual `{"path", "bytes"}`.
+#[instrument(level = "debug", skip_all, fields(video = tracing::field::Empty))]
+async fn import_sidecar(
+    state: &ImportState,
+    video: &str,
+    q: &ImportQuery,
+    body: Bytes,
+) -> Response {
+    let video = match target_video(state, video, q.name.as_deref().unwrap_or("")).await {
+        Ok(video) => video,
+        Err(response) => return response,
+    };
+    tracing::Span::current().record("video", &video);
+    let Some(sidecar) = subtitles::store_sidecar(&state.project, &video, body.to_vec()).await
+    else {
+        return error(StatusCode::BAD_REQUEST, "missing filename", None);
+    };
+    state.subs.note_stored(&video, &sidecar);
+    written(&sidecar, body.len(), None, None)
+}
+
+/// The `pins/` path of the video a dropped subtitle file is for: the one the request
+/// names, checked to be a video in `pins/`; or, when it names none, the one video in
+/// `pins/` whose stem matches the dropped file's. `Err` is the refusal, already a response.
+async fn target_video(state: &ImportState, video: &str, dropped: &str) -> Result<String, Response> {
+    if !video.trim().is_empty() {
+        let stored = pinboard_host::stored_path(video)
+            .filter(|_| is_video_file(video))
+            .map(|stored| stored.to_string_lossy().replace('\\', "/"));
+        return stored.ok_or_else(|| error(StatusCode::BAD_REQUEST, "not a video in pins", None));
+    }
+    let Some(stem) = stem_of(dropped.trim()) else {
+        return Err(error(StatusCode::BAD_REQUEST, "missing filename", None));
+    };
+    match subtitles::videos_with_stem(&state.project, &stem)
+        .await
+        .as_slice()
+    {
+        [] => Err(error(
+            StatusCode::NOT_FOUND,
+            "no video with that name",
+            None,
+        )),
+        [one] => Ok(one.clone()),
+        _ => Err(error(
+            StatusCode::CONFLICT,
+            "several videos with that name",
+            None,
+        )),
+    }
+}
+
+/// A file name up to its last dot, lowercased — `movie.srt` → `movie`. `None` when the name
+/// has no extension or nothing before it.
+fn stem_of(name: &str) -> Option<String> {
+    let (stem, _) = name.rsplit_once('.')?;
+    (!stem.is_empty()).then(|| stem.to_lowercase())
 }
 
 /// `GET /import?hash=<sha256>`: the de-dupe lookup. A bad digest is 400; a miss is 200 with

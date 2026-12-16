@@ -47,6 +47,11 @@ export function activate(host) {
     const p = at ? board.camera.toBoard(at.x, at.y) : centreWithCascade(board);
     return board.add({ ...item, x: p.x, y: p.y });
   });
+  // A subtitle file just landed beside a video (the import slice wrote one): every
+  // mounted view of that video asks for its sidecar again. Keyed on the video's pins path
+  // because one file can back several items (a duplicate, a de-duplicated re-drop), and the
+  // board never names a type — a view that has nothing to re-read has no `reloadSubs`.
+  host.registerCell('subsLanded', (src) => board.subsLanded(src));
   host.onMode((_mode, tool) => board.setTool(tool ?? 'select'));
   // The themes slice publishes every theme/mode change. The board redraws its grid and
   // re-skins its views from it (the grid reads the theme's colours off the CSS variables).

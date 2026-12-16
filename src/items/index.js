@@ -46,6 +46,17 @@ export function forFile(file) {
       || null;
 }
 
+// The type that owns this file as a SIDECAR — a file that belongs beside one of the
+// type's items and is never an item itself (a video's subtitles) — or null when none
+// does. Asks each type's optional `sidecars` extension table in registry order. This is
+// deliberately NOT part of `forFile`: a sidecar makes no item, so the import slice asks
+// this of the files `forFile` refused.
+export function forSidecar(file) {
+  const name = file?.name || '';
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  return TYPES.find((t) => t.sidecars?.includes(ext)) || null;
+}
+
 // The type whose contract wants this clipboard TEXT (a link for a bare http(s) URL), or null
 // when none does. Asks each type's optional `fromText` in registry order and returns
 // { type, value } — what the type recognised stays the type's business, so a caller never
