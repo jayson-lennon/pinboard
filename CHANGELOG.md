@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-16 v0.11.0
+
 - Can now import srt sidecars with bideo files.
 
 ## 2026-12-12 v0.10.1
