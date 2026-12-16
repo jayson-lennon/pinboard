@@ -1,7 +1,6 @@
-//! `POST /import?url=…&job=1` + `GET /import?job=<id>`, ported test for test from
-//! `test/test_server.py`'s `ImportJobTest`. The CLI is a fake runner, so no browser runs;
-//! the real capture is proved once in the e2e tier. A fake web on a loopback socket stands
-//! in for the site.
+//! `POST /import?url=…&job=1` + `GET /import?job=<id>`. The CLI is a fake runner, so no
+//! browser runs; the real capture is proved once in the e2e tier. A fake web on a loopback
+//! socket stands in for the site.
 
 use axum::http::StatusCode;
 use serde_json::json;
@@ -10,20 +9,20 @@ use super::common::{
     Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of, json_of, path_of,
 };
 
-/// The first eight characters of a job id, as the Python's `_joblog` printed them.
+/// The first eight characters of a job id, as a log line names it.
 fn short(job: &str) -> String {
     job.chars().take(8).collect()
 }
 
-/// A `Serve` with the web's request log wired in, as the Python's `setUp` arranged it.
+/// A `Serve` with the web's request log wired in.
 async fn arranged() -> (Serve, Handles, Web) {
     let (serve, handles) = Serve::fake();
     let web = Web::start(handles.requests.clone()).await;
     (serve, handles, web)
 }
 
-/// The Python's `wait_for_idle`: wait until no job is running, for a test that never
-/// reads the reply. Waits on the runner's call count, which only moves once the job is done.
+/// Wait until no job is running, for a test that never reads the reply. Waits on the
+/// runner's call count, which only moves once the job is done.
 async fn wait_for_idle(serve: &Serve, handles: &Handles, min_calls: usize) {
     let mut polls = 0u32;
     while handles.calls.lock().expect("calls").len() < min_calls {
@@ -616,8 +615,7 @@ async fn a_configured_browser_that_is_missing_fails_the_job_with_its_path() {
 #[rstest::rstest]
 #[tokio::test]
 async fn cli_missing_is_an_error_by_name() {
-    // Given the real runner with no CLI: `with_bin(None, …)` is the Python's
-    // `SINGLE_FILE_BIN = None`.
+    // Given the real runner with no CLI found.
     let dir = tempfile::tempdir().expect("tempdir");
     let project = std::sync::Arc::new(pinboard_host::Project::open(dir.path()).expect("open"));
     let runner = std::sync::Arc::new(pinboard_import::capture::SingleFile::with_bin(

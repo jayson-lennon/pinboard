@@ -1,10 +1,10 @@
-//! The HTTP `Range` header, parsed the way the Python server parsed it.
+//! The HTTP `Range` header, parsed into a byte span.
 //!
-//! The Python accepted exactly one form: `bytes=<start>-<end>`, either side optional, with
-//! an open end meaning "to the end" and an absent start meaning "the last N bytes". Anything
-//! else was a 416 with a JSON body — distinct from the 416 a *well-formed but unsatisfiable*
-//! range gets, which carries no body and a `Content-Range: bytes */<size>` header. Both
-//! shapes live here so the static slice answers the same two ways.
+//! Exactly one form is accepted: `bytes=<start>-<end>`, either side optional, with an open
+//! end meaning "to the end" and an absent start meaning "the last N bytes". Anything else
+//! is a 416 with a JSON body — distinct from the 416 a *well-formed but unsatisfiable* range
+//! gets, which carries no body and a `Content-Range: bytes */<size>` header. Both shapes
+//! live here so the static slice answers the same two ways.
 
 /// A parsed `Range` request against a resource of known length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +23,10 @@ pub enum ByteRange {
 /// Why a `Range` header did not become a [`ByteRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeError {
-    /// The header is not `bytes=a-b`. The Python answered 416 with `{"error": "unsupported range"}`.
+    /// The header is not `bytes=a-b`: 416 with `{"error": "unsupported range"}`.
     Unsupported,
-    /// The header is well-formed but asks for bytes the resource does not have. The Python
-    /// answered 416 with no body and `Content-Range: bytes */<size>`.
+    /// The header is well-formed but asks for bytes the resource does not have: 416 with no
+    /// body and `Content-Range: bytes */<size>`.
     Unsatisfiable {
         /// The resource's length, for the `Content-Range` header the 416 carries.
         size: u64,
@@ -39,8 +39,8 @@ impl ByteRange {
     /// # Errors
     ///
     /// [`RangeError::Unsupported`] for a header that is not the one accepted form;
-    /// [`RangeError::Unsatisfiable`] for one that is past the end. The Python's exact
-    /// conditions: `start >= size` or `start > end`.
+    /// [`RangeError::Unsatisfiable`] for one that is past the end: `start >= size` or
+    /// `start > end`.
     pub fn parse(header: Option<&str>, size: u64) -> Result<Self, RangeError> {
         let Some(header) = header else {
             return Ok(Self::Whole);
@@ -107,8 +107,8 @@ impl ByteRange {
     }
 }
 
-/// One bound of a range, as the Python's `int()` read it. A bound that is not a non-negative
-/// integer is the unsupported form; the parse error is logged, never shown to the client.
+/// One bound of a range, as a non-negative integer. A bound that is not one is the
+/// unsupported form; the parse error is logged, never shown to the client.
 fn parse_bound(bound: &str) -> Result<u64, RangeError> {
     bound.parse::<u64>().map_err(|error| {
         tracing::debug!(%error, bound, "Range: a bound that is not a number");
@@ -143,7 +143,7 @@ mod tests {
     #[case::suffix("bytes=-100", 900, 999)]
     #[case::single_byte("bytes=999-999", 999, 999)]
     fn a_satisfiable_range(#[case] header: &str, #[case] start: u64, #[case] end: u64) {
-        // Given a Range header the Python accepted.
+        // Given a Range header in the accepted form.
         // When parsing it against a 1000-byte resource.
         let range = ByteRange::parse(Some(header), SIZE).expect("parses");
 
@@ -158,7 +158,7 @@ mod tests {
     #[case::both_empty("bytes=-")]
     #[case::not_a_number("bytes=a-b")]
     fn an_unsupported_header(#[case] header: &str) {
-        // Given a Range header in a form the Python did not accept.
+        // Given a Range header in a form that is not accepted.
         // When parsing it.
         let range = ByteRange::parse(Some(header), SIZE);
 
@@ -185,7 +185,7 @@ mod tests {
         // When parsing it.
         let range = ByteRange::parse(Some("bytes=900-5000"), SIZE).expect("parses");
 
-        // Then the end is clamped to the last byte, as the Python's `min(end, size - 1)` did.
+        // Then the end is clamped to the last byte.
         assert_eq!(
             range,
             ByteRange::Partial {

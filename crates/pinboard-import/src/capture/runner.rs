@@ -1,8 +1,7 @@
 //! The SingleFile CLI runner.
 //!
-//! A port of `server.py`'s `CAPTURE` — one function the tests replaced by name to prove
-//! every branch without a browser. Here it is the [`CaptureRunner`] trait: the real one
-//! spawns the CLI, the tests inject a fake. It is the one place pinboard starts a process;
+//! The [`CaptureRunner`] trait: the real one spawns the CLI, the tests inject a fake, so
+//! every branch is proven without a browser. It is the one place pinboard starts a process;
 //! the CLI's command-line flags are stable across its versions, which its programmatic API
 //! is not.
 
@@ -15,7 +14,7 @@ use tokio::io::AsyncReadExt as _;
 
 use super::options::{flag_value, kebab};
 
-/// How long a capture may run before it is killed. The Python's `CAPTURE_TIMEOUT`.
+/// How long a capture may run before it is killed.
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Run SingleFile over `url` and return the page it prints. The error is the one line the
@@ -103,7 +102,7 @@ impl CaptureRunner for SingleFile {
 }
 
 /// Run `cmd` under `timeout`, returning its stdout. A timeout, a spawn failure, a non-zero
-/// exit and a non-UTF-8 page each get the Python's message.
+/// exit and a non-UTF-8 page each get their own message.
 async fn run_bounded(
     mut cmd: tokio::process::Command,
     timeout: Duration,
@@ -138,8 +137,8 @@ async fn run_bounded(
             }
         }
         // Kill the CLI when the budget is spent. A headless Chromium outlives a parent that
-        // is merely dropped, and the Python's `subprocess.run(timeout=)` killed the process,
-        // not the tree; the CLI's own shutdown takes its browser with it.
+        // is merely dropped, and killing the CLI kills the process, not the tree; the CLI's
+        // own shutdown takes its browser with it.
         () = tokio::time::sleep(timeout) => {
             let _ = child.kill().await;
             Err(format!("capture timed out after {}s", timeout.as_secs()))
@@ -147,7 +146,7 @@ async fn run_bounded(
     }
 }
 
-/// `returncode`: the exit code, or the signal's negative number as Python's did.
+/// The exit code, or the signal's negative number when the process was killed by one.
 fn code_of(status: std::process::ExitStatus) -> i32 {
     #[cfg(unix)]
     {

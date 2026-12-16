@@ -1,22 +1,20 @@
-//! The JSON envelope every error answer shares, and the exact status codes the Python sent.
+//! The JSON envelope every error answer shares, and the exact status codes it is sent with.
 //!
-//! `server.py` had two helpers — `_json(code, obj)` and `_not_found()` — and every error
-//! in the server went through one of them. These are the same two, as axum responses, so a
-//! slice's handler returns [`not_found`] and the wire bytes are what they always were.
+//! Every error in the server goes through one of two helpers, so a slice's handler returns
+//! [`not_found`] or [`json_error`] and the wire bytes are the same from every route.
 
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
-/// A JSON body with the status, exactly as `_json` sent it: `Content-Type: application/json`,
-/// no charset, and `Content-Length` set. The Python wrote no body for a HEAD; axum strips
-/// it for us.
+/// A JSON body with the status: `Content-Type: application/json`, no charset, and
+/// `Content-Length` set. A HEAD carries the headers and no body; axum strips it for us.
 pub fn json_error(status: StatusCode, body: &serde_json::Value) -> Response {
     let bytes = body.to_string();
     (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
 }
 
-/// `404 {"error": "not found"}` — the Python's `_not_found`, verbatim.
+/// `404 {"error": "not found"}`.
 pub fn not_found() -> Response {
     json_error(StatusCode::NOT_FOUND, &json!({ "error": "not found" }))
 }
@@ -36,12 +34,12 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn not_found_is_the_python_body() {
-        // Given the Python's 404 helper.
+    async fn not_found_is_the_one_json_body() {
+        // Given the 404 helper.
         // When calling it.
         let response = not_found().into_response();
 
-        // Then the status is 404 and the body is the exact JSON the Python sent.
+        // Then the status is 404 and the body is the one JSON envelope.
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body = response
             .into_body()
@@ -61,7 +59,7 @@ mod tests {
             &serde_json::json!({ "error": "x" }),
         );
 
-        // Then the Content-Type is exactly `application/json`, as the Python's `_json` sent it.
+        // Then the Content-Type is exactly `application/json`, with no charset.
         let ct = response
             .headers()
             .get("content-type")

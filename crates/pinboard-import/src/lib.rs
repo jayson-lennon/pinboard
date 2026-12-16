@@ -1,9 +1,9 @@
 //! The import slice: getting bytes into `pins/`.
 //!
-//! A port of `server.py`'s `_import`, `_import_path`, `_import_url` and `_hash_lookup`,
-//! plus — on the same path, `&job=1` — the capture jobs in [`capture`]. The dispatch is the
-//! Python's, keyed on which query key is present, with blank values kept so an empty
-//! `?path=` picks its own branch and gets that branch's "missing" answer:
+//! Every import route is one path, `/import`, plus — on the same path, `&job=1` — the
+//! capture jobs in [`capture`]. The dispatch is keyed on which query key is present, with
+//! blank values kept so an empty `?path=` picks its own branch and gets that branch's
+//! "missing" answer:
 //!
 //! | Method | Query                    | Handler                                  |
 //! | ------ | ------------------------ | ---------------------------------------- |
@@ -145,7 +145,7 @@ fn is_video_file(path: &str) -> bool {
 }
 
 /// Mount `/import` for both methods, capturing through the real `single-file` CLI —
-/// resolved from `PATH` here, once, as the Python resolved it at import.
+/// resolved from `PATH` here, once, before the first request.
 pub fn activate(host: &mut SliceHost) {
     let runner = Arc::new(capture::SingleFile::detect(host.project()));
     activate_with(host, runner);
@@ -178,17 +178,17 @@ pub fn activate_with_probe(
             .route("/import", axum::routing::post(post_import).get(get_import))
             .with_state(state)
             // An upload's body IS the dropped file, and axum refuses any `Bytes` body over
-            // its 2 MB default before the handler runs. The Python read `Content-Length`
-            // bytes with no cap, and the user drops files of hundreds of megabytes, so the
-            // limit is off here — and only here: this is the one route that extracts `Bytes`.
+            // its 2 MB default before the handler runs. The user drops files of hundreds of
+            // megabytes, so the limit is off here — and only here: this is the one route that
+            // extracts `Bytes`.
             // The server is single-user and listens on loopback unless the user binds a
             // network address themselves; the request cap is not where a boundary would live.
             .layer(axum::extract::DefaultBodyLimit::disable()),
     );
 }
 
-/// Every key the Python's dispatch read, optional and blank-preserving (`keep_blank_values`):
-/// `Some("")` is a key that was present and empty, `None` one that was absent.
+/// Every key the dispatch reads, optional and blank-preserving: `Some("")` is a key that
+/// was present and empty, `None` one that was absent.
 #[derive(Debug, Default, Deserialize)]
 pub struct ImportQuery {
     /// `name`: the file name for an upload, or a capture's exact output name.
@@ -213,7 +213,7 @@ pub struct ImportQuery {
     pub sidecar: Option<String>,
 }
 
-/// The one `{"error": …}` shape with a detail, as the Python's `_json` sent it.
+/// The one `{"error": …}` shape with a detail.
 fn error(status: StatusCode, error: &str, detail: Option<String>) -> Response {
     let body = match detail {
         Some(detail) => serde_json::json!({ "error": error, "detail": detail }),
@@ -223,8 +223,7 @@ fn error(status: StatusCode, error: &str, detail: Option<String>) -> Response {
 }
 
 /// The one `{"path": …, "bytes": …}` success shape, plus `"fps"` when the file is a video
-/// `ffprobe` could read. The Python's reply had two keys; the third is the one deliberate
-/// addition of the port, and it is present only when there is a rate to carry.
+/// `ffprobe` could read. The third key is present only when there is a rate to carry.
 fn written(
     path: &str,
     bytes: usize,
@@ -324,7 +323,7 @@ async fn strip_status(state: &ImportState, path: &str) -> (Response, &'static st
     )
 }
 
-/// `POST /import`: the Python's dispatch order.
+/// `POST /import`: the dispatch, in the table's order.
 #[instrument(
     level = "debug",
     skip_all,
@@ -459,7 +458,7 @@ async fn hash_lookup(state: &ImportState, q: &ImportQuery) -> Response {
     axum::Json(body).into_response()
 }
 
-/// Exactly 64 hex characters, the Python's `HASH_RE`.
+/// Exactly 64 hex characters.
 fn is_sha256(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -518,11 +517,10 @@ fn data_name(full: &marked_path::MarkedPathBuf<marked_path::Absolute>) -> String
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
-/// `os.path.expanduser` for a leading `~`: the home directory replaces it. No `~user`
-/// lookup — the Python's did one, but no pinboard user pastes another account's home. The
-/// home is a parameter so the expansion is pure and testable without touching the process
-/// environment (`std::env::set_var` is `unsafe` on edition 2024, and this crate forbids
-/// `unsafe`).
+/// A leading `~` in a path is the home directory. No `~user` lookup: no pinboard user
+/// pastes another account's home. The home is a parameter so the expansion is pure and
+/// testable without touching the process environment (`std::env::set_var` is `unsafe` on
+/// edition 2024, and this crate forbids `unsafe`).
 fn expand_user(path: &str, home: Option<&str>) -> std::path::PathBuf {
     match (path.strip_prefix("~/"), path == "~") {
         (Some(rest), _) => home.map_or_else(
@@ -534,7 +532,7 @@ fn expand_user(path: &str, home: Option<&str>) -> std::path::PathBuf {
     }
 }
 
-/// The user agent the Python sent on every outbound request.
+/// The user agent on every outbound request: the app's name, nothing more.
 pub const USER_AGENT: &str = "pinboard";
 
 /// A remote image larger than this is refused rather than written into the project.
@@ -545,7 +543,7 @@ pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10
 
 /// `POST /import?url=<addr>`: a remote image named in pasted HTML, fetched once so the board
 /// never needs the network again. Only http(s) is fetched, only an image reply is kept, and
-/// the reply's status is the Python's: 400 for a scheme, 415 for a non-image, 502 for a
+/// the reply's status names the reason: 400 for a scheme, 415 for a non-image, 502 for a
 /// fetch that failed (with the status or the error as `detail`), 413 over the limit.
 #[instrument(level = "debug", skip_all)]
 async fn import_url(state: &ImportState, url: &str) -> Response {
@@ -577,7 +575,7 @@ fn is_http(url: &str) -> bool {
 }
 
 /// The extension a downloaded image gets when its URL carries none: the MIME type's, or
-/// `.img` for an image type the Python's table did not know.
+/// `.img` for an image type the table does not know.
 pub fn image_ext(ctype: &str) -> &'static str {
     match ctype {
         "image/png" => ".png",

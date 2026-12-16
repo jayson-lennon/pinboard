@@ -1,6 +1,6 @@
 //! The `pins/` writers: every file the project holds lands here.
 //!
-//! Two behaviours, exactly the Python's two:
+//! Two behaviours:
 //!
 //! - [`write_pin`] — a collision gets `" (n)"` before the extension, so an upload named
 //!   `dup.txt` beside an existing one becomes `dup (1).txt`. The bytes are written whole.
@@ -41,7 +41,7 @@ use crate::project::Project;
 pub mod hash_index;
 pub use hash_index::{Entry, Index, Stamp};
 
-/// The Python's `SAFE_NAME`: every run of characters outside this set becomes one `_`.
+/// The safe-name rule: every run of characters outside this set becomes one `_`.
 /// Compiled once; a static pattern that fails to compile is a programming error, and the
 /// one `expect` on it is at initialisation where the test suite would catch it.
 #[expect(
@@ -284,12 +284,12 @@ mod tests {
     #[case::spaces("  x  ", "x")]
     #[case::dots("...", "")]
     #[case::unicode("café.md", "caf_.md")]
-    fn sanitize_follows_the_python(#[case] input: &str, #[case] expected: &str) {
+    fn sanitize_replaces_every_unsafe_run(#[case] input: &str, #[case] expected: &str) {
         // Given a raw name.
         // When sanitising it.
         let got = sanitize(input);
 
-        // Then it is the Python's SAFE_NAME result, or None when nothing survives.
+        // Then it is the sanitised name, or None when nothing survives.
         assert_eq!(got.as_deref(), (!expected.is_empty()).then_some(expected));
     }
 

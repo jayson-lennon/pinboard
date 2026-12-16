@@ -1190,7 +1190,7 @@ test('an .mkv in pins/ is served as video/x-matroska', async ({ page, pinboard }
   await pinboard.openPage();
   // When the file is fetched as the video element fetches it
   const res = await page.request.get(new URL('pins/six-seconds.mkv', pinboard.baseUrl).href);
-  // Then it is served as video/x-matroska — the Python server's own answer for .mkv
+  // Then it is served as video/x-matroska, the one answer a .mkv gets.
   expect(res.status()).toBe(200);
   expect(res.headers()['content-type']).toBe('video/x-matroska');
 });

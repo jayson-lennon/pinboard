@@ -1,5 +1,4 @@
-//! `POST /import?name=` and `GET /import?hash=`, ported test for test from
-//! `test/test_server.py`'s `ImportTest`.
+//! `POST /import?name=` and `GET /import?hash=`.
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;

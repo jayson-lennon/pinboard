@@ -5,10 +5,8 @@
 //! table is sorted by path, so a lookup is a binary search and the set of paths is
 //! enumerable: a test walks the build output and asserts the two agree.
 //!
-//! [`content_type_for`] is the one MIME answer in the server. It reproduces what the Python
-//! server's `mimetypes` produced for every extension in `build/`, exactly, including the
-//! types it added by hand and the charset it appends — so a project file under `pins/` and
-//! an embedded asset answer the same header for the same extension.
+//! [`content_type_for`] is the one MIME answer in the server, so a project file under
+//! `pins/` and an embedded asset answer the same header for the same extension.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -21,7 +19,7 @@ mod generated {
 pub use content_type::content_type_for;
 pub use generated::ASSETS;
 /// One embedded file: its `/`-separated path under the app root, the `Content-Type` it is
-/// served with (already carrying the charset where Python appended one), and its bytes.
+/// served with (already carrying the charset where one is appended), and its bytes.
 #[derive(Debug, Clone, Copy)]
 pub struct Asset {
     /// The path under the app root, exactly as the client fetches it (`pdfjs/web/viewer.html`).
@@ -182,12 +180,12 @@ mod tests {
     #[case::mkv("clip.mkv", "video/x-matroska")]
     #[case::mkv_upper("clip.MKV", "video/x-matroska")]
     #[case::unknown("x.zzz", "application/octet-stream")]
-    fn content_type_matches_the_python_server(#[case] path: &str, #[case] expected: &str) {
-        // Given a path the Python server served.
+    fn content_type_is_the_one_answer(#[case] path: &str, #[case] expected: &str) {
+        // Given a path.
         // When asking for its Content-Type.
         let got = content_type_for(path);
 
-        // Then it is the exact header value the Python sent.
+        // Then it is the exact header value.
         assert_eq!(got, expected);
     }
 

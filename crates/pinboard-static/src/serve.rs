@@ -1,5 +1,5 @@
-//! The handlers. Each is one branch of the Python's `do_GET`; the shared file-serving
-//! path is [`file_response`], the port of `_serve_file`.
+//! The handlers, one per branch of the GET dispatch; the shared file-serving path is
+//! [`reply`].
 //!
 //! A HEAD shares each GET's handler through axum's `.head(...)` routing, so the method is
 //! known at the route rather than sniffed from a header: the head handlers call the same
@@ -47,7 +47,7 @@ pub async fn ping(State(state): State<StaticState>) -> Response {
     response
 }
 
-/// Every other GET: the Python's fallthrough, project file first, embedded asset second.
+/// Every other GET: the fallthrough, project file first, embedded asset second.
 pub async fn fallback(
     State(state): State<StaticState>,
     Path(path): Path<String>,
@@ -73,11 +73,12 @@ pub async fn fallback_head(
     reply(resolved, &headers, true).await
 }
 
-/// What a request path resolved to, in the Python's order.
+/// What a request path resolved to.
 enum Resolved {
     /// No board yet: the 204 a fresh project gets.
     NoBoard,
-    /// A regular file inside the project, canonicalised.
+    /// A regular file under the project, canonicalised — so a symlink is resolved to
+    /// whatever it points at, wherever that is.
     ProjectFile {
         path: MarkedPathBuf<Absolute>,
         size: u64,
@@ -89,9 +90,10 @@ enum Resolved {
     Missing,
 }
 
-/// The Python's lookup order: the 204 for a missing board, a project file, an embedded
-/// asset, else nothing. A symlink whose target leaves the project is nothing, as the
-/// Python's realpath check made it.
+/// The lookup order: the 204 for a missing board, a project file, an embedded asset,
+/// else nothing. A symlink under the project is served wherever its target lives: a media
+/// pool is shared across projects by linking files into `pins/`, and that target is
+/// outside the project by design. A symlink whose target is missing is nothing.
 ///
 /// One `debug` line naming the source that answered: a page load asks for dozens of
 /// assets, so the line says only which of the three it was and whether it came from disk
@@ -128,22 +130,23 @@ async fn resolve(project: &Project, path: &str) -> Resolved {
     }
 }
 
-/// A project file at `local` when it is a regular file inside the project.
+/// A project file at `local` when it is a regular file. The path is canonicalised, so a
+/// symlink is followed to its target wherever that lives — there is no check that the
+/// target is inside the project. Only the requested path decides what is infrastructure:
+/// the dotfile rule reads `local`'s own components, never the target's, so a link whose
+/// target sits under a dot-directory outside the project is still served.
 async fn project_file(
     project: &Project,
     local: Option<&MarkedPathBuf<Absolute>>,
 ) -> Option<Resolved> {
     let local = local?;
-    let canonical = tokio::fs::canonicalize(local).await.ok()?;
-    let canonical = MarkedPathBuf::<Absolute>::new(canonical).ok()?;
-    if !canonical.starts_with(project.root()) {
-        return None;
-    }
     // A dotfile under the project is infrastructure, not a thing the show serves: the
     // de-dupe hash index (`pins/.hashes.json`), an editor's swap file, a `.git` folder.
-    if is_hidden_inside(project, &canonical) {
+    if is_hidden_inside(project, local) {
         return None;
     }
+    let canonical = tokio::fs::canonicalize(local).await.ok()?;
+    let canonical = MarkedPathBuf::<Absolute>::new(canonical).ok()?;
     let meta = tokio::fs::metadata(&canonical).await.ok()?;
     if !meta.is_file() {
         return None;
@@ -167,8 +170,8 @@ fn is_dot_component(component: std::path::Component) -> bool {
     matches!(component, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
 }
 
-/// The port of `_serve_file`: parse the Range against the resolved size, answer the two
-/// 416s in their two shapes, and otherwise send the headers and (for a GET) the bytes.
+/// Parse the Range against the resolved size, answer the two 416s in their two shapes,
+/// and otherwise send the headers and (for a GET) the bytes.
 async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response {
     let (size, ctype, modified, source) = match resolved {
         Resolved::NoBoard => return no_board(),
@@ -211,7 +214,7 @@ async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response 
             )
         }
     };
-    // A HEAD carries the headers and no body, as the Python's `if self.command == "HEAD"` did.
+    // A HEAD carries the headers and no body.
     if head {
         return file_headers(status, &ctype, content_range, len, modified, Body::empty());
     }
@@ -263,7 +266,7 @@ async fn body_from(source: Source, range: &ByteRange) -> Option<Body> {
     }
 }
 
-/// `_serve_file`'s headers, in its order: Content-Type (charset included), Accept-Ranges,
+/// A file answer's headers, in order: Content-Type (charset included), Accept-Ranges,
 /// Cache-Control, Last-Modified when there is one, Content-Range on a 206, Content-Length.
 fn file_headers(
     status: StatusCode,
@@ -303,7 +306,7 @@ fn file_headers(
     response
 }
 
-/// The JSON-bodied 416 for a malformed `Range` — the Python's `_json(416, …)`.
+/// The JSON-bodied 416 for a malformed `Range`.
 fn unsupported_range_416() -> Response {
     json_error(
         StatusCode::RANGE_NOT_SATISFIABLE,

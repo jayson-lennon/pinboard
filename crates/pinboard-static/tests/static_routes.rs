@@ -1,7 +1,5 @@
-//! The static routes, ported test for test from `test/test_server.py`'s static and Range
-//! sections. The router is the slice's own `activate` output, driven in-process with
-//! `oneshot`, so no socket and no process — the same shape the Python's tests had with a
-//! live `ThreadingHTTPServer`, at a fraction of the cost.
+//! The static routes and their Range answers. The router is the slice's own `activate`
+//! output, driven in-process with `oneshot`, so no socket and no process.
 
 #![allow(
     clippy::expect_used,
@@ -19,7 +17,7 @@ use http_body_util::BodyExt;
 use pinboard_host::{Project, SliceHost};
 use tempfile::TempDir;
 
-/// The 16384 bytes the Python tests served as `pins/clip.bin`: 0..=255, 64 times.
+/// The 16384 bytes served as `pins/clip.bin`: 0..=255, 64 times.
 fn clip() -> Vec<u8> {
     (0..=255u8).cycle().take(16_384).collect()
 }
@@ -288,25 +286,81 @@ async fn the_pdfjs_tree_is_served_under_pdfjs() {
     // When GET the viewer's worker, the path the viewer resolves relative to itself.
     let (status, headers, _) = serve.get("/pdfjs/build/pdf.worker.mjs").await;
 
-    // Then it is 200 and JavaScript — the `.mjs` type the Python added by hand.
+    // Then it is 200 and JavaScript, the type `.mjs` is given by hand.
     assert_eq!(status, StatusCode::OK);
     assert!(header(&headers, "content-type").contains("javascript"));
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_symlink_out_of_the_project_is_404() {
-    // Given a project whose pins/ holds a symlink to a file outside it.
+async fn a_symlink_to_a_file_outside_the_project_is_served() {
+    // Given a project whose pins/ holds a symlink to a file in a folder outside it.
     let serve = Serve::new();
-    let outside = tempfile::tempdir().expect("tempdir");
-    std::fs::write(outside.path().join("secret"), b"x").expect("write");
-    std::os::unix::fs::symlink(outside.path().join("secret"), serve.path("pins/link"))
+    let pool = tempfile::tempdir().expect("tempdir");
+    std::fs::write(pool.path().join("clip.webm"), clip()).expect("write");
+    std::os::unix::fs::symlink(pool.path().join("clip.webm"), serve.path("pins/link"))
+        .expect("symlink");
+
+    // When GET the symlink.
+    let (status, headers, body) = serve.get("/pins/link").await;
+
+    // Then it is 200 with the target's bytes, and the target's length as Content-Length.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, clip());
+    assert_eq!(header(&headers, "content-length"), "16384");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_symlink_outside_the_project_answers_a_range() {
+    // Given a project whose pins/ holds a symlink to a file in a folder outside it.
+    let serve = Serve::new();
+    let pool = tempfile::tempdir().expect("tempdir");
+    std::fs::write(pool.path().join("clip.webm"), clip()).expect("write");
+    std::os::unix::fs::symlink(pool.path().join("clip.webm"), serve.path("pins/link"))
+        .expect("symlink");
+
+    // When GET the symlink asking for its first four bytes.
+    let (status, headers, body) = serve.get_with("/pins/link", "bytes=0-3").await;
+
+    // Then it is 206 with exactly those bytes of the target.
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, vec![0, 1, 2, 3]);
+    assert_eq!(header(&headers, "content-range"), "bytes 0-3/16384");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_symlink_whose_target_is_under_a_dot_directory_outside_the_project_is_served() {
+    // Given a pool in a dot-directory outside the project, and a pins/ symlink into it.
+    let serve = Serve::new();
+    let hidden = tempfile::tempdir().expect("tempdir");
+    let pool = hidden.path().join(".pool");
+    std::fs::create_dir_all(&pool).expect("mkdir pool");
+    std::fs::write(pool.join("clip.webm"), clip()).expect("write");
+    std::os::unix::fs::symlink(pool.join("clip.webm"), serve.path("pins/link")).expect("symlink");
+
+    // When GET the symlink.
+    let (status, _, body) = serve.get("/pins/link").await;
+
+    // Then it is 200: the dotfile rule reads the requested path, never the target's.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, clip());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_symlink_whose_target_is_missing_is_404() {
+    // Given a project whose pins/ holds a symlink to a file that is not there.
+    let serve = Serve::new();
+    let pool = tempfile::tempdir().expect("tempdir");
+    std::os::unix::fs::symlink(pool.path().join("gone.webm"), serve.path("pins/link"))
         .expect("symlink");
 
     // When GET the symlink.
     let (status, _, _) = serve.get("/pins/link").await;
 
-    // Then it is 404: the target is outside the project, as the Python's realpath check said.
+    // Then it is 404: there are no bytes to serve.
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -406,7 +460,7 @@ async fn a_malformed_range_is_the_json_416() {
     // Given the clip.
     let serve = Serve::new();
 
-    // When GET with a Range in a form the Python did not accept.
+    // When GET with a Range in a form that is not accepted.
     let (status, headers, body) = serve.get_with("/pins/clip.bin", "items=0-1").await;
 
     // Then 416 with the JSON body — the other 416 shape.
@@ -439,7 +493,7 @@ async fn a_project_file_carries_last_modified() {
     // When GET it.
     let (_, headers, _) = serve.get("/pins/clip.bin").await;
 
-    // Then Last-Modified is the file's mtime, as the Python's `_serve_file` sent it.
+    // Then Last-Modified is the file's mtime.
     assert!(headers.contains_key(header::LAST_MODIFIED));
 }
 
@@ -488,7 +542,7 @@ async fn the_cache_control_is_no_cache() {
     // When GET it.
     let (_, headers, _) = serve.get("/pins/clip.bin").await;
 
-    // Then Cache-Control is exactly the Python's `no-cache`.
+    // Then Cache-Control is exactly `no-cache`.
     assert_eq!(header(&headers, "cache-control"), "no-cache");
 }
 
@@ -501,7 +555,7 @@ async fn a_directory_is_404() {
     // When GET the folder itself.
     let (status, _, _) = serve.get("/pins").await;
 
-    // Then it is 404: the Python's `_serve_file` only ever served a regular file.
+    // Then it is 404: only a regular file is ever served.
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -524,7 +578,7 @@ fn clip_is_16384_bytes_of_the_expected_pattern() {
     // When building it.
     let data = clip();
 
-    // Then it is the Python tests' clip: 16384 bytes, 0..=255 sixty-four times.
+    // Then it is the clip: 16384 bytes, 0..=255 sixty-four times.
     assert_eq!(data.len(), 16_384);
     assert_eq!(data.first(), Some(&0));
     assert_eq!(data.get(255), Some(&255));
