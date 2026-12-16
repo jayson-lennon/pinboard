@@ -626,11 +626,14 @@ test('a dropped video with an embedded text track gets its sidecar extracted, wi
   // Given a real video with a two-cue track, dropped with nothing beside it
   await drop(page, pinboard, SUBBED);
 
-  // When the background extraction has landed: wait on the FILE, never on a clock
+  // When the background extraction has landed: wait on the FILE, never on a clock. ffmpeg
+  // writes the sidecar at its final name, so "exists" is not "finished" — the poll is on the
+  // bytes, which is the condition the Then below depends on.
   const { join } = await import('node:path');
-  const { existsSync, readFileSync: read } = await import('node:fs');
+  const { readFileSync: read } = await import('node:fs');
   const sidecar = join(pinboard.root, 'pins', `${SUBBED.name}.srt`);
-  await expect.poll(() => existsSync(sidecar), { timeout: 20000 }).toBe(true);
+  const landed = () => { try { return read(sidecar).equals(EXTRACTED); } catch { return false; } };
+  await expect.poll(landed, { timeout: 20000 }).toBe(true);
 
   // Then the sidecar is exactly what the tool writes for this file, and the item found it:
   // the CC button is there, and pressing it shows the extracted cue

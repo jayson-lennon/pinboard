@@ -1,4 +1,4 @@
-//! What a URL is: the Python's `probe`.
+//! What a URL is: a page to capture, or a file to download.
 //!
 //! Zotero's rule (`xpcom/mime.js`): a HEAD request names the type, never the URL's
 //! extension — an extension-less image or a `.php` page would otherwise be misclassified —
@@ -25,9 +25,8 @@ pub enum Kind {
 ///
 /// # Errors
 ///
-/// Every failure is the Python's one line: `fetch failed (HTTP <code>)` for a status the
-/// server refused with on both attempts, `fetch failed (<error>)` for a transport that never
-/// completed.
+/// Every failure is one line: `fetch failed (HTTP <code>)` for a status the server refused
+/// with on both attempts, `fetch failed (<error>)` for a transport that never completed.
 #[instrument(level = "debug", skip_all)]
 pub async fn probe(url: &str) -> Result<(Kind, String), String> {
     let client = reqwest::Client::builder()

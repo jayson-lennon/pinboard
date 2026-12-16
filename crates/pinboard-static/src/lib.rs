@@ -1,7 +1,6 @@
 //! The static slice: everything a GET or HEAD answers that is not another slice's route.
 //!
-//! A port of `server.py`'s `do_GET` and `_serve_file`. The lookup order is the Python's,
-//! with the embedded table standing where `build/` stood:
+//! The lookup order, with the embedded table standing where a build folder would:
 //!
 //! 1. `/` is the embedded `index.html`.
 //! 2. `/ping` is a bodiless 204 �� before the fallthrough, so a project file named `ping`
@@ -12,10 +11,14 @@
 //!    in the root. This is what let a user override one asset, and it still does.
 //! 5. Else an embedded asset. Else 404.
 //!
-//! `_serve_file` is reproduced whole: `Accept-Ranges`, `Cache-Control: no-cache`, the
+//! Every file answer carries `Accept-Ranges`, `Cache-Control: no-cache`, the
 //! charset-carrying `Content-Type`, the one accepted `Range` form with its two different
 //! 416 answers, and 64 KiB chunks. A project file carries `Last-Modified` from its mtime;
 //! an embedded asset has no mtime and carries none.
+//!
+//! A symlink under the project is served wherever its target lives. A media pool is shared
+//! across projects by linking files into `pins/`, and that target is outside the project by
+//! design; a link whose target is missing is a 404.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

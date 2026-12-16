@@ -12,7 +12,7 @@
 //! * any `RUST_LOG` → used verbatim; the user has taken manual control of everything.
 //!
 //! The default level for the app's own crates is `info`, so a capture job's phases and one
-//! line per request are on without a flag — the Python's console, kept. That is why the
+//! line per request are on without a flag. That is why the
 //! verbosity is `Verbosity<InfoLevel>` (default info, `-v` debug, `-vv` trace) rather than
 //! jinn's `WarnLevel`: a server has something to say at rest; a TUI does not.
 //!

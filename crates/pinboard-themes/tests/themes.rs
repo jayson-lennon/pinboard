@@ -1,10 +1,8 @@
-//! `GET /themes`, ported test for test from `test/test_server.py`'s themes section, plus the
-//! overlay behaviour this port adds (E4 of the contract).
+//! `GET /themes`: the listing, and the overlay of disk themes over embedded ones.
 //!
-//! The Python's tests asserted the listing *equalled* a set, because `build/themes/` was the
-//! only source. Here the seven embedded themes are always present, so a ported test asserts
-//! the expected entries are in the listing with that exact shape, and that no other disk
-//! entry is. The new tests pin the overlay rule itself.
+//! The seven embedded themes are always present, so a listing test asserts the expected
+//! entries are in it with that exact shape, and that no other disk entry is. The overlay
+//! tests pin the overlay rule itself.
 
 #![allow(
     clippy::expect_used,
@@ -117,7 +115,7 @@ fn theme(id: &str, css: &str, palette: Option<&str>) -> Value {
     json!({ "id": id, "css": css, "palette": palette })
 }
 
-// ---- the Python's listing tests, over the disk side ----
+// ---- the listing, over the disk side ----
 
 #[rstest::rstest]
 #[tokio::test]
@@ -288,7 +286,7 @@ async fn a_theme_folders_palette_is_served_at_its_listed_path() {
     let entry = serve.entry("sepia").await.expect("sepia is listed");
 
     // When fetching the palette at its listed path (the listing's paths are relative to
-    // themes/, as the Python's were; the client fetches them under themes/).
+    // themes/; the client fetches them under themes/).
     let (status, _, body) = serve
         .get(&format!(
             "/themes/{}",
@@ -301,7 +299,7 @@ async fn a_theme_folders_palette_is_served_at_its_listed_path() {
     assert_eq!(body, br#"{"name": "sepia", "tokenColors": []}"#);
 }
 
-// ---- the overlay this port adds (E4) ----
+// ---- the overlay ----
 
 #[rstest::rstest]
 #[tokio::test]
@@ -447,7 +445,7 @@ fn ids_from(body: &[u8]) -> Vec<String> {
     )
 }
 
-/// The Python's `.title()` for a hyphenated name: each word capitalised.
+/// Title case for a hyphenated name: each word capitalised.
 fn title_case(name: &str) -> String {
     name.split('-')
         .map(capitalise)

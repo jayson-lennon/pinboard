@@ -61,7 +61,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) No board state is kept in the browser's `localStorage`. BECAUSE: the project folder is the whole show, so the browser may hold no private copy of it.
 - (server) The server implements HTTP Range responses for files under `pins/` and for the embedded assets. BECAUSE: video items seek to a stored start mark, which fails without range requests.
 - (server) `/save` writes `board.json` via a temp file and `os.replace`. BECAUSE: a crash mid-save must never leave a corrupt board.
-- (items) Every dropped, picked, or pasted file is copied into `pins/` and the item references the copy by relative path. BECAUSE: the project folder must be self-contained and portable.
+- (items) Every dropped, picked, or pasted file is copied into `pins/` and the item references the copy by relative path. BECAUSE: a relative path keeps working when the project folder is renamed.
 - (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive.
 - (items) Drawings are one stage per board layer, painted above that layer's items. BECAUSE: both layers' strokes must be on screen at once, each in its own sheet.
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
@@ -83,7 +83,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) The viewer's chrome follows the same colour choice as its pages. BECAUSE: a dark page under light chrome reads as two different documents.
 - (items) PDF dark-mode colours are taken only from Zotero's reader and are never re-tuned locally. BECAUSE: the user chose Zotero's palette as the reference and does not want a second, drifting set of values.
 - (arch) PDF pages are painted on the viewer iframe's main thread, not in a Web Worker. BECAUSE: the fork's colour blender lives in the canvas-drawing path, which only exists on the main thread.
-- (items) A picture fetched from a pasted web address is copied into `pins/` like any dropped file. BECAUSE: the project folder must be self-contained and portable, so a fetched image is a file like any other.
+- (items) A picture fetched from a pasted web address is copied into `pins/` like any dropped file. BECAUSE: a fetched image is a file like any other, so the board never needs the network again.
 - (items) Item rotation pivots about the item's centre, and `x, y` remain the top-left corner in board space. BECAUSE: the user expects items to spin in place, and keeping `x, y` semantics stops existing boards from jumping.
 - (items) Rotation is dragged from an invisible zone just outside each corner, behind the resize grip. BECAUSE: a visible rotate grip is chrome on a recorded frame.
 - (ui) The current mode is not displayed anywhere. The shell writes it to `app[data-mode]` for styling only. BECAUSE: the user found the status strip was wasted space and navigates by the amber outline and the DRAW crosshair alone.
@@ -251,7 +251,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tests) The timer tick updates only the active tab bar's text and background and never emits a store event. BECAUSE: the rail rebuilds on every `change`, so a tick that emitted would rebuild the rail once a second.
 - (tests) The timer tick never schedules a save. BECAUSE: elapsed time is not persisted, so a save per tick would write for nothing.
 - (tests) Every Rust test is an `#[rstest]` under a 30-second global timeout. BECAUSE: the user does not want a test runner hanging.
-- (tests) The server's behaviour is pinned test for test against the original Python server's 94 tests. BECAUSE: the port's fidelity is what the suite proves.
+- (tests) The server's behaviour is pinned test for test against its own recorded answers. BECAUSE: the front end is the only client, and a changed answer is a changed board.
 - (ui) The timer row reads elapsed over limit, `00:12:34 / 00:01:23`. BECAUSE: the presenter reads both at once.
 - (ui) A limit is a decimal number of minutes so `0.5` is thirty seconds. BECAUSE: a short beat is shorter than a minute.
 - (ui) The accent bar sits outside the tab bar's coloured area with a gap of rail background between them. BECAUSE: the bar marks selection and the colour marks time, so they must not read as one shape.
@@ -282,10 +282,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) The server writes only the connected leader's save, and refuses every other with 403. BECAUSE: a page the server has never seen, or a follower, must not reach the disk.
 - (server) The server is a Rust binary with the front-end build output embedded at compile time. BECAUSE: a cwd-relative `build/` made every project a 14 MB copy and left nothing installable.
 - (server) A project folder holds only `board.json`, `pins/`, and optionally `themes/`, `singlefile.json`, and `pins/.hashes.json`. BECAUSE: the project folder is the show, so everything in it has to be something the show needs.
-- (server) The server never writes outside the project folder. BECAUSE: the user wants a project to be self-contained and portable, and a stray write would break that.
-- (server) Every static response matches the original Python server byte for byte: path, query keys, status, JSON body, headers. BECAUSE: the port kept every observable, and the untouched front end is the oracle that the two agreed.
-- (server) Embedded assets carry no `Last-Modified` header, one departure from the Python server's responses. BECAUSE: an embedded asset has no mtime, and inventing one would make the byte-for-byte claim a lie.
-- (server) A dotfile under the project is a 404, the other departure from the Python server's responses. BECAUSE: the hash index lives under `pins/` and must never be served as a pin, and Python had no dotfile to protect.
+- (server) The server never writes outside the project folder. BECAUSE: a stray write into the user's other folders would be a change nobody asked for.
+- (server) A symlink under the project is served wherever its target lives. BECAUSE: a media pool is shared across projects by linking files into `pins/`, and the target is outside the project by design.
+- (server) A symlink whose target is missing is 404. BECAUSE: a link is a path to bytes, and with no bytes there is nothing to serve.
+- (server) Embedded assets carry no `Last-Modified` header. BECAUSE: an embedded asset has no mtime, and inventing one would be a lie.
+- (server) A dotfile under the project is a 404. BECAUSE: the hash index lives under `pins/` and must never be served as a pin.
 - (server) No request body is capped: `POST /import` takes a dropped file and `POST /save` a `board.json` of any size. BECAUSE: the server runs locally and the user keeps files of hundreds of megabytes on the board.
 - (server) A request cap would refuse material the board must hold. BECAUSE: a cap sized for a network server has nothing to do with what a local board needs.
 - (server) File work in a handler runs on the blocking pool, never on the request thread, enforced by a lint. BECAUSE: a blocked worker cannot answer the heartbeat, which the browser reads as offline.
@@ -363,7 +364,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) A video's thumbnail sheet is looked up by pins path, never by job id. BECAUSE: a reload or a de-duplicated drop must find a finished sheet as done.
 - (items) A video adopts its thumbnail strip as a normalisation, never as an undo entry. BECAUSE: undo must not strip the previews off a video the user did not touch.
 - (server) The server gates its ffprobe and ffmpeg runs on its own copy of the video type's extensions. BECAUSE: the server has no registry to ask and must not import the client's.
-- (server) A `.mkv` file is served as video/x-matroska, matching what the Python server's MIME table answers. BECAUSE: the Rust table reproduces the Python server's MIME answers exactly, and it never had a `.mkv` to serve.
+- (server) A `.mkv` file is served as video/x-matroska. BECAUSE: the front end claims `.mkv` by extension, and a browser cannot play a video it is told is a generic byte stream.
 - (items) A `.mkv` file is a video item, claimed by extension rather than by the browser's MIME guess. BECAUSE: a MIME-guessed item is never probed, so it has no measured frame rate and no thumbnails.
 - (items) A video's subtitles are fields on the video item, not an item of their own. BECAUSE: they must follow the video through move, resize, and duplicate with no link to maintain.
 - (items) A video's subtitle box is stored as fractions of the picture's width and height. BECAUSE: resizing the video must carry the box and its text with it.
@@ -426,7 +427,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (connections) The above-strokes setting applies to the canvas and the speaker notes connector layers together. BECAUSE: it is one saved board-wide setting, not one per layer.
 - (connections) No connection joins items on different layers. BECAUSE: the user stated there is no cross-layer connection.
 - (items) A card is a stack of text and image rows stored on the item, and its height follows them. BECAUSE: a quote or dated event must move, resize and duplicate as one object.
-- (items) A card image row stores a pins/ path, never an address. BECAUSE: the project folder must stay self-contained and portable.
+- (items) A card image row stores a pins/ path, never an address. BECAUSE: an address can go stale, while a pins path is a file the show already holds.
 - (items) The label's text-formatting toolbar is shared items vocabulary, not the label's own. BECAUSE: a text row and a label need the same six format controls.
 - (items) No item stores a date; a card's date is a text row. BECAUSE: the card is general purpose, so chronology is never a structure the board reads.
 - (server) The server binds the address `--bind` names, or `127.0.0.1` when no flag is given. BECAUSE: a presenter wants to reach a board from another machine, and the default must stay loopback-only.

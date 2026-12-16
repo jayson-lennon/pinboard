@@ -138,8 +138,8 @@ fn walk(dir: &Path) -> Vec<String> {
             } else {
                 format!("{prefix}/{name}")
             };
-            // Follow symlinks, as the copy the Python server served from disk did: what is
-            // embedded is the file's bytes, whatever shape the path to them took.
+            // Follow symlinks: what is embedded is the file's bytes, whatever shape the
+            // path to them took.
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };

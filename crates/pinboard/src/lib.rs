@@ -15,19 +15,19 @@ use std::process::ExitCode;
 use marked_path::MarkedPathAccess as _;
 use pinboard_host::Project;
 
-/// The default port, as the Python's `DEFAULT_PORT`.
+/// The default port.
 pub use args::DEFAULT_PORT;
 
 /// Run the server over the given argument words. Returns the process exit code; every
-/// message goes to stderr/stdout exactly where the Python's went: the banner on stdout,
-/// every refusal on stderr. The process edge is the one place a print belongs.
+/// message goes to the stream a shell expects: the banner on stdout, every refusal on
+/// stderr. The process edge is the one place a print belongs.
 #[expect(
     clippy::print_stdout,
-    reason = "the startup banner is the Python's, on stdout, and the CLI test reads it"
+    reason = "the startup banner goes to stdout, and the CLI test reads it"
 )]
 #[expect(
     clippy::print_stderr,
-    reason = "a refusal before serving is the Python's stderr line"
+    reason = "a refusal before serving goes to stderr, where a shell looks for it"
 )]
 pub fn run(words: &[String]) -> ExitCode {
     let parsed = match args::parse(words) {
@@ -86,7 +86,7 @@ fn init_logging(verbosity: clap_verbosity_flag::Verbosity<clap_verbosity_flag::I
 }
 
 /// The project folder: `--dir` when given (which must be a folder), else the current
-/// directory. Either way canonicalised once, as the Python's `realpath` did.
+/// directory. Either way canonicalised once, so every later path is compared on its real form.
 fn open_project(dir: Option<&std::path::Path>) -> Result<Project, String> {
     let root = match dir {
         Some(dir) => {
@@ -103,11 +103,11 @@ fn open_project(dir: Option<&std::path::Path>) -> Result<Project, String> {
 
 /// Bind and serve until interrupted. Every bind failure names the address and port asked for,
 /// in the user's words and not the kernel's: the address is the part of it the user chose, so
-/// it is the part the message has to show. A port already in use keeps the Python's message,
-/// with the next port suggested, so a user who reads it knows what to do.
+/// it is the part the message has to show. A port already in use names the port and suggests
+/// the next one, so a user who reads it knows what to do.
 #[expect(
     clippy::print_stdout,
-    reason = "the serving banner is the Python's, on stdout, and the CLI test reads it"
+    reason = "the serving banner goes to stdout, and the CLI test reads it"
 )]
 async fn serve(project: Project, address: SocketAddr, url_host: String) -> Result<(), String> {
     let router = compose::compose(project.clone());

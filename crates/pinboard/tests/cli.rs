@@ -378,7 +378,7 @@ fn help_lists_the_flags_and_exits_0() {
     // When the binary is run.
     let (code, stdout, _) = run_to_exit(&["--help"], tmp.path());
 
-    // Then it exits 0 and stdout names every flag, as the Python's did.
+    // Then it exits 0 and stdout names every flag.
     assert_eq!(code, 0);
     for needle in ["-p PORT", "--port", "-d DIR", "--dir", "default: 8765"] {
         assert!(

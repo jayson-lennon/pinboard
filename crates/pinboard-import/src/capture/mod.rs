@@ -1,14 +1,13 @@
 //! The capture jobs: a pasted web address becomes a file in `pins/`, in the background.
 //!
-//! A port of `server.py`'s `_start_job`, `_job_status`, `run_job`, `probe`, `CAPTURE`,
-//! `load_capture_options` and `resolve_chromium`. A capture takes seconds to a minute —
-//! headless Chromium loading and serialising a page — so it runs as a task and the client
-//! polls. The job table is the Python's `JOBS` dict under a lock: a finished job is handed
-//! out once and then dropped, so the table never grows past the jobs in flight.
+//! A capture takes seconds to a minute — headless Chromium loading and serialising a page —
+//! so it runs as a task and the client polls. The job table is a dict under a lock: a
+//! finished job is handed out once and then dropped, so the table never grows past the jobs
+//! in flight.
 //!
-//! The `single-file` CLI is behind [`CaptureRunner`], as the Python's `CAPTURE` was behind a
-//! module global the tests replaced by name. The real runner spawns the CLI; the tests
-//! inject a fake. The e2e tier is the only place the real one runs.
+//! The `single-file` CLI is behind [`CaptureRunner`], so the tests can replace it. The real
+//! runner spawns the CLI; the tests inject a fake. The e2e tier is the only place the real
+//! one runs.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -54,7 +53,7 @@ pub enum Job {
 }
 
 impl Job {
-    /// The JSON the Python sent for this job.
+    /// The JSON sent for this job.
     pub fn to_json(&self) -> serde_json::Value {
         match self {
             Self::Running => json!({ "status": "running" }),
@@ -70,7 +69,7 @@ impl Job {
     }
 }
 
-/// The job table: the Python's `JOBS` + `JOBS_LOCK`.
+/// The job table: every job in flight, behind one lock.
 #[derive(Default)]
 pub struct Jobs {
     table: Mutex<HashMap<String, Job>>,
@@ -217,9 +216,9 @@ fn is_http(url: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// The job id a phase line is logged under: its first eight characters, as the Python's
-/// `_joblog` printed them. Every line of one job carries it, so a user watching the
-/// terminal can tell one capture's phases from another's.
+/// The job id a phase line is logged under: its first eight characters. Every line of one
+/// job carries it, so a user watching the terminal can tell one capture's phases from
+/// another's.
 #[derive(Clone)]
 pub struct JobLog(String);
 
@@ -233,9 +232,8 @@ impl JobLog {
     }
 }
 
-/// The thread body of the Python's `run_job`: decide what the URL is, fetch it accordingly,
-/// and return the outcome. Every failure is one line on the console and an error job;
-/// nothing here panics.
+/// The body of a job: decide what the URL is, fetch it accordingly, and return the outcome.
+/// Every failure is one line on the console and an error job; nothing here panics.
 async fn run_job(
     log: &JobLog,
     project: &Project,
@@ -248,8 +246,8 @@ async fn run_job(
     match run_job_inner(log, project, runner, url, name, scripts).await {
         Ok(job) => {
             if let Job::Done { path, .. } = &job {
-                // The size on disk, as the Python's line carried it ("497 B, 2.1s"): the
-                // caller learns what landed without opening the file.
+                // The size on disk ("497 B, 2.1s"): the caller learns what landed without
+                // opening the file.
                 let bytes = project
                     .file_of(path)
                     .map_or(0, |p| p.metadata().map_or(0, |m| m.len()));
@@ -286,7 +284,7 @@ async fn run_job_inner(
         opts.insert("blockScripts".into(), json!(false));
     }
     // `$CHROME_PATH` is read here, at job start, so a changed environment is honoured
-    // without a restart — the same moment the Python read it.
+    // without a restart.
     let chrome_path = std::env::var("CHROME_PATH").ok().filter(|p| !p.is_empty());
     let executable = resolve_chromium(configured, chrome_path)?;
     let block_scripts = opts
@@ -372,8 +370,8 @@ fn as_str(kind: Kind) -> &'static str {
     }
 }
 
-/// The extension a downloaded file gets when its URL carries none: the MIME type's from the
-/// Python's `FILE_EXT` table, or `.img`.
+/// The extension a downloaded file gets when its URL carries none: the MIME type's, or
+/// `.img`.
 pub fn file_ext(ctype: &str) -> &'static str {
     match ctype {
         "image/png" => ".png",
@@ -400,7 +398,7 @@ pub fn file_ext(ctype: &str) -> &'static str {
     }
 }
 
-/// The bytes at `url`, bounded, with the Python's errors. The probe already named the type;
+/// The bytes at `url`, bounded, as one line on failure. The probe already named the type;
 /// the download's own reply is what is kept.
 async fn download(url: &str) -> Result<Vec<u8>, String> {
     crate::fetch::fetch(url, "*/*")

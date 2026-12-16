@@ -1,11 +1,11 @@
 //! The board slice: `POST /save`, the one writer of `board.json`, and the sync socket that
 //! gives every open page a role and carries the leader's board to the followers.
 //!
-//! A port of `server.py`'s `_save`. The body must parse as JSON — any JSON, the server
-//! does not read it — and is written through a temp file and a rename, so a crash mid-save
-//! leaves the previous board intact and never a half-written one. The temp file lands in
-//! the project root beside its destination (the rename must stay on one filesystem) and
-//! is removed on any failure, so a project never accumulates `.board.*.tmp` strays.
+//! The body must parse as JSON — any JSON, the server does not read it — and is written
+//! through a temp file and a rename, so a crash mid-save leaves the previous board intact
+//! and never a half-written one. The temp file lands in the project root beside its
+//! destination (the rename must stay on one filesystem) and is removed on any failure, so
+//! a project never accumulates `.board.*.tmp` strays.
 //!
 //! The save URL names the folder the page believes it is serving. It is checked against the
 //! folder this server actually serves before a byte of the body is read, so a page the
@@ -112,8 +112,8 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
         );
     }
 
-    // Unbounded: the Python read `Content-Length` bytes with no cap, the server is
-    // local-only, and a board is the user's to grow. `to_bytes` has no limit-free form, so
+    // Unbounded: the server is local-only, and a board is the user's to grow. `to_bytes`
+    // has no limit-free form, so
     // `usize::MAX` stands for "no limit"; a transport error mid-body still fails below.
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
@@ -179,8 +179,8 @@ async fn save(State(state): State<BoardState>, Query(q): Query<SaveQuery>, body:
     }
 }
 
-/// The Python's temp-file-then-rename, with the same prefix and suffix so a stray is
-/// recognisable. Written, flushed, fsynced, renamed; the temp is removed on any failure.
+/// Temp file then rename, with a prefix and suffix a stray is recognisable by. Written,
+/// flushed, fsynced, renamed; the temp is removed on any failure.
 ///
 /// Std IO, run on the blocking pool by the handler: the two syscalls this blocks on are
 /// the fsync and the rename the atomicity depends on, and `NamedTempFile::persist` is the

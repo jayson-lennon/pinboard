@@ -165,8 +165,8 @@ pub fn record(project: &Project, name: &str, entry: Entry) {
 
 /// `pins/<name>` for the first file under `pins/` whose sha256 is `digest`, consulting
 /// the index and re-hashing only what changed. Skips dot-prefixed names — the index itself
-/// and the writers' temp files — and, as before, symlinks and anything not a regular file
-/// inside `pins/`. Never fails for the caller: an unreadable `pins/` is a miss.
+/// and the writers' temp files — and symlinks and anything not a regular file inside
+/// `pins/`. Never fails for the caller: an unreadable `pins/` is a miss.
 pub fn find_by_hash(project: &Project, digest: &str) -> Option<String> {
     let _guard = lock_index();
     let (mut index, mut dirty) = load(project);
@@ -282,9 +282,9 @@ fn hash_of(
     Some(hash)
 }
 
-/// The metadata of a regular file that is inside `pins/`, following the same two checks
-/// the full scan made: a symlink is refused on its own metadata, and a path whose canonical
-/// form leaves `pins/` is refused on its target's.
+/// The metadata of a regular file that is inside `pins/`. A symlink is refused on its own
+/// metadata, and a path whose canonical form leaves `pins/` on its target's: a linked pin
+/// is a file shared with somewhere else, so it is never a de-dupe candidate.
 fn regular_inside(project: &Project, path: &MarkedPathBuf<Absolute>) -> Option<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() {

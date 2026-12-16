@@ -1,4 +1,4 @@
-//! `POST /import?url=`, ported test for test from `test/test_server.py`'s `ImportUrlTest`.
+//! `POST /import?url=`.
 //! A fake web on a loopback socket stands in for the internet; nothing leaves the machine.
 
 use super::common::{PAGE_PNG, Serve, Web, encode, error_of, path_of};

@@ -1,14 +1,13 @@
 //! The project folder: the one root every path in the server resolves against.
 //!
-//! `server.py` held four module globals — `PROJECT`, `BUILD`, `MEDIA`, `BOARD` — realpath'd
-//! once at startup and read by every handler. [`Project`] is the same facts as one immutable
-//! value, cloned cheaply into each handler's state. Its root is a [`CanonicalPath`], so "is
-//! this path inside the project?" is a prefix test on canonical paths and never a string
-//! comparison a `..` can fool, and the compiler keeps an absolute root, a file inside the
-//! project, and a stored relative name from being mixed.
+//! [`Project`] is the folder's paths as one immutable value, cloned cheaply into each
+//! handler's state. Its root is a [`CanonicalPath`], so "is this path inside the project?"
+//! is a prefix test on canonical paths and never a string comparison a `..` can fool, and
+//! the compiler keeps an absolute root, a file inside the project, and a stored relative
+//! name from being mixed.
 //!
 //! The server never writes outside it. [`Project::root`] is the base every writer joins
-//! onto, and the static slice re-canonicalises a request path and refuses one that leaves it.
+//! onto. The static slice may serve a symlink whose target is outside it; that is a read.
 
 use std::path::Path;
 

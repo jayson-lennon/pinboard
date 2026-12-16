@@ -2,14 +2,13 @@
 //! and by `lib.rs` (to answer for project files under `pins/`), so the embedded assets and
 //! the on-disk files never disagree about an extension.
 //!
-//! It reproduces what the Python server's `mimetypes` produced for every extension in
-//! `build/`, exactly: the two types it added by hand (`.mjs` as `application/javascript`,
-//! `.html` as `text/html`), `; charset=utf-8` appended to `text/*`, `application/javascript`
-//! and `application/json`, and `application/octet-stream` for anything else. The answers
-//! were measured against the Python on this repo's `build/`, not looked up in a table — a
-//! "better" MIME map would depart from the port's oracle, not improve on it.
+//! The rules: `.mjs` is `application/javascript` and `.html` is `text/html` by hand, since a
+//! generic MIME table gets both wrong for a browser; `; charset=utf-8` is appended to
+//! `text/*`, `application/javascript` and `application/json`; and anything else is
+//! `application/octet-stream`. A "better" MIME map would change a header the front end
+//! already depends on, not improve on it.
 
-/// The `Content-Type` the Python server sent for a path with this extension.
+/// The `Content-Type` for a path with this extension.
 pub fn content_type_for(path: &str) -> String {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let base = match ext.as_str() {
@@ -75,8 +74,7 @@ mod tests {
         // When the content type is looked up.
         let got = content_type_for(path);
 
-        // Then .mjs is JavaScript, as the Python server sends it (its test asserts only
-        // that the type names javascript), and the text types carry the charset.
+        // Then .mjs is JavaScript, and the text types carry the charset.
         assert!(got.contains(expected), "{path}: {got}");
         if expected.starts_with("text") || expected == "javascript" {
             assert!(got.ends_with("; charset=utf-8"), "{path}: {got}");

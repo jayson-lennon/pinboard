@@ -1,5 +1,4 @@
-//! The import slice, ported test for test from `test/test_server.py`'s `ImportTest` and
-//! `ImportUrlTest`, in one binary so the arrangement in `common` is shared.
+//! The import slice, in one binary so the arrangement in `common` is shared.
 //!
 //! - [`upload`] — `POST /import?name=` and `GET /import?hash=`
 //! - [`path`]   — `POST /import?path=`

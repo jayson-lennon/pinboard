@@ -1,9 +1,9 @@
 //! One outbound GET, bounded, shared by the image import and the capture's file download.
 //!
-//! The Python's `_import_url` and `_download` were the same request with a different
+//! The image import and the capture's file download are the same request with a different
 //! `Accept` header and a different error envelope; this is that request once. The body is
-//! read to at most [`MAX_DOWNLOAD`] + 1 bytes and then abandoned, exactly the Python's
-//! `r.read(MAX_DOWNLOAD + 1)`: a 5 GB reply costs 50 MiB, not 5 GB.
+//! read to at most [`MAX_DOWNLOAD`] + 1 bytes and then abandoned: a 5 GB reply costs 50 MiB,
+//! not 5 GB.
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde_json::json;

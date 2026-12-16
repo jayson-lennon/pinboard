@@ -1,4 +1,4 @@
-//! `POST /save`, ported test for test from `test/test_server.py`.
+//! `POST /save`.
 //!
 //! Every save here is the LEADER'S: a page that may write is one the sync socket has named
 //! the leader, so the fixture is a server with one leader page open on it — what a browser
@@ -197,7 +197,7 @@ async fn an_empty_body_is_invalid_json() {
     // When POST /save with no body.
     let (status, body) = serve.post(b"").await;
 
-    // Then 400 with the Python's error — an empty body is not JSON.
+    // Then 400 — an empty body is not JSON.
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body, br#"{"error":"invalid JSON"}"#);
 }

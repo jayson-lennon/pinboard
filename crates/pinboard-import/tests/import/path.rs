@@ -1,4 +1,4 @@
-//! `POST /import?path=`, ported test for test from `test/test_server.py`'s path section.
+//! `POST /import?path=`.
 
 use super::common::{Serve, encode, error_of, path_of};
 use axum::http::StatusCode;

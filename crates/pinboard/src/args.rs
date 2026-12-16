@@ -1,18 +1,17 @@
-//! The command line: clap owns the surface, the Python's resolver owns the port.
+//! The command line: clap owns the surface, a hand-written rule owns the port.
 //!
 //! Clap (`Parser`) gives the flag surface — `-p/--port`, `-d/--dir`, `--bind`, a bare
 //! positional port, `-h/--help`, `-v/-q` — and the `-v` the tracing filter reads. The port
-//! *rule* stays a hand-written port of argparse's, because three of its behaviours are
-//! asserted verbatim by the CLI tests and clap cannot express them: both `--port` and a bare
-//! number is "not both"; a port out of range is "port must be 1-65535"; a bare `0` falls
-//! through to the default while `--port 0` is kept and refused. So [`parse`] runs clap, then
-//! resolves the two port sources the way the Python did.
+//! *rule* is hand-written, because three of its behaviours are asserted verbatim by the CLI
+//! tests and clap cannot express them: both `--port` and a bare number is "not both"; a port
+//! out of range is "port must be 1-65535"; a bare `0` falls through to the default while
+//! `--port 0` is kept and refused. So [`parse`] runs clap, then resolves the two port
+//! sources itself.
 //!
-//! `--bind` is this port's own flag, not the Python's: the address to listen on, with an
-//! optional port of its own. It is read by [`parse_bind`] after clap rather than by a clap
-//! value parser, so that every refusal is an [`ArgError`] in the project's own words and
-//! with the project's own exit code, and so that nothing about it can disturb the three port
-//! behaviours above.
+//! `--bind` is the address to listen on, with an optional port of its own. It is read by
+//! [`parse_bind`] after clap rather than by a clap value parser, so that every refusal is an
+//! [`ArgError`] in the project's own words and with the project's own exit code, and so that
+//! nothing about it can disturb the three port behaviours above.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
@@ -20,15 +19,15 @@ use std::path::PathBuf;
 use clap::Parser;
 use clap_verbosity_flag::{InfoLevel, Verbosity};
 
-/// The command line, as clap reads it. Every error clap raises is a usage error (exit 2),
-/// as argparse's were; the two messages a test asserts on are produced by [`parse`].
+/// The command line, as clap reads it. Every error clap raises is a usage error (exit 2);
+/// the two messages a test asserts on are produced by [`parse`].
 #[derive(Debug, Parser)]
 #[command(
     name = "pinboard",
     version,
     about = "Serve a pinboard project folder: it holds board.json and pins/.",
-    // --help prints the Python's argparse text below, not clap's rendering: a user's notes
-    // (and the CLI test) read `default: 8765` and `-p PORT`. --version is ours for symmetry.
+    // --help prints the text below, not clap's rendering: a user's notes (and the CLI
+    // test) read `default: 8765` and `-p PORT`. --version is ours for symmetry.
     disable_help_flag = true,
     disable_version_flag = true,
 )]
@@ -99,10 +98,10 @@ pub enum ArgError {
     #[error("port must be 1-65535")]
     PortOutOfRange,
     /// Clap refused the surface: an unknown flag, a malformed value. Its own sentence,
-    /// and exit 2 — argparse's exit code for the same.
+    /// and exit 2, the usage-error exit code.
     #[error("{0}")]
     Clap(String),
-    /// `--port` with no value after it. The Python's argparse named both spellings.
+    /// `--port` with no value after it. The sentence names both spellings, `-p` and `--port`.
     #[error("argument -p/--port: expected one argument")]
     MissingPortValue,
     /// `--dir` with no value after it.
@@ -240,7 +239,7 @@ fn refused(
     bad()
 }
 
-/// The `--help` text. Argparse's layout, trimmed to the lines a test or a user reads.
+/// The `--help` text: the flags, one per line, in the order a user reads them.
 pub fn help_text() -> String {
     format!(
         "usage: pinboard [-h] [-p PORT] [-d DIR] [--bind ADDR[:PORT]] [port]\n\
@@ -263,22 +262,22 @@ pub fn help_text() -> String {
     )
 }
 
-/// The default port, as the Python's `DEFAULT_PORT`.
+/// The default port.
 pub const DEFAULT_PORT: u16 = 8765;
 
 /// Parse the argument words (without the program name).
 ///
 /// # Errors
 ///
-/// Clap's usage errors (exit 2), then the Python's two: a port given twice, a port out of
-/// range. The error's `Display` is the sentence the Python printed.
+/// Clap's usage errors (exit 2), then the two of the port rule: a port given twice, a port
+/// out of range. The error's `Display` is the sentence printed to the user.
 pub fn parse(words: &[String]) -> Result<Args, ArgError> {
     let cli =
         Cli::try_parse_from(std::iter::once("pinboard".to_owned()).chain(words.iter().cloned()))
             .map_err(|error| {
-                // A flag left without its value is reworded to argparse's sentence, which the
-                // CLI test pins: clap's own says "--port <PORT>" where a user's notes say
-                // "-p/--port". Everything else is clap's, verbatim.
+                // A flag left without its value is reworded to a sentence the CLI test pins:
+                // clap's own says "--port <PORT>" where a user's notes say "-p/--port".
+                // Everything else is clap's, verbatim.
                 if error.kind() == clap::error::ErrorKind::InvalidValue
                     || error.kind() == clap::error::ErrorKind::MissingRequiredArgument
                 {
@@ -292,8 +291,8 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
                 }
                 ArgError::Clap(error.to_string())
             })?;
-    // The help is the Python's argparse text, not clap's rendering: a user's notes (and the
-    // CLI test) read `default: 8765` and `-p PORT`, which clap would print differently.
+    // The help is the text above, not clap's rendering: a user's notes (and the CLI test)
+    // read `default: 8765` and `-p PORT`, which clap would print differently.
     if cli.help {
         return Ok(Args {
             bind: Bind::Loopback,
@@ -319,17 +318,17 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
         Some(value) => parse_bind(value)?,
         None => (Bind::Loopback, None),
     };
-    // The two port sources argparse kept apart: `--port` and the bare positional. Both read
-    // as `type=int` — any integer — and range-checked only at the end, because the Python
-    // resolved the default between the two steps.
+    // The two port sources kept apart: `--port` and the bare positional. Both read as any
+    // integer and range-checked only at the end, because the default is resolved between
+    // the two steps.
     let flag_port: Option<i64> = cli.port.as_deref().map(parse_int).transpose()?;
     let bare_port: Option<i64> = cli.bare_port.as_deref().map(parse_int).transpose()?;
     if flag_port.is_some() && bare_port.is_some() {
         return Err(ArgError::PortGivenTwice);
     }
-    // The Python, verbatim: `args.port if args.port is not None else (positional_port or
-    // DEFAULT_PORT)`. A `--port 0` is kept (0 is not None) and refused below; a bare 0 is
-    // falsy and falls through to the default. Both reproduced, because users saw both.
+    // The rule: the flag wins when given, else the bare number, else the default. A
+    // `--port 0` is kept and refused below; a bare 0 falls through to the default. Both are
+    // deliberate, because users saw both.
     let resolved: i64 = match flag_port {
         Some(p) => p,
         None => bare_port
@@ -360,8 +359,8 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
     })
 }
 
-/// A port word as argparse's `type=int` read it: any integer. The range check is the
-/// caller's, at the end, because the Python ran it after resolving the default.
+/// A port word as any integer. The range check is the caller's, at the end, because it runs
+/// after the default is resolved.
 fn parse_int(value: &str) -> Result<i64, ArgError> {
     value.parse().map_err(|error| {
         tracing::debug!(%error, value, "port: not a number");
@@ -413,7 +412,7 @@ mod tests {
     #[case::short("-p 9001", 9001)]
     #[case::bare("9002", 9002)]
     fn a_port_in_any_of_its_three_forms(#[case] line: &str, #[case] port: u16) {
-        // Given a port spelled one of the three ways the Python accepted.
+        // Given a port spelled one of the three accepted ways.
         // When parsing.
         let args = parse_str(line).expect("parses");
 
@@ -429,7 +428,7 @@ mod tests {
         // When parsing.
         let error = parse_str(line).expect_err("refused");
 
-        // Then the error says so in the Python's words.
+        // Then the error says so in the user's words.
         assert_eq!(
             error.to_string(),
             "give the port once: either --port or a bare number, not both"
@@ -447,7 +446,7 @@ mod tests {
         // When parsing.
         let error = parse_str(line).expect_err("refused");
 
-        // Then the error names the range, as the Python's did.
+        // Then the error names the range.
         assert_eq!(error.to_string(), "port must be 1-65535");
     }
 
@@ -469,7 +468,7 @@ mod tests {
         // When parsing.
         let error = parse(&[flag.to_owned()]).expect_err("refused");
 
-        // Then the error is argparse's, naming both spellings.
+        // Then the error names both spellings.
         assert_eq!(
             error.to_string(),
             "argument -d/--dir: expected one argument"
@@ -484,7 +483,7 @@ mod tests {
         // When parsing.
         let error = parse(&[flag.to_owned()]).expect_err("refused");
 
-        // Then the error is argparse's, naming both spellings.
+        // Then the error names both spellings.
         assert_eq!(
             error.to_string(),
             "argument -p/--port: expected one argument"
@@ -493,7 +492,7 @@ mod tests {
 
     #[rstest::rstest]
     fn a_bare_zero_falls_through_to_the_default_port() {
-        // Given a bare 0, which the Python's `positional_port or DEFAULT_PORT` treated as absent.
+        // Given a bare 0, which the rule treats as absent.
         // When parsing.
         let args = parse_str("0").expect("parses");
 
@@ -507,7 +506,7 @@ mod tests {
         // When parsing.
         let args = parse_str("--help").expect("parses");
 
-        // Then the help text names each flag and the default port, as the Python's did.
+        // Then the help text names each flag and the default port.
         let help = args.help.expect("help text");
         for needle in ["-p PORT", "--port", "-d DIR", "--dir", "default: 8765"] {
             assert!(help.contains(needle), "help is missing {needle:?}:\n{help}");

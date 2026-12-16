@@ -1,10 +1,9 @@
 //! The themes slice: `GET /themes`.
 //!
-//! A port of `server.py`'s `_themes_listing`, with the one behaviour this port adds. The
-//! Python listed `build/themes/` from disk; here the seven themes the binary embeds are the
-//! baseline, and a `themes/` folder in the project — a folder holding `theme.css` (plus
-//! `palette.json`), or a loose `.css` — is listed beside them. On an id collision the disk
-//! entry wins. The list is rebuilt on every request, so a dropped-in theme needs no restart.
+//! The seven themes the binary embeds are the baseline, and a `themes/` folder in the
+//! project — a folder holding `theme.css` (plus `palette.json`), or a loose `.css` — is
+//! listed beside them. On an id collision the disk entry wins. The list is rebuilt on every
+//! request, so a dropped-in theme needs no restart.
 //!
 //! Serving is not this slice's: `themes/<id>/theme.css` and `palette.json` are ordinary
 //! paths, and the static slice already serves a project file before an embedded asset —
@@ -76,9 +75,9 @@ async fn list_themes(State(state): State<ThemesState>) -> Response {
         .into_response()
 }
 
-/// The Python's listing over the union: every theme folder and loose `.css` in
-/// `<project>/themes/`, then every embedded theme whose id the disk did not take, sorted by
-/// id. The embedded set is read from the asset table; the disk is read now.
+/// The listing over the union: every theme folder and loose `.css` in `<project>/themes/`,
+/// then every embedded theme whose id the disk did not take, sorted by id. The embedded set
+/// is read from the asset table; the disk is read now.
 ///
 /// Synchronous and blocking by design: the handler runs it on the blocking pool in one
 /// hop, and the tests call it directly. Nothing here may await.
@@ -100,8 +99,8 @@ pub fn listing(project: &Project) -> Vec<Theme> {
     entries
 }
 
-/// The Python's `_themes_listing` body over one directory: folders holding `theme.css`
-/// first, then loose `.css` files whose id no folder took, case-insensitively sorted.
+/// The listing over one directory: folders holding `theme.css` first, then loose `.css`
+/// files whose id no folder took, case-insensitively sorted.
 /// Runs inside [`listing`]'s blocking hop — see the note there.
 fn list_dir(dir: &marked_path::MarkedPathBuf<marked_path::Absolute>) -> Vec<Theme> {
     let Ok(read) = std::fs::read_dir(dir) else {

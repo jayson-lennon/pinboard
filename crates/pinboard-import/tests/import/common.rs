@@ -1,9 +1,8 @@
 //! Shared arrangement for the import slice's tests: a scratch project, the slice's router
 //! driven in-process, a fake capture runner, and a tiny "web" on a loopback socket.
 //!
-//! The Python's tests ran a `ThreadingHTTPServer` per class and swapped `server.CAPTURE` by
-//! name; here the server under test is the slice's own router through `oneshot` (no socket,
-//! no process), the runner is injected through `activate_with`, and only the fake remote —
+//! The server under test is the slice's own router through `oneshot` (no socket, no
+//! process), the runner is injected through `activate_with`, and only the fake remote —
 //! which the probe and the download must actually reach over TCP — is a real listener.
 
 use std::ffi::OsStr;
@@ -26,10 +25,10 @@ pub type RunnerCall = (String, serde_json::Map<String, Value>, Option<String>);
 /// One request the fake web received: `(method, path-with-query)`.
 pub type WebRequest = (String, String);
 
-/// The HTML the fake web serves at `/page`, with the title the Python's tests used.
+/// The HTML the fake web serves at `/page`, with a title a capture is asserted to find.
 pub const PAGE: &[u8] = b"<html><head><title>Job Page</title></head><body>hi</body></html>";
 
-/// The bytes the Python's `PNG` constant, served at `/pic.png`.
+/// The bytes served at `/pic.png`: the PNG signature, then filler.
 pub const PAGE_PNG: &[u8] = b"\x89PNG fake but labelled";
 
 /// The slice's router over a scratch project, with the static and board slices mounted
@@ -158,7 +157,7 @@ impl Serve {
         (status, headers, body)
     }
 
-    /// The Python's `start`: start a job and return its id.
+    /// Start a job and return its id.
     pub async fn start(&self, url: &str, name: Option<&str>, scripts: bool) -> String {
         let mut path = format!("/import?url={}&job=1", encode(url));
         if let Some(name) = name {
@@ -176,7 +175,7 @@ impl Serve {
             .to_owned()
     }
 
-    /// The Python's `wait`: poll a job until it is finished, and return the final reply.
+    /// Poll a job until it is finished, and return the final reply.
     /// Waits on the condition, never on a clock.
     pub async fn wait(&self, job: &str) -> Value {
         let mut polls = 0u32;
@@ -208,7 +207,7 @@ pub struct Handles {
     pub runner_result: Arc<Mutex<Result<String, String>>>,
 }
 
-/// The Python's `fake_capture`: records its call and returns the page, or raises when told.
+/// The fake runner: records its call and returns the page, or fails when told.
 pub struct FakeRunner {
     calls: Arc<Mutex<Vec<RunnerCall>>>,
     result: Arc<Mutex<Result<String, String>>>,
@@ -232,7 +231,7 @@ impl pinboard_import::capture::CaptureRunner for FakeRunner {
     }
 }
 
-/// The fake "web", replies chosen by path, as the Python's `Web` handler:
+/// The fake "web", replies chosen by path:
 /// `/page` HTML with a title; `/noext` a JPEG with no extension in its path; `/x.pdf`
 /// claims to be HTML (a mislabelling site); `/nohead` refuses HEAD with 405; `/doc.pdf`
 /// a real PDF; `/clip.mp4` a video; `/clip.mkv` a Matroska video, `/nomkv` the same type at
@@ -315,8 +314,8 @@ fn reply(path: &str) -> Option<(&'static str, Vec<u8>)> {
 }
 
 /// One tracing subscriber for the whole test binary, installed once, keeping every line
-/// in a global buffer; a test reads the lines that mention its job id — the phases the
-/// Python's `_Console` read from stderr.
+/// in a global buffer; a test reads the lines that mention its job id, which are the
+/// phases the default console shows at `info`.
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static INSTALL: std::sync::Once = std::sync::Once::new();
 
@@ -384,7 +383,7 @@ impl tracing::field::Visit for LineVisitor {
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
     /// Only what the real subscriber shows by default: `info` and above. The phases these
-    /// tests assert on are the Python's console lines, and a job's `debug`/`trace` detail
+    /// tests assert on are the console lines, and a job's `debug`/`trace` detail
     /// (the status polls, single-file's timing) is the `-v` log, not the default one.
     fn enabled(
         &self,
@@ -429,7 +428,7 @@ pub fn error_of(body: &[u8]) -> String {
         .to_owned()
 }
 
-/// sha256 hex of `data`, the Python tests' `_sha`.
+/// sha256 hex of `data`.
 pub fn sha(data: &[u8]) -> String {
     use sha2::Digest as _;
     format!("{:x}", sha2::Sha256::digest(data))
