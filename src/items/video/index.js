@@ -22,6 +22,11 @@ import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureF
 export const type = 'video';
 export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
 export const mime = (file) => !!file?.type?.startsWith('video/');
+// The subtitle files that are this type's SIDECAR and never an item of their own: dropped
+// beside a video, one is written into pins/ under the video's name and the video reads it
+// as captions. The registry's `forSidecar` asks each type for this; `forFile` never
+// returns a type for one, so a `.srt` dropped alone makes no item.
+export const sidecars = ['srt', 'vtt'];
 
 // One frame's duration in seconds: a thirtieth when the rate is unknown. The `,` and `.` keys
 // step the playhead by exactly this.
@@ -885,6 +890,11 @@ export function mount(item, ctx = {}) {
     // After undo/redo the model is restored but the view is not re-mounted: follow it. The
     // volume too — an undo that restores a duplicate's source re-applies its level.
     refresh() { applyMarks(); applyStrip(); applySubs(); applyVolume(); },
+    // A subtitle file just landed beside this video (the user dropped one): ask for it
+    // again. The mount-time ask is answered `none` once and never repeated, so without this
+    // a sidecar dropped onto a video already on the board would need a reload to be found.
+    // Only captions change here — whether they are on is the user's setting and is not touched.
+    reloadSubs() { loadSubs(); },
     // The board calls this after a grip-resize and on camera changes: the caption layer is
     // laid out in layout pixels, so it must follow the wrap's new box. (A ResizeObserver below
     // covers the paths the board does not call — an undo that restores geometry.)

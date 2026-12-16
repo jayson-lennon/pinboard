@@ -1924,6 +1924,12 @@ export class Board {
     this.clearSelection();
     this.host.emit('change');
   }
+  // A sidecar landed for the video at `src`: tell every mounted view showing that file.
+  subsLanded(src) {
+    for (const [id, v] of this.views) {
+      if (this.itemById(id)?.src === src) v.reloadSubs?.();
+    }
+  }
   duplicateSelected() { const copies = ops.duplicate(this.store, this.selected); this.setSelection(new Set(copies.map((c) => c.id))); this.host.emit('change'); }
   nudge(dx, dy) { ops.nudge(this.store, this.selected, dx, dy); this.host.emit('change'); }
   reorder(dir) { if (ops.reorder(this.store, this.selected, dir)) this.host.emit('change'); }

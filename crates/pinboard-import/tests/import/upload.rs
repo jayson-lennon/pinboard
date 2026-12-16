@@ -1131,3 +1131,181 @@ async fn a_subs_lookup_without_ffprobe_answers_none() {
     // Then it is none.
     assert_eq!(subs["status"], "none");
 }
+
+// ---------- a dropped subtitle file, as a sidecar ----------
+
+/// Seed a video in pins/ by uploading it, and answer its pins path.
+async fn seed_video(serve: &Serve, name: &str) -> String {
+    let (status, body) = serve
+        .post(&format!("/import?name={name}"), b"not really a video")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    path_of(&body)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_dropped_subtitle_file_is_written_as_its_videos_sidecar_under_the_srt_name() {
+    // Given a video in pins/ and a subtitle file dropped with it.
+    let (tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    seed_video(&serve, "movie.mkv").await;
+    let probes_before = tool_runs(&tool_dir, "probe-ran");
+
+    // When the subtitle file is sent as that video's sidecar, under its own .vtt name.
+    let (status, body) = serve
+        .post(
+            "/import?sidecar=pins/movie.mkv&name=movie.vtt",
+            b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi.\n",
+        )
+        .await;
+
+    // Then it is 200 with the video's .srt name, the bytes are on disk under exactly that
+    // name with no suffix, and the subtitle lookup answers done for it at once.
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(path_of(&body), "pins/movie.mkv.srt");
+    assert_eq!(
+        serve.read("pins/movie.mkv.srt"),
+        b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi.\n"
+    );
+    assert!(!serve.path("pins/movie.vtt").exists());
+    assert!(!serve.path("pins/movie.mkv (1).srt").exists());
+    let (_, lookup) = serve.get("/import?subs=pins/movie.mkv").await;
+    assert_eq!(subs_of(&lookup)["status"], "done");
+    assert_eq!(subs_of(&lookup)["path"], "pins/movie.mkv.srt");
+    // And no tool ran for it: the video was not probed for a track nor extracted, because
+    // the user's file is the whole answer. (The import's own frame-rate probe ran once when
+    // the video was seeded; that is what `probes_before` counts.)
+    assert_eq!(tool_runs(&tool_dir, "probe-ran"), probes_before);
+    assert!(!tool_dir.path().join("subs-ran").exists());
+}
+
+/// How many times a fake tool ran, read from its sentinel: zero when it never did.
+fn tool_runs(tool_dir: &tempfile::TempDir, sentinel: &str) -> usize {
+    std::fs::read_to_string(tool_dir.path().join(sentinel)).map_or(0, |s| s.lines().count())
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_dropped_subtitle_file_replaces_a_sidecar_already_there() {
+    // Given a video with a sidecar extracted before — and a .vtt beside it too.
+    let (_tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    seed_video(&serve, "movie.mp4").await;
+    std::fs::write(serve.path("pins/movie.mp4.srt"), b"the extracted one").expect("write");
+    std::fs::write(serve.path("pins/movie.mp4.vtt"), b"WEBVTT\n").expect("write");
+
+    // When a subtitle file is dropped for that video.
+    let (status, _) = serve
+        .post(
+            "/import?sidecar=pins/movie.mp4&name=movie.srt",
+            b"the user's own",
+        )
+        .await;
+
+    // Then it is 200, the .srt on disk is the user's bytes, and the .vtt is gone.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serve.read("pins/movie.mp4.srt"), b"the user's own");
+    assert!(!serve.path("pins/movie.mp4.vtt").exists());
+    let (_, lookup) = serve.get("/import?subs=pins/movie.mp4").await;
+    assert_eq!(subs_of(&lookup)["path"], "pins/movie.mp4.srt");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_sidecar_for_a_path_that_is_not_a_video_in_pins_is_refused() {
+    // Given a scratch project.
+    let (_tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+
+    // When a subtitle file is sent as the sidecar of a text file.
+    let (status, body) = serve
+        .post("/import?sidecar=pins/notes.txt&name=notes.srt", b"x")
+        .await;
+
+    // Then it is 400 and nothing is written.
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_of(&body), "not a video in pins");
+    assert!(!serve.path("pins/notes.txt.srt").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_dropped_subtitle_file_alone_finds_the_one_video_with_its_stem() {
+    // Given one video in pins/ named movie.mkv, by a different case than the subtitle file.
+    let (_tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    seed_video(&serve, "Movie.mkv").await;
+
+    // When a subtitle file is dropped with no video named.
+    let (status, body) = serve
+        .post(
+            "/import?sidecar=&name=movie.SRT",
+            b"1\n00:00:00,000 --> 00:00:01,000\nHi\n",
+        )
+        .await;
+
+    // Then it is 200 under the video's name, whatever the case either side.
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(path_of(&body), "pins/Movie.mkv.srt");
+    assert!(serve.path("pins/Movie.mkv.srt").is_file());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_dropped_subtitle_file_alone_with_no_video_of_its_stem_is_a_404_and_nothing_is_written() {
+    // Given a video named other.mkv and nothing named movie.*.
+    let (_tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    seed_video(&serve, "other.mkv").await;
+
+    // When movie.srt is dropped with no video named.
+    let (status, body) = serve.post("/import?sidecar=&name=movie.srt", b"x").await;
+
+    // Then it is 404, the reason names the case, and no sidecar was written under any
+    // name the dropped file or a video might have given it.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_of(&body), "no video with that name");
+    assert!(!serve.path("pins/movie.srt").exists());
+    assert!(!serve.path("pins/movie.mkv.srt").exists());
+    assert!(!serve.path("pins/other.mkv.srt").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_dropped_subtitle_file_alone_with_several_videos_of_its_stem_is_a_409() {
+    // Given two videos with the same stem, different extensions.
+    let (_tool_dir, tool_path) = subtitle_tools("", Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    seed_video(&serve, "movie.mkv").await;
+    seed_video(&serve, "movie.mp4").await;
+
+    // When movie.srt is dropped with no video named.
+    let (status, body) = serve.post("/import?sidecar=&name=movie.srt", b"x").await;
+
+    // Then it is 409 and nothing is written: a guess would put captions under the wrong one.
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error_of(&body), "several videos with that name");
+    assert!(!serve.path("pins/movie.mkv.srt").exists());
+    assert!(!serve.path("pins/movie.mp4.srt").exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_sidecar_upload_never_starts_an_extraction_of_its_video() {
+    // Given a video whose embedded track the fake tools would extract.
+    let (tool_dir, tool_path) = subtitle_tools(TEXT_TRACK, Some(WRITES_SUBS));
+    let (serve, _handles) = Serve::with_tool_path(Some(tool_path));
+    seed_video(&serve, "clip.mp4").await;
+
+    // When a subtitle file is dropped for it, and then the video is asked about.
+    serve
+        .post("/import?sidecar=pins/clip.mp4&name=clip.srt", b"mine")
+        .await;
+    let subs = await_subs(&serve, "pins/clip.mp4").await;
+
+    // Then the lookup answers done with the user's file, and ffmpeg never ran.
+    assert_eq!(subs["status"], "done");
+    assert_eq!(serve.read("pins/clip.mp4.srt"), b"mine");
+    assert!(!tool_dir.path().join("subs-ran").exists());
+}

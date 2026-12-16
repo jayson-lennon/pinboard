@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { types, forFile, forText, forHtml, byName } from './index.js';
+import { types, forFile, forText, forHtml, forSidecar, byName } from './index.js';
 
 const F = (name, type = '') => ({ name, type });
 
@@ -309,4 +309,36 @@ test('forHtml: a data: image is wanted by no type', () => {
 
   // Then no type wants it.
   assert.equal(hit, null);
+});
+
+// ---------- forSidecar: a file that belongs beside an item and is never one ----------
+
+for (const ext of ['srt', 'vtt']) {
+  test(`forSidecar: a .${ext} is the video type's sidecar`, () => {
+    // Given a subtitle file.
+    // When asking the registry whose sidecar it is.
+    const owner = forSidecar(F(`movie.${ext}`));
+
+    // Then it is the video type, and forFile makes no item of it.
+    assert.equal(owner?.type, 'video');
+    assert.equal(forFile(F(`movie.${ext}`)), null);
+  });
+}
+
+test('forSidecar: extensions are case-insensitive', () => {
+  // Given an upper-cased subtitle file.
+  // When asking whose sidecar it is.
+  const owner = forSidecar(F('movie.SRT'));
+
+  // Then it is the video type's.
+  assert.equal(owner?.type, 'video');
+});
+
+test('forSidecar: an item file is nobody\'s sidecar', () => {
+  // Given a video file itself.
+  // When asking whose sidecar it is.
+  const owner = forSidecar(F('movie.mkv'));
+
+  // Then nobody\'s: it is an item.
+  assert.equal(owner, null);
 });
