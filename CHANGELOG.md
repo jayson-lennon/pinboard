@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Can now import srt sidecars with bideo files.
+
 ## 2026-12-12 v0.10.1
 
 - Internal refactor to more reliable layering system.
