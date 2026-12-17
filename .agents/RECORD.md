@@ -331,10 +331,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) An audio item is a wavesurfer.js waveform over one hidden audio element, with a single region. BECAUSE: the user wants exactly one range per clip.
 - (items) An audio item's region is its start and end marks; a start alone is valid and an end is optional. BECAUSE: the range and the marks must be the same thing.
 - (items) A new audio item is 500 by 80. BECAUSE: a waveform is a strip, and a video-sized box leaves the board mostly empty.
-- (items) An audio item's play starts from wherever the playhead was left. BECAUSE: the presenter scrubs through a clip even with a mark set.
+- (items) An audio item's play starts from wherever the playhead is, and on load the playhead sits at the start mark. BECAUSE: the presenter scrubs through a clip even with a mark set, and a clip with a start mark should open on its marked frame.
 - (items) An audio item's play button toggles playback. BECAUSE: a play button with no pause path could not stop a clip.
 - (items) An audio item's jump-to-start button moves the playhead to the start mark and keeps the play state. BECAUSE: the button is how the playhead moves, not whether the item plays.
-- (items) An audio item's playhead always stops at the range's end mark, never rewinding. BECAUSE: the user wants playback to stop and the playhead to stay.
+- (items) An audio item's playhead stops when it reaches the range's end mark from before it, never rewinding; from at or past the mark a play runs on to the track's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead, and video and audio must read alike.
 - (items) An audio item's playhead always stops at the end of the audio track. BECAUSE: there is nothing beyond the track to play, so it is never looped or held open.
 - (items) An audio item's range body ignores the pointer, and only its two handles are grabbable. BECAUSE: the range sits above the waveform and swallowed drags that should scrub.
 - (items) Every interactive surface of an audio item is live only while it is interacted. BECAUSE: items are either interactable or not, with no exceptions.
@@ -350,10 +350,14 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A start-only range shows no length label. BECAUSE: an open-ended range has no length to show.
 - (items) A video item's seek strip is a tall band over its bottom edge, live only while interacted. BECAUSE: a player's timeline belongs on the frame, and chrome stays off a recorded frame.
 - (items) A video item's seek strip holds one range whose two handles are its start and end marks. BECAUSE: the range and the marks must be the same thing, as on audio.
-- (items) A video item's playhead always stops at the end mark, never rewinding. BECAUSE: the user wants playback to stop and the playhead to stay.
+- (items) A video item's playhead stops when it reaches the end mark from before it, never rewinding; from at or past the mark a play runs on to the file's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead, and the user wants the file's tail to stay playable.
 - (items) A video item's mini toolbar floats below the item with audio's controls, shown only while interacted. BECAUSE: video and audio are both players and must read alike.
 - (items) Every video mark change, by key, button, or handle drag, is one undo entry. BECAUSE: one gesture is one step of history.
 - (keys) A video item's `,` and `.` step one frame while it is interacted, with no on-screen buttons. BECAUSE: the user wants frame stepping as keys only.
+- (items) A video or audio item with a start mark loads with its playhead at the start mark, once per board load; a tab switch leaves the playhead where it was. BECAUSE: a clip with a marked frame should open on it, but re-seeking on every tab switch would move a playhead the presenter parked.
+- (items) A player's play is refused only when the playhead would run into the end mark; from at or past the mark it plays on to the file's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead.
+- (items) "At" the end mark includes the position the stop leaves, within 20 ms of the mark. BECAUSE: the stop pauses 20 ms early, so a stricter reading would refuse the play that follows a stop.
+- (items) Setting, dragging, clearing, or undoing a mark never moves the playhead. BECAUSE: the marks cage playback, not the playhead, and the jump button is how the playhead moves.
 - (items) A video item stores the frame rate the server measured with ffprobe at import. BECAUSE: `,` and `.` must step exactly one frame.
 - (items) A video item with no stored frame rate steps a thirtieth of a second. BECAUSE: a missing tool must never block an import.
 - (server) The server runs ffprobe and ffmpeg on an imported video, never failing the import when either cannot. BECAUSE: the frame rate and thumbnails are niceties, not preconditions for the item.

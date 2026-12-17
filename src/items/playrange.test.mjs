@@ -1,0 +1,143 @@
+// Unit tests for the players' shared end-stop predicate: the end mark is a crossing, never a
+// cage, so a play from at or past the mark is never stopped while a play from before it is.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { reachedEnd, STOP_WINDOW, rememberPlayhead, openPosition } from './playrange.js';
+
+const END = 4;
+
+test('a playhead that runs from before the mark to the mark is a crossing', () => {
+  // Given a play that began at 3.9, the playhead now at the mark
+  // When the watch is asked
+  const crossed = reachedEnd(3.9, 4, END);
+  // Then it stopped: the playhead reached the mark
+  assert.equal(crossed, true);
+});
+
+test('a playhead that runs from before the mark to inside the stop window is a crossing', () => {
+  // Given a play that began at 3.9, the playhead now 20ms short of the mark
+  // When the watch is asked
+  const crossed = reachedEnd(3.9, 3.985, END);
+  // Then it stopped: the window is where the stop lands
+  assert.equal(crossed, true);
+});
+
+test('a play that begins inside the stop window — where the stop left it — is not a crossing', () => {
+  // Given a stop that left the playhead at 3.985, a new play from there, the clock not moved
+  // When the watch is asked
+  const crossed = reachedEnd(3.985, 3.985, END);
+  // Then it did not stop: a play from the mark plays on
+  assert.equal(crossed, false);
+});
+
+test('a play that begins at the mark and runs past it is not a crossing', () => {
+  // Given a play that began exactly at the mark, the playhead now past it
+  // When the watch is asked
+  const crossed = reachedEnd(4, 4.4, END);
+  // Then it did not stop
+  assert.equal(crossed, false);
+});
+
+test('a play that begins past the mark, near the file end, is not a crossing', () => {
+  // Given a play that began at 4.2, the playhead now at 5.9
+  // When the watch is asked
+  const crossed = reachedEnd(4.2, 5.9, END);
+  // Then it did not stop
+  assert.equal(crossed, false);
+});
+
+test('a play from before the range, running through it, stops at the mark', () => {
+  // Given a play that began at 0, the playhead now just past the mark
+  // When the watch is asked
+  const crossed = reachedEnd(0, 4.01, END);
+  // Then it stopped: the end mark stops every playhead that reaches it from the left
+  assert.equal(crossed, true);
+});
+
+test('a scrub backwards over the mark while playing does not read as a crossing', () => {
+  // Given a play that began at 5, the playhead scrubbed back to 2
+  // When the watch is asked
+  const crossed = reachedEnd(5, 2, END);
+  // Then it did not stop: the playhead moved away from the mark, not onto it
+  assert.equal(crossed, false);
+});
+
+test('no end mark never stops anything', () => {
+  // Given a play with no end mark
+  // When the watch is asked
+  const crossed = reachedEnd(0, 4, null);
+  // Then it did not stop
+  assert.equal(crossed, false);
+});
+
+test('the stop window is twenty milliseconds', () => {
+  // Given the stop window
+  // When it is read
+  // Then it is 0.02 seconds
+  assert.equal(STOP_WINDOW, 0.02);
+});
+
+// ---------- the playhead a player re-opens at ----------
+
+test('with nothing remembered, a player opens at its start mark', () => {
+  // Given a fresh page and an item with a start mark at 2
+  rememberPlayhead('p1', null);
+  // When asked where it opens
+  const t = openPosition('p1', 'pins/a.mp4', 2);
+  // Then it opens at the start mark
+  assert.equal(t, 2);
+});
+
+test('with nothing remembered, an item with no start mark opens at 0', () => {
+  // Given a fresh page and an item with no start mark
+  rememberPlayhead('p2', null);
+  // When asked where it opens
+  const t = openPosition('p2', 'pins/a.mp4', 0);
+  // Then it opens at 0
+  assert.equal(t, 0);
+});
+
+test('a remembered position is restored for the same item and file', () => {
+  // Given the playhead was at 3.5 when the view went away
+  rememberPlayhead('p3', 'pins/a.mp4', 3.5);
+  // When asked where it re-opens
+  const t = openPosition('p3', 'pins/a.mp4', 2);
+  // Then it re-opens at 3.5, not at the start mark
+  assert.equal(t, 3.5);
+});
+
+test('a remembered position is NOT restored when the file under the item changed', () => {
+  // Given the playhead was at 3.5 in one file
+  rememberPlayhead('p4', 'pins/a.mp4', 3.5);
+  // When asked where it re-opens for a different file under the same item
+  const t = openPosition('p4', 'pins/b.mp4', 2);
+  // Then it opens at the start mark: the position belongs to the old media
+  assert.equal(t, 2);
+});
+
+test('a remembered position is per item: another item never inherits it', () => {
+  // Given the playhead was remembered for one item
+  rememberPlayhead('p5', 'pins/a.mp4', 3.5);
+  // When asked where ANOTHER item with the same file opens
+  const t = openPosition('p5x', 'pins/a.mp4', 2);
+  // Then it opens at its own start mark
+  assert.equal(t, 2);
+});
+
+test('forgetting a playhead makes the next open fall back to the start mark', () => {
+  // Given a remembered position
+  rememberPlayhead('p6', 'pins/a.mp4', 3.5);
+  // When it is forgotten
+  rememberPlayhead('p6', null);
+  // Then the next open is at the start mark
+  assert.equal(openPosition('p6', 'pins/a.mp4', 2), 2);
+});
+
+test('a position remembered at exactly zero is restored, not read as absent', () => {
+  // Given the playhead was parked at 0 — a position, not "nothing"
+  rememberPlayhead('p7', 'pins/a.mp4', 0);
+  // When asked where it re-opens
+  const t = openPosition('p7', 'pins/a.mp4', 2);
+  // Then it re-opens at 0
+  assert.equal(t, 0);
+});

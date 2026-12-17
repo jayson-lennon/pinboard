@@ -2,8 +2,9 @@
 // IS the item's start/end marks (drag its handles to set them). Play starts from the
 // playhead wherever a scrub or a stop left it. The jump button only moves the playhead to
 // the start mark and never changes whether the item is playing. The playhead always stops
-// at the end of an audio track, and always stops when it reaches the range's end mark; it
-// is never rewound by either.
+// at the end of an audio track, and stops when it REACHES the range's end mark from before
+// it — from at or past the mark a play runs on to the track's end (the end mark is where
+// playback stops, never a cage: see playrange.js). It is never rewound by either.
 //
 // Every interactive surface — seek, scrub, the region's handles, the toolbar, the mark keys —
 // is live only while the item is interacted; otherwise the waveform is a still picture.
@@ -15,6 +16,7 @@ import { pinsUrl, placeholder, withCaptureFields, CAPTURE_CONTROLS } from '../co
 import { mountAudioToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
+import { reachedEnd, STOP_WINDOW, rememberPlayhead, openPosition } from '../playrange.js';
 
 export const type = 'audio';
 export const extensions = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'weba'];
@@ -168,7 +170,16 @@ export async function mount(item, ctx = {}) {
   // The end-stop watch: armed by every play and kept across a jump while playing. Cleared
   // the moment playback stops for any reason.
   let stopArmed = false;
+  // `stopFrom` is where the playhead was when play began or at the last check: the stop is a
+  // CROSSING of the mark from there (see playrange.js), never a position test, so a play
+  // from at or past the mark — where a stop, a scrub, or the file's end left the playhead —
+  // runs on to the clip's end.
+  let stopFrom = 0;
   let stopTimer = null;
+  // True from a seek being issued until its `seeked` event has been HANDLED: the watch reads
+  // nothing between the two, so a landed position is never judged against a pre-seek
+  // `stopFrom`. As on video.
+  let seekInFlight = false;
   let colors = themeColors();
   // The range's fill and its handles are painted by board.css through these variables (see
   // the theme handler).
@@ -334,17 +345,16 @@ export async function mount(item, ctx = {}) {
     mode = 'playing';
     const p = (ws && ready ? ws.play() : audio.play());
     p?.catch(() => { /* autoplay blocked: stays paused */ });
-    // Play starts from the playhead, and the end mark still stops it: the watch is armed
-    // for every play, and a jump while playing keeps it.
-    armStop();
+    // Play starts from the playhead: the watch is armed for a play that starts before the end
+    // mark, and for nothing from at or past it.
+    armStop(audio.currentTime);
     tb.sync();
   }
   // Jump the playhead to the start mark. It is a SEEK and nothing else: it never starts or
-  // stops playback. While playing, the end-stop stays armed — a jump is a scrub by another
-  // name. While paused, the playhead simply lands on the mark.
+  // stops playback. While playing, the end-stop follows the seek's landing (see the `seeked`
+  // listener): a jump is a scrub by another name. While paused, the playhead simply lands.
   function jumpToStart() {
     seekTo(item.start ?? 0);
-    if (!audio.paused) armStop();
     tb.sync();
   }
   function pause() {
@@ -352,9 +362,10 @@ export async function mount(item, ctx = {}) {
     mode = 'idle';
     tb.sync();
   }
-  // Stop at the end mark while the watch is armed, without rewinding. Armed by every play
-  // and kept across a jump while playing; cleared by pause and by the clip's end.
-  // timeupdate fires at ~4 Hz, so poll while it matters.
+  // Stop at the end mark while the watch is armed, without rewinding: a CROSSING of the mark
+  // from before it, never a position test. Armed by every play and re-armed by a seek that
+  // lands while playing; cleared by pause and by the clip's end. timeupdate fires at ~4 Hz,
+  // so poll while it matters.
   function checkEnd() {
     if (!stopArmed || item.end == null) return;
     // A play that has not started yet (the element is still resolving its play() promise)
@@ -362,24 +373,33 @@ export async function mount(item, ctx = {}) {
     // which clears this watch, and then playback proceeds anyway. Wait for the element to
     // report playing before the end mark is consulted. A seek in flight is the same wait:
     // currentTime is stale until it lands, so a check mid-seek reads the wrong position.
-    if (audio.paused || audio.seeking) return;
+    if (audio.paused || audio.seeking || seekInFlight) return;
     const t = audio.currentTime;
-    if (t >= item.end - 0.02) {
+    if (reachedEnd(stopFrom, t, item.end)) {
       if (ws && ready) ws.pause(); else audio.pause();
       mode = 'idle';
       tb.sync();
+      return;
     }
+    // The crossing is measured from the last place the playhead was seen moving.
+    stopFrom = t;
   }
   function tick() {
     checkEnd();
     if (stopArmed && item.end != null) stopTimer = requestAnimationFrame(tick);
     else stopTimer = null;
   }
-  function armStop() {
+  // Arm the watch for a play that starts at `from` seconds. A play from at or past the end
+  // mark is not a play that can reach it, so it is never armed: the clip plays out.
+  function armStop(from) {
     if (stopTimer) cancelAnimationFrame(stopTimer);
     stopTimer = null;
+    stopArmed = false;
+    if (item.end == null) return;
+    if (from >= item.end - STOP_WINDOW) return;
+    stopFrom = from;
     stopArmed = true;
-    if (item.end != null) stopTimer = requestAnimationFrame(tick);
+    stopTimer = requestAnimationFrame(tick);
   }
 
   // ---------- interaction is live only while interacted ----------
@@ -427,7 +447,23 @@ export async function mount(item, ctx = {}) {
   audio.addEventListener('play', () => { if (mode === 'idle') mode = 'playing'; tb.sync(); });
   audio.addEventListener('pause', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
   audio.addEventListener('ended', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
-  audio.addEventListener('loadedmetadata', drawBar);
+  // Where this player opens: where the page last left its playhead (a tab switch back),
+  // else its start mark — a clip with a marked frame opens on it. A seek is not a model
+  // change: no history entry, no emit, no save.
+  audio.addEventListener('loadedmetadata', () => {
+    drawBar();
+    const open = openPosition(item.id, item.src, item.start);
+    if (audio.currentTime !== open) { try { audio.currentTime = open; } catch { /* ignore */ } }
+  });
+  // A seek that lands while PLAYING is a play from where it lands: the watch is re-armed for
+  // the landed position, so a jump or a scrub back before the end mark stops there, and one
+  // to at or past the mark plays on. (A seek while paused arms nothing: the next play() arms
+  // from its own position.)
+  audio.addEventListener('seeking', () => { seekInFlight = true; });
+  audio.addEventListener('seeked', () => {
+    seekInFlight = false;
+    if (!audio.paused) armStop(audio.currentTime);
+  });
 
   // ---------- wavesurfer ----------
   try {
@@ -513,6 +549,9 @@ export async function mount(item, ctx = {}) {
     refresh() { applyMarks(); applyVolume(); },
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
+      // Where the playhead was, for the view that replaces this one (a tab switch back).
+      // Remembered before the element is emptied, which is when its position is lost.
+      if (Number.isFinite(audio.duration) && audio.duration > 0) rememberPlayhead(item.id, item.src, audio.currentTime);
       if (stopTimer) cancelAnimationFrame(stopTimer);
       // An owed wheel write is dropped, not flushed: the view is going away, and a write
       // from a destroyed view would emit into a board that has moved on.
