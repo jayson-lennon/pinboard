@@ -1,20 +1,24 @@
-// The video item's mini toolbar: play/pause, the time, mark start, mark end, clear range,
-// jump-to-start, captions, and volume. It floats BELOW the video item while that item is interacted (the
-// board mounts it in #floating, the chrome band above strokes, and places it in screen coordinates so
-// it stays upright), never in the shared toolbar.
+// The video item's mini toolbar: play/pause, the time, Back, Forward, open a range at the
+// playhead, close the newest open range, remove the range at the playhead, captions, and
+// volume. It floats BELOW the video item while that item is interacted (the board mounts it in
+// #floating, the chrome band above strokes, and places it in screen coordinates so it stays
+// upright), never in the shared toolbar.
 //
 // Built ONCE per mount and reused: the board rebuilds its overlay on every drag frame, and
 // re-appending the same element keeps a focused control's focus.
 //
-// The api is the view's own surface: { get(): item, video, play(), pause(), toggle(), mark(which),
-// clearMarks(), jumpToStart(), subsAvailable(), subsOn(), toggleSubs(), toggleMute(),
-// previewVolume(f), commitVolume(f) }. `mark`/`clearMarks` are the very functions the mark keys
-// call, so a button press and a key press share one history path. The volume callbacks are the
-// view's too: `toggleMute` flips the flag, `previewVolume` makes the ELEMENT follow a drag, and
-// `commitVolume` writes the model once on release. This module never touches the model.
+// The api is the view's own surface: { get(): item, video, play(), pause(), toggle(),
+// openRange(), closeNewest(), clearRanges(), removeAt(), back(), forward(), subsAvailable(),
+// subsOn(), toggleSubs(), toggleMute(), previewVolume(f), commitVolume(f) }. The range
+// functions are the very ones the range keys call, so a button press and a key press share one
+// history path. The volume callbacks are the view's too: `toggleMute` flips the flag,
+// `previewVolume` makes the ELEMENT follow a drag, and `commitVolume` writes the model once on
+// release. This module never touches the model.
 //
-// There are deliberately no frame-step buttons: `,` and `.` step one frame, and that is the
-// only way. Pure at import: nothing here touches the DOM until mountVideoToolbar() is called.
+// Back and Forward are never disabled: 0 and the file's end are real destinations when no
+// range start lies that way. There are deliberately no frame-step buttons: `,` and `.` step one
+// frame, and that is the only way. Pure at import: nothing here touches the DOM until
+// mountVideoToolbar() is called.
 import { fmt } from './format.js';
 import { mountVolumeGroup } from '../volume.js';
 
@@ -49,10 +53,11 @@ export function mountVideoToolbar(api) {
   const time = document.createElement('span');
   time.className = 'video-tb-time';
   time.setAttribute('aria-live', 'off');
-  const mStart = btn('\u27E8[', 'video-tb-btn', 'Mark start at the playhead', () => api.mark('start'));
-  const mEnd = btn(']\u27E9', 'video-tb-btn', 'Mark end at the playhead', () => api.mark('end'));
-  const clear = btn('\u2715', 'video-tb-btn video-tb-clear', 'Clear the range', () => api.clearMarks());
-  const jump = btn('\u27F3', 'video-tb-btn video-tb-jump', 'Jump to the start mark', () => api.jumpToStart());
+  const mStart = btn('\u27E8[', 'video-tb-btn video-tb-open', 'Open a range at the playhead (Home)', () => api.openRange());
+  const mEnd = btn(']\u27E9', 'video-tb-btn video-tb-close', 'Close the newest open range at the playhead (End)', () => api.closeNewest());
+  const clear = btn('\u2715', 'video-tb-btn video-tb-clear', 'Remove the range at the playhead (Shift+End)', () => api.removeAt());
+  const back = btn('\u23EE', 'video-tb-btn video-tb-back', 'Back to the previous range start', () => api.back());
+  const fwd = btn('\u23ED', 'video-tb-btn video-tb-forward', 'Forward to the next range start', () => api.forward());
   // Captions. The button EXISTS only while the video has a sidecar (subsAvailable), so a
   // video with no subtitles never shows a control that could do nothing; it is `.active`
   // while the captions are on. The label is the CC badge every player uses.
@@ -66,7 +71,7 @@ export function mountVideoToolbar(api) {
     preview: (f) => api.previewVolume(f),
     commit: (f) => api.commitVolume(f),
   });
-  group.append(play, time, mStart, mEnd, clear, jump, cc, vol.el);
+  group.append(play, time, back, fwd, mStart, mEnd, clear, cc, vol.el);
   el.appendChild(group);
 
   function sync() {
@@ -78,8 +83,10 @@ export function mountVideoToolbar(api) {
     play.setAttribute('aria-label', play.title);
     play.classList.toggle('active', playing);
     time.textContent = v ? `${fmt(v.currentTime)} / ${fmt(v.duration)}` : '0:00.0 / 0:00.0';
-    const none = !it || ((it.start ?? 0) === 0 && it.end == null);
-    clear.classList.toggle('disabled', none);
+    // The close and remove buttons are disabled only when there is nothing for them to act on:
+    // no open range to close, no range at all to remove. The open button never is.
+    mEnd.classList.toggle('disabled', !it || !it.ranges?.some((r) => r.end == null));
+    clear.classList.toggle('disabled', !it || !it.ranges?.length);
     const available = !!it && !!api.subsAvailable?.();
     cc.hidden = !available;
     const on = available && !!api.subsOn?.();

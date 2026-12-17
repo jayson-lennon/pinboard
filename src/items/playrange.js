@@ -48,8 +48,12 @@ export function recallPlayhead(id, src) {
 }
 
 // The position a player opens at: where it was left, if this page remembers one for the
-// item and its file; otherwise the start mark (0 for an item with none). A number either way.
-export function openPosition(id, src, start) {
+// item and its file; otherwise the FIRST range's start (0 for an item with none). A number
+// either way. `ranges` is the item's ranges array (see ranges.js); a bare number is still
+// accepted, so a caller holding only a start keeps working.
+export function openPosition(id, src, ranges) {
   const t = recallPlayhead(id, src);
-  return t == null ? (start ?? 0) : t;
+  if (t != null) return t;
+  const first = Array.isArray(ranges) ? ranges[0]?.start : ranges;
+  return Number.isFinite(first) ? first : 0;
 }

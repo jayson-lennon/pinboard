@@ -1,7 +1,7 @@
 // Audio items: a dropped clip renders a waveform; the toolbar is chrome that appears only on
-// interact and sits BELOW the item; the range is the marks and every path into it is one undo
-// entry; play starts from the playhead, and the end mark stops it without rewinding.
-// Every test drops its own clip.
+// interact and sits BELOW the item; every range is a region and every path into one is an
+// undo entry; Back and Forward walk the range starts; play starts from the playhead, and the
+// first end mark it reaches stops it without rewinding. Every test drops its own clip.
 import { test, expect, dropFiles, interactItem, selectItem, holdAltOver, releaseAlt, firefoxBroken, waitForSavedBoard } from './fixture.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -12,7 +12,7 @@ const CLIP = { name: 'beep.wav', mimeType: 'audio/wav', buffer: readFileSync(new
 
 const model = (page) => page.evaluate(() => {
   const it = document.getElementById('app').__pinboard.store.tab.items.find((i) => i.type === 'audio');
-  return it ? { start: it.start, end: it.end, id: it.id, w: it.w, h: it.h } : null;
+  return it ? { ranges: it.ranges, id: it.id, w: it.w, h: it.h } : null;
 });
 const audioEl = (page) => page.evaluate(() => { const a = document.querySelector('audio.item-audio-media'); return a ? { t: a.currentTime, paused: a.paused, ready: a.readyState, duration: a.duration } : null; });
 const toolbar = (page) => page.locator('#floating .audio-toolbar');
@@ -50,6 +50,31 @@ async function scrubTo(page, frac) {
 }
 // Wait until the element reports paused (a stop or an end), whatever it was doing before.
 const waitPaused = (page) => page.waitForFunction(() => document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+// Seek the element to a fraction of the clip without a click, and wait for it to land. Pressing
+// Home puts a range's start handle exactly under the cursor, and a click there grabs the handle
+// instead of scrubbing — so the END of a range is reached by a seek, never by a click.
+async function seekTo(page, frac) {
+  await page.evaluate((f) => { const a = document.querySelector('audio.item-audio-media'); a.currentTime = f * a.duration; }, frac);
+  await page.waitForFunction((f) => { const a = document.querySelector('audio.item-audio-media'); return Math.abs(a.currentTime / a.duration - f) < 0.05; }, frac, { timeout: 4000 });
+}
+// Open a range by a click at one fraction and Home, then close it by a seek to another and End.
+async function setRange(page, fromFrac, toFrac) {
+  await scrubTo(page, fromFrac);
+  await page.keyboard.press('Home');
+  await seekTo(page, toFrac);
+  await page.keyboard.press('End');
+}
+// The regions as they are drawn, in order: each one's body colour and left-handle border
+// colour, read through wavesurfer's shadow root (Playwright's CSS pierces it).
+const regionsDrawn = (page) => page.evaluate(() => {
+  const host = document.querySelector('.item-audio-wrap [part="wave"]');
+  return [...host.shadowRoot.querySelectorAll('[part~="region"]')].map((el) => ({
+    body: el.style.backgroundColor,
+    handle: el.querySelector('[part~="region-handle-left"]')?.style.borderLeftColor ?? null,
+  }));
+});
+// Wait until exactly n regions are drawn.
+const waitRegions = (page, n) => page.waitForFunction((n) => document.querySelector('.item-audio-wrap [part="wave"]')?.shadowRoot.querySelectorAll('[part~="region"]').length === n, n, { timeout: 8000 });
 
 test('a dropped audio file becomes an audio item with a waveform and metadata loaded', async ({ page, pinboard }, testInfo) => {
   await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
@@ -61,7 +86,7 @@ test('a dropped audio file becomes an audio item with a waveform and metadata lo
   expect(a.ready).toBeGreaterThanOrEqual(1);
   expect(a.paused).toBe(true);
   expect(a.duration).toBeCloseTo(2, 1);
-  expect(await model(page)).toMatchObject({ start: 0, end: null, w: 500, h: 80 });
+  expect(await model(page)).toMatchObject({ ranges: [], w: 500, h: 80 });
   // And wavesurfer painted its waveform (two stacked canvases in its shadow root: the wave and
   // the progress layer). The paint lands after the peaks decode — a later event than the
   // element's metadata under load — so wait on the canvases, never on a clock.
@@ -78,7 +103,7 @@ test('the audio item persists to board.json as type audio with its src under pin
   // Then board.json holds an audio item referencing pins/
   const it = pinboard.savedBoard().tabs[0].items.find((i) => i.type === 'audio');
   expect(it.src).toMatch(/^pins\/.*\.wav$/);
-  expect(it).toMatchObject({ start: 0, end: null });
+  expect(it.ranges).toBeUndefined();
 });
 
 // The audio item's import size is the 500x80 strip, and the corner-grip double-click is the
@@ -275,73 +300,82 @@ test('Home on a merely selected audio item does nothing', async ({ page, pinboar
   await selectItem(page, id);
   // When Home is pressed
   await page.keyboard.press('Home');
-  // Then the start mark is untouched
-  expect((await model(page)).start).toBe(0);
+  // Then no range was opened
+  expect((await model(page)).ranges).toEqual([]);
 });
 
-test('Home on an interacted audio item sets the start mark from the playhead', async ({ page, pinboard }) => {
+test('Home on an interacted audio item opens a range at the playhead', async ({ page, pinboard }) => {
   // Given an interacted audio item scrubbed to 1s
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.5);
   // When Home is pressed
   await page.keyboard.press('Home');
-  // Then the start mark is at the playhead
+  // Then one range is open, starting at the playhead
   const m = await model(page);
-  expect(m.start).toBeGreaterThan(0.85);
-  expect(m.start).toBeLessThan(1.15);
-  expect(m.end).toBeNull();
+  expect(m.ranges.length).toBe(1);
+  expect(m.ranges[0].start).toBeGreaterThan(0.85);
+  expect(m.ranges[0].start).toBeLessThan(1.15);
+  expect(m.ranges[0].end).toBeNull();
 });
 
-test('End on an interacted audio item sets the end mark from the playhead', async ({ page, pinboard }) => {
-  // Given an interacted audio item scrubbed to 1.5s
+test('End on an interacted audio item closes the newest open range at the playhead', async ({ page, pinboard }) => {
+  // Given an interacted audio item with an open range at 0.5s, the playhead seeked to 1.5s
+  await dropInteractedClip(page, pinboard);
+  await scrubTo(page, 0.25);
+  await page.keyboard.press('Home');
+  await seekTo(page, 0.75);
+  // When End is pressed
+  await page.keyboard.press('End');
+  // Then the range is closed at the playhead
+  const m = await model(page);
+  expect(m.ranges[0].end).toBeGreaterThan(1.35);
+  expect(m.ranges[0].end).toBeLessThan(1.65);
+});
+
+test('End with no open range changes nothing', async ({ page, pinboard }) => {
+  // Given an interacted audio item with no ranges, scrubbed to 1.5s
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.75);
   // When End is pressed
   await page.keyboard.press('End');
-  // Then the end mark is at the playhead and the start is still 0
-  const m = await model(page);
-  expect(m.end).toBeGreaterThan(1.35);
-  expect(m.end).toBeLessThan(1.65);
-  expect(m.start).toBe(0);
+  // Then there is still no range
+  expect((await model(page)).ranges).toEqual([]);
 });
 
-test('Shift+Home on an interacted audio item clears both marks', async ({ page, pinboard }) => {
-  // Given an interacted audio item with marks 0.5..1.5
+test('Shift+Home on an interacted audio item removes every range', async ({ page, pinboard }) => {
+  // Given an interacted audio item with a range 0.5..1.5
   await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.75);
-  await page.keyboard.press('End');
+  await setRange(page, 0.25, 0.75);
+  await waitRegions(page, 1);
   // When Shift+Home is pressed
   await page.keyboard.press('Shift+Home');
-  // Then both marks are cleared
-  expect(await model(page)).toMatchObject({ start: 0, end: null });
+  // Then there are none, on the model and on the waveform
+  expect((await model(page)).ranges).toEqual([]);
+  await waitRegions(page, 0);
 });
 
-test('the mark-start button sets the start mark and one undo restores it', async ({ page, pinboard }) => {
+test('the open button opens a range and one undo removes it', async ({ page, pinboard }) => {
   // Given an interacted audio item scrubbed to 1s
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.5);
-  // When the mark-start button is clicked
-  await toolbar(page).locator('.audio-tb-btn[title="Mark start at the playhead"]').click();
-  // Then the start mark is at the playhead
-  expect((await model(page)).start).toBeGreaterThan(0.85);
-  // And one undo puts it back to 0. Board undo is unreachable while an item is interacted
+  // When the open button is clicked
+  await toolbar(page).locator('.audio-tb-open').click();
+  // Then one range is open at the playhead
+  expect((await model(page)).ranges.length).toBe(1);
+  expect((await model(page)).ranges[0].start).toBeGreaterThan(0.85);
+  // And one undo removes it. Board undo is unreachable while an item is interacted
   // (the item owns the keyboard), so leave interact first — Escape, which also clears the
   // selection; undo is an always binding and needs no selection.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
-  expect((await model(page)).start).toBe(0);
+  expect((await model(page)).ranges).toEqual([]);
 });
 
 test('play starts from a scrubbed position even with a range set', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range 0.5s..1.0s and the playhead scrubbed to 0.2s —
   // BEFORE the range, so play is not already at or past the end mark
   await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.5);
-  await page.keyboard.press('End');
+  await setRange(page, 0.25, 0.5);
   await scrubTo(page, 0.1);
   // When play is pressed
   await toolbar(page).locator('.audio-tb-btn[title="Play"]').click();
@@ -366,32 +400,29 @@ test('the play button toggles: a second press pauses', async ({ page, pinboard }
   await expect(toolbar(page).locator('.audio-tb-play')).toHaveAttribute('title', 'Play');
 });
 
-test('jump-to-start while paused moves the playhead to the start mark and stays paused', async ({ page, pinboard }) => {
-  // Given an interacted, paused audio item with a start mark at 1s and the playhead at 1.8
+test('Back while paused moves the playhead to the previous range start and stays paused', async ({ page, pinboard }) => {
+  // Given an interacted, paused audio item with a range starting at 1s and the playhead at 1.8
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.5);
   await page.keyboard.press('Home');
   await scrubTo(page, 0.9);
-  // When the jump button is pressed
-  await toolbar(page).locator('.audio-tb-btn[title="Jump to the start mark"]').click();
-  // Then the playhead is on the start mark and nothing is playing — a jump is a seek only
+  // When the Back button is pressed
+  await toolbar(page).locator('.audio-tb-back').click();
+  // Then the playhead is on the range start and nothing is playing — Back is a seek only
   await expect.poll(async () => (await audioEl(page)).t, { timeout: 4000 }).toBeCloseTo(1.0, 1);
   const a = await audioEl(page);
   expect(a.paused).toBe(true);
 });
 
-// The end mark stops EVERY play, not only one that followed a jump: pressing play from
+// The end mark stops EVERY play, not only one that followed a Back: pressing play from
 // inside the range runs to the end mark and stops there.
 test('play from inside a range stops at the end mark', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range 0.5s..1.0s (25%..50% of the 2s clip), playhead
   // scrubbed to 0.6s — inside the range
   await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.5);
-  await page.keyboard.press('End');
+  await setRange(page, 0.25, 0.5);
   await scrubTo(page, 0.3);
-  // When play is pressed — a plain play, no jump
+  // When play is pressed — a plain play, no Back
   await toolbar(page).locator('.audio-tb-play').click();
   await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
   // Then it plays from where the playhead was, and stops AT the end mark — not before it,
@@ -403,20 +434,17 @@ test('play from inside a range stops at the end mark', async ({ page, pinboard }
   expect(a.t).toBeLessThan(1.1);
 });
 
-test('jump-to-start while playing keeps playing and still stops at the end mark', async ({ page, pinboard }) => {
+test('Back while playing keeps playing and still stops at the end mark', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range 0.5s..1.0s, playing from inside the range
   // (0.6s: the end mark stops every play, so a play from past it would stop at once)
   await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.5);
-  await page.keyboard.press('End');
+  await setRange(page, 0.25, 0.5);
   await scrubTo(page, 0.3);
   await toolbar(page).locator('.audio-tb-play').click();
   await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
-  // When the jump button is pressed
-  await toolbar(page).locator('.audio-tb-btn[title="Jump to the start mark"]').click();
-  // Then it is still playing, from the start mark — the jump did not change the play state
+  // When the Back button is pressed
+  await toolbar(page).locator('.audio-tb-back').click();
+  // Then it is still playing, from the range start — Back did not change the play state
   await expect.poll(async () => (await audioEl(page)).t, { timeout: 4000 }).toBeGreaterThanOrEqual(0.45);
   const mid = await audioEl(page);
   expect(mid.paused).toBe(false);
@@ -426,7 +454,7 @@ test('jump-to-start while playing keeps playing and still stops at the end mark'
   // a seek that lands INSIDE it is a play from the mark, which plays on.)
   await page.evaluate(() => { document.querySelector('audio.item-audio-media').currentTime = 0.95; });
   await waitPaused(page);
-  // And it stopped AT the end mark — not rewound — the jump kept the end-stop armed
+  // And it stopped AT the end mark — not rewound — Back kept the end-stop armed
   const a = await audioEl(page);
   expect(a.paused).toBe(true);
   expect(a.t).toBeGreaterThanOrEqual(0.9);
@@ -439,10 +467,7 @@ test('a play from past the end mark plays on to the clip end', async ({ page, pi
   await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
   // Given an interacted audio item with a range 0.5s..1.0s, the playhead parked at 1.5, past the mark
   await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.5);
-  await page.keyboard.press('End');
+  await setRange(page, 0.25, 0.5);
   await scrubTo(page, 0.75);
   // When the play button is pressed
   await toolbar(page).locator('.audio-tb-play').click();
@@ -452,28 +477,30 @@ test('a play from past the end mark plays on to the clip end', async ({ page, pi
   expect((await audioEl(page)).paused).toBe(true);
 });
 
-test('a clip with a start mark opens at the start mark', async ({ page, pinboard }, testInfo) => {
+test('a clip with a range opens at the first range\'s start', async ({ page, pinboard }, testInfo) => {
   await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
-  // Given a board holding an audio item with marks 0.5..1
+  // Given a board holding an audio item with one range 0.5..1
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  pinboard.seedBoard([{ name: 'T', items: [{ id: 'a1', type: 'audio', src: `pins/${CLIP.name}`, x: 200, y: 150, w: 500, h: 80, rotation: 0, start: 0.5, end: 1 }] }]);
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'a1', type: 'audio', src: `pins/${CLIP.name}`, x: 200, y: 150, w: 500, h: 80, rotation: 0, ranges: [{ start: 0.5, end: 1 }] }] }]);
   mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
   writeFileSync(join(pinboard.root, 'pins', CLIP.name), CLIP.buffer);
   // When the page loads
   await pinboard.openPage();
   await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return a && a.readyState >= 1; }, null, { timeout: 8000 });
-  // Then the playhead is at the start mark, paused
+  // Then the playhead is at the range start, paused, and the range is drawn as one region
   await page.waitForFunction(() => Math.abs(document.querySelector('audio.item-audio-media').currentTime - 0.5) < 0.05, null, { timeout: 4000 });
+  await waitRegions(page, 1);
   const a = await audioEl(page);
   expect(a.paused).toBe(true);
 });
 
-test('a region-handle drag rewrites the marks and one undo restores them', async ({ page, pinboard }) => {
-  // Given an interacted audio item with a start mark at 0.5
+test('a region-handle drag rewrites the range and one undo restores it', async ({ page, pinboard }) => {
+  // Given an interacted audio item with an open range at 0.5
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.25);
   await page.keyboard.press('Home');
+  await waitRegions(page, 1);
   const before = await model(page);
   const t0 = (await audioEl(page)).t;
   // When the region's start handle is dragged right by a quarter of the waveform
@@ -485,15 +512,16 @@ test('a region-handle drag rewrites the marks and one undo restores them', async
   await page.mouse.down();
   await page.mouse.move(wrap.x + wrap.width * 0.6, handle.y + handle.height / 2, { steps: 6 });
   await page.mouse.up();
-  // Then the start mark moved to near 60% of the clip, and the playhead stayed where it was:
+  // Then the range start moved to near 60% of the clip, and the playhead stayed where it was:
   // a handle is the one place a drag resizes rather than scrubs
   const after = await model(page);
-  expect(after.start).toBeGreaterThan(before.start + 0.5);
+  expect(after.ranges[0].start).toBeGreaterThan(before.ranges[0].start + 0.5);
+  expect(after.ranges[0].end).toBeNull();
   expect((await audioEl(page)).t).toBeCloseTo(t0, 2);
   // And one undo puts it back (after leaving interact — the item owns the keyboard while interacted)
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
-  expect((await model(page)).start).toBeCloseTo(before.start, 2);
+  expect((await model(page)).ranges[0].start).toBeCloseTo(before.ranges[0].start, 2);
 });
 
 // The range's body is transparent to the pointer: only its handles are grabbable. A drag that
@@ -502,10 +530,8 @@ test('a region-handle drag rewrites the marks and one undo restores them', async
 test('a drag starting inside the range moves the playhead and leaves the marks alone', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range from 25% to 75% of the clip
   await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.75);
-  await page.keyboard.press('End');
+  await setRange(page, 0.25, 0.75);
+  await waitRegions(page, 1);
   const before = await model(page);
   // When the pointer presses inside the range at 40% and drags to 60%
   const wrap = await page.locator('.item-audio-wrap').boundingBox();
@@ -517,10 +543,8 @@ test('a drag starting inside the range moves the playhead and leaves the marks a
   // Then the playhead followed the drag to about 60% — wavesurfer applies a paused drag's
   // seek after a 200ms debounce, so wait on the position, never on a clock
   await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); const f = a.currentTime / a.duration; return f > 0.5 && f < 0.7; }, null, { timeout: 5000 });
-  // And the marks did not move: the drag was a scrub, not a resize
-  const after = await model(page);
-  expect(after.start).toBeCloseTo(before.start, 2);
-  expect(after.end).toBeCloseTo(before.end, 2);
+  // And the range did not move: the drag was a scrub, not a resize
+  expect((await model(page)).ranges).toEqual(before.ranges);
 });
 
 // ---------- the range's length label ----------
@@ -528,22 +552,19 @@ test('a drag starting inside the range moves the playhead and leaves the marks a
 // toolbar's own time format. The label lives in wavesurfer's shadow root; Playwright's CSS
 // pierces it, and `part` carries two tokens, so match the token.
 const rangeLabel = (page) => page.locator('.item-audio-wrap [part="wave"] [part~="region-content"]').first();
-// Set a closed range by scrubbing to two fractions and pressing the mark keys, then wait
-// for the range to be painted (it lands after the waveform decodes, under load).
-async function setRange(page, fromFrac, toFrac) {
-  await scrubTo(page, fromFrac);
-  await page.keyboard.press('Home');
-  await scrubTo(page, toFrac);
-  await page.keyboard.press('End');
-  await expect(page.locator('.item-audio-wrap [part~="region"]').first()).toHaveCount(1);
+// The shared setRange opens and closes the range; this also waits for it to be painted,
+// which lands after the waveform decodes, under load.
+async function setRangeAndWait(page, fromFrac, toFrac) {
+  await setRange(page, fromFrac, toFrac);
+  await waitRegions(page, 1);
 }
 const fmt = (t) => { const s = Math.max(0, t); const m = Math.floor(s / 60); const sec = s % 60; return `${m}:${sec.toFixed(1).padStart(4, '0')}`; };
 
 test('the range shows its length as a dark label at its bottom-right', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range from 25% to 75% of the clip
   await dropInteractedClip(page, pinboard);
-  await setRange(page, 0.25, 0.75);
-  const { start, end } = await model(page);
+  await setRangeAndWait(page, 0.25, 0.75);
+  const { start, end } = (await model(page)).ranges[0];
   // When the label and its range are measured on screen
   await expect(rangeLabel(page)).toHaveCount(1);
   const lbl = await rangeLabel(page).evaluate((el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height, bg: cs.backgroundColor, display: cs.display }; });
@@ -563,7 +584,7 @@ test('the range shows its length as a dark label at its bottom-right', async ({ 
 test('a handle drag updates the range label live, before the drag ends', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range from 25% to 75%, and its label's text
   await dropInteractedClip(page, pinboard);
-  await setRange(page, 0.25, 0.75);
+  await setRangeAndWait(page, 0.25, 0.75);
   const before = await rangeLabel(page).textContent();
   // When the end handle is dragged left to the middle of the waveform — and NOT yet released
   const wrap = await page.locator('.item-audio-wrap').boundingBox();
@@ -576,14 +597,14 @@ test('a handle drag updates the range label live, before the drag ends', async (
   await expect(rangeLabel(page)).not.toHaveText(before);
   await page.mouse.up();
   // And after release the label reads exactly the model's end minus start
-  const { start, end } = await model(page);
+  const { start, end } = (await model(page)).ranges[0];
   await expect(rangeLabel(page)).toHaveText(fmt(end - start));
 });
 
 test('a range too narrow for its label hides the label', async ({ page, pinboard }) => {
   // Given an interacted audio item with a range 120ms wide: 30px of the 500px waveform, narrower than the pill
   const id = await dropInteractedClip(page, pinboard);
-  await page.evaluate((i) => document.getElementById('app').__pinboard.board.views.get(i).setMarks(1, 1.12, 'test range'), id);
+  await page.evaluate((i) => document.getElementById('app').__pinboard.board.views.get(i).setRanges([{ start: 1, end: 1.12 }], 'test range'), id);
   await expect(page.locator('.item-audio-wrap [part~="region"]').first()).toHaveCount(1);
   // When the label's display is read after layout (poll: the view fits the label a frame or two
   // after the range is attached)
@@ -594,12 +615,12 @@ test('a range too narrow for its label hides the label', async ({ page, pinboard
   expect(display).toBe('none');
 });
 
-test('a start-only range shows no length label', async ({ page, pinboard }) => {
-  // Given an interacted audio item with only a start mark
+test('an open range shows no length label', async ({ page, pinboard }) => {
+  // Given an interacted audio item with one open range
   await dropInteractedClip(page, pinboard);
   await scrubTo(page, 0.5);
   await page.keyboard.press('Home');
-  await expect(page.locator('.item-audio-wrap [part~="region"]').first()).toHaveCount(1);
+  await waitRegions(page, 1);
   // When the shadow root is searched for a label element
   const n = await rangeLabel(page).count();
   // Then there is none: an open-ended range has no length to show
@@ -662,6 +683,271 @@ test('the waveform takes its colours from the theme and follows a theme change',
   // read live through the wrap's variables, never re-applied by the view
   await expect.poll(regionBg, { timeout: 4000 }).not.toBe(before);
   await expect.poll(handleColor, { timeout: 4000 }).not.toBe(handleBefore);
+});
+
+// ---------- several ranges: Back and Forward walk the starts, each range its own colour ----------
+
+// An interacted clip with three CLOSED ranges starting at 0.4, 1.0 and 1.6 (each 0.2s long),
+// seeded through the view so the playhead is free to be parked anywhere. The regions are
+// redrawn on the write; wait for them so a test never reads the waveform mid-redraw.
+async function dropInteractedWithThree(page, pinboard) {
+  const id = await dropInteractedClip(page, pinboard);
+  await page.evaluate((id) => {
+    document.getElementById('app').__pinboard.board.views.get(id).setRanges([{ start: 0.4, end: 0.6 }, { start: 1.0, end: 1.2 }, { start: 1.6, end: 1.8 }], 'test ranges');
+  }, id);
+  await waitRegions(page, 3);
+  return id;
+}
+// Wait until the playhead is within 50ms of t.
+const waitAt = (page, t) => page.waitForFunction((t) => Math.abs(document.querySelector('audio.item-audio-media').currentTime - t) < 0.05, t, { timeout: 4000 });
+// Park the playhead at t by a seek, without a click (a handle may sit under the cursor).
+async function parkAt(page, t) {
+  await page.evaluate((t) => { document.querySelector('audio.item-audio-media').currentTime = t; }, t);
+  await waitAt(page, t);
+}
+const rangesOf = async (page) => (await model(page)).ranges;
+
+test('Back walks to the nearest start strictly before the playhead, then to 0', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges starting at 0.4, 1.0 and 1.6, the playhead parked at 1.4
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.4);
+  // When Back is pressed three times
+  await toolbar(page).locator('.audio-tb-back').click();
+  await waitAt(page, 1.0);
+  await toolbar(page).locator('.audio-tb-back').click();
+  await waitAt(page, 0.4);
+  await toolbar(page).locator('.audio-tb-back').click();
+  // Then it walked 1.0, 0.4, and then to 0 — the start of the item, past the first range
+  await waitAt(page, 0);
+  expect((await audioEl(page)).paused).toBe(true);
+});
+
+test('Forward walks to the nearest start strictly after the playhead, then to the file end', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges starting at 0.4, 1.0 and 1.6, the playhead parked at 0.7
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 0.7);
+  // When Forward is pressed three times
+  await toolbar(page).locator('.audio-tb-forward').click();
+  await waitAt(page, 1.0);
+  await toolbar(page).locator('.audio-tb-forward').click();
+  await waitAt(page, 1.6);
+  await toolbar(page).locator('.audio-tb-forward').click();
+  // Then it walked 1.0, 1.6, and then to the FILE's end — no range start lies past 1.6
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return a.currentTime > a.duration - 0.1; }, null, { timeout: 4000 });
+  expect((await audioEl(page)).paused).toBe(true);
+});
+
+test('Back from ON a start goes to the previous start, never the same one', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges starting at 0.4, 1.0 and 1.6, the playhead ON 1.0
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.0);
+  // When Back is pressed
+  await toolbar(page).locator('.audio-tb-back').click();
+  // Then it lands on 0.4, not on 1.0 again
+  await waitAt(page, 0.4);
+  expect((await audioEl(page)).t).toBeCloseTo(0.4, 1);
+});
+
+test('Forward from ON a start goes to the next start, never the same one', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges starting at 0.4, 1.0 and 1.6, the playhead ON 1.0
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.0);
+  // When Forward is pressed
+  await toolbar(page).locator('.audio-tb-forward').click();
+  // Then it lands on 1.6, not on 1.0 again
+  await waitAt(page, 1.6);
+  expect((await audioEl(page)).t).toBeCloseTo(1.6, 1);
+});
+
+test('each range is drawn as its own region, coloured in turn from the theme palette', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges
+  await dropInteractedWithThree(page, pinboard);
+  // When the regions' colours are read through the shadow root, and the theme's first three
+  // range colours beside them (resolved to rgba as the view does, at the body's 30% alpha)
+  const drawn = await regionsDrawn(page);
+  const want = await page.evaluate(() => {
+    const hex = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    return [1, 2, 3].map((i) => rgb(hex(`--range-${i}`)));
+  });
+  // Then there are three regions, each handle solid in its own colour and each body the same
+  // colour at 30% — in palette order, and all distinct
+  expect(drawn.length).toBe(3);
+  // The view writes "rgba(r, g, b, a)" with spaces; the browser folds an alpha of 1 to
+  // "rgb(r, g, b)". Compare without the spaces, in the browser's own form.
+  const compact = (c) => c.replace(/\s+/g, '').replace(/,1\)$/, ')');
+  for (const [i, d] of drawn.entries()) {
+    const [r, g, b] = want[i];
+    expect(compact(d.handle)).toBe(`rgb(${r},${g},${b})`);
+    expect(compact(d.body)).toBe(`rgba(${r},${g},${b},0.3)`);
+  }
+  expect(new Set(drawn.map((d) => d.handle)).size).toBe(3);
+});
+
+test('the seventh range takes the first colour again', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given seven ranges
+  const id = await dropInteractedClip(page, pinboard);
+  await page.evaluate((id) => {
+    document.getElementById('app').__pinboard.board.views.get(id).setRanges([0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.3].map((t) => ({ start: t, end: t + 0.1 })), 'test ranges');
+  }, id);
+  await waitRegions(page, 7);
+  // When the first and seventh regions' colours are read
+  const drawn = await regionsDrawn(page);
+  // Then they are the same colour — the palette rotates by index mod 6 — and the sixth differs
+  expect(drawn[6].handle).toBe(drawn[0].handle);
+  expect(drawn[5].handle).not.toBe(drawn[0].handle);
+});
+
+test('the regions\' colours follow a theme change', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given a dark board with three ranges
+  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
+  await pinboard.openPage();
+  await dropFiles(page, [CLIP], { x: 200, y: 150 });
+  await page.waitForSelector('.item-audio-wrap', { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('audio.item-audio-media')?.readyState >= 1, null, { timeout: 8000 });
+  const id = (await model(page)).id;
+  await interactItem(page, id);
+  await page.evaluate((id) => { document.getElementById('app').__pinboard.board.views.get(id).setRanges([{ start: 0.4, end: 0.6 }, { start: 1.0, end: 1.2 }], 'test ranges'); }, id);
+  await waitRegions(page, 2);
+  const before = await regionsDrawn(page);
+  // When the mode is flipped to light
+  await page.click('.mode-btn');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
+  // Then both regions' bodies and handles changed with the theme — the palette is the theme's
+  await expect.poll(async () => JSON.stringify(regionsDrawn(page)), { timeout: 4000 }).not.toBe(JSON.stringify(before));
+});
+
+test('Home beside existing ranges adds one and changes none of them', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges, the playhead at 1.4
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.4);
+  // When Home is pressed
+  await page.keyboard.press('Home');
+  // Then a fourth range is open at 1.4, and the three are exactly as they were
+  expect(await rangesOf(page)).toEqual([{ start: 0.4, end: 0.6 }, { start: 1.0, end: 1.2 }, { start: 1.6, end: 1.8 }, { start: 1.4, end: null }]);
+  await waitRegions(page, 4);
+});
+
+test('End closes the newest open range and leaves the others alone', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three closed ranges and a fourth, open at 1.4, the playhead moved on to 1.7
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.4);
+  await page.keyboard.press('Home');
+  await parkAt(page, 1.7);
+  // When End is pressed
+  await page.keyboard.press('End');
+  // Then the open one is closed at 1.7 — overlapping the range that starts at 1.6 — and the rest are untouched
+  expect(await rangesOf(page)).toEqual([{ start: 0.4, end: 0.6 }, { start: 1.0, end: 1.2 }, { start: 1.6, end: 1.8 }, { start: 1.4, end: 1.7 }]);
+});
+
+test('Shift+End removes only the range at the playhead', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges, the playhead inside the middle one at 1.1
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.1);
+  // When Shift+End is pressed
+  await page.keyboard.press('Shift+End');
+  // Then only the middle range is gone, on the model and on the waveform
+  expect(await rangesOf(page)).toEqual([{ start: 0.4, end: 0.6 }, { start: 1.6, end: 1.8 }]);
+  await waitRegions(page, 2);
+});
+
+test('dragging the SECOND range\'s end handle moves that range only, and one undo restores it', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges, and the saved board as it is now
+  await dropInteractedWithThree(page, pinboard);
+  // When the second region's end handle is dragged right, to about 1.5 seconds (75% of the clip)
+  const wrap = await page.locator('.item-audio-wrap').boundingBox();
+  const handle = await page.locator('.item-audio-wrap [part~="region"] [part~="region-handle-right"]').nth(1).boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(wrap.x + wrap.width * 0.75, handle.y + handle.height / 2, { steps: 6 });
+  await page.mouse.up();
+  // Then the second range's end is near 1.5, and the other two are exactly as they were
+  await expect.poll(async () => (await rangesOf(page))[1].end, { timeout: 4000 }).toBeGreaterThan(1.35);
+  const ranges = await rangesOf(page);
+  expect(ranges[0]).toEqual({ start: 0.4, end: 0.6 });
+  expect(ranges[2]).toEqual({ start: 1.6, end: 1.8 });
+  // And one undo restores the whole drag
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await rangesOf(page))[1].end, { timeout: 4000 }).toBeCloseTo(1.2, 1);
+});
+
+test('play from before two ranges stops at the FIRST end mark it reaches', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges, playing from 0.2 — before all of them
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 0.2);
+  await toolbar(page).locator('.audio-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+  // When the playhead runs up to the first range's end
+  await waitPaused(page);
+  // Then it stopped at 0.6, the first end mark — not at the later ones
+  const a = await audioEl(page);
+  expect(a.t).toBeGreaterThanOrEqual(0.55);
+  expect(a.t).toBeLessThan(0.75);
+});
+
+test('a play from past the first end mark stops at the NEXT end mark', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges, playing from 0.8 — past the first end, before the second
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 0.8);
+  await toolbar(page).locator('.audio-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media').paused, null, { timeout: 6000 });
+  // When the playhead runs up to the second range's end
+  await waitPaused(page);
+  // Then it stopped at 1.2 — the second end mark, not the first one behind it
+  const a = await audioEl(page);
+  expect(a.t).toBeGreaterThanOrEqual(1.15);
+  expect(a.t).toBeLessThan(1.35);
+});
+
+test('a play from past the LAST end mark runs to the clip end', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given three ranges whose last end is 1.8, the playhead parked at 1.85
+  await dropInteractedWithThree(page, pinboard);
+  await parkAt(page, 1.85);
+  // When the play button is pressed
+  await toolbar(page).locator('.audio-tb-play').click();
+  // Then it plays, and no end mark stops it: the clip runs to its end
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return !a.paused && a.currentTime >= 1.85; }, null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelector('audio.item-audio-media').ended, null, { timeout: 8000 });
+  expect((await audioEl(page)).paused).toBe(true);
+});
+
+test('a board saved with the old start and end fields loses them on its first save', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given a board whose audio item still carries the old single-mark fields, and the file in pins/
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'a1', type: 'audio', src: `pins/${CLIP.name}`, x: 200, y: 150, w: 500, h: 80, rotation: 0, start: 0.5, end: 1 }] }]);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', CLIP.name), CLIP.buffer);
+  const beforeSave = JSON.stringify(pinboard.savedBoard());
+  await pinboard.openPage();
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return a && a.readyState >= 1; }, null, { timeout: 8000 });
+  // When the first save after load lands (any change will do: open a range and undo it)
+  await interactItem(page, 'a1');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await waitForSavedBoard(pinboard, beforeSave);
+  // Then the saved item carries no ranges, no start, and no end — the old marks are dropped, not migrated
+  const it = pinboard.savedBoard().tabs[0].items[0];
+  expect('start' in it).toBe(false);
+  expect('end' in it).toBe(false);
+  expect('ranges' in it).toBe(false);
 });
 
 // ---------- volume: the speaker button that IS the mute button, the slider, M, and the wheel ----------

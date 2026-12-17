@@ -9,7 +9,7 @@
 //   - laser : the trailing pointer. A view-only overlay; reads the store only to rescan frames.
 //   - items : contracts. A type directory (items/<type>/) may import the files at items/ root
 //             that are shared vocabulary (SHARED_ITEMS below — common, docframe, lang,
-//             playrange, volume, the text-format toolbar, its constants), and its own files —
+//             playrange, ranges, volume, the text-format toolbar, its constants), and its own files —
 //             nothing else under items/. core may import items/index.js (and through
 //             it the pure type contracts) for the type list: that is the ONE sanctioned
 //             core→items edge, because the contracts are data, not a slice implementation.
@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(root, 'src');
 const SLICES = ['app', 'core', 'shell', 'board', 'draw', 'connections', 'laser', 'notes', 'import', 'themes', 'items', 'sync'];
-const SHARED_ITEMS = ['common.js', 'docframe.js', 'lang.js', 'index.js', 'playrange.js', 'text-fonts.js', 'text-format.js', 'volume.js'];
+const SHARED_ITEMS = ['common.js', 'docframe.js', 'lang.js', 'index.js', 'playrange.js', 'ranges.js', 'text-fonts.js', 'text-format.js', 'volume.js'];
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;

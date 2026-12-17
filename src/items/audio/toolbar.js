@@ -1,18 +1,22 @@
-// The audio item's mini toolbar: play/pause, the time, mark start, mark end, clear range,
-// jump-to-start, and volume. It floats BELOW the audio item while that item is interacted (the
-// board mounts it in #floating, the chrome band above strokes, and places it in screen
-// coordinates so it stays upright), never in the shared toolbar.
+// The audio item's mini toolbar: play/pause, the time, Back, Forward, open a range at the
+// playhead, close the newest open range, remove the range at the playhead, and volume. It
+// floats BELOW the audio item while that item is interacted (the board mounts it in
+// #floating, the chrome band above strokes, and places it in screen coordinates so it stays
+// upright), never in the shared toolbar.
 //
 // Built ONCE per mount and reused: the board rebuilds its overlay on every drag frame, and
 // re-appending the same element keeps a focused control's focus.
 //
-// The api is the view's own surface: { get(): item, audio, play(), pause(), toggle(), mark(which),
-// clearMarks(), jumpToStart(), toggleMute(), previewVolume(f), commitVolume(f) }. `mark`/`clearMarks`
-// are the very functions the mark keys call, so a button press and a key press share one history
-// path. The volume callbacks are the view's too: `toggleMute` flips the flag, `previewVolume`
-// makes the ELEMENT follow a drag, and `commitVolume` writes the model once on release. This
-// module never touches the model itself.
-// Pure at import: nothing here touches the DOM until mountAudioToolbar() is called.
+// The api is the view's own surface: { get(): item, audio, play(), pause(), toggle(),
+// openRange(), closeNewest(), clearRanges(), removeAt(), back(), forward(), toggleMute(),
+// previewVolume(f), commitVolume(f) }. The range functions are the very ones the range keys
+// call, so a button press and a key press share one history path. The volume callbacks are the
+// view's too: `toggleMute` flips the flag, `previewVolume` makes the ELEMENT follow a drag,
+// and `commitVolume` writes the model once on release. This module never touches the model.
+//
+// Back and Forward are never disabled: 0 and the file's end are real destinations when no
+// range start lies that way. Pure at import: nothing here touches the DOM until
+// mountAudioToolbar() is called.
 import { fmt } from './format.js';
 import { mountVolumeGroup } from '../volume.js';
 
@@ -47,10 +51,11 @@ export function mountAudioToolbar(api) {
   const time = document.createElement('span');
   time.className = 'audio-tb-time';
   time.setAttribute('aria-live', 'off');
-  const mStart = btn('\u27E8[', 'audio-tb-btn', 'Mark start at the playhead', () => api.mark('start'));
-  const mEnd = btn(']\u27E9', 'audio-tb-btn', 'Mark end at the playhead', () => api.mark('end'));
-  const clear = btn('\u2715', 'audio-tb-btn audio-tb-clear', 'Clear the range', () => api.clearMarks());
-  const jump = btn('\u27F3', 'audio-tb-btn audio-tb-jump', 'Jump to the start mark', () => api.jumpToStart());
+  const mStart = btn('\u27E8[', 'audio-tb-btn audio-tb-open', 'Open a range at the playhead (Home)', () => api.openRange());
+  const mEnd = btn(']\u27E9', 'audio-tb-btn audio-tb-close', 'Close the newest open range at the playhead (End)', () => api.closeNewest());
+  const clear = btn('\u2715', 'audio-tb-btn audio-tb-clear', 'Remove the range at the playhead (Shift+End)', () => api.removeAt());
+  const back = btn('\u23EE', 'audio-tb-btn audio-tb-back', 'Back to the previous range start', () => api.back());
+  const fwd = btn('\u23ED', 'audio-tb-btn audio-tb-forward', 'Forward to the next range start', () => api.forward());
   // The volume group: the speaker button that IS the mute button, and the slider. Built by
   // the one shared builder so the slider's gestures are written once for both players; its
   // nodes carry this toolbar's class prefix so its own stylesheet rules style them.
@@ -60,7 +65,7 @@ export function mountAudioToolbar(api) {
     preview: (f) => api.previewVolume(f),
     commit: (f) => api.commitVolume(f),
   });
-  group.append(play, time, mStart, mEnd, clear, jump, vol.el);
+  group.append(play, time, back, fwd, mStart, mEnd, clear, vol.el);
   el.appendChild(group);
 
   function sync() {
@@ -71,8 +76,10 @@ export function mountAudioToolbar(api) {
     play.title = playing ? 'Pause' : 'Play';
     play.classList.toggle('active', playing);
     time.textContent = a ? `${fmt(a.currentTime)} / ${fmt(a.duration)}` : '0:00.0 / 0:00.0';
-    const none = !it || ((it.start ?? 0) === 0 && it.end == null);
-    clear.classList.toggle('disabled', none);
+    // The close and remove buttons are disabled only when there is nothing for them to act on:
+    // no open range to close, no range at all to remove. The open button never is.
+    mEnd.classList.toggle('disabled', !it || !it.ranges?.some((r) => r.end == null));
+    clear.classList.toggle('disabled', !it || !it.ranges?.length);
     // The icon follows the mute flag alone; the slider follows the LEVEL — read from the
     // element, so a drag in progress (the element moves first, the model on release) shows
     // on the slider while the pointer is still down.

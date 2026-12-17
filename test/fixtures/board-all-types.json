@@ -57,8 +57,7 @@
           "w": 640,
           "h": 360,
           "rotation": 15,
-          "start": 1.5,
-          "end": 4.25
+          "ranges": [{"start":1.5,"end":4.25}]
         },
         {
           "id": "it_a8",
@@ -69,8 +68,7 @@
           "w": 640,
           "h": 360,
           "rotation": -10,
-          "start": 0.5,
-          "end": 1.75
+          "ranges": [{"start":0.5,"end":1.75}]
         },
         {
           "id": "it_a3",

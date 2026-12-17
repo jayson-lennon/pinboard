@@ -24,7 +24,8 @@
 //   layer's own view and can be acted on only while that layer is showing, so a line between
 //   the two would belong to neither.
 // Item: { id, type: 'pdf'|'image'|'video'|'audio'|'html'|'markdown'|'text'|'link'|'label'|'card', src (a pins/ path, or the URL for a link), x, y, w, h, rotation,
-//         page (pdf, 1-based), start/end (video, seconds; end null = play to file end),
+//         page (pdf, 1-based), ranges (video/audio, optional: [{ start, end }], seconds, any number,
+//           in stored order; end null = open; absent when there are none),
 //         text/color/fontSize/font/bold/italic (label: the label IS its content — no file; src is '') ,
 //         importSize (optional): { w, h, fontSize? } — the box the item had when it was created
 //           (its file's natural fit, a label's default box at its default font). Never changed

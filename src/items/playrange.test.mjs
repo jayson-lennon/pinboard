@@ -79,29 +79,39 @@ test('the stop window is twenty milliseconds', () => {
 
 // ---------- the playhead a player re-opens at ----------
 
-test('with nothing remembered, a player opens at its start mark', () => {
-  // Given a fresh page and an item with a start mark at 2
+test('with nothing remembered, a player opens at its first range\'s start', () => {
+  // Given a fresh page and an item whose first range starts at 2
   rememberPlayhead('p1', null);
   // When asked where it opens
-  const t = openPosition('p1', 'pins/a.mp4', 2);
-  // Then it opens at the start mark
+  const t = openPosition('p1', 'pins/a.mp4', [{ start: 2, end: 4 }, { start: 6, end: null }]);
+  // Then it opens at 2, not at a later range's start
   assert.equal(t, 2);
 });
 
-test('with nothing remembered, an item with no start mark opens at 0', () => {
-  // Given a fresh page and an item with no start mark
+test('with nothing remembered, an item with no ranges opens at 0', () => {
+  // Given a fresh page and an item with no ranges
   rememberPlayhead('p2', null);
   // When asked where it opens
-  const t = openPosition('p2', 'pins/a.mp4', 0);
+  const t = openPosition('p2', 'pins/a.mp4', []);
   // Then it opens at 0
   assert.equal(t, 0);
+});
+
+test('an item whose ranges field is junk opens at 0, never NaN', () => {
+  // Given a fresh page and an item whose ranges are not an array
+  rememberPlayhead('p2j', null);
+  // When asked where it opens
+  // Then it opens at 0 for undefined, null, and an object alike
+  assert.equal(openPosition('p2j', 'pins/a.mp4', undefined), 0);
+  assert.equal(openPosition('p2j', 'pins/a.mp4', null), 0);
+  assert.equal(openPosition('p2j', 'pins/a.mp4', {}), 0);
 });
 
 test('a remembered position is restored for the same item and file', () => {
   // Given the playhead was at 3.5 when the view went away
   rememberPlayhead('p3', 'pins/a.mp4', 3.5);
   // When asked where it re-opens
-  const t = openPosition('p3', 'pins/a.mp4', 2);
+  const t = openPosition('p3', 'pins/a.mp4', [{ start: 2, end: null }]);
   // Then it re-opens at 3.5, not at the start mark
   assert.equal(t, 3.5);
 });
@@ -110,7 +120,7 @@ test('a remembered position is NOT restored when the file under the item changed
   // Given the playhead was at 3.5 in one file
   rememberPlayhead('p4', 'pins/a.mp4', 3.5);
   // When asked where it re-opens for a different file under the same item
-  const t = openPosition('p4', 'pins/b.mp4', 2);
+  const t = openPosition('p4', 'pins/b.mp4', [{ start: 2, end: null }]);
   // Then it opens at the start mark: the position belongs to the old media
   assert.equal(t, 2);
 });
@@ -119,7 +129,7 @@ test('a remembered position is per item: another item never inherits it', () => 
   // Given the playhead was remembered for one item
   rememberPlayhead('p5', 'pins/a.mp4', 3.5);
   // When asked where ANOTHER item with the same file opens
-  const t = openPosition('p5x', 'pins/a.mp4', 2);
+  const t = openPosition('p5x', 'pins/a.mp4', [{ start: 2, end: null }]);
   // Then it opens at its own start mark
   assert.equal(t, 2);
 });
@@ -130,14 +140,14 @@ test('forgetting a playhead makes the next open fall back to the start mark', ()
   // When it is forgotten
   rememberPlayhead('p6', null);
   // Then the next open is at the start mark
-  assert.equal(openPosition('p6', 'pins/a.mp4', 2), 2);
+  assert.equal(openPosition('p6', 'pins/a.mp4', [{ start: 2, end: null }]), 2);
 });
 
 test('a position remembered at exactly zero is restored, not read as absent', () => {
   // Given the playhead was parked at 0 — a position, not "nothing"
   rememberPlayhead('p7', 'pins/a.mp4', 0);
   // When asked where it re-opens
-  const t = openPosition('p7', 'pins/a.mp4', 2);
+  const t = openPosition('p7', 'pins/a.mp4', [{ start: 2, end: null }]);
   // Then it re-opens at 0
   assert.equal(t, 0);
 });
