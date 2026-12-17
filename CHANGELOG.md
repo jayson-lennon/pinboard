@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Video player now works when trying to play clips beyond end markers.
+
 ## 2026-12-16 v0.11.1
 
 - Symlinks now resolve and are served correctly.
