@@ -11,6 +11,13 @@ const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFile
 // The six-second clip with a two-cue text track muxed in — what a user's downloaded file
 // carries. 666 KB.
 const SUBBED = { name: 'six-seconds-subbed.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds-subbed.mp4', import.meta.url)) };
+// The same clip under a name and a hash of its own, for the extraction test. The server's
+// subtitle table is keyed by pins path and, once a path has settled, never probes it again —
+// so a file the sidecar-drop tests have already asked about is answered from the table and
+// never extracted a second time, whatever is beside it. One trailing byte — past the moov
+// atom, which a demuxer never reads — makes the hash its own; ffmpeg's output for it is
+// byte-identical to EXTRACTED.
+const FRESH_SUBBED = { name: 'fresh-subbed.mp4', mimeType: 'video/mp4', buffer: Buffer.concat([SUBBED.buffer, Buffer.from([0])]) };
 // Two cues, 0.5–2.0 s and 3.0–4.5 s, in each format a user is likely to copy in by hand.
 const SRT = readFileSync(new URL('../test/fixtures/six-seconds.srt', import.meta.url));
 const VTT = readFileSync(new URL('../test/fixtures/six-seconds.vtt', import.meta.url));
@@ -604,8 +611,12 @@ test('Ctrl+D duplicates a video with its captions, in the same relative place an
   await expect(page.locator('.item-video-sub').nth(1)).toHaveText('Hello there.');
 });
 
-// Seek the n-th video on the page to `t` seconds.
+// Seek the n-th video on the page to `t` seconds. The copy of a player mounts its own fresh
+// <video>, still loading: a seek set before its metadata arrives is only remembered, and the
+// element keeps reading 0 until `loadedmetadata` applies it — so the wait is on the metadata
+// FIRST, a condition rather than a clock, and then on the landed position.
 async function seekNth(page, n, t) {
+  await page.waitForFunction((n) => { const v = document.querySelectorAll('video')[n]; return v && v.readyState >= 1; }, n, { timeout: 8000 });
   await page.evaluate(([n, t]) => { document.querySelectorAll('video')[n].currentTime = t; }, [n, t]);
   await page.waitForFunction(([n, t]) => Math.abs(document.querySelectorAll('video')[n].currentTime - t) < 0.1, [n, t]);
 }
@@ -623,15 +634,17 @@ const FFMPEG = (() => {
 
 test('a dropped video with an embedded text track gets its sidecar extracted, with no button', async ({ page, pinboard }) => {
   test.skip(!FFMPEG, 'ffmpeg and ffprobe are needed to extract a real track');
-  // Given a real video with a two-cue track, dropped with nothing beside it
-  await drop(page, pinboard, SUBBED);
+  // Given a real video with a two-cue track, dropped with nothing beside it. Its own name, so
+  // the server's table has never settled this path; and bare, so a sidecar an earlier run of
+  // this worker left under that name is gone before the page opens.
+  await drop(page, pinboard, FRESH_SUBBED, { bare: true });
 
   // When the background extraction has landed: wait on the FILE, never on a clock. ffmpeg
   // writes the sidecar at its final name, so "exists" is not "finished" — the poll is on the
   // bytes, which is the condition the Then below depends on.
   const { join } = await import('node:path');
   const { readFileSync: read } = await import('node:fs');
-  const sidecar = join(pinboard.root, 'pins', `${SUBBED.name}.srt`);
+  const sidecar = join(pinboard.root, 'pins', `${FRESH_SUBBED.name}.srt`);
   const landed = () => { try { return read(sidecar).equals(EXTRACTED); } catch { return false; } };
   await expect.poll(landed, { timeout: 20000 }).toBe(true);
 
