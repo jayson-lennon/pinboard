@@ -121,6 +121,21 @@ async function setRange(page, fromFrac, toFrac) {
   await page.keyboard.press('End');
 }
 
+// A video ALREADY on the board with marks, so a test can read where it opened without
+// touching it: a seeded board puts the file in pins/ itself (a drop would have copied it
+// there). `item` is the item's own fields; the id is 'v1'. Resolves once the metadata is in.
+async function seedMarked(page, pinboard, item = {}) {
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0, start: 2, end: 4, ...item }] }]);
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', VIDEO.name), VIDEO.buffer);
+  await pinboard.openPage();
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+}
+// Wait until the element reports ended (the file's end reached while playing on).
+const waitEnded = (page) => page.waitForFunction(() => document.querySelector('video').ended, null, { timeout: 8000 });
+
 // Seek the video to t seconds and wait until the seek lands.
 async function seek(page, t) {
   await page.evaluate((t) => { document.querySelector('video').currentTime = t; }, t);
@@ -187,9 +202,13 @@ test('playing inside a marked range stops at the end mark and stays there', asyn
   // seek rather than by waiting for the media clock to run two seconds: the stop is
   // driven by requestAnimationFrame on the ELEMENT (video/index.js), so a seek to just before
   // the mark is the same event to the app as playing up to it — and it costs no wall time,
-  // which a headless media thread under contention does not reliably provide.
+  // which a headless media thread under contention does not reliably provide. The clock is
+  // let run a moment first, so the app has seen a play from 2; and the seek lands OUTSIDE the
+  // mark's 20ms stop window (3.9, not 3.99), because a play that lands inside the window is
+  // a play FROM the mark, which plays on.
   const during = await videoEl(page);
-  await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v.currentTime > 2.15; }, null, { timeout: 6000 });
+  await page.evaluate(() => { document.querySelector('video').currentTime = 3.9; });
   await waitPaused(page);
   // Then it was playing inside the range, then paused AT the end mark — not rewound
   expect(during.paused).toBe(false);
@@ -207,10 +226,11 @@ test('a playhead that reaches the end mark from BEFORE the range also stops ther
   await seek(page, 0);
   await toolbar(page).locator('.video-tb-play').click();
   await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
-  // When the playhead reaches the end mark
-  await page.evaluate(() => { document.querySelector('video').currentTime = 3.99; });
+  // When the playhead reaches the end mark — a seek to just before the window, as above
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v.currentTime > 0.15; }, null, { timeout: 6000 });
+  await page.evaluate(() => { document.querySelector('video').currentTime = 3.9; });
   await waitPaused(page);
-  // Then it paused AT the end mark — the end mark stops every playhead, from anywhere
+  // Then it paused AT the end mark — the end mark stops every playhead that reaches it from before
   const after = await videoEl(page);
   expect(after.paused).toBe(true);
   expect(Math.abs(after.t - 4)).toBeLessThan(0.1);
@@ -230,6 +250,154 @@ test('playing with no end mark does not stop early', async ({ page, pinboard }) 
   expect(v.paused).toBe(false);
   expect(v.t).toBeGreaterThan(2);
   await page.evaluate(() => document.querySelector('video').pause());
+});
+
+// ---------- the end mark is where playback stops, never a cage ----------
+
+test('a play from the end mark — where a stop left it — plays on past the mark to the file end', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, stopped AT the end mark
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  await seek(page, 2);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 6000 });
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v.currentTime > 2.15; }, null, { timeout: 6000 });
+  await page.evaluate(() => { document.querySelector('video').currentTime = 3.9; });
+  await waitPaused(page);
+  const stopped = (await videoEl(page)).t;
+  expect(Math.abs(stopped - 4)).toBeLessThan(0.1);
+  // When play is pressed again from where it stopped
+  await toolbar(page).locator('.video-tb-play').click();
+  // Then it plays past the end mark and on to the file's end, which it reports
+  await page.waitForFunction((t) => { const v = document.querySelector('video'); return v.currentTime > t + 0.3 && !v.paused; }, stopped, { timeout: 6000 });
+  await waitEnded(page);
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('a play from past the end mark plays on to the file end', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, the playhead parked at 5, past the mark
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  await seek(page, 5);
+  // When the play button is pressed
+  await toolbar(page).locator('.video-tb-play').click();
+  // Then it plays, and the end mark never stops it: the file runs to its end
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return !v.paused && v.currentTime >= 5; }, null, { timeout: 6000 });
+  await waitEnded(page);
+  expect((await videoEl(page)).paused).toBe(true);
+});
+
+test('a jump while playing from past the end mark stops at the end mark again', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, PLAYING from 5, past the mark
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  await seek(page, 5);
+  await toolbar(page).locator('.video-tb-play').click();
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return !v.paused && v.currentTime >= 5; }, null, { timeout: 6000 });
+  // When the jump button sends it back to the start mark
+  await toolbar(page).locator('.video-tb-jump').click();
+  // Then it keeps playing from the start mark, and stops at the end mark as any play from before it
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v.paused && Math.abs(v.currentTime - 4) < 0.1; }, null, { timeout: 8000 });
+  const after = await videoEl(page);
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.1);
+});
+
+// ---------- the playhead a player opens at ----------
+
+test('a video with a start mark opens at the start mark', async ({ page, pinboard }) => {
+  // Given a board holding a video with marks 2..4
+  // When the page loads
+  await seedMarked(page, pinboard);
+  // Then the playhead is at the start mark, paused
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 2) < 0.05, null, { timeout: 4000 });
+  const v = await videoEl(page);
+  expect(v.paused).toBe(true);
+});
+
+test('a video with no start mark opens at the top of the file', async ({ page, pinboard }) => {
+  // Given a board holding a video with no start mark
+  // When the page loads
+  await seedMarked(page, pinboard, { start: 0, end: null });
+  // Then the playhead is at the top, not anywhere else
+  const v = await videoEl(page);
+  expect(v.t).toBeLessThan(0.05);
+});
+
+test('opening at the start mark pushes no history entry and changes no mark', async ({ page, pinboard }) => {
+  // Given a board holding a video with marks 2..4, loaded
+  await seedMarked(page, pinboard);
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 2) < 0.05, null, { timeout: 4000 });
+  // When the history and the marks are read
+  // Then there is nothing to undo, and the marks are as seeded
+  expect(await historyLen(page)).toBe(0);
+  expect(await model(page)).toMatchObject({ start: 2, end: 4 });
+});
+
+test('a tab switch and back leaves the playhead where it was, not at the start mark', async ({ page, pinboard }) => {
+  // Given a board holding a video with marks 2..4 on the first tab and a second tab, the
+  // playhead scrubbed to 5 while the first tab is shown
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0, start: 2, end: 4 }] }, { name: 'T2' }]);
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', VIDEO.name), VIDEO.buffer);
+  await pinboard.openPage();
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  await seek(page, 5);
+  // When the second tab is chosen and the first returned to
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelectorAll('#rail .tab').length === 2 && !document.querySelector('video'));
+  await page.keyboard.press('PageUp');
+  await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }, null, { timeout: 8000 });
+  // Then the playhead is still at 5 — where it was left, not re-seeked to the start mark
+  const v = await videoEl(page);
+  expect(Math.abs(v.t - 5)).toBeLessThan(0.1);
+});
+
+test('setting a mark never moves the playhead', async ({ page, pinboard }) => {
+  // Given an interacted video with the playhead at 3
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  // When the start mark is set at 4 by a seek-and-key, leaving the playhead before it
+  await seek(page, 4);
+  await page.keyboard.press('Home');
+  await seek(page, 3);
+  // Then the playhead is where it was put and the mark is where the key set it
+  expect(Math.abs((await videoEl(page)).t - 3)).toBeLessThan(0.1);
+  expect((await model(page)).start).toBeGreaterThan(3.9);
+});
+
+test('dragging a mark never moves the playhead', async ({ page, pinboard }) => {
+  // Given an interacted video with marks 2..4, the playhead parked at 5
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.33, 0.66);
+  await seek(page, 5);
+  // When the start handle is dragged to 1 second
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-start').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * (1 / 6), b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await model(page)).start, { timeout: 4000 }).toBeLessThan(1.2);
+  // Then the playhead is still at 5
+  expect(Math.abs((await videoEl(page)).t - 5)).toBeLessThan(0.1);
+});
+
+test('an undo of a mark change never moves the playhead', async ({ page, pinboard }) => {
+  // Given an interacted video, the playhead at 3, a start mark just set at 3 and the playhead
+  // then moved to 5
+  await dropInteractedVideo(page, pinboard);
+  await seek(page, 3);
+  await page.keyboard.press('Home');
+  await seek(page, 5);
+  // When the mark is undone (leave INTERACT first: an interacted item owns the keyboard)
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await model(page)).start, { timeout: 4000 }).toBe(0);
+  // Then the playhead is still at 5
+  expect(Math.abs((await videoEl(page)).t - 5)).toBeLessThan(0.1);
 });
 
 test('double-clicking a video enters INTERACT and shows the seek strip', async ({ page, pinboard }) => {

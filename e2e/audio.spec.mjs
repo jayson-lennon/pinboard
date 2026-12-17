@@ -422,14 +422,51 @@ test('jump-to-start while playing keeps playing and still stops at the end mark'
   expect(mid.paused).toBe(false);
   expect(mid.t).toBeLessThan(0.7);
   // And the end-stop is still armed: run the playhead to just before the end mark and it
-  // stops there — not rewound
-  await page.evaluate(() => { document.querySelector('audio.item-audio-media').currentTime = 0.99; });
+  // stops there — not rewound. (0.95, not 0.99: the stop window is the mark's last 20ms, and
+  // a seek that lands INSIDE it is a play from the mark, which plays on.)
+  await page.evaluate(() => { document.querySelector('audio.item-audio-media').currentTime = 0.95; });
   await waitPaused(page);
   // And it stopped AT the end mark — not rewound — the jump kept the end-stop armed
   const a = await audioEl(page);
   expect(a.paused).toBe(true);
   expect(a.t).toBeGreaterThanOrEqual(0.9);
   expect(a.t).toBeLessThan(1.1);
+});
+
+// ---------- the end mark is where playback stops, never a cage ----------
+
+test('a play from past the end mark plays on to the clip end', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given an interacted audio item with a range 0.5s..1.0s, the playhead parked at 1.5, past the mark
+  await dropInteractedClip(page, pinboard);
+  await scrubTo(page, 0.25);
+  await page.keyboard.press('Home');
+  await scrubTo(page, 0.5);
+  await page.keyboard.press('End');
+  await scrubTo(page, 0.75);
+  // When the play button is pressed
+  await toolbar(page).locator('.audio-tb-play').click();
+  // Then it plays, and the end mark never stops it: the clip runs to its end
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return !a.paused && a.currentTime >= 1.5; }, null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelector('audio.item-audio-media').ended, null, { timeout: 8000 });
+  expect((await audioEl(page)).paused).toBe(true);
+});
+
+test('a clip with a start mark opens at the start mark', async ({ page, pinboard }, testInfo) => {
+  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
+  // Given a board holding an audio item with marks 0.5..1
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'a1', type: 'audio', src: `pins/${CLIP.name}`, x: 200, y: 150, w: 500, h: 80, rotation: 0, start: 0.5, end: 1 }] }]);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', CLIP.name), CLIP.buffer);
+  // When the page loads
+  await pinboard.openPage();
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return a && a.readyState >= 1; }, null, { timeout: 8000 });
+  // Then the playhead is at the start mark, paused
+  await page.waitForFunction(() => Math.abs(document.querySelector('audio.item-audio-media').currentTime - 0.5) < 0.05, null, { timeout: 4000 });
+  const a = await audioEl(page);
+  expect(a.paused).toBe(true);
 });
 
 test('a region-handle drag rewrites the marks and one undo restores them', async ({ page, pinboard }) => {

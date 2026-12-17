@@ -3,9 +3,11 @@
 // sized from its file: the real dimensions, the longer side at most MAX_EDGE, so the box is
 // the picture and a portrait file gets no bars. The strip holds ONE range
 // whose two handles ARE the item's start/end marks (drag them to set the marks). Play is from
-// wherever the playhead is; when an end mark is set and playback reaches it, it STOPS without
-// rewinding. The jump button only moves the playhead to the start mark — it never starts or
-// stops playback. The `,` and `.` keys step one frame.
+// wherever the playhead is; when an end mark is set and playback REACHES it from before it,
+// it STOPS without rewinding — from at or past the mark a play runs on to the file's end (the
+// end mark is where playback stops, never a cage: see playrange.js). The jump button only
+// moves the playhead to the start mark — it never starts or stops playback. The `,` and `.`
+// keys step one frame.
 //
 // Every interactive surface — the strip, its handles, the toolbar, the mark keys — is live only
 // while the item is interacted; otherwise the video is a still frame under the shield.
@@ -17,6 +19,7 @@ import { mountVideoToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
 import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
+import { reachedEnd, STOP_WINDOW, rememberPlayhead, openPosition } from '../playrange.js';
 import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue } from './subs.js';
 
 export const type = 'video';
@@ -312,10 +315,19 @@ export function mount(item, ctx = {}) {
   wrap.append(video, subs, strip, card);
 
   let interact = false;
-  // The end-stop watch, armed by every play and cleared the moment playback stops for any
-  // reason. While armed and an end mark is set, the playhead is polled for the mark.
+  // The end-stop watch, armed by every play that starts BEFORE the end mark and cleared the
+  // moment playback stops for any reason. While armed and an end mark is set, the playhead is
+  // polled for a CROSSING of the mark (see playrange.js): `stopFrom` is where the playhead was
+  // when play began or at the last check, so a play that starts at or past the mark — where a
+  // stop, a scrub, or a frame step left it — is never armed and runs on to the file's end.
   let stopArmed = false;
+  let stopFrom = 0;
   let stopTimer = null;
+  // True from a seek being issued until its `seeked` event has been HANDLED. The element's own
+  // `seeking` property flips false before `seeked` dispatches, so a poll in that gap would
+  // read the landed position against a `stopFrom` that still names the pre-seek one. The flag
+  // has no such gap: the watch reads nothing until the landing has re-armed it.
+  let seekInFlight = false;
   let colors = themeColors();
   // The caption cues, once the sidecar is read; null until then. `hasSubs` is the one fact
   // the toolbar's CC button reads: it exists only when a sidecar is on disk.
@@ -640,7 +652,7 @@ export function mount(item, ctx = {}) {
   }
   function play() {
     video.play().catch(() => { /* autoplay blocked: stays paused */ });
-    armStop();
+    armStop(video.currentTime);
     tb.sync();
   }
   function pause() {
@@ -648,10 +660,10 @@ export function mount(item, ctx = {}) {
     tb.sync();
   }
   // Jump the playhead to the start mark. A SEEK and nothing else: it never starts or stops
-  // playback. While playing, the end-stop stays armed — a jump is a scrub by another name.
+  // playback. While playing, the end-stop follows the seek's landing (see the `seeked`
+  // handler): a jump is a scrub by another name, and the watch is armed for where it lands.
   function jumpToStart() {
     seekTo(item.start ?? 0);
-    if (!video.paused) armStop();
     tb.sync();
   }
   // Stop at the end mark while the watch is armed, without rewinding. A play that has not
@@ -661,22 +673,34 @@ export function mount(item, ctx = {}) {
   // until it lands. timeupdate fires at ~4 Hz, so poll while it matters.
   function checkEnd() {
     if (!stopArmed || item.end == null) return;
-    if (video.paused || video.seeking) return;
-    if (video.currentTime >= item.end - 0.02) {
+    if (video.paused || video.seeking || seekInFlight) return;
+    const t = video.currentTime;
+    if (reachedEnd(stopFrom, t, item.end)) {
       video.pause();
       tb.sync();
+      return;
     }
+    // The crossing is measured from the last place the playhead was seen moving: a scrub
+    // back over the mark while playing must not read as reaching it from the left.
+    stopFrom = t;
   }
   function tick() {
     checkEnd();
     if (stopArmed && item.end != null) stopTimer = requestAnimationFrame(tick);
     else stopTimer = null;
   }
-  function armStop() {
+  // Arm the watch for a play that starts at `from` seconds. A play from at or past the end
+  // mark — where the stop, a scrub, or a frame step left the playhead — is not a play that
+  // can reach the mark, so it is never armed; the file plays out to its end.
+  function armStop(from) {
     if (stopTimer) cancelAnimationFrame(stopTimer);
     stopTimer = null;
+    stopArmed = false;
+    if (item.end == null) return;
+    if (from >= item.end - STOP_WINDOW) return;
+    stopFrom = from;
     stopArmed = true;
-    if (item.end != null) stopTimer = requestAnimationFrame(tick);
+    stopTimer = requestAnimationFrame(tick);
   }
 
   // ---------- the strip's pointer gestures: a press scrubs, a handle drags a mark ----------
@@ -839,9 +863,14 @@ export function mount(item, ctx = {}) {
     // The picture's size is known now, so the caption layer can be fitted to it.
     applySubs();
     applyCue();
-    // With preload="metadata" a paused video at 0 shows black; a tiny seek decodes the first
-    // frame so the item shows its poster-like frame after reload.
-    if (video.currentTime < 0.01) { try { video.currentTime = 0.001; } catch { /* ignore */ } }
+    // Where this player opens: where the page last left its playhead (a tab switch back),
+    // else its start mark — a clip with a marked frame opens on it. With preload="metadata"
+    // a paused video at 0 shows black, and the seek decodes the frame either way, so an
+    // unmarked video still shows its poster-like frame after a reload. A seek is not a model
+    // change: no history entry, no emit, no save.
+    const open = openPosition(item.id, item.src, item.start);
+    // A position of 0 is nudged to a millisecond: the element's own resting position.
+    if (video.currentTime !== open) { try { video.currentTime = open > 0 ? open : 0.001; } catch { /* ignore */ } }
   });
   video.addEventListener('durationchange', () => { drawStrip(); applyMarks(); });
   video.addEventListener('timeupdate', () => { drawStrip(); applyCue(); });
@@ -853,8 +882,14 @@ export function mount(item, ctx = {}) {
     if (scrub.target != null) scrub.settled();
     drawStrip();
     applyCue();
-    checkEnd();
+    seekInFlight = false;
+    // A seek that lands while PLAYING is a play from where it lands: the watch is re-armed
+    // for the landed position, so a jump or a scrub back before the end mark stops there,
+    // and one to at or past the mark plays on. (A scrub while paused arms nothing: the next
+    // play() arms from its own position.)
+    if (!video.paused) armStop(video.currentTime);
   });
+  video.addEventListener('seeking', () => { seekInFlight = true; });
   video.addEventListener('play', () => tb.sync());
   video.addEventListener('pause', () => { stopArmed = false; tb.sync(); });
   video.addEventListener('ended', () => { stopArmed = false; tb.sync(); });
@@ -902,6 +937,9 @@ export function mount(item, ctx = {}) {
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
       disposed = true;
+      // Where the playhead was, for the view that replaces this one (a tab switch back).
+      // Remembered before the element is emptied, which is when its position is lost.
+      if (Number.isFinite(video.duration) && video.duration > 0) rememberPlayhead(item.id, item.src, video.currentTime);
       if (stopTimer) cancelAnimationFrame(stopTimer);
       scrub.release();
       // An owed wheel write is dropped, not flushed: the view is going away, and a write
