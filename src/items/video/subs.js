@@ -193,3 +193,62 @@ export function activeCue(cues, t) {
   for (const c of cues) { if (t >= c.start && t < c.end) return c; }
   return null;
 }
+
+// ---------- the rolling window ----------
+
+// A gap at most this long between two cues is a SEAM, not a pause: the rolling format writes
+// its carried line as a 10 ms cue, and where nothing carries over it writes no repeat cue at
+// all, leaving 10 ms uncovered between two long cues. Either way the speaker has not stopped,
+// so the window holds across it. A longer gap is a real pause, and the caption is empty.
+export const ROLL_SEAM = 0.02;
+
+// The file's lines in the order they first appear, as `{ id, text }` — or null when the file
+// is ORDINARY, meaning no cue repeats a line of the cue before it. The id is the line's index
+// in this order, so a line carried from one cue to the next is one object under one id, never
+// two equal strings that a view would have to tell apart.
+//
+// This is the whole decision about what a rolling file is. A single repeat anywhere makes the
+// file rolling; a file whose cues each bring only new lines is left to the ordinary view, which
+// shows one cue at a time exactly as before.
+export function rollingOf(cues) {
+  if (!cues.some((c, i) => i > 0 && c.text.split('\n').some((l) => cues[i - 1].text.split('\n').includes(l)))) return null;
+  const lines = [];
+  const byText = new Map();
+  for (const c of cues) {
+    for (const text of c.text.split('\n')) {
+      if (!byText.has(text)) { const line = { id: lines.length, text }; byText.set(text, line); lines.push(line); }
+    }
+  }
+  return lines;
+}
+
+// The two-line window on screen at `t` seconds, or null in a real pause. A rolling file's cues
+// each hold the window at one moment: its lines are the cue's, newest last. Across a seam the
+// PREVIOUS cue's window is held, so the caption never blanks between two long cues; the 10 ms
+// repeat cues are simply never landed on as anything but themselves, their text being the
+// window's first line already. Resolves `{ lines: [older, newer] }`, each a member of the
+// array rollingOf answered, or null when nothing is on screen.
+export function rollingAt(lines, cues, t) {
+  const cue = activeCue(cues, t);
+  if (cue) return windowOf(cue, lines);
+  const before = cues.filter((c) => c.end <= t && t - c.end <= ROLL_SEAM).pop();
+  return before ? windowOf(before, lines) : null;
+}
+
+// A cue's window: its lines in cue order, looked up by text in the file's line list, cut to the
+// newest two. A cue that repeats its predecessor's lines shows those same line objects, which
+// is what makes a carried line stay put on screen rather than appear twice. A cue with one
+// line of its own — the rolling format's 10 ms repeat, or the file's very first cue — is padded
+// with the line before it in the file's order, so the window is two lines whenever two exist:
+// a one-line flash in the middle of a sentence is what the window exists to prevent.
+function windowOf(cue, lines) {
+  const texts = cue.text.split('\n');
+  const found = texts.map((text) => lines.find((l) => l.text === text)).filter(Boolean);
+  // Dedupe in cue order, keeping the last occurrence, so a cue that lists a line twice shows it
+  // once at its newest place.
+  const seen = new Set();
+  const uniq = found.reverse().filter((l) => !seen.has(l.id) && seen.add(l.id)).reverse();
+  const last = uniq[uniq.length - 1];
+  const newest = uniq.slice(-2);
+  return { lines: newest.length === 2 || !last || last.id === 0 ? newest : [lines[last.id - 1], last] };
+}

@@ -381,6 +381,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A video's subtitles are off until the item's caption toggle turns them on. BECAUSE: they are simply not shown by default; there is no technical reason.
 - (items) A video's caption toggle is a saved setting and not an undo step. BECAUSE: it is a choice about the item, like the capture scripts checkbox, not board content.
 - (items) Every subtitle box move or resize on a video is one undo entry. BECAUSE: one gesture is one step of history.
+- (items) A subtitle file where a cue repeats the previous cue's lines is shown as a rolling two-line window. BECAUSE: the repeated line is carried over, so it stays put while the new line scrolls in.
+- (items) An ordinary subtitle file's cues replace one another in place, with no motion. BECAUSE: only the rolling format carries a line over, so only it has anything to scroll.
+- (items) A rolling caption box is exactly two lines tall while a cue is active. BECAUSE: a line in transit must displace another, or the window would grow to three.
+- (items) A rolling caption box clips a line in transit. BECAUSE: a half-scrolled line spilling above the box would float over the picture.
+- (items) A rolling caption's scroll finishes on its own clock once started. BECAUSE: a pause or seek mid-scroll must not freeze or reverse a half-shown line.
+- (items) Two new lines arriving together in a rolling file scroll in as one unit. BECAUSE: one motion for every change means no special case to test or explain.
+- (items) A rolling caption's scroll is a swap under reduced motion. BECAUSE: a user who asked for no motion must not get it from captions.
 - (server) A video's subtitle sidecar is `<video>.srt` beside it in `pins/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
 - (server) A video's first embedded subtitle track is extracted to its sidecar when none exists. BECAUSE: the user chose no button, so extraction runs unasked the first time the video is asked about.
 - (server) A video's subtitles are looked up by pins path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.

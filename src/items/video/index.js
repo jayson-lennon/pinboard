@@ -25,7 +25,10 @@ import {
   normalizeRanges, serializeRanges, prevStart, nextStart, nextEnd, rangeAt,
   openRange as openRangeAt, closeNewest as closeNewestIn, removeAt as removeAtIn, setRange,
 } from '../ranges.js';
-import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue } from './subs.js';
+import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue, rollingOf, rollingAt } from './subs.js';
+// How long a rolling caption's one-line scroll takes, in ms. Short enough to be done before the
+// next line arrives at a normal speaking pace, long enough to read as motion and not a pop.
+const ROLL_MS = 240;
 
 export const type = 'video';
 export const extensions = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
@@ -303,6 +306,13 @@ export function mount(item, ctx = {}) {
   // the toolbar's CC button reads: it exists only when a sidecar is on disk.
   let cues = null;
   let active = null;
+  // The file's lines when it is a ROLLING file — one where a cue repeats the line before it —
+  // and null for an ordinary file, which is shown one cue at a time exactly as before.
+  let rolling = null;
+  // The rolling window last put on screen, as its line ids: the "from" of the next scroll.
+  let shown = [];
+  // The scroll in flight, if any: cancelled and replaced when a change lands mid-scroll.
+  let scroll = null;
 
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
   // Built before the functions it calls are declared: they are hoisted, and the toolbar only
@@ -447,17 +457,61 @@ export function mount(item, ctx = {}) {
     subBox.style.bottom = `${(1 - box.y) * 100}%`;
     subBox.style.width = `${box.w * 100}%`;
     subBox.style.fontSize = `${subFontPx(box, pic.h)}px`;
+    subBox.classList.toggle('rolling', rolling != null);
     tb.sync();
   }
   // Show the cue on screen at the playhead, or none. The text is written only when the active
   // cue changes: `timeupdate` fires several times a second and a write per event would
   // re-lay the box out each time for no visible change.
   function applyCue() {
-    const c = item.subs === true ? activeCue(cues ?? [], video.currentTime) : null;
+    const t = video.currentTime, on = item.subs === true;
+    if (rolling) return applyRolling(on ? rollingAt(rolling, cues ?? [], t) : null);
+    const c = on ? activeCue(cues ?? [], t) : null;
     if (c === active) return;
     active = c;
     sub.textContent = c ? c.text : '';
     subBox.classList.toggle('speaking', !!c);
+  }
+
+  // ---------- the rolling window: two lines, one scrolling out as one scrolls in ----------
+  // One row of the window: a line of the file, in its own element so the scroll moves it.
+  const row = (text) => { const r = document.createElement('span'); r.className = 'item-video-sub-row'; r.textContent = text; return r; };
+  // The one media query the view reads: a user who asked for no motion gets the change as a
+  // swap in place — the carried line stays, the new line appears, nothing moves.
+  const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const reducedMotion = () => !!motionQuery?.matches;
+
+  // The window is a column of one line per row, two rows tall, clipped. A change is one line
+  // leaving the top and one arriving from below, so the column is laid out with the outgoing
+  // line above the two that will remain, and slid up by one row: the row that leaves is cut
+  // off at the top and the new one rises into place. A change that fits no scroll — the first
+  // window, a cleared caption, a jump of more than one line — is written in place.
+  function applyRolling(w) {
+    const ids = w ? w.lines.map((l) => l.id) : [];
+    if (ids.join(',') === shown.join(',')) return;
+    const from = shown;
+    shown = ids;
+    // The scroll: the old top line is gone, the old bottom line is now the top, and a line
+    // arrived beneath it. Anything else is written in place.
+    const scrolls = w && from.length === 2 && ids.length === 2 && ids[0] === from[1];
+    if (!scrolls || reducedMotion()) { settleRolling(w); return; }
+    const outgoing = rolling[from[0]], kept = rolling[ids[0]], incoming = rolling[ids[1]];
+    sub.replaceChildren(row(outgoing.text), row(kept.text), row(incoming.text));
+    const rowH = sub.firstElementChild.getBoundingClientRect().height;
+    // The animation is on its own clock, so a pause or a seek mid-scroll lets it finish: a
+    // change that lands first cancels it and writes that change's own state.
+    scroll?.cancel();
+    const anim = sub.animate(
+      [{ transform: 'translateY(0)' }, { transform: `translateY(${-rowH}px)` }],
+      { duration: ROLL_MS, easing: 'ease-out' },
+    );
+    scroll = anim;
+    anim.onfinish = () => { if (scroll === anim) { scroll = null; settleRolling(w); } };
+  }
+  // Write a window as its settled two rows, no transform, nothing in transit.
+  function settleRolling(w) {
+    sub.replaceChildren(...(w ? w.lines.map((l) => row(l.text)) : []));
+    subBox.classList.toggle('speaking', !!w);
   }
   // The caption toggle: a SAVED SETTING, not an undo step. It emits so the choice persists,
   // and pushes no history entry — Ctrl+Z must never switch a video's captions off.
@@ -587,6 +641,13 @@ export function mount(item, ctx = {}) {
     }).then((text) => {
       if (disposed || text == null) return;
       cues = parseSubs(text);
+      // A new file is a new set of lines: what was on screen belongs to the old one, so the
+      // next paint is written in place rather than scrolled from ids that no longer mean anything.
+      scroll?.cancel();
+      scroll = null;
+      shown = [];
+      active = null;
+      rolling = rollingOf(cues);
       applySubs();
       applyCue();
     }).catch(() => { /* no sidecar, an unreadable one, a tab that switched: captions stay off */ });
@@ -971,6 +1032,7 @@ export function mount(item, ctx = {}) {
       // An owed wheel write is dropped, not flushed: the view is going away, and a write
       // from a destroyed view would emit into a board that has moved on.
       burst.cancel();
+      scroll?.cancel();
       wrap.removeEventListener('wheel', onWheel);
       tb.el.removeEventListener('wheel', onWheel);
       hideCard();
