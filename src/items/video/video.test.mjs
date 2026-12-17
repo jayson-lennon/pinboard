@@ -153,142 +153,85 @@ test('a file with one unreadable dimension gets the default', () => {
   assert.deepEqual(size, { w: 640, h: 360 });
 });
 
-// ---------- normalize ----------
+// ---------- normalize / serialize: the ranges are the only home of the marks ----------
 
-test('normalize starts a video with no start mark at 0', () => {
-  // Given a video item with no start field.
+test('normalize reads a video with no ranges field as having no ranges', () => {
+  // Given a video item with no ranges field.
   const raw = {};
 
-  // When normalising its marks.
+  // When normalising.
   const out = video.normalize(raw);
 
-  // Then start is 0.
-  assert.equal(out.start, 0);
+  // Then it has an empty ranges array, with no frame rate stored and the volume at full.
+  assert.deepEqual(out, { ranges: [], volume: 1, fps: null });
 });
 
-test('normalize clamps a negative start mark to 0', () => {
-  // Given a video item whose start is -3.
-  const raw = { start: -3 };
-
-  // When normalising its marks.
-  const out = video.normalize(raw);
-
-  // Then start is 0.
-  assert.equal(out.start, 0);
-});
-
-test('normalize leaves end null when the video has no end mark', () => {
-  // Given a video item with a start but no end field.
-  const raw = { start: 1 };
-
-  // When normalising its marks.
-  const out = video.normalize(raw);
-
-  // Then end is null, meaning "play to the end of the file".
-  assert.equal(out.end, null);
-});
-
-test('normalize treats an empty-string end mark as no end mark', () => {
-  // Given a video item whose end is the empty string (what an emptied input yields).
-  const raw = { start: 1, end: '' };
-
-  // When normalising its marks.
-  const out = video.normalize(raw);
-
-  // Then end is null.
-  assert.equal(out.end, null);
-});
-
-test('normalize drops an end mark that is before the start mark', () => {
-  // Given a video item marked from 2s to 0.5s.
-  const raw = { start: 2, end: 0.5 };
-
-  // When normalising its marks.
-  const out = video.normalize(raw);
-
-  // Then end is null — an end before the start is not a range.
-  assert.equal(out.end, null);
-});
-
-test('normalize keeps an end mark that is after the start mark', () => {
-  // Given a video item marked from 2s to 4.5s.
+test('normalize does NOT read the old start and end fields — a clean break, no migration', () => {
+  // Given a video item saved before ranges existed, marked 2..4.5 the old way.
   const raw = { start: 2, end: 4.5 };
 
-  // When normalising its marks.
+  // When normalising.
   const out = video.normalize(raw);
 
-  // Then both marks survive unchanged, with no frame rate stored and the volume at full.
-  assert.deepEqual(out, { start: 2, end: 4.5, volume: 1, fps: null });
+  // Then it loads with NO ranges and neither old key: the marks are dropped on load.
+  assert.deepEqual(out, { ranges: [], volume: 1, fps: null });
 });
 
-test('normalize judges the end mark against the CLAMPED start, so a negative start with a small end keeps the end', () => {
-  // Given a video item whose start is -2 and end is 0.5: the end is below the raw start, but
-  // above the start once it is clamped to 0.
-  const raw = { start: -2, end: 0.5 };
+test('normalize keeps the ranges through the shared range normaliser, in stored order', () => {
+  // Given a video item with two ranges, out of time order, one open.
+  const raw = { ranges: [{ start: 6 }, { start: 1, end: 2 }] };
 
-  // When normalising its marks.
+  // When normalising.
   const out = video.normalize(raw);
 
-  // Then start is clamped to 0 and end survives as 0.5.
-  assert.deepEqual(out, { start: 0, end: 0.5, volume: 1, fps: null });
+  // Then both are kept, in the record's order, the open one open.
+  assert.deepEqual(out.ranges, [{ start: 6, end: null }, { start: 1, end: 2 }]);
 });
 
-test('normalize turns a NaN start mark into 0', () => {
-  // Given a video item whose start is NaN.
-  const raw = { start: NaN };
+test('normalize drops junk ranges and keeps the readable ones', () => {
+  // Given a video item whose ranges hold junk among a readable one.
+  const raw = { ranges: [{ start: -1 }, 'nope', { start: 3, end: 9 }] };
 
-  // When normalising its marks.
+  // When normalising.
   const out = video.normalize(raw);
 
-  // Then start is 0.
-  assert.equal(out.start, 0);
+  // Then only the readable range survives, and nothing threw.
+  assert.deepEqual(out.ranges, [{ start: 3, end: 9 }]);
 });
 
-test('normalize nulls a negative end mark at start 0 — clamped to 0, and 0 is not after 0', () => {
-  // Given a video item with start 0 and a negative end.
-  const raw = { start: 0, end: -2 };
+test('serialize writes the ranges when there is at least one', () => {
+  // Given a video item with one closed range.
+  const item = { ranges: [{ start: 1.5, end: 4.25 }] };
 
-  // When normalising its marks.
-  const out = video.normalize(raw);
-
-  // Then end is null: never a negative time, and a zero-length range is no range (audio's rule).
-  assert.equal(out.end, null);
-});
-
-test('normalize drops a negative end mark when the start is later than 0', () => {
-  // Given a video item with start 1 and a negative end: once clamped to 0 the end is before
-  // the start, so the range rule applies after the clamp.
-  const raw = { start: 1, end: -2 };
-
-  // When normalising its marks.
-  const out = video.normalize(raw);
-
-  // Then end is null.
-  assert.equal(out.end, null);
-});
-
-// ---------- serialize ----------
-
-test('serialize writes the start and end marks as they are', () => {
-  // Given a video item marked from 1.5s to 4.25s.
-  const item = { start: 1.5, end: 4.25 };
-
-  // When serialising its marks.
+  // When serialising.
   const out = video.serialize(item);
 
-  // Then both are written unchanged, and no frame rate key when there is none.
-  assert.deepEqual(out, { start: 1.5, end: 4.25 });
+  // Then the ranges are written, and no fps key when there is none.
+  assert.deepEqual(out, { ranges: [{ start: 1.5, end: 4.25 }] });
 });
 
-test('serialize writes start 0 and end null for a video with no marks', () => {
-  // Given a video item with neither mark set.
-  const item = {};
+test('serialize writes no ranges key for a video with none, so the board round-trips byte-identically', () => {
+  // Given a video item with no ranges.
+  const item = { ranges: [] };
 
-  // When serialising its marks.
+  // When serialising.
   const out = video.serialize(item);
 
-  // Then the defaults are written explicitly, in the key order start, end — and no fps key.
-  assert.deepEqual(out, { start: 0, end: null });
+  // Then nothing is written for them.
+  assert.deepEqual(out, {});
+});
+
+test('serialize never writes the old start and end keys', () => {
+  // Given a video item that somehow still carries the old keys beside its ranges.
+  const item = { start: 2, end: 4, ranges: [{ start: 1, end: 2 }] };
+
+  // When serialising.
+  const out = video.serialize(item);
+
+  // Then neither old key is written: the first save after load drops them.
+  assert.deepEqual(out, { ranges: [{ start: 1, end: 2 }] });
+  assert.equal('start' in out, false);
+  assert.equal('end' in out, false);
 });
 
 // ---------- volume: a saved level and a mute flag, written only when non-default ----------
@@ -331,42 +274,42 @@ test('normalize keeps mute on only for a literal true', () => {
 test('serialize writes no volume or muted key at the defaults, so an old board round-trips byte-identically', () => {
   // Given a video item at full volume with mute off
   // When it is serialised
-  // Then neither key appears
-  assert.deepEqual(video.serialize(video.normalize({})), { start: 0, end: null });
+  // Then neither key appears, and no ranges key either: a video with none writes nothing
+  assert.deepEqual(video.serialize(video.normalize({})), {});
 });
 
 test('serialize writes the volume when it is not full', () => {
   // Given a video item at 35%
   // When it is serialised
   // Then the volume key is written
-  assert.equal(video.serialize({ start: 0, end: null, volume: 0.35 }).volume, 0.35);
+  assert.equal(video.serialize({ ranges: [], volume: 0.35 }).volume, 0.35);
 });
 
 test('serialize writes a volume of zero', () => {
   // Given a video item at volume 0
   // When it is serialised
   // Then the volume key is written as 0
-  assert.equal(video.serialize({ start: 0, end: null, volume: 0 }).volume, 0);
+  assert.equal(video.serialize({ ranges: [], volume: 0 }).volume, 0);
 });
 
 test('serialize writes mute only when on', () => {
   // Given a video item that is muted
   // When it is serialised
   // Then the muted key is written as true
-  assert.equal(video.serialize({ start: 0, end: null, muted: true }).muted, true);
+  assert.equal(video.serialize({ ranges: [], muted: true }).muted, true);
 });
 
 // ---------- subtitles: the caption toggle and the caption box ----------
 
 test('normalize reads a video with no subtitle fields as captions off, with no keys written', () => {
   // Given a video saved before subtitles existed.
-  const raw = { start: 0, end: null };
+  const raw = { ranges: [] };
 
   // When it is normalised and serialised back.
   const out = video.serialize(video.normalize(raw));
 
-  // Then no subtitle key appears: an old board round-trips byte-identically.
-  assert.deepEqual(out, { start: 0, end: null });
+  // Then no subtitle key appears, and no ranges key: an old board round-trips byte-identically.
+  assert.deepEqual(out, {});
 });
 
 test('normalize keeps captions on only for a literal true', () => {
@@ -470,47 +413,111 @@ test('a box narrower than the minimum is widened to it', () => {
 // A KeyboardEvent-shaped object: what the handler reads, plus a count of preventDefault calls.
 const MARK = (key, shift = false) => ({ key, shiftKey: shift, prevented: 0, preventDefault() { this.prevented++; } });
 
-const fakeView = (playhead) => {
+// The view's range functions as the handler sees them. `ranges` is the model the fake
+// mutates, so a test can set up open and closed ranges; each call is recorded.
+const fakeView = (playhead, ranges = []) => {
   const calls = [];
+  const model = { ranges };
   const view = {
-    mark(which) { calls.push(['mark', which]); return playhead; },
-    clearMarks() { calls.push(['clearMarks']); },
+    openRange() { calls.push(['openRange']); model.ranges = [...model.ranges, { start: playhead, end: null }]; return playhead; },
+    closeNewest() {
+      calls.push(['closeNewest']);
+      const i = model.ranges.findLastIndex((r) => r.end == null);
+      if (i < 0 || !(playhead > model.ranges[i].start)) return null;
+      model.ranges[i] = { start: model.ranges[i].start, end: playhead };
+      return playhead;
+    },
+    clearRanges() { calls.push(['clearRanges']); const had = model.ranges.length > 0; model.ranges = []; return had; },
+    removeAt() { calls.push(['removeAt']); if (!model.ranges.length) return -1; model.ranges = model.ranges.slice(1); return 0; },
     step(dir) { calls.push(['step', dir]); },
   };
   const report = { changed: () => calls.push(['changed']), toast: (m) => calls.push(['toast', m]) };
-  return { view, report, calls };
+  return { view, report, calls, model };
 };
 
-test('Home sets the start mark from the playhead, reports the change, and toasts the time', () => {
+test('Home opens a new range at the playhead, reports the change, and toasts the time', () => {
   // Given a video view whose playhead is at 12.345s
-  const { view, report, calls } = fakeView(12.345);
+  const { view, report, calls, model } = fakeView(12.345);
   const e = MARK('Home');
   // When the handler is given a Home keypress
   const took = video.handleMarkKey(e, view, report);
-  // Then it took the key, prevented its default, marked the start, changed, and said so
+  // Then it took the key, prevented its default, opened a range there, changed, and said so
   assert.equal(took, true);
   assert.equal(e.prevented, 1);
-  assert.deepEqual(calls, [['mark', 'start'], ['changed'], ['toast', 'start mark: 12.35s']]);
+  assert.deepEqual(calls, [['openRange'], ['changed'], ['toast', 'range opened: 12.35s']]);
+  assert.deepEqual(model.ranges, [{ start: 12.345, end: null }]);
 });
 
-test('End sets the end mark from the playhead and toasts the time', () => {
-  // Given a video view whose playhead is at 30s
-  const { view, report, calls } = fakeView(30);
+test('Home beside an existing range adds one and changes nothing else', () => {
+  // Given a video view with one closed range 1..2, the playhead at 5
+  const { view, report, model } = fakeView(5, [{ start: 1, end: 2 }]);
+  // When Home is pressed
+  video.handleMarkKey(MARK('Home'), view, report);
+  // Then the old range is untouched and the new one is open at 5
+  assert.deepEqual(model.ranges, [{ start: 1, end: 2 }, { start: 5, end: null }]);
+});
+
+test('End closes the newest open range at the playhead and toasts the time', () => {
+  // Given a video view with an open range at 8, the playhead at 30s
+  const { view, report, calls, model } = fakeView(30, [{ start: 8, end: null }]);
   // When the handler is given an End keypress
   const took = video.handleMarkKey(MARK('End'), view, report);
-  // Then it took the key and marked the end
+  // Then it took the key, closed that range at 30, changed, and said so
   assert.equal(took, true);
-  assert.deepEqual(calls, [['mark', 'end'], ['changed'], ['toast', 'end mark: 30.00s']]);
+  assert.deepEqual(calls, [['closeNewest'], ['changed'], ['toast', 'end mark: 30.00s']]);
+  assert.deepEqual(model.ranges, [{ start: 8, end: 30 }]);
 });
 
-test('Shift+Home clears both marks, reports the change, and says nothing', () => {
-  // Given a video view
-  const { view, report, calls } = fakeView(30);
+test('End with no open range is taken but changes nothing and says nothing', () => {
+  // Given a video view whose every range is closed
+  const { view, report, calls, model } = fakeView(30, [{ start: 1, end: 2 }]);
+  // When the handler is given an End keypress
+  const took = video.handleMarkKey(MARK('End'), view, report);
+  // Then it took the key — the key is the item's — but recorded no change and toasted nothing
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['closeNewest']]);
+  assert.deepEqual(model.ranges, [{ start: 1, end: 2 }]);
+});
+
+test('Shift+Home clears every range, reports the change, and says nothing', () => {
+  // Given a video view with two ranges
+  const { view, report, calls, model } = fakeView(30, [{ start: 1, end: 2 }, { start: 8, end: null }]);
   // When the handler is given Shift+Home
   const took = video.handleMarkKey(MARK('Home', true), view, report);
-  // Then it took the key, cleared, changed, and toasted nothing
+  // Then it took the key, cleared all, changed, and toasted nothing
   assert.equal(took, true);
-  assert.deepEqual(calls, [['clearMarks'], ['changed']]);
+  assert.deepEqual(calls, [['clearRanges'], ['changed']]);
+  assert.deepEqual(model.ranges, []);
+});
+
+test('Shift+Home with no ranges is taken but reports no change', () => {
+  // Given a video view with no ranges
+  const { view, report, calls } = fakeView(30, []);
+  // When the handler is given Shift+Home
+  const took = video.handleMarkKey(MARK('Home', true), view, report);
+  // Then it took the key and changed nothing — no history entry for an empty gesture
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['clearRanges']]);
+});
+
+test('Shift+End removes the range at the playhead and reports the change', () => {
+  // Given a video view with a range at the playhead
+  const { view, report, calls } = fakeView(1.5, [{ start: 1, end: 2 }]);
+  // When the handler is given Shift+End
+  const took = video.handleMarkKey(MARK('End', true), view, report);
+  // Then it took the key, removed the range there, changed, and toasted nothing
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['removeAt'], ['changed']]);
+});
+
+test('Shift+End with no range at the playhead is taken but reports no change', () => {
+  // Given a video view with no ranges
+  const { view, report, calls } = fakeView(30, []);
+  // When the handler is given Shift+End
+  const took = video.handleMarkKey(MARK('End', true), view, report);
+  // Then it took the key and changed nothing
+  assert.equal(took, true);
+  assert.deepEqual(calls, [['removeAt']]);
 });
 
 test('a key that is not a mark key is left alone', () => {
@@ -593,25 +600,18 @@ test('normalize reads a missing frame rate as null', () => {
   assert.equal(video.normalize({}).fps, null);
 });
 
-test('normalize nulls an end equal to the start — a zero-length range is no range', () => {
-  // Given a video whose end mark sits on its start mark
-  // When it is normalised
-  // Then the end is dropped and the start kept, as on audio
-  assert.deepEqual(video.normalize({ start: 4, end: 4 }), { start: 4, end: null, volume: 1, fps: null });
-});
-
 test('serialize writes the frame rate when it is known', () => {
   // Given a video with a 30 fps rate
   // When it is serialised
   // Then the rate is written
-  assert.equal(video.serialize({ start: 0, end: null, fps: 30 }).fps, 30);
+  assert.equal(video.serialize({ ranges: [], fps: 30 }).fps, 30);
 });
 
 test('serialize writes no fps key for an unknown rate, so an older board round-trips byte-identically', () => {
   // Given a video saved before frame rates were stored
   // When it is serialised
   // Then there is no fps key at all — never a "fps": null line
-  assert.equal('fps' in video.serialize({ start: 0, end: null }), false);
+  assert.equal('fps' in video.serialize({ ranges: [] }), false);
 });
 
 // ---------- the thumbnail sheet's contract ----------
@@ -660,7 +660,7 @@ test('normalize drops the whole sheet when an interval is NaN', () => {
 test('serialize writes the six sheet fields, in order, only when there is a sheet', () => {
   // Given a video item with a sheet
   // When serialising
-  const out = video.serialize({ type: 'video', src: 'pins/c.mp4', start: 0, end: null, ...SHEET });
+  const out = video.serialize({ type: 'video', src: 'pins/c.mp4', ranges: [], ...SHEET });
   // Then the six follow the marks, in the order the item stores them
   assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), ['strip', 'stripCols', 'stripRows', 'stripSecs', 'stripCount', 'stripW', 'stripH']);
 });
@@ -668,7 +668,7 @@ test('serialize writes the six sheet fields, in order, only when there is a shee
 test('serialize writes no sheet field for a video without one', () => {
   // Given a video item with no sheet
   // When serialising
-  const out = video.serialize({ type: 'video', src: 'pins/c.mp4', start: 0, end: null });
+  const out = video.serialize({ type: 'video', src: 'pins/c.mp4', ranges: [] });
   // Then no strip key appears — a board saved before sheets existed round-trips byte-identically
   assert.deepEqual(Object.keys(out).filter((k) => k.startsWith('strip')), []);
 });

@@ -1,10 +1,11 @@
-// Audio item. A wavesurfer.js waveform over a hidden <audio> element, with ONE region that
-// IS the item's start/end marks (drag its handles to set them). Play starts from the
-// playhead wherever a scrub or a stop left it. The jump button only moves the playhead to
-// the start mark and never changes whether the item is playing. The playhead always stops
-// at the end of an audio track, and stops when it REACHES the range's end mark from before
-// it — from at or past the mark a play runs on to the track's end (the end mark is where
-// playback stops, never a cage: see playrange.js). It is never rewound by either.
+// Audio item. A wavesurfer.js waveform over a hidden <audio> element, with one REGION per
+// range the item has, each region being that range's start/end marks (drag its handles to move
+// them). Ranges may overlap and are coloured in turn from the theme's range palette. Play
+// starts from the playhead wherever a scrub or a stop left it. Back and Forward seek to the
+// previous or next range start and never change whether the item is playing. The playhead
+// always stops at the end of an audio track, and stops when it REACHES an end mark from before
+// it — from at or past the last end mark a play runs on to the track's end (an end mark is
+// where playback stops, never a cage: see playrange.js). It is never rewound by either.
 //
 // Every interactive surface — seek, scrub, the region's handles, the toolbar, the mark keys —
 // is live only while the item is interacted; otherwise the waveform is a still picture.
@@ -17,22 +18,23 @@ import { mountAudioToolbar } from './toolbar.js';
 import { fmt } from './format.js';
 import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
 import { reachedEnd, STOP_WINDOW, rememberPlayhead, openPosition } from '../playrange.js';
+import {
+  normalizeRanges, serializeRanges, prevStart, nextStart, nextEnd, rangeAt,
+  openRange as openRangeAt, closeNewest as closeNewestIn, removeAt as removeAtIn, setRange,
+} from '../ranges.js';
 
 export const type = 'audio';
 export const extensions = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'weba'];
 export const mime = (file) => !!file?.type?.startsWith('audio/');
 
-// Seconds, never negative, never NaN — the video's exact shape. `end` is null when absent,
-// empty, or not after `start`: a start mark alone is valid, the end mark is optional.
+// `ranges` is the item's start/end ranges — any number, each a `{ start, end }` in seconds with
+// `end` null for an open one (see ranges.js) — and the only home of its marks: the old `start`
+// and `end` fields are not read, so a board saved before ranges loads with none.
 // The volume is the two players' shared shape: a level in 0..1 (absent is 1, a non-number
 // is 1, a number outside the range clamps to the nearer end) and a mute flag that is true
 // only for a literal true. Both are saved settings, never undo steps.
 function normalizeOwn(v) {
-  const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
-  const start = Math.max(0, num(v?.start, 0));
-  let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
-  if (end != null && end <= start) end = null;
-  const out = { start, end, volume: clampVolume(v?.volume) };
+  const out = { ranges: normalizeRanges(v?.ranges), volume: clampVolume(v?.volume) };
   if (v?.muted === true) out.muted = true;
   return out;
 }
@@ -41,7 +43,7 @@ function normalizeOwn(v) {
 // `volume` and `muted` are written only when non-default, so a board saved before they were
 // stored round-trips byte-identically (the same rule `fps` and `subs` follow).
 const serializeOwn = (it) => {
-  const out = { start: it.start ?? 0, end: it.end ?? null };
+  const out = serializeRanges(it.ranges);
   const volume = clampVolume(it.volume);
   if (volume !== 1) out.volume = volume;
   if (it.muted === true) out.muted = true;
@@ -60,35 +62,44 @@ export const initialSize = () => ({ w: 500, h: 80 });
 // A new item of this type from an imported file: a fixed size, never read from the file.
 export const create = () => initialSize();
 
-// A new audio item starts at 0 and has no end mark.
-export const defaults = () => ({ start: 0, end: null });
+// A new audio item has no ranges.
+export const defaults = () => ({ ranges: [] });
 
 // The range label's horizontal breathing room on top of its text, in px, when deciding
 // whether the range is wide enough to show it.
 const LABEL_PADDING = 8;
 
-// The Home / End keys are the audio item's own: they set the marks from the playhead. They
-// are handled on the item's element and are in no key table — an interacted item owns the
-// keyboard (the app's capture-phase listener stands aside), so this only ever runs while
-// the item is interacted. Pure over its inputs so the unit tier can drive it: `e` is
-// { key, shiftKey, preventDefault() }, `view` is { markFromPlayhead(which), clearMarks() },
-// `report` is { toast(msg) }. The view's own mark functions record history and emit, so
-// there is nothing to report as changed. Returns true when it took the key.
+// The Home / End keys are the audio item's own, over its ranges: Home opens a new range at the
+// playhead, End closes the newest open one there, Shift+Home removes every range, Shift+End
+// removes the one at the playhead. They are handled on the item's element and are in no key
+// table — an interacted item owns the keyboard (the app's capture-phase listener stands
+// aside), so this only ever runs while the item is interacted. Pure over its inputs so the
+// unit tier can drive it: `e` is { key, shiftKey, preventDefault() }, `view` is
+// { openRange(), closeNewest(), clearRanges(), removeAt() }, `report` is { toast(msg) }. The
+// view's own range functions record history and emit, so there is nothing to report as
+// changed. Returns true when it took the key. A key whose gesture changes nothing (End with
+// no open range) is still TAKEN — the key is the item's — but says nothing.
 export function handleMarkKey(e, view, report) {
   const k = e.key;
   if (k === 'Home' && !e.shiftKey) {
     e.preventDefault();
-    report.toast(`start mark: ${view.markFromPlayhead('start').toFixed(2)}s`);
+    report.toast(`range opened: ${view.openRange().toFixed(2)}s`);
     return true;
   }
-  if (k === 'End') {
+  if (k === 'End' && !e.shiftKey) {
     e.preventDefault();
-    report.toast(`end mark: ${view.markFromPlayhead('end').toFixed(2)}s`);
+    const closed = view.closeNewest();
+    if (closed) report.toast(`end mark: ${closed.toFixed(2)}s`);
     return true;
   }
   if (k === 'Home' && e.shiftKey) {
     e.preventDefault();
-    view.clearMarks();
+    view.clearRanges();
+    return true;
+  }
+  if (k === 'End' && e.shiftKey) {
+    e.preventDefault();
+    view.removeAt();
     return true;
   }
   return false;
@@ -115,6 +126,11 @@ function tint(fg, alpha) {
     return `rgba(128, 128, 128, ${alpha})`;
   }
 }
+// The theme's range palette: --range-1..6, each resolved through the canvas to an rgba()
+// (the plugin paints a region's body INLINE from its `color`, so a var() would never resolve
+// inside its shadow root), and a theme that omits one falls back to RANGE_FALLBACK. The
+// palette's order is the variables' order; a range's index picks its colour by modulo.
+export const RANGE_FALLBACK = ['#8ab4f8', '#f5a623', '#a9dc76', '#f49aa0', '#c39ac9', '#89ddff'];
 function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
@@ -123,12 +139,10 @@ function themeColors() {
     wave: v('--fg-dim', 'rgba(255,255,255,0.45)'),
     progress: accent,
     cursor: accent,
-    region: tint(v('--fg', '#808080'), 0.2),
-    // The handles are NOT the accent: the playhead is. The theme's timer grip (the
-    // colourblind-safe blue) reads as
-    // "marked", sits far from the accent in every shipped theme, and — unlike the foreground —
-    // is mid-saturation enough to be a grip rather than a warning. Optional on a theme.
-    handle: v('--timer-green', '#8ab4f8'),
+    // The six range colours: 30% tints for the regions' bodies (painted inline by the plugin,
+    // so overlapping ranges read as two colours where they cross) and solid for their handles.
+    range: RANGE_FALLBACK.map((fb, i) => tint(v(`--range-${i + 1}`, fb), 0.3)),
+    rangeSolid: RANGE_FALLBACK.map((fb, i) => tint(v(`--range-${i + 1}`, fb), 1)),
   };
 }
 
@@ -160,8 +174,11 @@ export async function mount(item, ctx = {}) {
 
   let ws = null;
   let regions = null;
-  let region = null;
-  let label = null;
+  // One wavesurfer region per range, in the item's stored order — regions[i] draws
+  // item.ranges[i]. Rebuilt by applyMarks; `regionOf` is the map back from a wavesurfer region
+  // to its index, the one fact the drag handler needs to write the right range.
+  let drawn = [];
+  const regionOf = new WeakMap();
   let ready = false;
   let failed = false;
   let interact = false;
@@ -181,10 +198,6 @@ export async function mount(item, ctx = {}) {
   // `stopFrom`. As on video.
   let seekInFlight = false;
   let colors = themeColors();
-  // The range's fill and its handles are painted by board.css through these variables (see
-  // the theme handler).
-  wrap.style.setProperty('--audio-region', colors.region);
-  wrap.style.setProperty('--audio-handle', colors.handle);
 
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
   // It is built before the functions it calls are declared: they are hoisted, and the toolbar
@@ -193,7 +206,7 @@ export async function mount(item, ctx = {}) {
   // element's own play/pause events (which re-sync the toolbar), never the click.
   function toggle() { if (audio.paused) play(); else pause(); }
   const tb = mountAudioToolbar({
-    get: () => item, audio, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart,
+    get: () => item, audio, play, pause, toggle, openRange, closeNewest, clearRanges, removeAt, back, forward,
     toggleMute, previewVolume, commitVolume,
   });
 
@@ -265,64 +278,111 @@ export async function mount(item, ctx = {}) {
   wrap.addEventListener('wheel', onWheel, { passive: false });
   tb.el.addEventListener('wheel', onWheel, { passive: false });
 
-  // ---------- marks: every path funnels here, one history entry per gesture ----------
-  // `start`/`end` are the item's persisted marks. A zero-length range is "no end".
-  function setMarks(start, end, label) {
-    const s = Math.max(0, Number(start) || 0);
-    const e = (end != null && Number.isFinite(end) && end > s) ? end : null;
-    const before = { start: item.start ?? 0, end: item.end ?? null };
-    const after = { start: s, end: e };
-    if (before.start === after.start && before.end === after.end) return;
-    const write = (values) => { item.start = values.start; item.end = values.end; applyMarks(); tb.sync(); };
-    pushHistory({ label, undo: () => write(before), redo: () => write(after) });
+  // ---------- ranges: every path funnels here, one history entry per gesture ----------
+  // `next` is the whole new ranges array (the pure functions in ranges.js return one); the SAME
+  // array means nothing changed, and no history entry is recorded for an empty gesture.
+  function setRanges(next, label_) {
+    if (next === item.ranges) return;
+    const before = item.ranges;
+    const after = next;
+    const write = (values) => { item.ranges = values; applyMarks(); tb.sync(); };
+    pushHistory({ label: label_, undo: () => write(before), redo: () => write(after) });
     write(after);
     emitChange();
   }
-  function markFromPlayhead(which) {
+  // Open a new start-only range at the playhead. Returns the playhead, for the toast.
+  function openRange() {
     const t = audio.currentTime;
-    if (which === 'start') { setMarks(t, (item.end != null && item.end > t) ? item.end : null, 'audio start mark'); }
-    if (which === 'end') { setMarks(item.start ?? 0, t > (item.start ?? 0) ? t : null, 'audio end mark'); }
+    setRanges(openRangeAt(item.ranges, t), 'audio range start');
     return t;
   }
-  function clearMarks() { setMarks(0, null, 'clear audio marks'); }
+  // Close the newest open range at the playhead. Returns the end set, or null when nothing
+  // was open (or the playhead is not after its start): nothing changed, nothing to say.
+  function closeNewest() {
+    const t = audio.currentTime;
+    const next = closeNewestIn(item.ranges, t);
+    if (next === item.ranges) return null;
+    setRanges(next, 'audio range end');
+    return t;
+  }
+  // Remove every range. True when there was one to remove.
+  function clearRanges() {
+    if (!item.ranges.length) return false;
+    setRanges([], 'clear audio ranges');
+    return true;
+  }
+  // Remove the range at the playhead. Its index, or -1 when there was none.
+  function removeAt() {
+    const i = rangeAt(item.ranges, audio.currentTime);
+    if (i < 0) return -1;
+    setRanges(removeAtIn(item.ranges, audio.currentTime), 'remove audio range');
+    return i;
+  }
 
-  // Move the wavesurfer region to the item's marks. Only after `ready`; guarded so the
-  // region events this fires never re-enter history.
+  // Draw one wavesurfer region per range. Only after `ready`; guarded so the region events
+  // this fires never re-enter history. The whole set is removed and re-added on every call:
+  // the plugin paints a region's colour inline at init and its setOptions re-paints only the
+  // body, so a re-add is the one way the handles follow a theme change too, and it is the one
+  // guarantee that no stale region can report a drag for a range that has moved index.
   function applyMarks() {
     if (!ws || !regions || !ready) return;
     applying = true;
     try {
       const duration = ws.getDuration() || 0;
-      const start = Math.min(item.start ?? 0, duration);
-      const end = item.end != null ? Math.min(item.end, duration) : duration;
-      if (region) region.remove();
-      // The range's length, shown inside the range at its bottom-right. A start-only mark has
-      // an open end and so no length to show; a degenerate range (a marker) has none worth
-      // showing. The label is an ELEMENT the plugin mounts inside the range and tags
-      // part="region-content", so board.css styles it across the shadow boundary; the pill's
-      // pointer-events is none so a press on it scrubs like any press on the body.
-      const closed = item.end != null && end - start >= 0.05;
-      label = closed ? document.createElement('span') : null;
-      if (label) { label.className = 'audio-range-len'; label.textContent = fmt(end - start); }
-      region = regions.addRegion({
-        start, end,
-        color: colors.region,
-        drag: false,                  // the body does not move; only the handles set the marks
-        resizeStart: true,
-        resizeEnd: item.end != null,  // a start-only mark has an open end
-        content: label ?? '',
+      for (const r of drawn) { try { r.remove(); } catch { /* already gone */ } }
+      drawn = [];
+      regionOf.clear?.();
+      item.ranges.forEach((range, i) => {
+        const start = Math.min(range.start, duration);
+        const end = range.end != null ? Math.min(range.end, duration) : duration;
+        const closed = range.end != null && end - start >= 0.05;
+        // The range's length, shown inside the range at its bottom-right. A start-only range has
+        // an open end and so no length to show; a degenerate range has none worth showing. The
+        // label is an ELEMENT the plugin mounts inside the range and tags part="region-content",
+        // so board.css styles it across the shadow boundary; the pill's pointer-events is none
+        // so a press on it scrubs like any press on the body.
+        const label = closed ? document.createElement('span') : null;
+        if (label) { label.className = 'audio-range-len'; label.textContent = fmt(end - start); }
+        const region = regions.addRegion({
+          start, end,
+          color: colors.range[i % colors.range.length],
+          drag: false,                  // the body does not move; only the handles set the marks
+          resizeStart: true,
+          resizeEnd: range.end != null,  // a start-only range has an open end
+          content: label ?? '',
+        });
+        regionOf.set(region, i);
+        drawn.push(region);
+        // The handles are painted with the range's SOLID colour. The plugin gives each handle
+        // a fixed grey border inline and never re-paints it (setOptions touches the body
+        // only), and an outer stylesheet cannot reach into the shadow root by an attribute on
+        // the region — so the view writes the two border colours on the handle elements
+        // themselves. Their elements exist from the region's constructor, so this is immediate.
+        paintHandles(region, colors.rangeSolid[i % colors.rangeSolid.length]);
+        if (label) fitLabel(region, label);
       });
     } finally {
       applying = false;
     }
-    fitLabel();
+  }
+
+  // Paint a region's two handles' borders with one colour, overriding the plugin's inline grey.
+  // The handles are the region element's first two children (part region-handle-left/right);
+  // queried by part so a plugin layout change fails loudly here rather than silently unstyling.
+  function paintHandles(region, color) {
+    const el = region.element;
+    if (!el) return;
+    for (const part of ['region-handle-left', 'region-handle-right']) {
+      const h = el.querySelector(`[part~="${part}"]`);
+      if (h) h.style.borderLeftColor = h.style.borderRightColor = color;
+    }
   }
 
   // Show the label only when the range is wide enough to hold it: a label wider than its
   // range would cover waveform it does not describe. Measured after layout — offsetWidth is
   // 0 until the element is in the shadow DOM and positioned — so this runs a frame later,
   // and is safe to call on every update (idempotent, no model write).
-  function fitLabel() {
+  function fitLabel(region, label) {
     if (!label || !region?.element) return;
     let tries = 0;
     const measure = () => {
@@ -350,11 +410,17 @@ export async function mount(item, ctx = {}) {
     armStop(audio.currentTime);
     tb.sync();
   }
-  // Jump the playhead to the start mark. It is a SEEK and nothing else: it never starts or
-  // stops playback. While playing, the end-stop follows the seek's landing (see the `seeked`
-  // listener): a jump is a scrub by another name. While paused, the playhead simply lands.
-  function jumpToStart() {
-    seekTo(item.start ?? 0);
+  // Back: seek to the previous range start (0 when there is none). Forward: seek to the next
+  // range start, or the file's end when there is none. Both are SEEKS and nothing else: they
+  // never start or stop playback. While playing, the end-stop follows the seek's landing (see
+  // the `seeked` listener): a jump is a scrub by another name.
+  function back() {
+    seekTo(prevStart(item.ranges, audio.currentTime));
+    tb.sync();
+  }
+  function forward() {
+    const t = nextStart(item.ranges, audio.currentTime);
+    seekTo(t == null ? (audio.duration || 0) : t);
     tb.sync();
   }
   function pause() {
@@ -362,12 +428,16 @@ export async function mount(item, ctx = {}) {
     mode = 'idle';
     tb.sync();
   }
-  // Stop at the end mark while the watch is armed, without rewinding: a CROSSING of the mark
+  // The end mark the watch is armed for: the first one at or after `stopFrom`. With several
+  // ranges there may be a mark BEHIND the playhead that a position test would trip on, so the
+  // watch never asks "is there an end mark?" but "which end mark is THIS play running at?".
+  let stopAt = null;
+  // Stop at that end mark while the watch is armed, without rewinding: a CROSSING of the mark
   // from before it, never a position test. Armed by every play and re-armed by a seek that
   // lands while playing; cleared by pause and by the clip's end. timeupdate fires at ~4 Hz,
   // so poll while it matters.
   function checkEnd() {
-    if (!stopArmed || item.end == null) return;
+    if (!stopArmed || stopAt == null) return;
     // A play that has not started yet (the element is still resolving its play() promise)
     // cannot be paused: a pause() in that window cancels the pending play, fires `pause`,
     // which clears this watch, and then playback proceeds anyway. Wait for the element to
@@ -375,7 +445,7 @@ export async function mount(item, ctx = {}) {
     // currentTime is stale until it lands, so a check mid-seek reads the wrong position.
     if (audio.paused || audio.seeking || seekInFlight) return;
     const t = audio.currentTime;
-    if (reachedEnd(stopFrom, t, item.end)) {
+    if (reachedEnd(stopFrom, t, stopAt)) {
       if (ws && ready) ws.pause(); else audio.pause();
       mode = 'idle';
       tb.sync();
@@ -386,17 +456,18 @@ export async function mount(item, ctx = {}) {
   }
   function tick() {
     checkEnd();
-    if (stopArmed && item.end != null) stopTimer = requestAnimationFrame(tick);
+    if (stopArmed && stopAt != null) stopTimer = requestAnimationFrame(tick);
     else stopTimer = null;
   }
-  // Arm the watch for a play that starts at `from` seconds. A play from at or past the end
-  // mark is not a play that can reach it, so it is never armed: the clip plays out.
+  // Arm the watch for a play that starts at `from` seconds, for the first end mark ahead of
+  // it (see ranges.js nextEnd). A play from at or past every end mark is not a play that can
+  // reach one, so it is never armed: the clip plays out.
   function armStop(from) {
     if (stopTimer) cancelAnimationFrame(stopTimer);
     stopTimer = null;
     stopArmed = false;
-    if (item.end == null) return;
-    if (from >= item.end - STOP_WINDOW) return;
+    stopAt = nextEnd(item.ranges, from, STOP_WINDOW);
+    if (stopAt == null) return;
     stopFrom = from;
     stopArmed = true;
     stopTimer = requestAnimationFrame(tick);
@@ -416,7 +487,7 @@ export async function mount(item, ctx = {}) {
     if (failed) return;
     failed = true;
     try { ws?.destroy(); } catch { /* ignore */ }
-    ws = null; regions = null; region = null; label = null;
+    ws = null; regions = null; drawn = [];
     bar.classList.add('on');
     applyInteract();
   }
@@ -448,11 +519,11 @@ export async function mount(item, ctx = {}) {
   audio.addEventListener('pause', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
   audio.addEventListener('ended', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
   // Where this player opens: where the page last left its playhead (a tab switch back),
-  // else its start mark — a clip with a marked frame opens on it. A seek is not a model
+  // else its first range's start — a clip with a marked frame opens on it. A seek is not a model
   // change: no history entry, no emit, no save.
   audio.addEventListener('loadedmetadata', () => {
     drawBar();
-    const open = openPosition(item.id, item.src, item.start);
+    const open = openPosition(item.id, item.src, item.ranges);
     if (audio.currentTime !== open) { try { audio.currentTime = open; } catch { /* ignore */ } }
   });
   // A seek that lands while PLAYING is a play from where it lands: the watch is re-armed for
@@ -504,15 +575,29 @@ export async function mount(item, ctx = {}) {
     ws.on('timeupdate', checkEnd);
     // The number follows the handle while it is dragged (region-update fires per move);
     // the model is written once at the end (region-updated), as before.
+    // The number follows the handle while it is dragged (region-update fires per move); the
+    // model is written once at the end (region-updated). `r` is the region object, so the
+    // index it was drawn for is the one fact the write needs.
     regions.on('region-update', (r) => {
-      if (applying || !label || r !== region) return;
+      if (applying || !drawn.includes(r)) return;
+      const label = r.content;
+      if (!(label instanceof HTMLElement)) return;
+      const i = regionOf.get(r);
+      const range = item.ranges[i];
+      // While the drag runs the model still holds the pre-drag marks; the live length is the
+      // region's own span.
       label.textContent = fmt(Math.max(0, r.end - r.start));
-      fitLabel();
+      if (range.end != null) fitLabel(r, label);
     });
     regions.on('region-updated', (r) => {
-      if (applying) return;
-      const end = item.end != null || r.end < (ws.getDuration() - 0.01) ? r.end : null;
-      setMarks(r.start, end, 'drag audio range');
+      if (applying || !drawn.includes(r)) return;
+      const i = regionOf.get(r);
+      const range = item.ranges[i];
+      if (!range) return;
+      // A range that was open stays open however far its start handle is dragged: an open end
+      // is the model's fact, not the region's (which the plugin closes at the file's end).
+      const end = range.end != null ? r.end : null;
+      setRanges(setRange(item.ranges, i, r.start, end), 'drag audio range');
     });
   } catch {
     fail();
@@ -526,9 +611,9 @@ export async function mount(item, ctx = {}) {
     // gate. The edge is this view's one declaration: a player's controls belong underneath.
     toolbarEdge: 'bottom',
     setInteract(on) { interact = !!on; applyInteract(); },
-    setMarks,
-    markFromPlayhead,
-    clearMarks,
+    setRanges,
+    openRange, closeNewest, clearRanges, removeAt,
+    back, forward,
     // The volume surface, for the toolbar's api and the test hook.
     toggleMute,
     setVolume,
@@ -570,11 +655,10 @@ export async function mount(item, ctx = {}) {
   const offTheme = onTheme ? onTheme(() => {
     colors = themeColors();
     if (ws && ready) ws.setOptions({ waveColor: colors.wave, progressColor: colors.progress, cursorColor: colors.cursor });
-    // The range body and handles are coloured by board.css through var(--audio-region) and
-    // var(--audio-handle) — !important over wavesurfer's inline paint — so a theme change
-    // only has to refresh the two variables on the wrap; both follow the theme live.
-    wrap.style.setProperty('--audio-region', colors.region);
-    wrap.style.setProperty('--audio-handle', colors.handle);
+    // The regions' bodies are painted inline by the plugin from the `color` each was given at
+    // init, so a theme change re-adds them under the new palette; the handles follow through
+    // the data-range tag each re-add writes and board.css's per-index rules.
+    applyMarks();
   }) : null;
 
   applyInteract();

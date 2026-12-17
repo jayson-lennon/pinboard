@@ -1,13 +1,14 @@
 // Video item. A <video> frame fills the box and a tall seek strip over its bottom edge —
 // edge to edge, live only while the item is interacted — is the timeline. A new video is
 // sized from its file: the real dimensions, the longer side at most MAX_EDGE, so the box is
-// the picture and a portrait file gets no bars. The strip holds ONE range
-// whose two handles ARE the item's start/end marks (drag them to set the marks). Play is from
-// wherever the playhead is; when an end mark is set and playback REACHES it from before it,
-// it STOPS without rewinding — from at or past the mark a play runs on to the file's end (the
-// end mark is where playback stops, never a cage: see playrange.js). The jump button only
-// moves the playhead to the start mark — it never starts or stops playback. The `,` and `.`
-// keys step one frame.
+// the picture and a portrait file gets no bars. The strip holds EVERY range the item has, each
+// with two handles that ARE its start and end (drag them to move the marks); ranges may overlap
+// and are coloured in turn from the theme's range palette. Play is from wherever the playhead
+// is; when an end mark is ahead and playback REACHES it from before it, it STOPS without
+// rewinding — from at or past the last end mark a play runs on to the file's end (an end mark
+// is where playback stops, never a cage: see playrange.js). Back and Forward seek to the
+// previous or next range start — they never start or stop playback. The `,` and `.` keys step
+// one frame.
 //
 // Every interactive surface — the strip, its handles, the toolbar, the mark keys — is live only
 // while the item is interacted; otherwise the video is a still frame under the shield.
@@ -20,6 +21,10 @@ import { fmt } from './format.js';
 import { makeScrubQueue } from './scrub.js';
 import { clampVolume, notchVolume, makeWheelNotches, handleMuteKey, makeVolumeBurst } from '../volume.js';
 import { reachedEnd, STOP_WINDOW, rememberPlayhead, openPosition } from '../playrange.js';
+import {
+  normalizeRanges, serializeRanges, prevStart, nextStart, nextEnd, rangeAt,
+  openRange as openRangeAt, closeNewest as closeNewestIn, removeAt as removeAtIn, setRange,
+} from '../ranges.js';
 import { subBoxOf, isDefaultSubBox, DEFAULT_SUB_BOX, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, parseSubs, activeCue } from './subs.js';
 
 export const type = 'video';
@@ -55,8 +60,9 @@ function stripOf(v) {
   return { strip: path, stripCols: cols, stripRows: rows, stripSecs: secs, stripCount: count, stripW: w, stripH: h };
 }
 
-// Seconds, never negative, never NaN — the audio item's exact shape. `end` is null when
-// absent, empty, or not after `start`: a start mark alone is valid, the end mark is optional.
+// `ranges` is the item's start/end ranges — any number, each a `{ start, end }` in seconds with
+// `end` null for an open one (see ranges.js) — and the only home of its marks: the old `start`
+// and `end` fields are not read, so a board saved before ranges loads with none.
 // `fps` is the frame rate the server measured with ffprobe at import, null when it could not.
 // The thumbnail sheet's six fields are present together or absent together.
 // `subs` is true only when the captions are switched on (absent, false and junk all read as
@@ -66,11 +72,7 @@ function stripOf(v) {
 // is 1, a non-number is 1, a number outside the range clamps to the nearer end) and a mute
 // flag that is true only for a literal true. Both are saved settings, never undo steps.
 function normalizeOwn(v) {
-  const num = (x, fallback) => { const n = Number(x); return Number.isFinite(n) ? n : fallback; };
-  const start = Math.max(0, num(v?.start, 0));
-  let end = v?.end == null || v?.end === '' ? null : Math.max(0, num(v.end, null) ?? 0);
-  if (end != null && end <= start) end = null;
-  const out = { start, end, volume: clampVolume(v?.volume), fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
+  const out = { ranges: normalizeRanges(v?.ranges), volume: clampVolume(v?.volume), fps: frameStep.fps(v?.fps), ...(stripOf(v) || {}) };
   if (v?.subs === true) out.subs = true;
   const box = subBoxOf(v?.subBox);
   if (box) out.subBox = box;
@@ -83,7 +85,7 @@ function normalizeOwn(v) {
 // set: a board saved before they were stored round-trips byte-identically (the same rule
 // `importSize` follows).
 const serializeOwn = (it) => {
-  const out = { start: it.start ?? 0, end: it.end ?? null };
+  const out = serializeRanges(it.ranges);
   const volume = clampVolume(it.volume);
   if (volume !== 1) out.volume = volume;
   if (it.fps != null) out.fps = it.fps;
@@ -152,40 +154,49 @@ export async function create(src) {
   return initialSize(dims?.w, dims?.h);
 }
 
-// A new video starts at 0 and has no end mark.
-export const defaults = () => ({ start: 0, end: null });
+// A new video has no ranges.
+export const defaults = () => ({ ranges: [] });
 
 // The range label's horizontal breathing room on top of its text, in px, when deciding
 // whether the range is wide enough to show it.
 const LABEL_PADDING = 8;
 
-// The item's own keys: Home / End / Shift+Home set the marks from the playhead; `,` and `.`
-// step one frame. They are handled on the item's element and are in no key table — an
-// interacted item owns the keyboard (the app's capture-phase listener stands aside), so this
-// only ever runs while the video is interacted, which is the only time it has the keys.
+// The item's own keys over its ranges: Home opens a new range at the playhead, End closes the
+// newest open one there, Shift+Home removes every range, Shift+End removes the one at the
+// playhead; `,` and `.` step one frame. They are handled on the item's element and are in no
+// key table — an interacted item owns the keyboard (the app's capture-phase listener stands
+// aside), so this only ever runs while the video is interacted, which is the only time it has
+// the keys.
 //
 // Pure over its inputs, so the unit tier can drive it: `e` is { key, shiftKey,
-// preventDefault() }, `view` is the mounted view ({ mark(which), clearMarks(), step(dir) }),
-// `report` is { changed(), toast(msg) }. Returns true when it took the key.
+// preventDefault() }, `view` is the mounted view ({ openRange(), closeNewest(), clearRanges(),
+// removeAt(), step(dir) }), `report` is { changed(), toast(msg) }. Returns true when it took
+// the key. A key whose gesture changes nothing (End with no open range) is still TAKEN — the
+// key is the item's — but reports no change and says nothing.
 export function handleMarkKey(e, view, report) {
   const k = e.key;
   if (k === 'Home' && !e.shiftKey) {
     e.preventDefault();
-    const t = view.mark('start');
+    const t = view.openRange();
     report.changed();
-    report.toast(`start mark: ${t.toFixed(2)}s`);
+    report.toast(`range opened: ${t.toFixed(2)}s`);
     return true;
   }
-  if (k === 'End') {
+  if (k === 'End' && !e.shiftKey) {
     e.preventDefault();
-    const t = view.mark('end');
-    report.changed();
-    report.toast(`end mark: ${t.toFixed(2)}s`);
+    const closed = view.closeNewest();
+    if (closed) { report.changed(); report.toast(`end mark: ${closed.toFixed(2)}s`); }
     return true;
   }
   if (k === 'Home' && e.shiftKey) {
     e.preventDefault();
-    view.clearMarks();
+    if (!view.clearRanges()) return true;
+    report.changed();
+    return true;
+  }
+  if (k === 'End' && e.shiftKey) {
+    e.preventDefault();
+    if (view.removeAt() < 0) return true;
     report.changed();
     return true;
   }
@@ -199,46 +210,15 @@ export function handleMarkKey(e, view, report) {
   return false;
 }
 
-// The colours the strip draws with, read from the active theme's CSS variables. Read at mount
-// and again on every theme change; nothing here is hard-coded. The strip is plain DOM, so the
-// track, fill, and thumb read their variables through CSS directly; only the range's tint is
-// resolved here, because it is the theme's foreground at low alpha and `var()` cannot take one.
-// Any CSS colour the theme writes is resolved through a 1x1 canvas — the browser's own parser
-// — and re-emitted as rgba(); a value it cannot resolve falls back to a neutral tint.
-function tint(fg, alpha) {
-  try {
-    const c = document.createElement('canvas');
-    c.width = c.height = 1;
-    const g = c.getContext('2d');
-    g.fillStyle = '#000';
-    g.fillStyle = fg;
-    g.fillRect(0, 0, 1, 1);
-    const [r, g_, b] = g.getImageData(0, 0, 1, 1).data;
-    return `rgba(${r}, ${g_}, ${b}, ${alpha})`;
-  } catch {
-    return `rgba(128, 128, 128, ${alpha})`;
-  }
-}
-function themeColors() {
-  const cs = getComputedStyle(document.documentElement);
-  const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
-  return {
-    // The range's fill: the theme's foreground at low alpha, so the frame shows through it and
-    // the playhead (the accent) is the one line the eye finds.
-    region: tint(v('--fg', '#808080'), 0.2),
-    // The handles are NOT the accent: the playhead is. The theme's timer grip (the
-    // colourblind-safe blue) reads as
-    // "marked" and sits far from the accent in every shipped theme — the audio item's choice.
-    handle: v('--timer-green', '#8ab4f8'),
-  };
-}
+// The strip's colours come straight from the theme: each range block reads --range-N (its
+// handle solid, its bar at 30% through color-mix) and the playhead reads --accent, all through
+// board.css, so a theme change restyles the strip with nothing for the view to re-apply.
 
-// `ctx` is the board's view context: { pushHistory(entry), emitChange(), onTheme(fn), toast(msg) }.
+// `ctx` is the board's view context: { pushHistory(entry), emitChange(), toast(msg) }.
 export function mount(item, ctx = {}) {
   if (!item.src) return { el: placeholder(item, 'Video'), destroy() {} };
   const pushHistory = ctx.pushHistory || (() => {});
   const emitChange = ctx.emitChange || (() => {});
-  const onTheme = ctx.onTheme || null;
 
   const wrap = document.createElement('div');
   wrap.className = 'item-video-wrap';
@@ -263,24 +243,15 @@ export function mount(item, ctx = {}) {
   buffer.className = 'item-video-buffer';
   const fill = document.createElement('div');
   fill.className = 'item-video-fill';
-  const range = document.createElement('div');
-  range.className = 'item-video-range';
-  const label = document.createElement('span');
-  label.className = 'item-video-range-len';
   const thumb = document.createElement('div');
   thumb.className = 'item-video-thumb';
-  const handleStart = document.createElement('button');
-  handleStart.type = 'button';
-  handleStart.className = 'item-video-handle-start';
-  handleStart.title = 'Start mark';
-  handleStart.setAttribute('aria-label', 'Start mark');
-  const handleEnd = document.createElement('button');
-  handleEnd.type = 'button';
-  handleEnd.className = 'item-video-handle-end';
-  handleEnd.title = 'End mark';
-  handleEnd.setAttribute('aria-label', 'End mark');
-  range.appendChild(label);
-  track.append(buffer, fill, range, thumb, handleStart, handleEnd);
+  // Every range is one block — a tinted bar with a length label and up to two handles — built
+  // by applyMarks from the model and kept in a container between the fill and the playhead.
+  // The container is rebuilt rather than patched: a range's identity is its index, and a drag
+  // writes that index, so a stale node from an undo must never linger to take a pointer.
+  const rangesEl = document.createElement('div');
+  rangesEl.className = 'item-video-ranges';
+  track.append(buffer, fill, rangesEl, thumb);
   strip.appendChild(track);
   // ---------- the hover card: one cell of the thumbnail sheet, above the band ----------
   // It exists from mount and stays hidden until the item has a sheet AND the pointer is over
@@ -328,21 +299,17 @@ export function mount(item, ctx = {}) {
   // read the landed position against a `stopFrom` that still names the pre-seek one. The flag
   // has no such gap: the watch reads nothing until the landing has re-armed it.
   let seekInFlight = false;
-  let colors = themeColors();
   // The caption cues, once the sidecar is read; null until then. `hasSubs` is the one fact
   // the toolbar's CC button reads: it exists only when a sidecar is on disk.
   let cues = null;
   let active = null;
-  // The range's fill and its handles are painted by board.css through these variables.
-  wrap.style.setProperty('--video-region', colors.region);
-  wrap.style.setProperty('--video-handle', colors.handle);
 
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
   // Built before the functions it calls are declared: they are hoisted, and the toolbar only
   // invokes them from a click long after this mount has returned.
   function toggle() { if (video.paused) play(); else pause(); }
   const tb = mountVideoToolbar({
-    get: () => item, video, play, pause, toggle, mark: markFromPlayhead, clearMarks, jumpToStart,
+    get: () => item, video, play, pause, toggle, openRange, closeNewest, clearRanges, removeAt, back, forward,
     subsAvailable: () => cues != null, subsOn: () => item.subs === true, toggleSubs,
     toggleMute, previewVolume, commitVolume,
   });
@@ -414,26 +381,46 @@ export function mount(item, ctx = {}) {
   wrap.addEventListener('wheel', onWheel, { passive: false });
   tb.el.addEventListener('wheel', onWheel, { passive: false });
 
-  // ---------- marks: every path funnels here, one history entry per gesture ----------
-  function setMarks(start, end, label_) {
-    const s = Math.max(0, Number(start) || 0);
-    const e = (end != null && Number.isFinite(end) && end > s) ? end : null;
-    const before = { start: item.start ?? 0, end: item.end ?? null };
-    const after = { start: s, end: e };
-    if (before.start === after.start && before.end === after.end) return;
-    const write = (values) => { item.start = values.start; item.end = values.end; applyMarks(); tb.sync(); };
+  // ---------- ranges: every path funnels here, one history entry per gesture ----------
+  // `next` is the whole new ranges array (the pure functions in ranges.js return one); the SAME
+  // array means nothing changed, and no history entry is recorded for an empty gesture.
+  function setRanges(next, label_) {
+    if (next === item.ranges) return;
+    const before = item.ranges;
+    const after = next;
+    const write = (values) => { item.ranges = values; applyMarks(); tb.sync(); };
     pushHistory({ label: label_, undo: () => write(before), redo: () => write(after) });
     write(after);
     emitChange();
   }
-  function markFromPlayhead(which) {
+  // Open a new start-only range at the playhead. Returns the playhead, for the toast.
+  function openRange() {
     const t = video.currentTime;
-    if (which === 'start') setMarks(t, (item.end != null && item.end > t) ? item.end : null, 'video start mark');
-    if (which === 'end') setMarks(item.start ?? 0, t > (item.start ?? 0) ? t : null, 'video end mark');
+    setRanges(openRangeAt(item.ranges, t), 'video range start');
     return t;
   }
-  function clearMarks() { setMarks(0, null, 'clear video marks'); }
-
+  // Close the newest open range at the playhead. Returns the end set, or null when nothing
+  // was open (or the playhead is not after its start): nothing changed, nothing to say.
+  function closeNewest() {
+    const t = video.currentTime;
+    const next = closeNewestIn(item.ranges, t);
+    if (next === item.ranges) return null;
+    setRanges(next, 'video range end');
+    return t;
+  }
+  // Remove every range. True when there was one to remove.
+  function clearRanges() {
+    if (!item.ranges.length) return false;
+    setRanges([], 'clear video ranges');
+    return true;
+  }
+  // Remove the range at the playhead. Its index, or -1 when there was none.
+  function removeAt() {
+    const i = rangeAt(item.ranges, video.currentTime);
+    if (i < 0) return -1;
+    setRanges(removeAtIn(item.ranges, video.currentTime), 'remove video range');
+    return i;
+  }
   // ---------- captions: the box is a normalisation-free model fact, moved through ONE funnel ----------
   // The box the view paints: the item's, or the default when it has none.
   const boxOf = () => subBoxOf(item.subBox) || { ...DEFAULT_SUB_BOX };
@@ -481,7 +468,7 @@ export function mount(item, ctx = {}) {
     applyCue();
     emitChange();
   }
-  // Every box change funnels here, one history entry per gesture, exactly as setMarks does:
+  // Every box change funnels here, one history entry per gesture, exactly as setRanges does:
   // a drag writes the model ONCE on release, and undo/redo repaint through `write` because the
   // board calls no view method after restoring the model.
   function setBox(next, label_) {
@@ -621,27 +608,52 @@ export function mount(item, ctx = {}) {
     const b = video.buffered;
     strip.style.setProperty('--b', pct(b && b.length ? b.end(b.length - 1) / d : 0));
   }
-  // Move the range and its handles to the item's marks. The end handle exists only when an
-  // end mark does: a start-only mark has an open end. Dragging sets the same variables
-  // without going through here, so a drag never writes the model until it is released.
+  // Build every range's block from the model. Each block is a tinted bar positioned by its
+  // own --rs/--re, coloured by --range-N (N = index mod 6, so a seventh range wraps), with a
+  // length label when closed and two handles — the end handle only when the range is closed,
+  // since an open range has no end to drag. The whole container is rebuilt on every call: the
+  // cost is a handful of nodes per range, and it is the one guarantee that no stale handle
+  // from an undo or a removed range can take a pointer. Until the duration is known there is
+  // nothing to clamp against; the marks are the model's.
   function applyMarks() {
     const d = duration();
-    // Until the duration is known there is nothing to clamp against; the marks are the model's.
-    const start = d ? Math.min(item.start ?? 0, d) : (item.start ?? 0);
-    const end = item.end == null ? null : (d ? Math.min(item.end, d) : item.end);
-    strip.classList.toggle('open', end == null);
-    strip.style.setProperty('--rs', d ? pct(start / d) : '0%');
-    strip.style.setProperty('--re', d ? pct((end ?? d) / d) : '0%');
-    label.textContent = end != null ? fmt(Math.max(0, end - start)) : '';
-    fitLabel();
+    rangesEl.replaceChildren();
+    item.ranges.forEach((r, i) => {
+      const start = d ? Math.min(r.start, d) : r.start;
+      const end = r.end == null ? null : (d ? Math.min(r.end, d) : r.end);
+      const block = document.createElement('div');
+      block.className = 'item-video-range' + (end == null ? ' open' : '');
+      block.dataset.index = String(i);
+      block.style.setProperty('--range', `var(--range-${(i % 6) + 1})`);
+      block.style.setProperty('--rs', d ? pct(start / d) : '0%');
+      block.style.setProperty('--re', d ? pct((end ?? d) / d) : '0%');
+      const label = document.createElement('span');
+      label.className = 'item-video-range-len';
+      label.textContent = end != null ? fmt(Math.max(0, end - start)) : '';
+      block.appendChild(label);
+      dragHandle(handle('start'), 'start', i).forEach((h) => block.appendChild(h));
+      const endHandles = end != null ? dragHandle(handle('end'), 'end', i) : [];
+      endHandles.forEach((h) => block.appendChild(h));
+      rangesEl.appendChild(block);
+      fitLabel(block, label);
+    });
   }
-  // Show the label only when the range is wide enough to hold it. Measured after layout, so a
-  // frame later; idempotent, no model write, safe on every update.
-  function fitLabel() {
-    if (item.end == null) { label.style.display = 'none'; return; }
+  // One handle button, named for its role.
+  function handle(which) {
+    const h = document.createElement('button');
+    h.type = 'button';
+    h.className = `item-video-handle-${which}`;
+    h.title = which === 'start' ? 'Start mark' : 'End mark';
+    h.setAttribute('aria-label', h.title);
+    return h;
+  }
+  // Show a block's label only when its bar is wide enough to hold it. Measured after layout,
+  // so a frame later; idempotent, no model write.
+  function fitLabel(block, label) {
+    if (!label.textContent) { label.style.display = 'none'; return; }
     requestAnimationFrame(() => {
-      if (!range.isConnected || item.end == null) return;
-      label.style.display = range.offsetWidth >= label.offsetWidth + LABEL_PADDING ? '' : 'none';
+      if (!block.isConnected) return;
+      label.style.display = block.offsetWidth >= label.offsetWidth + LABEL_PADDING ? '' : 'none';
     });
   }
 
@@ -659,23 +671,34 @@ export function mount(item, ctx = {}) {
     video.pause();
     tb.sync();
   }
-  // Jump the playhead to the start mark. A SEEK and nothing else: it never starts or stops
-  // playback. While playing, the end-stop follows the seek's landing (see the `seeked`
-  // handler): a jump is a scrub by another name, and the watch is armed for where it lands.
-  function jumpToStart() {
-    seekTo(item.start ?? 0);
+  // Back: seek to the previous range start (0 when there is none). Forward: seek to the next
+  // range start, or the file's end when there is none. Both are SEEKS and nothing else: they
+  // never start or stop playback. While playing, the end-stop follows the seek's landing (see
+  // the `seeked` handler): a jump is a scrub by another name, and the watch is armed for where
+  // it lands.
+  function back() {
+    seekTo(prevStart(item.ranges, video.currentTime));
     tb.sync();
   }
-  // Stop at the end mark while the watch is armed, without rewinding. A play that has not
+  function forward() {
+    const t = nextStart(item.ranges, video.currentTime);
+    seekTo(t == null ? duration() : t);
+    tb.sync();
+  }
+  // The end mark the watch is armed for: the first one at or after `stopFrom`. With several
+  // ranges there may be a mark BEHIND the playhead that a position test would trip on, so the
+  // watch never asks "is there an end mark?" but "which end mark is THIS play running at?".
+  let stopAt = null;
+  // Stop at that end mark while the watch is armed, without rewinding. A play that has not
   // started yet (the element is still resolving its play() promise) cannot be paused: a
   // pause() in that window cancels the pending play, fires `pause`, which clears this watch,
   // and then playback proceeds anyway. A seek in flight is the same wait: currentTime is stale
   // until it lands. timeupdate fires at ~4 Hz, so poll while it matters.
   function checkEnd() {
-    if (!stopArmed || item.end == null) return;
+    if (!stopArmed || stopAt == null) return;
     if (video.paused || video.seeking || seekInFlight) return;
     const t = video.currentTime;
-    if (reachedEnd(stopFrom, t, item.end)) {
+    if (reachedEnd(stopFrom, t, stopAt)) {
       video.pause();
       tb.sync();
       return;
@@ -686,18 +709,19 @@ export function mount(item, ctx = {}) {
   }
   function tick() {
     checkEnd();
-    if (stopArmed && item.end != null) stopTimer = requestAnimationFrame(tick);
+    if (stopArmed && stopAt != null) stopTimer = requestAnimationFrame(tick);
     else stopTimer = null;
   }
-  // Arm the watch for a play that starts at `from` seconds. A play from at or past the end
-  // mark — where the stop, a scrub, or a frame step left the playhead — is not a play that
-  // can reach the mark, so it is never armed; the file plays out to its end.
+  // Arm the watch for a play that starts at `from` seconds, for the first end mark ahead of
+  // it (see ranges.js nextEnd). A play from at or past every end mark — where the stop, a
+  // scrub, or a frame step left the playhead — is not a play that can reach one, so it is
+  // never armed; the file plays out to its end.
   function armStop(from) {
     if (stopTimer) cancelAnimationFrame(stopTimer);
     stopTimer = null;
     stopArmed = false;
-    if (item.end == null) return;
-    if (from >= item.end - STOP_WINDOW) return;
+    stopAt = nextEnd(item.ranges, from, STOP_WINDOW);
+    if (stopAt == null) return;
     stopFrom = from;
     stopArmed = true;
     stopTimer = requestAnimationFrame(tick);
@@ -747,30 +771,34 @@ export function mount(item, ctx = {}) {
     track.addEventListener('pointerup', up);
     track.addEventListener('pointercancel', up);
   });
-  // A handle's drag: the strip's variable and the label follow the pointer, the model is
-  // written ONCE on release through setMarks — so a drag is one undo entry and never a save
+  // A handle's drag: the block's variable and the label follow the pointer, and the model is
+  // written ONCE on release through setRanges — so a drag is one undo entry and never a save
   // per pixel. The start handle cannot pass the end (or the file's end when the range is
-  // open); the end handle cannot pass the start.
-  function dragHandle(handle, which) {
+  // open); the end handle cannot pass the start. `i` is the range's index — the one fact the
+  // release needs to write the right range.
+  function dragHandle(handle, which, i) {
     // A press on a button would take focus off the item wrapper, and the wrapper is what the
     // board's key path listens on: keep focus where it is.
     handle.addEventListener('mousedown', (e) => e.preventDefault());
     handle.addEventListener('pointerdown', (e) => {
       if (!interact) return;
       e.stopPropagation();
+      const block = handle.parentElement;
+      const label = block.querySelector('.item-video-range-len');
       handle.setPointerCapture(e.pointerId);
       const limit = duration();
-      const other = which === 'start' ? (item.end ?? limit) : (item.start ?? 0);
+      const r = item.ranges[i];
+      const other = which === 'start' ? (r.end ?? limit) : r.start;
       const clamp = (t) => (which === 'start' ? Math.min(t, other) : Math.max(t, other));
-      // The strip's variable and the label follow the pointer; the model is not touched.
+      // The block's variable and the label follow the pointer; the model is not touched.
       const preview = (t) => {
         const f = Math.max(0, Math.min(clamp(t), limit));
-        strip.style.setProperty(which === 'start' ? '--rs' : '--re', pct(f / limit));
-        const rs = which === 'start' ? f : (item.start ?? 0);
-        const re = which === 'end' ? f : (item.end ?? limit);
+        block.style.setProperty(which === 'start' ? '--rs' : '--re', pct(f / limit));
+        const rs = which === 'start' ? f : r.start;
+        const re = which === 'end' ? f : (r.end ?? limit);
         label.textContent = fmt(Math.max(0, re - rs));
         label.style.display = '';
-        fitLabel();
+        fitLabel(block, label);
       };
       // The last x the pointer was at, so release commits there and not where the press began.
       let x = e.clientX;
@@ -781,17 +809,18 @@ export function mount(item, ctx = {}) {
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
         handle.removeEventListener('pointercancel', up);
-        // ONE model write per gesture, through the funnel every mark change takes.
-        if (which === 'start') setMarks(at(), item.end, 'drag video range');
-        else setMarks(item.start ?? 0, at(), 'drag video range');
+        // ONE model write per gesture, through the funnel every range change takes. The
+        // index may have shifted under the drag (a sync, an undo): write only if it is still
+        // the range that was grabbed.
+        if (item.ranges[i] !== r) return;
+        setRanges(setRange(item.ranges, i, which === 'start' ? at() : r.start, which === 'end' ? at() : r.end), 'drag video range');
       };
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
       handle.addEventListener('pointercancel', up);
     });
+    return [handle];
   }
-  dragHandle(handleStart, 'start');
-  dragHandle(handleEnd, 'end');
 
   // ---------- interaction is live only while interacted ----------
   // Leaving interact flushes an owed wheel write: the level must not be lost because the user
@@ -864,11 +893,11 @@ export function mount(item, ctx = {}) {
     applySubs();
     applyCue();
     // Where this player opens: where the page last left its playhead (a tab switch back),
-    // else its start mark — a clip with a marked frame opens on it. With preload="metadata"
+    // else its first range's start — a clip with a marked frame opens on it. With preload="metadata"
     // a paused video at 0 shows black, and the seek decodes the frame either way, so an
     // unmarked video still shows its poster-like frame after a reload. A seek is not a model
     // change: no history entry, no emit, no save.
-    const open = openPosition(item.id, item.src, item.start);
+    const open = openPosition(item.id, item.src, item.ranges);
     // A position of 0 is nudged to a millisecond: the element's own resting position.
     if (video.currentTime !== open) { try { video.currentTime = open > 0 ? open : 0.001; } catch { /* ignore */ } }
   });
@@ -903,12 +932,9 @@ export function mount(item, ctx = {}) {
     // gate. The edge is this view's one declaration: a player's controls belong underneath.
     toolbarEdge: 'bottom',
     setInteract(on) { interact = !!on; applyInteract(); },
-    setMarks,
-    // `mark(which)` is the name `handleMarkKey` and the toolbar's api both call; the longer
-    // name is kept on the view beside it, as the audio view does, for the test hook.
-    mark: markFromPlayhead,
-    markFromPlayhead,
-    clearMarks,
+    setRanges,
+    openRange, closeNewest, clearRanges, removeAt,
+    back, forward,
     // One frame back (dir -1) or forward (dir +1). A seek; play state is untouched.
     step(dir) { seekTo(video.currentTime + dir * frameStep(item.fps)); tb.sync(); },
     currentTime() { return video.currentTime; },
@@ -949,7 +975,6 @@ export function mount(item, ctx = {}) {
       tb.el.removeEventListener('wheel', onWheel);
       hideCard();
       offResize?.();
-      offTheme?.();
       tb.destroy();
       video.pause();
       video.removeAttribute('src');
@@ -957,13 +982,6 @@ export function mount(item, ctx = {}) {
     },
   };
 
-  const offTheme = onTheme ? onTheme(() => {
-    colors = themeColors();
-    // The range and its handles are coloured by board.css through var(--video-region) and
-    // var(--video-handle); both follow the theme live, with nothing else to refresh.
-    wrap.style.setProperty('--video-region', colors.region);
-    wrap.style.setProperty('--video-handle', colors.handle);
-  }) : null;
 
   // The caption layer's size is the wrap's, so it follows every change to the wrap: a
   // grip-resize, an undo or redo that restores geometry (which calls no view method), a

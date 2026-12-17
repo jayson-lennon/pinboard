@@ -531,27 +531,25 @@ test('normalizeItem gives an item with no id a generated one', () => {
 });
 
 test('normalizeItem drops a video range whose end is before its start', () => {
-  // Given a video item whose range ends before it starts.
-  const raw = { type: 'video', start: 10, end: 5 };
+  // Given a video item with one range whose end is before its start.
+  const raw = { type: 'video', ranges: [{ start: 10, end: 5 }] };
 
   // When normalizing it.
   const v = normalizeItem(raw);
 
-  // Then the start is kept and the end becomes open (play to the end of the file).
-  assert.equal(v.start, 10);
-  // And the end is open.
-  assert.equal(v.end, null);
+  // Then the range is kept and its end becomes open (play to the end of the file).
+  assert.deepEqual(v.ranges, [{ start: 10, end: null }]);
 });
 
 test('normalizeItem drops a video range whose end is an empty string', () => {
-  // Given a video item whose end is the empty string.
-  const raw = { type: 'video', start: 0, end: '' };
+  // Given a video item whose one range's end is the empty string.
+  const raw = { type: 'video', ranges: [{ start: 0, end: '' }] };
 
   // When normalizing it.
   const v = normalizeItem(raw);
 
   // Then the end is open.
-  assert.equal(v.end, null);
+  assert.deepEqual(v.ranges, [{ start: 0, end: null }]);
 });
 
 // ---------- normalizeStroke ----------
@@ -639,7 +637,7 @@ test('serialize → normalize round-trips a board with every field intact', () =
   // literals do not).
   const b = emptyBoard('left');
   b.tabs[0].items.push(normalizeItem({ id: 'a', type: 'pdf', src: 'pins/a.pdf', x: 1, y: 2, w: 300, h: 400, rotation: 15, page: 4 }));
-  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'pins/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, start: 1.5, end: 9 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'b', type: 'video', src: 'pins/b.mp4', x: 5, y: 6, w: 320, h: 180, rotation: 0, ranges: [{ start: 1.5, end: 9 }] }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#00ff00', width: 3, points: [1, 2, 3, 4, 5, 6] });
   b.tabs.push(makeTab('Second'));
   b.tabs[0].limitMinutes = 7;
@@ -1606,7 +1604,7 @@ test('prettyJson escapes strings the way JSON.stringify does — never by hand',
 // A board with two strokes (a freehand and a line), a highlighted PDF page and a video range.
 const mixedBoard = () => {
   const b = boardWith(normalizeItem({ id: 'p', type: 'pdf', src: 'pins/a.pdf', w: 100, h: 100, highlights: [HL] }));
-  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'pins/v.mp4', w: 320, h: 200, start: 1.5, end: 12 }));
+  b.tabs[0].items.push(normalizeItem({ id: 'v', type: 'video', src: 'pins/v.mp4', w: 320, h: 200, ranges: [{ start: 1.5, end: 12 }] }));
   b.tabs[0].strokes.push({ id: 's', tool: 'freehand', color: '#ff3b30', width: 4, points: [1.5, 2, 3, 4] });
   b.tabs[0].strokes.push({ id: 's2', tool: 'line', color: '#00ff00', width: 2, points: [10, 20, 30, 40] });
   return b;

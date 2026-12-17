@@ -106,7 +106,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The grid's phase is snapped to whole pixels. BECAUSE: a sub-pixel phase shimmers as the camera moves.
 - (ui) The grid's colour comes from the active theme. BECAUSE: the grid must match the board in light and dark.
 - (ui) The grid's rotation is `CONFIG.gridAngle`, from 1 to 89 degrees and 45 by default. BECAUSE: the user wants the rotation configurable.
-- (items) A video item's jump-to-start button moves the playhead to the start mark without changing play state. BECAUSE: a jump that started or stopped playback would be a surprise.
+- (items) A player's Back and Forward buttons seek to the nearest range start strictly before or after the playhead, never changing play state. BECAUSE: a jump that started or stopped playback would be a surprise.
 - (keys) `H` toggles hide-for-recording. BECAUSE: the user asked for one key to clear the chrome before a take.
 - (keys) Highlighting is the pdf.js viewer's own floating Highlight button over a selection. BECAUSE: the user chose pdf.js's built-in highlighting over a hand-rolled key.
 - (arch) A tab switch shows only the new tab's items in the same frame. BECAUSE: two tabs' items visible at once was a defect that made the board feel broken during recording.
@@ -311,7 +311,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (keys) An Escape the interacted item does not handle exits INTERACT and clears the selection. BECAUSE: Escape has to be a reliable way out of an item.
 - (keys) With nothing interacted, Escape does nothing. BECAUSE: there is nothing to leave.
 - (keys) An interacted iframe item holds the keyboard, and the board tracks the modifier inside the frame. BECAUSE: key events inside a focused frame never reach the parent document.
-- (keys) A video item's Home, End, and Shift+Home set its marks only while it is interacted. BECAUSE: the marks are the video's own state, so a shielded video ignores them.
+- (keys) A video item's Home, End, Shift+Home, and Shift+End act on its ranges only while it is interacted. BECAUSE: the ranges are the video's own state, so a shielded video ignores them.
 - (ui) The shortcuts popup lists the board's keys only, grouped by slice and under "Selected items". BECAUSE: an item's keys are documented where the item is.
 - (interact) Interact is one per-item enum: NONE, INTERACT, or INTERACT_STICKY. BECAUSE: two fields for how interact was entered let every consumer re-derive it differently.
 - (interact) INTERACT is Alt held over the item; INTERACT_STICKY is a double-click. BECAUSE: the two differ only in whether Alt released drops them.
@@ -328,12 +328,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (interact) The board never drags, selects, or zooms from a pointer over an interacted item. BECAUSE: the wheel reached the board only because iframe focus happened to hide it.
 - (interact) A content press on a frame item moves focus into the frame, and the modifier listeners follow it. BECAUSE: Alt released inside the frame must still clear the hold.
 - (interact) A frame taking focus fires the parent window's blur, which is not the user leaving. BECAUSE: on Firefox it fires before activeElement moves, and reading it cleared the Alt hold.
-- (items) An audio item is a wavesurfer.js waveform over one hidden audio element, with a single region. BECAUSE: the user wants exactly one range per clip.
-- (items) An audio item's region is its start and end marks; a start alone is valid and an end is optional. BECAUSE: the range and the marks must be the same thing.
+- (items) An audio item is a wavesurfer.js waveform over one hidden audio element, with any number of regions. BECAUSE: the user wants several segments per clip without duplicating the file.
+- (items) An audio item's regions are its ranges; each has a start, and an end that is optional. BECAUSE: the range and the marks must be the same thing.
 - (items) A new audio item is 500 by 80. BECAUSE: a waveform is a strip, and a video-sized box leaves the board mostly empty.
 - (items) An audio item's play starts from wherever the playhead is, and on load the playhead sits at the start mark. BECAUSE: the presenter scrubs through a clip even with a mark set, and a clip with a start mark should open on its marked frame.
 - (items) An audio item's play button toggles playback. BECAUSE: a play button with no pause path could not stop a clip.
-- (items) An audio item's jump-to-start button moves the playhead to the start mark and keeps the play state. BECAUSE: the button is how the playhead moves, not whether the item plays.
+- (items) An audio item's Back button moves the playhead to the previous range start and keeps the play state. BECAUSE: the button is how the playhead moves, not whether the item plays.
 - (items) An audio item's playhead stops when it reaches the range's end mark from before it, never rewinding; from at or past the mark a play runs on to the track's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead, and video and audio must read alike.
 - (items) An audio item's playhead always stops at the end of the audio track. BECAUSE: there is nothing beyond the track to play, so it is never looped or held open.
 - (items) An audio item's range body ignores the pointer, and only its two handles are grabbable. BECAUSE: the range sits above the waveform and swallowed drags that should scrub.
@@ -349,12 +349,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) An audio item's range label hides when the range is too narrow to hold it. BECAUSE: a label wider than its range would cover waveform it does not describe.
 - (items) A start-only range shows no length label. BECAUSE: an open-ended range has no length to show.
 - (items) A video item's seek strip is a tall band over its bottom edge, live only while interacted. BECAUSE: a player's timeline belongs on the frame, and chrome stays off a recorded frame.
-- (items) A video item's seek strip holds one range whose two handles are its start and end marks. BECAUSE: the range and the marks must be the same thing, as on audio.
+- (items) A video item's seek strip holds every range, each with two handles for its start and end. BECAUSE: the range and the marks must be the same thing, as on audio.
 - (items) A video item's playhead stops when it reaches the end mark from before it, never rewinding; from at or past the mark a play runs on to the file's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead, and the user wants the file's tail to stay playable.
 - (items) A video item's mini toolbar floats below the item with audio's controls, shown only while interacted. BECAUSE: video and audio are both players and must read alike.
 - (items) Every video mark change, by key, button, or handle drag, is one undo entry. BECAUSE: one gesture is one step of history.
 - (keys) A video item's `,` and `.` step one frame while it is interacted, with no on-screen buttons. BECAUSE: the user wants frame stepping as keys only.
 - (items) A video or audio item with a start mark loads with its playhead at the start mark, once per board load; a tab switch leaves the playhead where it was. BECAUSE: a clip with a marked frame should open on it, but re-seeking on every tab switch would move a playhead the presenter parked.
+- (items) A player's ranges are stored as an array, and a board saved with the old start and end fields loads with no ranges. BECAUSE: the user chose a clean break over a migration.
+- (items) Home opens a new range at the playhead and End closes the newest open one; no existing range is changed by either. BECAUSE: the user wants segments added, not edited.
+- (items) Shift+End removes the range at the playhead, and Shift+Home removes every range. BECAUSE: one key for one range and one for all covers both without a dialog.
+- (items) Ranges may overlap, and each range's handles are draggable as the one range's were. BECAUSE: overlapping segments are a real shape of a clip, and a handle is how a mark is tuned.
+- (items) A player's playhead stops at the first end mark it reaches from before, whichever range holds it. BECAUSE: several ranges mean several end marks, and the one ahead is the one that stops.
+- (ui) Range colours come from --range-1 to --range-6, rotating by index, which every shipped theme defines. BECAUSE: overlapping ranges must be told apart, and a hard-coded colour would not match every theme.
 - (items) A player's play is refused only when the playhead would run into the end mark; from at or past the mark it plays on to the file's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead.
 - (items) "At" the end mark includes the position the stop leaves, within 20 ms of the mark. BECAUSE: the stop pauses 20 ms early, so a stricter reading would refuse the play that follows a stop.
 - (items) Setting, dragging, clearing, or undoing a mark never moves the playhead. BECAUSE: the marks cage playback, not the playhead, and the jump button is how the playhead moves.

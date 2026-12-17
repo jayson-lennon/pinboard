@@ -26,13 +26,16 @@ export const THEME_VARS = [
   '--border', '--shadow', '--on-accent', '--on-amber', '--item-bg',
   // The tab timer's three stages. Each theme tunes its own so the hue reads on its panel tone.
   '--timer-green', '--timer-yellow', '--timer-red',
+  // The players' range palette, by index mod 6: six hues far enough apart that overlapping
+  // ranges read as two colours where they cross.
+  '--range-1', '--range-2', '--range-3', '--range-4', '--range-5', '--range-6',
 ];
 
 // The subset of THEME_VARS that a theme file may OMIT and still load. These were added after
 // themes shipped, and an end user's theme folder holds files written before they existed;
 // the :root block in core/base.css backstops every one of them, so a theme that omits them
 // is complete in effect. The build still demands them of the themes that ship with the app.
-export const OPTIONAL_THEME_VARS = ['--timer-green', '--timer-yellow', '--timer-red'];
+export const OPTIONAL_THEME_VARS = ['--timer-green', '--timer-yellow', '--timer-red', '--range-1', '--range-2', '--range-3', '--range-4', '--range-5', '--range-6'];
 
 // The values a theme's `mode=` header attribute may take. (Distinct from the toolbar's
 // 3-way toggle — src/themes.js MODES — which adds 'system'.)
