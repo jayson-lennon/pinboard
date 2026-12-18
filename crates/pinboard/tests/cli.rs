@@ -13,6 +13,7 @@
     reason = "a test reads the JSON keys it arranged for by name"
 )]
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -157,6 +158,17 @@ fn launch_with_env(
         .current_dir(cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // The config directory is the scratch folder unless a test names another: the binary
+    // writes its default pinboard.toml there on first start, and that must never be the
+    // developer's own config directory, which every later test would then read.
+    let config = env
+        .iter()
+        .find(|(key, _)| *key == "XDG_CONFIG_HOME")
+        .map_or_else(
+            || cwd.join("xdg-config").into_os_string(),
+            |(_, value)| OsStr::new(value).to_os_string(),
+        );
+    command.env("XDG_CONFIG_HOME", &config);
     for (key, value) in env {
         command.env(key, value);
     }
@@ -451,6 +463,70 @@ fn without_a_config_file_the_document_carries_the_defaults() {
     assert_eq!(json["zoomDuration"], 150);
     assert_eq!(json["gridAngle"], 35);
     assert_eq!(json["interactModifier"], "alt");
+}
+
+#[rstest::rstest]
+fn a_first_start_writes_the_config_file_with_the_defaults() {
+    // Given a config directory with no pinboard file in it.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let config = tmp.path().join("config");
+    std::fs::create_dir_all(&config).expect("mkdir config");
+    let file = config.join("pinboard").join("pinboard.toml");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts over a project.
+    let _running = launch_with_env(
+        &[&port.to_string()],
+        &proj,
+        "127.0.0.1",
+        port,
+        &[("XDG_CONFIG_HOME", config.to_str().expect("utf8"))],
+    );
+
+    // Then the file is on disk, with every key at its default.
+    let written = std::fs::read_to_string(&file).expect("the file was written");
+    for line in [
+        "zoomStep = 1.161834242728283",
+        "zoomDuration = 150",
+        "gridAngle = 35",
+        "interactModifier = \"alt\"",
+    ] {
+        assert!(written.contains(line), "{line:?} missing from:\n{written}");
+    }
+}
+
+#[rstest::rstest]
+fn a_second_start_reads_the_file_the_first_one_wrote() {
+    // Given a config directory where a first start wrote the default file.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let config = tmp.path().join("config");
+    std::fs::create_dir_all(&config).expect("mkdir config");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+    let env: &[(&str, &str)] = &[("XDG_CONFIG_HOME", config.to_str().expect("utf8"))];
+    let first = launch_with_env(&[&port.to_string()], &proj, "127.0.0.1", port, env);
+    drop(first);
+    // And the user then edited one key in it.
+    let file = config.join("pinboard").join("pinboard.toml");
+    let written = std::fs::read_to_string(&file).expect("the file was written");
+    let edited = written.replace("zoomStep = 1.161834242728283", "zoomStep = 2.5");
+    std::fs::write(&file, &edited).expect("edit");
+
+    // When the binary starts again over the same project.
+    let running = launch_with_env(&[&port.to_string()], &proj, "127.0.0.1", port, env);
+
+    // Then the document carries the edited value, and the file is the user's edit, not rewritten.
+    let page = reqwest::blocking::get(running.url("/"))
+        .expect("GET /")
+        .text()
+        .expect("the page");
+    assert_eq!(config_json(&page)["zoomStep"], 2.5);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        edited,
+        "the file was rewritten over the user's edit"
+    );
 }
 
 #[rstest::rstest]

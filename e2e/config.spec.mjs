@@ -37,7 +37,8 @@ test('a zoomStep in pinboard.toml changes where one wheel notch lands', async ({
 });
 
 test('without a config file one wheel notch lands at the default step', async ({ page, pinboard }) => {
-  // Given no config file, the worker's server on the default environment
+  // Given no config file of the user's — the worker's server on its own empty config directory,
+  // where the binary has written its default file
   pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
   await pinboard.openPage();
   // When the wheel is turned one notch up at the centre

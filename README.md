@@ -63,10 +63,12 @@ the port can read and edit it, so bind one only on a network you trust.
 
 ## Configuration
 
-A few preferences are read from one optional TOML file in your user configuration folder —
-the same file for every project. pinboard runs on its defaults when the file is absent, so
-you only need one if you want to change something. The file is read once when the server
-starts, so restart pinboard and reload the page after editing it.
+A few preferences are read from one TOML file in your user configuration folder — the same
+file for every project. The first time pinboard starts and finds no file it writes one with
+every key at its default, each with a comment beside it, so there is a file to edit rather
+than one to know to create. Every key is optional: remove one and it runs on its default.
+The file is read once when the server starts, so restart pinboard and reload the page after
+editing it.
 
 | Platform | File |
 | --- | --- |

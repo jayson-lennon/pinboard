@@ -13,6 +13,10 @@
 //! default and produces one warning naming the file and the key. The server never refuses
 //! to start over this file — a typo in a preference must not take the board down.
 //!
+//! The first start with no file writes one (templates/pinboard.toml, every key at its
+//! default with a comment beside each), so the file is something a user finds rather than
+//! something they have to know to make.
+//!
 //! The resolved values reach the page through [`Config::script_json`]: the body of the
 //! inline `<script>` the document carries ahead of the bundle. The front end's `core` is
 //! pure and imported statically, so it cannot fetch; the script is how it learns the values
@@ -66,6 +70,13 @@ impl Modifier {
 const FILE_DIR: &str = "pinboard";
 /// The file's own name.
 const FILE_NAME: &str = "pinboard.toml";
+
+/// The file as pinboard writes it the first time it starts and finds none: every key at its
+/// default, each with the comment a person editing the file needs. `include_str!`, so the
+/// template is this file in the repo and nothing is generated from the struct — a generated
+/// file could carry the values but not the words. A test pins it to [`Config::default`]:
+/// the two cannot drift apart unnoticed.
+const DEFAULT_FILE: &str = include_str!("../templates/pinboard.toml");
 
 /// The scale one wheel notch multiplies by when the user has set none: `exp(0.15)`, the
 /// amount the board has always zoomed per 100 units of `deltaY`. Computed rather than typed
@@ -160,8 +171,9 @@ pub struct Loaded {
     pub warnings: Vec<ConfigWarning>,
 }
 
-/// Read and validate the file at `path`. A missing file is the defaults and no warning —
-/// nothing is wrong when nothing was written. A file that exists but cannot be read or
+/// Read and validate the file at `path`. A missing file is the defaults, and the file is
+/// then WRITTEN with them (see [`DEFAULT_FILE`]) so the user has one to edit; a write that
+/// fails is a warning, never a refusal to start. A file that exists but cannot be read or
 /// parsed is the defaults and one warning; a file that parses is read key by key.
 ///
 /// This blocks on the filesystem: call it at startup before the runtime exists, or inside
@@ -171,9 +183,17 @@ pub fn load_blocking(path: Option<&Path>) -> Loaded {
     let Some(path) = path else {
         return Loaded::default();
     };
+    // "Is there a file?" is asked of the metadata, not inferred from the read's error kind:
+    // with a FILE where the folder should be, the read fails with `NotADirectory` rather
+    // than `NotFound`, and that state has no file just as surely as a missing path does.
+    if std::fs::metadata(path).is_err() {
+        return Loaded {
+            config: Config::default(),
+            warnings: write_default_blocking(path),
+        };
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Loaded::default(),
         Err(error) => {
             return Loaded {
                 config: Config::default(),
@@ -185,6 +205,63 @@ pub fn load_blocking(path: Option<&Path>) -> Loaded {
         }
     };
     parse(&text, &path.display().to_string())
+}
+
+/// Write the default file at `path`, making its folder. The one door: the file is created
+/// with `create_new`, so a file that appeared between the read and this write is left alone
+/// rather than clobbered, and that race is not a warning — the file the user has is the one
+/// they wanted. A write that fails for any other reason is one warning naming the path;
+/// the server starts on the defaults either way.
+fn write_default_blocking(path: &Path) -> Vec<ConfigWarning> {
+    let attempt = write_default(path);
+    match attempt {
+        Ok(()) => {
+            tracing::info!(
+                path = %path.display(),
+                "no configuration file; wrote one with the defaults"
+            );
+            Vec::new()
+        }
+        Err(Written::AlreadyThere) => Vec::new(),
+        Err(Written::Failed(error)) => {
+            vec![ConfigWarning(format!(
+                "{path}: could not be written with the defaults ({error}); using defaults",
+                path = path.display()
+            ))]
+        }
+    }
+}
+
+/// Why writing the default file did not happen.
+enum Written {
+    /// A file was already there; nothing was written and nothing is wrong.
+    AlreadyThere,
+    /// The folder could not be made or the file could not be written.
+    Failed(std::io::Error),
+}
+
+/// The write itself, as a `Result` a test can match on: the folder is made recursively, then
+/// the file is created new. `NotFound` from the create means the folder vanished under us
+/// (a concurrent cleanup); it is reported as a plain failure.
+fn write_default(path: &Path) -> Result<(), Written> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| Written::Failed(std::io::Error::other("the path has no folder")))?;
+    std::fs::create_dir_all(folder).map_err(Written::Failed)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    match options.open(path) {
+        Ok(mut file) => {
+            use std::io::Write as _;
+            file.write_all(DEFAULT_FILE.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(Written::Failed)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(Written::AlreadyThere)
+        }
+        Err(error) => Err(Written::Failed(error)),
+    }
 }
 
 /// Parse the file's text against the defaults. Pure, so every malformed shape is a test
@@ -349,7 +426,10 @@ mod tests {
         reason = "a test reads the one warning it arranged for by position; an out-of-range index is the failure it is looking for"
     )]
 
-    use super::{Config, ConfigWarning, Loaded, Modifier, default_zoom_step, load_blocking, parse};
+    use super::{
+        Config, ConfigWarning, DEFAULT_FILE, Loaded, Modifier, default_zoom_step, load_blocking,
+        parse,
+    };
 
     const PATH: &str = "/home/u/.config/pinboard/pinboard.toml";
 
@@ -682,16 +762,107 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn no_file_is_the_defaults_and_no_warning() {
-        // Given a path that does not exist.
+    fn no_file_is_the_defaults_and_no_warning_and_one_is_written() {
+        // Given a path whose file — and folder — do not exist.
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("pinboard.toml");
+        let path = dir.path().join("pinboard").join("pinboard.toml");
 
         // When the file is loaded.
         let loaded = load_blocking(Some(&path));
 
-        // Then it is the defaults, silently.
+        // Then it is the defaults, with no warning, and the file is now on disk.
         assert_eq!(loaded, Loaded::default());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the file was written"),
+            DEFAULT_FILE
+        );
+    }
+
+    #[rstest::rstest]
+    fn the_written_file_parses_back_to_the_defaults() {
+        // Given the file as written on a first start.
+        // When it is parsed.
+        let loaded = parse(DEFAULT_FILE, PATH);
+
+        // Then every key is its default and nothing is warned: the template and the
+        // defaults cannot have drifted apart.
+        assert_eq!(loaded, Loaded::default());
+    }
+
+    #[rstest::rstest]
+    fn the_written_file_s_step_literal_is_the_default_to_the_last_bit() {
+        // Given the template's zoomStep, read as the TOML number it is written as.
+        let written = parse(DEFAULT_FILE, PATH).config.zoom_step;
+
+        // When compared to the computed default.
+        let computed = default_zoom_step();
+
+        // Then they are the same f64: the decimal in the file is the shortest that round-trips.
+        assert_eq!(written.to_bits(), computed.to_bits());
+    }
+
+    #[rstest::rstest]
+    fn an_existing_file_is_never_overwritten() {
+        // Given a file the user wrote, with a value of their own.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("pinboard.toml");
+        std::fs::write(&path, "zoomStep = 3\n").expect("write");
+        let before = std::fs::metadata(&path)
+            .expect("stat")
+            .modified()
+            .expect("mtime");
+
+        // When the file is loaded.
+        let loaded = load_blocking(Some(&path));
+
+        // Then the user's value is used and the file on disk is byte-for-byte what they wrote.
+        assert_eq!(loaded.config.zoom_step, 3.0);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "zoomStep = 3\n"
+        );
+        let after = std::fs::metadata(&path)
+            .expect("stat")
+            .modified()
+            .expect("mtime");
+        assert_eq!(before, after, "the file was rewritten");
+    }
+
+    #[rstest::rstest]
+    fn an_empty_existing_file_is_left_empty() {
+        // Given an empty file: touched, but never filled in.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("pinboard.toml");
+        std::fs::write(&path, "").expect("write");
+
+        // When the file is loaded.
+        let loaded = load_blocking(Some(&path));
+
+        // Then it is the defaults, silently, and the file is still empty — an empty file is
+        // the user's choice, not a missing one.
+        assert_eq!(loaded, Loaded::default());
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "");
+    }
+
+    #[rstest::rstest]
+    fn a_file_that_cannot_be_written_is_the_defaults_with_one_warning() {
+        // Given a path under a FILE: its folder cannot be made, so the file cannot be written.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"").expect("write");
+        let path = blocker.join("pinboard").join("pinboard.toml");
+
+        // When the file is loaded.
+        let loaded = load_blocking(Some(&path));
+
+        // Then it is the defaults and one warning names the path and says it was not written.
+        assert_eq!(loaded.config, Config::default());
+        let warning = the_warning(&loaded);
+        assert!(
+            warning.starts_with(&path.display().to_string()),
+            "{warning}"
+        );
+        assert!(warning.contains("could not be written"), "{warning}");
     }
 
     #[rstest::rstest]

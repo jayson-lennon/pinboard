@@ -75,9 +75,15 @@ export function removeProject(dir) {
 // heartbeat reaches it); otherwise a free one. The project is passed as `-d` as well as being
 // the cwd: the two agree, and the flag is what `just e2e-clean` matches a stray server by.
 // Resolves { baseUrl, stop }.
+// The config directory every server here runs under: empty, under the project, so the
+// binary writes its default pinboard.toml THERE and never in the developer's own config
+// directory — which every later server would then read. A test that wants a file passes
+// XDG_CONFIG_HOME in `env` to point somewhere else under the project.
+const defaultEnv = (dir) => ({ XDG_CONFIG_HOME: join(dir, 'xdg-config-default') });
+
 export async function startServer(dir, port = null, env = {}) {
   port = port ?? await freePort();
-  const proc = spawn(BINARY, ['-d', dir, String(port)], { cwd: dir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(BINARY, ['-d', dir, String(port)], { cwd: dir, env: { ...process.env, ...defaultEnv(dir), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
