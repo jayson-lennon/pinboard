@@ -351,9 +351,10 @@ test('a wheel notch glides to exactly where an instant zoom would land', async (
   // Given four dropped items at 1x
   await dropFour(page, pinboard);
   const before = await camera(page);
-  // Where today's instant zoomAt would put the camera for one notch: the same maths the
-  // glide must end on, computed in-page from the Camera class itself.
-  const instant = await page.evaluate((c) => { const C = document.getElementById('app').__pinboard.board.camera.constructor; const k = new C(c); k.zoomAt(640, 400, Math.exp(100 * 0.0015)); return k.serialize(); }, before);
+  // Where an instant zoomAt would put the camera for one notch: the same maths the glide
+  // must end on, computed in-page from the Camera class itself and the step the page was
+  // served with (the inline config script), so it is right under any pinboard.toml.
+  const instant = await page.evaluate((c) => { const C = document.getElementById('app').__pinboard.board.camera.constructor; const k = new C(c); k.zoomAt(640, 400, document.getElementById('pinboard-config') ? JSON.parse(document.getElementById('pinboard-config').textContent).zoomStep : Math.exp(0.15)); return k.serialize(); }, before);
   // When the wheel is turned one notch up at the centre
   await page.mouse.move(640, 400);
   await page.mouse.wheel(0, -100);
@@ -368,7 +369,7 @@ test('a middle-drag started during a wheel zoom ends at the zoom target plus the
   // Given four dropped items at 1x
   await dropFour(page, pinboard);
   const before = await camera(page);
-  const instant = await page.evaluate((c) => { const C = document.getElementById('app').__pinboard.board.camera.constructor; const k = new C(c); k.zoomAt(640, 400, Math.exp(100 * 0.0015)); return k.serialize(); }, before);
+  const instant = await page.evaluate((c) => { const C = document.getElementById('app').__pinboard.board.camera.constructor; const k = new C(c); k.zoomAt(640, 400, document.getElementById('pinboard-config') ? JSON.parse(document.getElementById('pinboard-config').textContent).zoomStep : Math.exp(0.15)); return k.serialize(); }, before);
   // When the wheel is turned once and, with the glide still running, the board is middle-dragged
   await page.mouse.move(640, 400);
   await page.mouse.wheel(0, -100);
@@ -880,7 +881,9 @@ test('0 lands a running zoom glide at its target before recentring', async ({ pa
   await press(page, '0');
   // Then the scale is the glide's target for that notch, and the item's centre is at the viewport centre
   const after = await settledCamera(page);
-  expect(after.scale).toBeCloseTo(Math.exp(100 * 0.0015), 9);
+  // The scale is the glide's target for that notch: the step the page was served with.
+  const step = await page.evaluate(() => JSON.parse(document.getElementById('pinboard-config').textContent).zoomStep);
+  expect(after.scale).toBeCloseTo(step, 9);
   const c = await centreOnScreen(page, idsOf(items));
   const vp = page.viewportSize();
   expect(Math.abs(c.x - vp.width / 2)).toBeLessThan(1);

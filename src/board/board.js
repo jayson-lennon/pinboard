@@ -1765,7 +1765,7 @@ export class Board {
       this.finishZoom();
       this.camera.pan(-e.deltaX, -e.deltaY);
     } else {
-      // Plain wheel: a notch is one large step, so it is eased over CONFIG.zoomDuration
+      // Plain wheel: a notch is one large step (CONFIG.zoomStep), so it is eased over CONFIG.zoomDuration
       // around the cursor (core/zoom-glide.js) rather than landing at once. startZoom owns
       // the apply and publish for this event.
       this.startZoom(e.clientX, e.clientY, e.deltaMode ? e.deltaY * 40 : e.deltaY);
@@ -1781,7 +1781,10 @@ export class Board {
   // When no glide comes out — duration 0, or a factor the clamp turned into no motion —
   // the notch is applied at once, exactly as the instant path did.
   startZoom(sx, sy, dy) {
-    const factor = Math.exp(-dy * 0.0015);
+    // One notch (100 units of deltaY) is CONFIG.zoomStep, so a partial notch is the same
+    // proportion of it: step^(notches), i.e. exp(notches × ln step) — a constant ratio per
+    // notch at every zoom level, so the perceived step is even across the whole range.
+    const factor = CONFIG.zoomStep ** (-dy / 100);
     const duration = CONFIG.zoomDuration;
     const now = performance.now();
     let next = null;

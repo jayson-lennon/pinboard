@@ -1,0 +1,19 @@
+# pinboard's preferences. This file was written with the defaults the first time pinboard
+# started; edit it and restart pinboard to apply a change. Every key is optional: one you
+# remove or leave out runs on its default, and a value that is the wrong type or out of
+# range runs on its default with one warning naming the key.
+
+# How far one wheel notch zooms, as a percentage: 16.18 zooms in by 16% per notch, 5 is a
+# gentle notch, 100 doubles. Smaller zooms less. From 0.1 to 3100.
+zoomStep = 16.1834242728283
+
+# How long one notch's zoom takes to reach its result, in milliseconds. 0 lands it at once.
+# 0 to 5000.
+zoomDuration = 150
+
+# Rotation of the board grid, in degrees. 1 to 89.
+gridAngle = 35
+
+# The key that hands an item to its content while held: "alt", "ctrl", "shift" or "meta".
+# Some Wayland window managers grab Alt+drag; set "ctrl" there.
+interactModifier = "alt"

@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf, Relative};
 use pinboard_assets::Asset;
+use pinboard_host::Config;
 use pinboard_host::range::{ByteRange, RangeError};
 use pinboard_host::{FOLDER_HEADER, Project, json_error};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -18,10 +19,15 @@ use tracing::instrument;
 
 use crate::StaticState;
 
-/// `/` and `""`: the embedded `index.html`, whatever the project folder holds at that path.
+/// The app document's name, as a request path and as an asset name. `/`, `""` and this
+/// path are the one page; it is the one response that carries the configuration.
+const DOCUMENT: &str = "index.html";
+
+/// `/` and `""`: the embedded `index.html`, whatever the project folder holds at that path,
+/// with the configuration script ahead of the bundle.
 pub async fn root(State(state): State<StaticState>, headers: HeaderMap) -> Response {
-    let resolved = resolve(&state.project, "index.html").await;
-    reply(resolved, &headers, false).await
+    let resolved = resolve(&state.project, DOCUMENT).await;
+    reply(resolved, &headers, false, Some(&state.config)).await
 }
 
 /// `/ping`: a bodiless 204 carrying the served folder's token. The front end's liveness
@@ -54,13 +60,14 @@ pub async fn fallback(
     headers: HeaderMap,
 ) -> Response {
     let resolved = resolve(&state.project, &path).await;
-    reply(resolved, &headers, false).await
+    let config = (path == DOCUMENT).then_some(state.config.as_ref());
+    reply(resolved, &headers, false, config).await
 }
 
 /// The HEAD twins: the same resolution and headers, no body.
 pub async fn root_head(State(state): State<StaticState>, headers: HeaderMap) -> Response {
-    let resolved = resolve(&state.project, "index.html").await;
-    reply(resolved, &headers, true).await
+    let resolved = resolve(&state.project, DOCUMENT).await;
+    reply(resolved, &headers, true, Some(&state.config)).await
 }
 
 /// [`fallback`] for a HEAD.
@@ -70,7 +77,8 @@ pub async fn fallback_head(
     headers: HeaderMap,
 ) -> Response {
     let resolved = resolve(&state.project, &path).await;
-    reply(resolved, &headers, true).await
+    let config = (path == DOCUMENT).then_some(state.config.as_ref());
+    reply(resolved, &headers, true, config).await
 }
 
 /// What a request path resolved to.
@@ -172,7 +180,12 @@ fn is_dot_component(component: std::path::Component) -> bool {
 
 /// Parse the Range against the resolved size, answer the two 416s in their two shapes,
 /// and otherwise send the headers and (for a GET) the bytes.
-async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response {
+async fn reply(
+    resolved: Resolved,
+    headers: &HeaderMap,
+    head: bool,
+    config: Option<&Config>,
+) -> Response {
     let (size, ctype, modified, source) = match resolved {
         Resolved::NoBoard => return no_board(),
         Resolved::Missing => {
@@ -196,6 +209,13 @@ async fn reply(resolved: Resolved, headers: &HeaderMap, head: bool) -> Response 
             Source::Embedded(asset),
         ),
     };
+    // The document carries the configuration ahead of its first script. The whole text is
+    // needed to find that spot, so the splice replaces the range machinery for this one
+    // response: the page asks for all of it, and a Range on a modified document would be a
+    // range into a body the client never saw.
+    if let Some(config) = config {
+        return document(source, &ctype, modified, config, head).await;
+    }
     let range = match ByteRange::parse(range_header(headers), size) {
         Ok(range) => range,
         Err(RangeError::Unsupported) => return unsupported_range_416(),
@@ -264,6 +284,88 @@ async fn body_from(source: Source, range: &ByteRange) -> Option<Body> {
             )),
         },
     }
+}
+
+/// The app document with the configuration script spliced in ahead of the bundle, served
+/// whole whatever `Range` asked for. A HEAD carries its headers and no body. A document
+/// that could not be read (it vanished between the stat and the open) is a 404, as for any
+/// other file.
+///
+/// The script is `type="application/json"`: the browser parses nothing from it, so a value
+/// that read as markup is inert, and the page reads it by element. Its body is the JSON
+/// [`Config::script_json`] writes, with `<` escaped so no string in it can close the tag.
+async fn document(
+    source: Source,
+    ctype: &str,
+    modified: Option<std::time::SystemTime>,
+    config: &Config,
+    head: bool,
+) -> Response {
+    let Some(bytes) = whole(source).await else {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({ "error": "not found" }),
+        );
+    };
+    let page = splice_config(&bytes, &config.script_json());
+    if head {
+        return file_headers(
+            StatusCode::OK,
+            ctype,
+            None,
+            page.len() as u64,
+            modified,
+            Body::empty(),
+        );
+    }
+    file_headers(
+        StatusCode::OK,
+        ctype,
+        None,
+        page.len() as u64,
+        modified,
+        Body::from(page),
+    )
+}
+
+/// The whole of a source's bytes, or `None` when a disk file could not be opened.
+async fn whole(source: Source) -> Option<Vec<u8>> {
+    match source {
+        Source::Disk(path) => tokio::fs::read(path).await.ok(),
+        Source::Embedded(asset) => Some(asset.bytes.to_vec()),
+    }
+}
+
+/// The `id` of the element the page reads the configuration from.
+pub const CONFIG_SCRIPT_ID: &str = "pinboard-config";
+
+/// `page` with `<script id="pinboard-config" type="application/json">…</script>` placed
+/// ahead of the first `<script` in it, so the bundle — a module script, deferred by
+/// default — evaluates with the configuration already on the document. The JSON's `<`
+/// is escaped as `\u003c`, which is the same character to a JSON parser and cannot end
+/// the tag. A page with no `<script` at all has the element appended to `</body>`, or at
+/// its end; a page with neither is served as it is.
+#[must_use]
+pub fn splice_config(page: &[u8], json: &str) -> Vec<u8> {
+    let json = json.replace('<', "\\u003c");
+    let script =
+        format!("<script id=\"{CONFIG_SCRIPT_ID}\" type=\"application/json\">{json}</script>");
+    let text = String::from_utf8_lossy(page).into_owned();
+    let at = match text.find("<script") {
+        Some(at) => at,
+        None => match text.rfind("</body>") {
+            Some(at) => at,
+            None => return page.to_vec(),
+        },
+    };
+    // `at` is a `find` offset, so it is a char boundary; `split_at` is the non-panicking
+    // way to say so.
+    let (head, tail) = text.split_at(at);
+    let mut out = String::with_capacity(text.len() + script.len());
+    out.push_str(head);
+    out.push_str(&script);
+    out.push_str(tail);
+    out.into_bytes()
 }
 
 /// A file answer's headers, in order: Content-Type (charset included), Accept-Ranges,

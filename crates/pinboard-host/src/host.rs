@@ -13,30 +13,45 @@ use std::sync::Arc;
 
 use axum::Router;
 
+use crate::config::Config;
 use crate::project::Project;
 
-/// What a slice is handed at activation: the router being assembled and the project being
-/// served. A slice mounts its routes and, if its handlers need state, adds it as a
+/// What a slice is handed at activation: the router being assembled, the project being
+/// served, and the user's configuration the document carries. A slice mounts its routes and, if its handlers need state, adds it as a
 /// [`axum::extract::State`] extension scoped to its own routes.
 #[derive(Clone)]
 pub struct SliceHost {
     router: Router,
     project: Arc<Project>,
+    config: Arc<Config>,
 }
 
 impl SliceHost {
     /// A host over an empty router, serving `project`. Composition creates this and hands
     /// it to each slice in turn.
     pub fn new(project: Arc<Project>) -> Self {
+        Self::with_config(project, Arc::new(Config::default()))
+    }
+
+    /// A host over an empty router, serving `project`, whose document carries `config`.
+    /// The binary calls this with the file it read at startup; [`new`](Self::new) is the
+    /// same host on the defaults, which is what a test with no file wants.
+    pub fn with_config(project: Arc<Project>, config: Arc<Config>) -> Self {
         Self {
             router: Router::new(),
             project,
+            config,
         }
     }
 
     /// The project being served.
     pub fn project(&self) -> &Arc<Project> {
         &self.project
+    }
+
+    /// The user's configuration the page is served with.
+    pub fn config(&self) -> &Arc<Config> {
+        &self.config
     }
 
     /// Mount a slice's sub-router at the root. The slice's routes are merged in; a route
@@ -69,6 +84,7 @@ mod tests {
 
     use super::SliceHost;
     use crate::Project;
+    use crate::config::Config;
 
     /// A host over a fresh scratch project, with the scratch folder's guard handed back so the
     /// test owns it: dropped at the end of the test, the folder is removed. (It was once
@@ -113,6 +129,42 @@ mod tests {
 
         // Then it is the same project, by Arc pointer.
         assert!(std::ptr::eq(Arc::as_ptr(got), Arc::as_ptr(&project)));
+        drop(host);
+        drop(dir);
+    }
+
+    #[rstest::rstest]
+    fn a_host_built_without_a_config_carries_the_defaults() {
+        // Given a host built with only a project, the way a test with no file builds one.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = Arc::new(Project::open(dir.path()).expect("open"));
+        let host = SliceHost::new(project);
+
+        // When asking for the configuration.
+        let got = host.config();
+
+        // Then it is the defaults, so every existing test's document is the old one.
+        assert_eq!(**got, Config::default());
+        drop(host);
+        drop(dir);
+    }
+
+    #[rstest::rstest]
+    fn the_config_is_handed_through() {
+        // Given a host built with a configuration that is not the defaults.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = Arc::new(Project::open(dir.path()).expect("open"));
+        let config = Arc::new(Config {
+            zoom_step: 3.0,
+            ..Config::default()
+        });
+        let host = SliceHost::with_config(project, Arc::clone(&config));
+
+        // When asking for the configuration.
+        let got = host.config();
+
+        // Then it is the same configuration, by Arc pointer.
+        assert!(std::ptr::eq(Arc::as_ptr(got), Arc::as_ptr(&config)));
         drop(host);
         drop(dir);
     }

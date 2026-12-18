@@ -14,18 +14,22 @@
 //! - [`reply`] — the JSON error envelope (`{"error": "…"}`) and the exact status codes.
 //! - [`pins`] — the two `pins/` writers (suffixing and exact) and the sha256 lookup,
 //!   shared by the import and capture slices.
+//! - [`config`] — [`Config`]: the user's optional configuration file, read once at startup
+//!   and carried to the page.
 //! - [`host`] — [`SliceHost`]: the axum `Router` a slice mounts its routes onto, plus the
 //!   `Project` and anything else the slice's handlers need.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod config;
 pub mod host;
 pub mod pins;
 pub mod project;
 pub mod range;
 pub mod reply;
 
+pub use config::{Config, ConfigWarning, Loaded, Modifier};
 pub use host::SliceHost;
 pub use pins::{find_by_hash, sanitize, write_pin, write_pin_exact};
 pub use project::{FOLDER_HEADER, FOLDER_QUERY, Project, stored_path};

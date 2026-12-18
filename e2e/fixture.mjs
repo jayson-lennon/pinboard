@@ -51,14 +51,29 @@ export const test = base.extend({
     // must not carry one test's swap into the next. Deferred rather than done at this test's
     // teardown because a test leaves its last assertion as soon as it passes, and restarting
     // then would race that assertion's own settle.
+    // A test that started the worker's server under environment of its own (a config file's
+    // XDG_CONFIG_HOME) must not hand that server to the next test: the binary reads its
+    // environment once at start, so the next test would inherit the file. Put the worker's
+    // own server back at the start of the NEXT test, for the same reason the swap is.
+    let envSet = false;
     const restore = async () => {
-      if (!displaced) return;
+      if (!displaced && !envSet) return;
       displaced = false;
+      envSet = false;
       await stop();
       await start();
     };
     const first = await start();
-    await use({ dir, port, baseUrl: first.baseUrl, log: () => server.log(), stop, start, swap, restore, makeOther: () => h.makeProject(), restart: async () => { await stop(); return start(); } });
+    await use({
+      dir, port, baseUrl: first.baseUrl, log: () => server.log(), stop, start, swap, restore,
+      makeOther: () => h.makeProject(),
+      restart: async () => { await stop(); return start(); },
+      // Restart the worker's server on its port with these environment variables, which the
+      // binary reads once at start (a config file's XDG_CONFIG_HOME, for one). The baseUrl is
+      // unchanged, so openPage needs nothing. The worker's default server is restored before
+      // the next test in this worker.
+      restartWithEnv: async (e) => { await stop(); server = await h.startServer(dir, port, e); running = true; envSet = true; return server; },
+    });
     await stop();
     for (const other of others) h.removeProject(other);
     h.removeProject(dir);
@@ -152,6 +167,10 @@ export const test = base.extend({
       stopServer: () => project.stop(),
       // Restart it on the SAME port, so the open page's heartbeat reaches it.
       restartServer: () => project.restart(),
+      // Restart the worker's server on the same port with these environment variables, which
+      // the binary reads once at start — XDG_CONFIG_HOME for the config file. Call BEFORE
+      // openPage; the baseUrl is unchanged.
+      restartServerWithEnv: (env) => project.restartWithEnv(env),
       // A second, empty project folder the test can have the worker's port serve instead —
       // the folder swap. Removed at teardown; `serveFolder` below points the server at it.
       makeOtherProject: () => project.makeOther(),

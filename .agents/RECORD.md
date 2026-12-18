@@ -65,7 +65,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Items store `{x, y, w, h, rotation}` in board coordinates and are DOM elements positioned by CSS transform. BECAUSE: live HTML, PDF, and video must remain real DOM to stay interactive.
 - (items) Drawings are one stage per board layer, painted above that layer's items. BECAUSE: both layers' strokes must be on screen at once, each in its own sheet.
 - (items) Every item has a pointer shield that blocks board-level pointer events from reaching its content. BECAUSE: iframes swallow pointer events, so the board could not pan or drag without a default shield.
-- (items) Holding Alt puts the item under the cursor into INTERACT and shows every item's command bar. BECAUSE: the user wants every item's controls on demand while only the hovered one becomes interactive.
+- (items) Holding the interact modifier puts the item under the cursor into INTERACT and shows every item's command bar. BECAUSE: the user wants every item's controls on demand while only the hovered one becomes interactive.
 - (items) A double-clicked item drops its shield and takes the amber INTERACT outline, and stays interacted until click-away. BECAUSE: double-click is the gesture that hands an item to its content.
 - (keys) `Space` is not bound to any action in pinboard, including an interacted video. BECAUSE: the user does not want Space used as a modifier anywhere.
 - (keys) `Shift` is the constraint key, and `Ctrl` serves app-wide shortcuts and switches a corner drag to free resize. BECAUSE: a corner drag has no key conflict, so the modifier can serve both roles without ambiguity.
@@ -105,7 +105,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The board grid is a lattice of two crossing line families 60 px apart, drawn on a viewport canvas. BECAUSE: a rotated lattice is only tileable seamlessly at a few angles, so it is drawn rather than tiled.
 - (ui) The grid's phase is snapped to whole pixels. BECAUSE: a sub-pixel phase shimmers as the camera moves.
 - (ui) The grid's colour comes from the active theme. BECAUSE: the grid must match the board in light and dark.
-- (ui) The grid's rotation is `CONFIG.gridAngle`, from 1 to 89 degrees and 45 by default. BECAUSE: the user wants the rotation configurable.
+- (ui) The grid's rotation comes from the user's configuration file, from 1 to 89 degrees and 35 by default. BECAUSE: the user wants the rotation configurable.
 - (items) A player's Back and Forward buttons seek to the nearest range start strictly before or after the playhead, never changing play state. BECAUSE: a jump that started or stopped playback would be a surprise.
 - (keys) `H` toggles hide-for-recording. BECAUSE: the user asked for one key to clear the chrome before a take.
 - (keys) Highlighting is the pdf.js viewer's own floating Highlight button over a selection. BECAUSE: the user chose pdf.js's built-in highlighting over a hand-rolled key.
@@ -417,7 +417,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The marquee rectangle is a translucent accent fill with a solid accent border, and it never pans the camera, moves an item, or enters the save. BECAUSE: it is a selection aid, not board content.
 - (interact) Over an interacted player the wheel never zooms the board. BECAUSE: the board's wheel rule hands the wheel to the content, and the player takes it.
 - (keys) Holding Ctrl during a corner drag resizes width and height independently. BECAUSE: a PDF or web page reflows to any shape, and the user wants that on demand.
-- (keys) Alt is the interact modifier: held over an item it enters interact, and released it leaves. BECAUSE: interact must be one modifier so every surface reads the same key.
+- (keys) The interact modifier is the user's configuration: alt by default, held over an item it enters interact, and released it leaves. BECAUSE: interact must be one modifier so every surface reads the same key.
 - (draw) Strokes paint above items, but the draw layer takes the pointer only while a draw tool is active. BECAUSE: strokes must be visible over content without blocking a click on it.
 - (import) Dropped files are copied into pins/, and items reference pins/... paths. BECAUSE: the project folder is the show, so every file it shows must travel with it.
 - (arch) The browser only ever dials its own server; the one outbound connection is the server's page capture. BECAUSE: a board must work offline, and a capture is the single thing that needs the internet.
@@ -499,3 +499,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (sync) A follower's model is merged in place, never rebuilt. BECAUSE: the held objects must survive so views re-render instead of rebuilding.
 - (sync) A follower's undo stack is cleared when it is named a follower. BECAUSE: its entries would close over a model that every received board replaces.
 - (sync) A follower whose leader goes away stays a follower. BECAUSE: a notes device must never start writing the board because a presenter's laptop slept.
+- (arch) pinboard reads one optional TOML file from the user's config directory at server start. BECAUSE: an installed binary has no source to edit and no per-project place for a global preference.
+- (arch) A configuration value that fails validation falls back to its default with one warning naming the file and key. BECAUSE: a typo in one key must never stop the server or take the other keys down.
+- (ui) One wheel notch multiplies the zoom by the configured step around the cursor. BECAUSE: the user asked for the zoom amount to be configurable.
+- (arch) The server carries the configuration to the page in an inline JSON script ahead of the bundle. BECAUSE: core is pure and must have its values before any slice activates.
+- (ui) The help popup's mouse line names the configured interact modifier. BECAUSE: a hard-coded key name would be wrong the moment the user changes it.
