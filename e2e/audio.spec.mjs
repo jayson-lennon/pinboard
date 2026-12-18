@@ -208,22 +208,25 @@ test('the range is a translucent tint distinct from the playhead', async ({ page
   expect(c.handle).not.toBe(rgbOf(c.accent));
 });
 
-test('a region handle is a solid grip with the resize cursor', async ({ page, pinboard }) => {
+test('a region handle is a 4px line the waveform\'s full height, under the resize cursor', async ({ page, pinboard }) => {
   // Given an interacted audio item with one closed range
   await dropInteractedClip(page, pinboard);
   await setRange(page, 0.25, 0.75);
   await waitRegions(page, 1);
-  // When the left handle's painted style and cursor are read
+  // When the left handle's painted style, its box and its cursor are read
   const grip = await page.evaluate(() => {
     const sr = document.querySelector('.item-audio-wrap [part="wave"]').shadowRoot;
     const l = sr.querySelector('[part~="region-handle-left"]');
     const cs = getComputedStyle(l);
-    return { bg: cs.backgroundColor, bw: cs.borderLeftWidth, cursor: cs.cursor, w: l.getBoundingClientRect().width };
+    const region = sr.querySelector('[part~="region"]').getBoundingClientRect();
+    const b = l.getBoundingClientRect();
+    return { bg: cs.backgroundColor, bw: cs.borderLeftWidth, cursor: cs.cursor, w: b.width, h: b.height, regionH: region.height };
   });
-  // Then it is a solid block (no border, a painted background) at least 8px wide, under the resize cursor
+  // Then it is a 4px painted line (no border) the full height of its region, under the resize cursor
   expect(grip.bg).not.toBe('rgba(0, 0, 0, 0)');
   expect(grip.bw).toBe('0px');
-  expect(grip.w).toBeGreaterThanOrEqual(8);
+  expect(grip.w).toBe(4);
+  expect(grip.h).toBe(grip.regionH);
   expect(grip.cursor).toBe('ew-resize');
 });
 

@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../core/theme-header.js';
@@ -490,6 +491,18 @@ for (const file of themeFiles) {
     }
   });
 }
+
+test('every declared copy of the range palette agrees with themes/range-palette.json', () => {
+  // Given the one file the palette is edited in, and the script that writes it into every copy.
+  const script = join(root, 'scripts/apply-range-palette.mjs');
+
+  // When the script is asked, in check mode, whether any copy disagrees with the JSON.
+  const run = spawnSync(process.execPath, [script, '--check'], { encoding: 'utf8' });
+
+  // Then none does — a hand edit to a theme.css, base.css or the audio fallback is caught here
+  // and names the file, with the recipe that rewrites it.
+  assert.equal(run.status, 0, (run.stderr || run.stdout).trim());
+});
 
 test('the :root fallback range palette clears the same separation against the :root accent', () => {
   // Given the :root block of core/base.css — the palette a pre-theme page and a theme that

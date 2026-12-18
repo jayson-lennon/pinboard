@@ -172,12 +172,11 @@
 .item-video-range.open::before { background: transparent; }
 /* The playhead: a full-height accent line, so it reads across the whole band. */
 .item-video-thumb { left: var(--p, 0%); top: 0; height: 100%; transform: none; width: 4px; margin-left: -2px; background: var(--accent); }
-/* The two grips: the range's own colour, SOLID — a cap (a wider rounded flag) at the band's
-   top and a stem below it. A 2px line under an arrow cursor read as decoration and nobody
-   found it; a grip must look grabbable at a glance, so it takes the resize cursor and
-   brightens under the pointer. The hit box is the full band height and 12px wide (the cap is
-   10px), so it is easy to land on; the stem stops short of the band's bottom so the length
-   label in the lower half stays clear.
+/* The two grips: plain LINES in the range's own colour, the full height of the band. A 2px
+   line under an arrow cursor read as decoration and nobody found it, so the line is 4px,
+   takes the resize cursor and brightens under the pointer — but it is a line and nothing
+   more: no cap, no flag. The hit box is the full band height and 12px wide, so it is easy to
+   land on.
    Each grip is a child of the RANGES CONTAINER (track-sized), positioned by --rs/--re the
    view writes on it — a percentage of the TRACK. It must never live inside the range block:
    a percentage left resolves against the containing block, and the block is only as wide as
@@ -191,14 +190,7 @@
   z-index: 1;
 }
 .item-video-handle-start::before, .item-video-handle-end::before {
-  content: ''; position: absolute; left: 1px; top: 2px; height: 14px; width: 10px;
-  background: var(--range, #ff5370); border-radius: 3px;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
-}
-/* The stem: the mark's line, from under the cap to the label's row — solid in the range's
-   colour, as the cap is, so the grip reads as one object from the top of the band to the bar. */
-.item-video-handle-start::after, .item-video-handle-end::after {
-  content: ''; position: absolute; left: 5px; top: 14px; bottom: 16px; width: 2px;
+  content: ''; position: absolute; left: 4px; top: 0; bottom: 0; width: 4px;
   background: var(--range, #ff5370);
 }
 .item-video-handle-start:hover, .item-video-handle-end:hover { filter: brightness(1.25); }
@@ -318,21 +310,18 @@
 .item-audio-wrap [part="wave"]::part(region) { pointer-events: none !important; }
 .item-audio-wrap [part="wave"]::part(region-handle-left),
 .item-audio-wrap [part="wave"]::part(region-handle-right) { pointer-events: all !important; }
-/* The grips: SOLID in the range's colour (--range-solid, which the view writes on each
-   handle), a rounded block the full height of the waveform with a short cap's width, taking
-   the resize cursor and brightening under the pointer — the video strip's grip, on a
-   waveform. !important because the plugin paints each handle inline (a 2px grey border on
-   a 6px box); the element itself is never replaced, so the plugin's drag observer, bound to
-   it, keeps working. */
+/* The grips: plain LINES in the range's colour (--range-solid, which the view writes on each
+   handle), 4px wide and the full height of the waveform, taking the resize cursor and
+   brightening under the pointer — the video strip's grip, on a waveform. !important because
+   the plugin paints each handle inline (a 2px grey border on a 6px box); the element itself
+   is never replaced, so the plugin's drag observer, bound to it, keeps working. */
 .item-audio-wrap [part="wave"]::part(region-handle-left),
 .item-audio-wrap [part="wave"]::part(region-handle-right) {
-  width: 10px !important;
+  width: 4px !important;
   border: 0 !important;
+  border-radius: 0 !important;
   background: var(--range-solid, #ff5370) !important;
-  border-radius: 3px !important;
   cursor: ew-resize !important;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
-  transition: filter 80ms ease;
 }
 .item-audio-wrap [part="wave"]::part(region-handle-left):hover,
 .item-audio-wrap [part="wave"]::part(region-handle-right):hover { filter: brightness(1.25); }

@@ -14,6 +14,16 @@
 build:
     cargo build -p pinboard
 
+# ---- the range palette ----
+#
+# The players' range colours are EDITED in one file, themes/range-palette.json (a dark and a
+# light table of six), and DECLARED in several (every theme.css, core/base.css's :root, the
+# audio view's fallback list). This recipe writes the JSON into all of them; the unit tier
+# fails on a copy that disagrees with the JSON, so a hand edit to a declared copy is caught.
+[doc("Write themes/range-palette.json into every theme.css, base.css and the audio fallback. Run after editing the JSON.")]
+range-palette:
+    node scripts/apply-range-palette.mjs
+
 # ---- run ----
 
 # A debug build, over any folder (empty is fine). The binary's path is resolved absolutely

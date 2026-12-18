@@ -745,27 +745,32 @@ test('closing the range shows the end handle', async ({ page, pinboard }) => {
   await expect(page.locator('.item-video-handle-end')).toHaveCount(1);
 });
 
-test('a range grip is a solid block in the range\'s colour under the resize cursor', async ({ page, pinboard }) => {
+test('a range grip is a full-height line in the range\'s colour under the resize cursor', async ({ page, pinboard }) => {
   // Given an interacted video with a range at a quarter..half
   await dropInteractedVideo(page, pinboard);
   await setRange(page, 0.25, 0.5);
-  // When the start grip's painted style and cursor are read
+  // When the start grip's painted line, its hit box and its cursor are read
   const grip = await page.evaluate(() => {
     const h = document.querySelector('.item-video-handle-start');
     const cs = getComputedStyle(h);
-    const cap = getComputedStyle(h, '::before');
+    const line = getComputedStyle(h, '::before');
+    const hb = h.getBoundingClientRect();
     const root = getComputedStyle(document.documentElement);
     return {
-      cursor: cs.cursor, capBg: cap.backgroundColor, capW: parseFloat(cap.width), capH: parseFloat(cap.height),
+      cursor: cs.cursor, lineBg: line.backgroundColor, lineW: parseFloat(line.width), lineTop: line.top, lineBottom: line.bottom,
+      hitH: hb.height, hitW: hb.width,
       range: cs.getPropertyValue('--range').trim().toLowerCase(),
       palette: [1, 2, 3, 4, 5, 6].map((i) => root.getPropertyValue(`--range-${i}`).trim().toLowerCase()),
     };
   });
-  // Then the grip takes the resize cursor and its cap is a solid block at least 8px by 10px, painted in one of the theme's range colours
+  // Then it is a 4px line the full height of the 56px band, painted in one of the theme's range colours, in a 12px-wide hit box under the resize cursor
   expect(grip.cursor).toBe('ew-resize');
-  expect(grip.capBg).not.toBe('rgba(0, 0, 0, 0)');
-  expect(grip.capW).toBeGreaterThanOrEqual(8);
-  expect(grip.capH).toBeGreaterThanOrEqual(10);
+  expect(grip.lineW).toBe(4);
+  expect(grip.lineTop).toBe('0px');
+  expect(grip.lineBottom).toBe('0px');
+  expect(grip.hitH).toBe(56);
+  expect(grip.hitW).toBe(12);
+  expect(grip.lineBg).toBe(rgbOf(grip.range));
   expect(grip.palette).toContain(grip.range);
 });
 

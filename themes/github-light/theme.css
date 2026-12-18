@@ -21,15 +21,13 @@
   --timer-green: #1a56db;
   --timer-yellow: #7c6c00;
   --timer-red: #8f1c2a;
-  /* The players' range palette: a range's colour by its index, mod 6. No colour here is
-     the accent's blue — the playhead and the fill own that — and every pair is at least
-     ΔE2000 15 apart, so a range never reads as a shade of the timeline nor of its
-     neighbour (themes.test.mjs measures it). Each is deep enough
-     to read as a grip on this theme's panel. Every shipped theme defines all six. */
-  --range-1: #cf222e;
-  --range-2: #bc4c00;
-  --range-3: #9a6700;
-  --range-4: #1a7f37;
-  --range-5: #8250df;
-  --range-6: #0e7a8a;
+  /* The players' range palette: a range's colour by its index, mod 6. WRITTEN by `just range-palette`
+     from themes/range-palette.json (this theme's mode picks the table) — edit it THERE, not
+     here; the unit test measures every colour against the accent and the others. */
+  --range-1: #d20f39;
+  --range-2: #d9550a;
+  --range-3: #9a6200;
+  --range-4: #2f8622;
+  --range-5: #8839ef;
+  --range-6: #179299;
 }

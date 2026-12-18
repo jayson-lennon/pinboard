@@ -343,7 +343,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) An audio item falls back to a flat bar with a draggable playhead when the browser cannot decode the file. BECAUSE: a view never throws for a bad file.
 - (items) An audio item's waveform, playhead, and range colours come from the active theme and follow a theme change live. BECAUSE: nothing in an item may hard-code a colour the theme owns.
 - (items) An audio item's playhead is the theme accent. BECAUSE: the playhead is the one line the eye must find instantly.
-- (items) A player's range grips are solid, in that range's own colour. BECAUSE: a handle is the range's mark and must be findable by the range's colour.
+- (items) A player's range grips are plain lines, in that range's own colour. BECAUSE: a handle is the range's mark and must be findable by the range's colour.
 - (items) An audio item's range is translucent. BECAUSE: an opaque range hides the waveform it describes.
 - (items) An audio item's range shows its length as a dark translucent label at its bottom-right. BECAUSE: the presenter needs the marked span's duration at a glance.
 - (items) An audio item's range label hides when the range is too narrow to hold it. BECAUSE: a label wider than its range would cover waveform it does not describe.
@@ -363,6 +363,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A player's playhead stops at the first end mark it reaches from before, whichever range holds it. BECAUSE: several ranges mean several end marks, and the one ahead is the one that stops.
 - (ui) Range colours come from --range-1 to --range-6, rotating by index, which every shipped theme defines. BECAUSE: overlapping ranges must be told apart, and a hard-coded colour would not match every theme.
 - (ui) No range colour is within ΔE2000 15 of the theme's accent or of another range colour. BECAUSE: the first range was the timeline's own blue and vanished against it.
+- (ui) The range palette is edited in themes/range-palette.json and written into every theme by `just range-palette`. BECAUSE: it was declared in nine places, and a hand edit to one left the others stale.
 - (items) A player's play is refused only when the playhead would run into the end mark; from at or past the mark it plays on to the file's end. BECAUSE: the end mark is where playback stops when reached, not a cage for the playhead.
 - (items) "At" the end mark includes the position the stop leaves, within 20 ms of the mark. BECAUSE: the stop pauses 20 ms early, so a stricter reading would refuse the play that follows a stop.
 - (items) Setting, dragging, clearing, or undoing a mark never moves the playhead. BECAUSE: the marks cage playback, not the playhead, and the jump button is how the playhead moves.
