@@ -176,6 +176,7 @@ pub fn start_job(state: &crate::ImportState, q: &ImportQuery) -> Response {
         async move {
             let job = run_job(
                 &task_log,
+                &task_id,
                 &project,
                 runner.as_ref(),
                 &task_url,
@@ -236,6 +237,7 @@ impl JobLog {
 /// Every failure is one line on the console and an error job; nothing here panics.
 async fn run_job(
     log: &JobLog,
+    id: &str,
     project: &Project,
     runner: &dyn CaptureRunner,
     url: &str,
@@ -243,7 +245,7 @@ async fn run_job(
     scripts: bool,
 ) -> Job {
     let started = std::time::Instant::now();
-    match run_job_inner(log, project, runner, url, name, scripts).await {
+    match run_job_inner(log, id, project, runner, url, name, scripts).await {
         Ok(job) => {
             if let Job::Done { path, .. } = &job {
                 // The size on disk ("497 B, 2.1s"): the caller learns what landed without
@@ -270,6 +272,7 @@ async fn run_job(
 
 async fn run_job_inner(
     log: &JobLog,
+    id: &str,
     project: &Project,
     runner: &dyn CaptureRunner,
     url: &str,
@@ -304,7 +307,13 @@ async fn run_job_inner(
                 "single-file starting",
             );
             let before = std::time::Instant::now();
-            let html = runner.capture(url, &opts, executable.as_deref()).await?;
+            // The directory the CLI's `$TMPDIR` points at for this one capture. Made here,
+            // after every early return above, and removed below whatever the runner answers,
+            // so a job that never spawns the CLI leaves nothing and one that ends badly
+            // leaves no more than one that ends well. Named for the job: two captures in one
+            // project at once never share it. A dot-name, so the static server treats it as
+            // infrastructure and never serves a file out of it.
+            let html = capture_page(log, id, runner, url, &opts, executable.as_deref()).await?;
             tracing::debug!(
                 job = log.id(),
                 bytes = html.len(),
@@ -361,6 +370,52 @@ async fn run_job_inner(
             })
         }
     }
+}
+
+/// Run the CLI for one page capture and return its HTML. The capture's scratch directory
+/// — `<tmpdir>/pb-<job>` — is made here, after every early return the job has taken above,
+/// and removed here whatever the runner answers, so a job that never spawns the CLI leaves
+/// nothing and one that ends badly leaves no more than one that ends well. Named for the
+/// job: two captures at once never share it.
+///
+/// It lives in the OS temp dir and NOT under the project, and its name is short on
+/// purpose: Chromium binds its singleton as an AF_UNIX socket at
+/// `<TMPDIR>/org.chromium.Chromium.XXXXXX/SingletonSocket`, the kernel caps that path at
+/// 108 bytes, and Chromium's own part of it is a fixed 55. A scratch under a project folder
+/// spent the project's whole path on that budget, and a capture from a project more than a
+/// few folders deep died with "The browser exited unexpectedly". `/tmp/pb-<16 hex>` leaves
+/// over thirty bytes to spare whatever the project is called or where it lives. Named from
+/// the job's FULL id, not the eight characters the log shows: the log's is for a person to
+/// match lines by, and a scratch name has to be unique across every job there has ever been.
+async fn capture_page(
+    log: &JobLog,
+    id: &str,
+    runner: &dyn CaptureRunner,
+    url: &str,
+    opts: &serde_json::Map<String, serde_json::Value>,
+    executable: Option<&str>,
+) -> Result<String, String> {
+    let scratch = std::env::temp_dir().join(format!("pb-{id}"));
+    let scratch = scratch.as_path();
+    tokio::fs::create_dir_all(scratch)
+        .await
+        .map_err(|error| format!("could not create the capture's scratch directory: {error}"))?;
+    let answer = runner.capture(url, opts, executable, scratch).await;
+    // A removal that fails is one line, never a failed capture: the page is in hand, and
+    // a leftover directory under pins/ is a smaller harm than a capture lost to
+    // housekeeping. A directory that is already gone is not a failure.
+    let removed = tokio::fs::remove_dir_all(scratch).await;
+    if let Err(error) = removed
+        && tokio::fs::try_exists(scratch).await.unwrap_or(true)
+    {
+        tracing::warn!(
+            job = log.id(),
+            path = %scratch.display(),
+            %error,
+            "could not remove the capture's scratch directory"
+        );
+    }
+    answer
 }
 
 fn as_str(kind: Kind) -> &'static str {

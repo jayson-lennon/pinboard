@@ -779,7 +779,11 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\nfor last; do :; done\ncp \"{sheet}\" \"$last\"\n"
+                // The sheet lands by rename, as a real ffmpeg's final write does: a plain
+                // cp creates the file before all its bytes are there, and under load the
+                // stat that follows the child's exit can see it while the size read sees a
+                // truncated JPEG — which render then deletes as unreadable.
+                "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\nfor last; do :; done\ncp \"{sheet}\" \"$last.part\" && mv \"$last.part\" \"$last\"\n"
             ),
         )
         .expect("write fake");

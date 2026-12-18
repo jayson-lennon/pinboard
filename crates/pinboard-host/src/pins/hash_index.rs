@@ -354,6 +354,29 @@ mod tests {
     }
 
     #[rstest]
+    fn a_dot_directory_under_pins_is_never_a_pin_even_beside_a_real_one() {
+        // Given a project with one pin and a dot-directory beside it holding a file.
+        let (_dir, project) = project();
+        std::fs::write(pin(&project, "a.txt"), b"alpha").expect("write");
+        let scratch = pin(&project, ".capture-0a1b2c3d4e5f7080");
+        std::fs::create_dir_all(&scratch).expect("mkdir");
+        std::fs::write(scratch.join("deno-compile-single-file.cache"), b"cache").expect("write");
+
+        // When a lookup scans pins/ for the pin's hash.
+        let found = find_by_hash(&project, &digest(b"alpha"));
+
+        // Then the pin is found, and the index names that pin alone.
+        assert_eq!(found.as_deref(), Some("pins/a.txt"));
+        let names: Vec<String> = on_disk(&project)
+            .expect("index")
+            .entries
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(names, ["a.txt"]);
+    }
+
+    #[rstest]
     fn the_first_lookup_writes_the_index_and_the_second_leaves_it_identical() {
         // Given a project with no index and one pin.
         let (_dir, project) = project();

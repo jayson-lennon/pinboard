@@ -192,6 +192,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (server) Capture options are hard-coded defaults, Zotero's set with scripts blocked, optionally overridden per key by `singlefile.json` in the project folder. BECAUSE: the user wants zero configuration to start and one file to tune a project without a settings panel.
 - (server) `singlefile.json` also names the Chromium executable. BECAUSE: the one file that tunes a capture is the one place its browser should live.
 - (server) A capture asked for with scripts keeps them for that job only. BECAUSE: a snapshot without scripts is a page nothing can un-render on camera.
+- (server) The capture CLI runs with `TMPDIR` pointing at a per-job directory in the OS temp dir. BECAUSE: SingleFile ends its browser without Chromium's singleton cleanup, so each capture orphaned a directory in the user's temp dir.
+- (server) The capture's temp directory is removed when the job ends, whatever the outcome. BECAUSE: a leftover per capture is the leak the directory exists to prevent.
+- (server) The capture's temp directory is never placed under the project folder. BECAUSE: Chromium's singleton socket path is capped at 108 bytes, and a project path can exceed it.
+- (server) A capture that fails before the CLI starts makes no temp directory. BECAUSE: a directory made before the early returns would leak into the machine on exactly those paths.
 - (items) An item captured from a URL keeps that URL and a `scripts` choice, where absent means blocked. BECAUSE: the item must remember where it came from to be refreshed, and with what.
 - (items) A captured item's control bar holds a re-download button and the scripts checkbox, with a spinner while capturing. BECAUSE: the user asked for the controls apart from the pin and name so they do not crowd the chip.
 - (items) A re-download overwrites the same `pins/` file in place and captures with the item's scripts choice. BECAUSE: overwriting keeps every item referencing the file in step without piling up copies.
