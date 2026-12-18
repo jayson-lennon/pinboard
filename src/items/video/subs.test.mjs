@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SUB_BOX, MIN_SUB_WIDTH, SUB_FONT_PER_WIDTH, SUB_HEIGHT_PER_WIDTH,
   subBoxOf, isDefaultSubBox, moveBox, scaleBox, pictureFit, subFontPx, deltaFrac, boxHeight,
-  parseSubs, activeCue,
+  parseSubs, activeCue, ROLL_SEAM, rollingOf, rollingAt,
 } from './subs.js';
 
 // ---------- the box off a raw record ----------
@@ -618,4 +618,147 @@ test('activeCue answers null between cues and before the first', () => {
   assert.equal(activeCue(CUES, 0.1), null);
   assert.equal(activeCue(CUES, 3.5), null);
   assert.equal(activeCue([], 1), null);
+});
+
+// ---------- the rolling window ----------
+
+// The rolling format's shape, as Google writes it: a long cue holding the window, a 10 ms cue
+// repeating the line that carries over, then the next long cue sharing that line. Then a
+// fresh sentence after a seam with no repeat cue at all.
+const ROLLING = [
+  '1',
+  '00:00:00,000 --> 00:00:02,000',
+  'first line here',
+  'second line here',
+  '',
+  '2',
+  '00:00:02,000 --> 00:00:02,010',
+  'second line here',
+  '',
+  '3',
+  '00:00:02,010 --> 00:00:04,000',
+  'second line here',
+  'third line here',
+  '',
+  '4',
+  '00:00:04,010 --> 00:00:06,000',
+  'a brand new sentence',
+  '',
+].join('\n');
+const rollCues = () => parseSubs(ROLLING);
+
+test('rollingOf answers null for an ordinary file, where no cue repeats the one before', () => {
+  // Given two cues that share no line.
+  // When the file is asked whether it rolls.
+  const rolling = rollingOf(CUES);
+
+  // Then it is not a rolling file.
+  assert.equal(rolling, null);
+});
+
+test('rollingOf answers the distinct lines in first-appearance order, each under one id', () => {
+  // Given a rolling file whose second and third cues carry a line over.
+  // When its lines are read.
+  const lines = rollingOf(rollCues());
+
+  // Then each line appears once, in the order it first arrives.
+  assert.deepEqual(lines.map((l) => l.text), ['first line here', 'second line here', 'third line here', 'a brand new sentence']);
+  assert.deepEqual(lines.map((l) => l.id), [0, 1, 2, 3]);
+});
+
+test('rollingAt shows a cue\'s own two lines, the older on top', () => {
+  // Given the third cue's window, read inside that cue.
+  const lines = rollingOf(rollCues());
+
+  // When the window is read inside the cue.
+  const w = rollingAt(lines, rollCues(), 3);
+
+  // Then it is that cue's two lines in order.
+  assert.deepEqual(w.lines.map((l) => l.text), ['second line here', 'third line here']);
+});
+
+test('rollingAt holds the previous window across a 10 ms repeat cue', () => {
+  // Given the repeat cue between the first and third cues.
+  const lines = rollingOf(rollCues());
+
+  // When the window is read inside the repeat cue.
+  const w = rollingAt(lines, rollCues(), 2.005);
+
+  // Then the carried line is shown once, with the line above it — the first cue's window, not a one-line flash.
+  assert.deepEqual(w.lines.map((l) => l.text), ['first line here', 'second line here']);
+});
+
+test('rollingAt pads a cue with one line of its own using the line before it', () => {
+  // Given the fourth cue, a fresh sentence with no carried line.
+  const lines = rollingOf(rollCues());
+
+  // When the window is read inside it.
+  const w = rollingAt(lines, rollCues(), 5);
+
+  // Then the window is two lines: what was on screen above, the new line below.
+  assert.deepEqual(w.lines.map((l) => l.text), ['third line here', 'a brand new sentence']);
+});
+
+test('rollingAt holds the window across a seam where no repeat cue was written', () => {
+  // Given the 10 ms gap between cue 3's end and the next cue's start, with nothing in it.
+  const lines = rollingOf(rollCues());
+
+  // When the window is read at the seam's far edge.
+  const w = rollingAt(lines, rollCues(), 4.005);
+
+  // Then the caption is still showing, never blank: it is the window that was on screen.
+  assert.deepEqual(w.lines.map((l) => l.text), ['second line here', 'third line here']);
+});
+
+test('rollingAt answers null in a real pause', () => {
+  // Given the file, and a time well past its last cue.
+  const lines = rollingOf(rollCues());
+
+  // When the window is read in the gap that follows.
+  const w = rollingAt(lines, rollCues(), 7);
+
+  // Then nothing is on screen.
+  assert.equal(w, null);
+});
+
+test('rollingAt answers a one-line window only for a file\'s first line', () => {
+  // Given a file whose first cue holds one line, as the sample's does.
+  const cues = parseSubs('1\n00:00:00,000 --> 00:00:02,000\nonly one line yet\n\n2\n00:00:02,000 --> 00:00:04,000\nonly one line yet\nand another\n');
+  const lines = rollingOf(cues);
+
+  // When the window is read inside the first cue.
+  const w = rollingAt(lines, cues, 1);
+
+  // Then it is that one line alone — there is nothing before it to pad with.
+  assert.deepEqual(w.lines.map((l) => l.text), ['only one line yet']);
+});
+
+test('rollingAt holds the previous window across a seam no longer than ROLL_SEAM', () => {
+  // Given two cues with a gap of exactly the seam, and no cue in it.
+  const cues = [
+    { start: 1, end: 2, text: 'a\nb' },
+    { start: 2 + ROLL_SEAM, end: 4, text: 'b\nc' },
+  ];
+  const lines = rollingOf(cues);
+
+  // When the window is read just inside the gap's end.
+  const w = rollingAt(lines, cues, 2 + ROLL_SEAM - 1e-6);
+
+  // Then the window is still the earlier cue's.
+  assert.deepEqual(w.lines.map((l) => l.text), ['a', 'b']);
+});
+
+test('rollingAt answers null across a gap longer than ROLL_SEAM', () => {
+  // Given two cues with a real pause between them.
+  const cues = [
+    { start: 1, end: 2, text: 'a\nb' },
+    { start: 5, end: 6, text: 'b\nc' },
+  ];
+  const lines = rollingOf(cues);
+
+  // When the window is read in the pause.
+  const w = rollingAt(lines, cues, 3);
+
+  // Then nothing is on screen.
+  assert.equal(w, null);
 });

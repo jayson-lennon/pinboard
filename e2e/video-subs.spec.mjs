@@ -11,6 +11,13 @@ const VIDEO = { name: 'six-seconds.mp4', mimeType: 'video/mp4', buffer: readFile
 // The six-second clip with a two-cue text track muxed in — what a user's downloaded file
 // carries. 666 KB.
 const SUBBED = { name: 'six-seconds-subbed.mp4', mimeType: 'video/mp4', buffer: readFileSync(new URL('../test/fixtures/six-seconds-subbed.mp4', import.meta.url)) };
+// The same clip under a name and a hash of its own, for the extraction test. The server's
+// subtitle table is keyed by pins path and, once a path has settled, never probes it again —
+// so a file the sidecar-drop tests have already asked about is answered from the table and
+// never extracted a second time, whatever is beside it. One trailing byte — past the moov
+// atom, which a demuxer never reads — makes the hash its own; ffmpeg's output for it is
+// byte-identical to EXTRACTED.
+const FRESH_SUBBED = { name: 'fresh-subbed.mp4', mimeType: 'video/mp4', buffer: Buffer.concat([SUBBED.buffer, Buffer.from([0])]) };
 // Two cues, 0.5–2.0 s and 3.0–4.5 s, in each format a user is likely to copy in by hand.
 const SRT = readFileSync(new URL('../test/fixtures/six-seconds.srt', import.meta.url));
 const VTT = readFileSync(new URL('../test/fixtures/six-seconds.vtt', import.meta.url));
@@ -604,8 +611,12 @@ test('Ctrl+D duplicates a video with its captions, in the same relative place an
   await expect(page.locator('.item-video-sub').nth(1)).toHaveText('Hello there.');
 });
 
-// Seek the n-th video on the page to `t` seconds.
+// Seek the n-th video on the page to `t` seconds. The copy of a player mounts its own fresh
+// <video>, still loading: a seek set before its metadata arrives is only remembered, and the
+// element keeps reading 0 until `loadedmetadata` applies it — so the wait is on the metadata
+// FIRST, a condition rather than a clock, and then on the landed position.
 async function seekNth(page, n, t) {
+  await page.waitForFunction((n) => { const v = document.querySelectorAll('video')[n]; return v && v.readyState >= 1; }, n, { timeout: 8000 });
   await page.evaluate(([n, t]) => { document.querySelectorAll('video')[n].currentTime = t; }, [n, t]);
   await page.waitForFunction(([n, t]) => Math.abs(document.querySelectorAll('video')[n].currentTime - t) < 0.1, [n, t]);
 }
@@ -623,15 +634,17 @@ const FFMPEG = (() => {
 
 test('a dropped video with an embedded text track gets its sidecar extracted, with no button', async ({ page, pinboard }) => {
   test.skip(!FFMPEG, 'ffmpeg and ffprobe are needed to extract a real track');
-  // Given a real video with a two-cue track, dropped with nothing beside it
-  await drop(page, pinboard, SUBBED);
+  // Given a real video with a two-cue track, dropped with nothing beside it. Its own name, so
+  // the server's table has never settled this path; and bare, so a sidecar an earlier run of
+  // this worker left under that name is gone before the page opens.
+  await drop(page, pinboard, FRESH_SUBBED, { bare: true });
 
   // When the background extraction has landed: wait on the FILE, never on a clock. ffmpeg
   // writes the sidecar at its final name, so "exists" is not "finished" — the poll is on the
   // bytes, which is the condition the Then below depends on.
   const { join } = await import('node:path');
   const { readFileSync: read } = await import('node:fs');
-  const sidecar = join(pinboard.root, 'pins', `${SUBBED.name}.srt`);
+  const sidecar = join(pinboard.root, 'pins', `${FRESH_SUBBED.name}.srt`);
   const landed = () => { try { return read(sidecar).equals(EXTRACTED); } catch { return false; } };
   await expect.poll(landed, { timeout: 20000 }).toBe(true);
 
@@ -645,4 +658,160 @@ test('a dropped video with an embedded text track gets its sidecar extracted, wi
   await captionsOn(page);
   await seek(page, 1);
   await expect(sub(page)).toHaveText('Hello there.');
+});
+
+// ---------- a rolling file: two lines, one scrolling out as one scrolls in ----------
+
+// Google's "rolling" format, as the fixture writes it: a long cue, a 10 ms cue repeating the
+// carried line, the next long cue sharing it. Four lines in all; the windows run
+// [Hello there. / Second line.] → [Second line. / Third line here.] → [Third line here. /
+// Rolling to the end.].
+const ROLLING = readFileSync(new URL('../test/fixtures/six-seconds.rolling.srt', import.meta.url));
+const rows = (page) => page.locator('.item-video-sub-row');
+
+// Drop the six-second clip beside the rolling sidecar, captions on, interacted. Resolves the
+// item id once a cue is on screen.
+async function dropRolling(page, pinboard) {
+  const id = await dropInteractedWithSidecar(page, pinboard, { sidecar: ROLLING });
+  await captionsOn(page);
+  await seek(page, 1);
+  await expect(rows(page)).toHaveText(['Hello there.', 'Second line.']);
+  return id;
+}
+
+// Every row's place, as a fraction of the row height from the clip's top: row 0 at rest is 0,
+// row 1 is 1, and a row in transit is strictly between two resting places. The reference is
+// the clip's inner top — the span's, less its own motion, since the span is what the scroll
+// transforms — read as the span's un-transformed box through its offsetParent's padding edge.
+// The rows read are the ones the DOM holds, which during a scroll is three: the one leaving
+// on top, the two staying or arriving beneath it.
+const rowPlaces = (page) => page.evaluate(() => {
+  const span = document.querySelector('.item-video-sub');
+  // The clip's resting top: the span's box as transformed, less the transform's own y shift,
+  // read out of the computed `matrix(a, b, c, d, x, y)`.
+  const m = /matrix\(([^)]+)\)/.exec(getComputedStyle(span).transform);
+  const dy = m ? Number(m[1].split(',')[5]) : 0;
+  const clipTop = span.getBoundingClientRect().top - dy;
+  return [...document.querySelectorAll('.item-video-sub-row')].map((r) => {
+    const b = r.getBoundingClientRect();
+    return { text: r.textContent, place: (b.top - clipTop) / b.height };
+  });
+});
+
+// Pause the one animation in flight at a fraction of its run, so a read during the scroll is
+// a read of a fixed frame rather than a race with a 240 ms clock. Resolves once paused.
+async function freezeScroll(page, fraction) {
+  await page.waitForFunction(() => document.querySelector('.item-video-sub')?.getAnimations().length > 0);
+  await page.evaluate(async (fraction) => {
+    for (const a of document.querySelector('.item-video-sub').getAnimations()) {
+      // The time is set BEFORE the pause: a pause seeks to the moment it takes effect, which
+      // would wipe a time set first, so the order is what makes the frame a fixed one.
+      a.currentTime = a.effect.getTiming().duration * fraction;
+      a.pause();
+    }
+    // One frame, so the paused time is painted before the caller reads geometry.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }, fraction);
+}
+
+test('a rolling file shows two lines, each once, with the carried line kept in place', async ({ page, pinboard }) => {
+  // Given a video with a rolling sidecar, captions on, the playhead in the first cue
+  await dropRolling(page, pinboard);
+
+  // When the playhead is moved into the second long cue, past the 10 ms repeat
+  await seek(page, 3);
+
+  // Then the window is the cue's two lines, the carried one now on top and shown once
+  await expect(rows(page)).toHaveText(['Second line.', 'Third line here.']);
+  // And the box is exactly two rows tall
+  const places = await rowPlaces(page);
+  expect(places.map((p) => p.place)).toEqual([0, 1]);
+});
+
+test('a rolling file scrolls: the carried line moves up one row while the new line rises from below', async ({ page, pinboard }) => {
+  // Given the first window at rest
+  await dropRolling(page, pinboard);
+
+  // When the playhead crosses into the second window and the scroll is frozen at its midpoint
+  await seek(page, 3);
+  await freezeScroll(page, 0.5);
+
+  // Then three rows are on screen: the one leaving above the box's top edge, the carried one
+  // between its two resting places, and the new one still below the second
+  const mid = await rowPlaces(page);
+  expect(mid.map((p) => p.text)).toEqual(['Hello there.', 'Second line.', 'Third line here.']);
+  expect(mid[0].place).toBeLessThan(0);
+  expect(mid[1].place).toBeGreaterThan(0.2);
+  expect(mid[1].place).toBeLessThan(0.8);
+  expect(mid[2].place).toBeGreaterThan(1);
+});
+
+test('a rolling file\'s scroll ends on two rows at rest, nothing in transit', async ({ page, pinboard }) => {
+  // Given the first window at rest
+  await dropRolling(page, pinboard);
+
+  // When the playhead crosses into the second window and the scroll is left to finish
+  await seek(page, 3);
+  await expect(rows(page)).toHaveText(['Second line.', 'Third line here.']);
+  await expect.poll(async () => page.evaluate(() => document.querySelector('.item-video-sub').getAnimations().length), { timeout: 4000 }).toBe(0);
+
+  // Then the two rows sit at their resting places, and the box is two rows tall
+  const atRest = await rowPlaces(page);
+  expect(atRest.map((p) => p.place)).toEqual([0, 1]);
+});
+
+test('a rolling file never shows one line or blanks at a repeat cue', async ({ page, pinboard }) => {
+  // Given the first window at rest
+  await dropRolling(page, pinboard);
+
+  // When the playhead lands inside the 10 ms repeat cue, which repeats only the carried line
+  await seek(page, 2.005);
+
+  // Then the window is still the first cue's two lines: the repeat is not shown, and the
+  // caption is neither one line nor empty
+  await expect(rows(page)).toHaveText(['Hello there.', 'Second line.']);
+});
+
+test('a rolling file is empty in a real pause', async ({ page, pinboard }) => {
+  // Given a window on screen
+  await dropRolling(page, pinboard);
+
+  // When the playhead is moved past the last cue
+  await seek(page, 5.8);
+
+  // Then nothing is on screen
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('a rolling file changes as a swap, with no motion, under reduced motion', async ({ page, pinboard }) => {
+  // Given a page asking for reduced motion, and the first window at rest
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await dropRolling(page, pinboard);
+
+  // When the playhead crosses into the second window
+  await seek(page, 3);
+
+  // Then the new window is written at once, with no animation ever in flight
+  await expect(rows(page)).toHaveText(['Second line.', 'Third line here.']);
+  expect(await page.evaluate(() => document.querySelector('.item-video-sub').getAnimations().length)).toBe(0);
+  const places = await rowPlaces(page);
+  expect(places.map((p) => p.place)).toEqual([0, 1]);
+});
+
+test('an ordinary file is not a rolling one: one cue at a time, in one span, as before', async ({ page, pinboard }) => {
+  // Given a video with the plain two-cue sidecar, captions on, the playhead in the first cue
+  await dropInteractedWithSidecar(page, pinboard);
+  await captionsOn(page);
+  await seek(page, 1);
+  await expect(sub(page)).toHaveText('Hello there.');
+
+  // When the window is read
+  const shape = await page.evaluate(() => ({
+    rolling: document.querySelector('.item-video-sub-box').classList.contains('rolling'),
+    rows: document.querySelectorAll('.item-video-sub-row').length,
+    text: document.querySelector('.item-video-sub').textContent,
+  }));
+
+  // Then the box is not rolling, there are no rows, and the one span holds the cue as before
+  expect(shape).toEqual({ rolling: false, rows: 0, text: 'Hello there.' });
 });

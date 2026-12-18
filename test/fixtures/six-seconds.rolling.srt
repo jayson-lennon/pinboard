@@ -1,0 +1,22 @@
+1
+00:00:00,500 --> 00:00:02,000
+Hello there.
+Second line.
+
+2
+00:00:02,000 --> 00:00:02,010
+Second line.
+
+3
+00:00:02,010 --> 00:00:04,000
+Second line.
+Third line here.
+
+4
+00:00:04,000 --> 00:00:04,010
+Third line here.
+
+5
+00:00:04,010 --> 00:00:05,500
+Third line here.
+Rolling to the end.

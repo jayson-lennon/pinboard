@@ -186,9 +186,11 @@ test('a wrapped address keeps every line beside the globe, not under it', async 
 });
 
 test('a link card, once made, keeps its box across a reload', async ({ page, pinboard }) => {
-  // Given a link whose card was sized to its address, saved
-  const before = JSON.stringify(pinboard.savedBoard());
+  // Given a link whose card was sized to its address, saved. `before` is read AFTER the page
+  // is open: the seed's own write must not be what the poll sees land, or the reload can
+  // fire before the paste's save does.
   await openPage(pinboard);
+  const before = JSON.stringify(pinboard.savedBoard());
   await deadLink(page, '/x');
   await waitForSavedBoard(pinboard, before);
   const [it] = await items(page);
@@ -338,9 +340,11 @@ test('a dropped file still lands at the pointer, with no cascade offset', async 
 // ---------- persistence ----------
 
 test('a link item survives a reload, duplicates with Ctrl+D and undoes with Ctrl+Z', async ({ page, pinboard }) => {
-  // Given a link item, saved
-  const before = JSON.stringify(pinboard.savedBoard());
+  // Given a link item, saved. `before` is read AFTER the page is open, for the same reason
+  // as the card test above: a `before` taken from the previous test's board makes the poll
+  // resolve on the seed's save, and the reload then races the paste's own.
   await openPage(pinboard);
+  const before = JSON.stringify(pinboard.savedBoard());
   await deadLink(page, '/');
   await waitForSavedBoard(pinboard, before);
   // When the page is reloaded
