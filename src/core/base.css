@@ -28,12 +28,12 @@
   --timer-green: #8ab4f8;
   --timer-yellow: #f5e6a3;
   --timer-red: #f49aa0;
-  --range-1: #ff5370;
-  --range-2: #ff8c5a;
-  --range-3: #ffe066;
-  --range-4: #a9dc76;
-  --range-5: #f99fc0;
-  --range-6: #95e6cb;
+  --range-1: #00bab4;
+  --range-2: #bab408;
+  --range-3: #ba0ab7;
+  --range-4: #12ba1d;
+  --range-5: #ba1313;
+  --range-6: #dddddd;
   /* geometry + typography (not themed) */
   --edge: 10px;
   --rail-w: 200px;

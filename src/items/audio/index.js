@@ -130,7 +130,7 @@ function tint(fg, alpha) {
 // (the plugin paints a region's body INLINE from its `color`, so a var() would never resolve
 // inside its shadow root), and a theme that omits one falls back to RANGE_FALLBACK. The
 // palette's order is the variables' order; a range's index picks its colour by modulo.
-export const RANGE_FALLBACK = ['#ff5370', '#ff8c5a', '#ffe066', '#a9dc76', '#f99fc0', '#95e6cb'];
+export const RANGE_FALLBACK = ['#00bab4', '#bab408', '#ba0ab7', '#12ba1d', '#ba1313', '#dddddd'];
 function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;

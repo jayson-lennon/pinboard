@@ -24,10 +24,10 @@
   /* The players' range palette: a range's colour by its index, mod 6. WRITTEN by `just range-palette`
      from themes/range-palette.json (this theme's mode picks the table) — edit it THERE, not
      here; the unit test measures every colour against the accent and the others. */
-  --range-1: #ff5370;
-  --range-2: #ff8c5a;
-  --range-3: #ffe066;
-  --range-4: #a9dc76;
-  --range-5: #f99fc0;
-  --range-6: #95e6cb;
+  --range-1: #00bab4;
+  --range-2: #bab408;
+  --range-3: #ba0ab7;
+  --range-4: #12ba1d;
+  --range-5: #ba1313;
+  --range-6: #dddddd;
 }

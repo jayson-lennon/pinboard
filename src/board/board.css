@@ -191,7 +191,7 @@
 }
 .item-video-handle-start::before, .item-video-handle-end::before {
   content: ''; position: absolute; left: 4px; top: 0; bottom: 0; width: 4px;
-  background: var(--range, #ff5370);
+  background: var(--range, #00bab4);
 }
 .item-video-handle-start:hover, .item-video-handle-end:hover { filter: brightness(1.25); }
 .item-video-handle-start { left: var(--rs, 0%); }
@@ -320,7 +320,7 @@
   width: 4px !important;
   border: 0 !important;
   border-radius: 0 !important;
-  background: var(--range-solid, #ff5370) !important;
+  background: var(--range-solid, #00bab4) !important;
   cursor: ew-resize !important;
 }
 .item-audio-wrap [part="wave"]::part(region-handle-left):hover,
