@@ -942,7 +942,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "pinboard"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "axum",
  "clap",
@@ -971,14 +971,14 @@ dependencies = [
 
 [[package]]
 name = "pinboard-assets"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rstest",
 ]
 
 [[package]]
 name = "pinboard-board"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -998,7 +998,7 @@ dependencies = [
 
 [[package]]
 name = "pinboard-host"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "axum",
  "dirs",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "pinboard-import"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "pinboard-static"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "axum",
  "http-body-util",
@@ -1064,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "pinboard-themes"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "axum",
  "http-body-util",
