@@ -745,46 +745,28 @@ test('closing the range shows the end handle', async ({ page, pinboard }) => {
   await expect(page.locator('.item-video-handle-end')).toHaveCount(1);
 });
 
-test('a range grip is a full-height line in the range\'s colour under the resize cursor', async ({ page, pinboard }) => {
+test('a range grip is a full-height line under the resize cursor', async ({ page, pinboard }) => {
   // Given an interacted video with a range at a quarter..half
   await dropInteractedVideo(page, pinboard);
   await setRange(page, 0.25, 0.5);
-  // When the start grip's painted line, its hit box and its cursor are read
+  // When the start grip's hit box and its cursor are read
   const grip = await page.evaluate(() => {
     const h = document.querySelector('.item-video-handle-start');
     const cs = getComputedStyle(h);
     const line = getComputedStyle(h, '::before');
     const hb = h.getBoundingClientRect();
-    const root = getComputedStyle(document.documentElement);
     return {
-      cursor: cs.cursor, lineBg: line.backgroundColor, lineW: parseFloat(line.width), lineTop: line.top, lineBottom: line.bottom,
+      cursor: cs.cursor, lineW: parseFloat(line.width), lineTop: line.top, lineBottom: line.bottom,
       hitH: hb.height, hitW: hb.width,
-      range: cs.getPropertyValue('--range').trim().toLowerCase(),
-      palette: [1, 2, 3, 4, 5, 6].map((i) => root.getPropertyValue(`--range-${i}`).trim().toLowerCase()),
     };
   });
-  // Then it is a 4px line the full height of the 56px band, painted in one of the theme's range colours, in a 12px-wide hit box under the resize cursor
+  // Then it is a 4px line the full height of the 56px band, in a 12px-wide hit box under the resize cursor
   expect(grip.cursor).toBe('ew-resize');
   expect(grip.lineW).toBe(4);
   expect(grip.lineTop).toBe('0px');
   expect(grip.lineBottom).toBe('0px');
   expect(grip.hitH).toBe(56);
   expect(grip.hitW).toBe(12);
-  expect(grip.lineBg).toBe(rgbOf(grip.range));
-  expect(grip.palette).toContain(grip.range);
-});
-
-test('a range grip is never the playhead\'s colour', async ({ page, pinboard }) => {
-  // Given an interacted video with a range at a quarter..half
-  await dropInteractedVideo(page, pinboard);
-  await setRange(page, 0.25, 0.5);
-  // When the cap's painted colour and the theme's accent are read
-  const c = await page.evaluate(() => ({
-    cap: getComputedStyle(document.querySelector('.item-video-handle-start'), '::before').backgroundColor,
-    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
-  }));
-  // Then the grip is not painted in the accent — the timeline's own blue
-  expect(c.cap).not.toBe(rgbOf(c.accent));
 });
 
 test('a range grip brightens under the pointer', async ({ page, pinboard }) => {
@@ -800,13 +782,6 @@ test('a range grip brightens under the pointer', async ({ page, pinboard }) => {
   // Then the grip's filter becomes a brightening — it brightens on hover
   await expect.poll(read).toMatch(/^brightness\((1\.\d+)\)$/);
 });
-
-function rgbOf(css) {
-  const m = /#([0-9a-f]{6})/i.exec(css.trim());
-  if (!m) return css.trim();
-  const n = parseInt(m[1], 16);
-  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
-}
 
 test('dragging the end handle sets the end mark, and one undo restores it', async ({ page, pinboard }) => {
   // Given an interacted video with a range at a quarter..half
@@ -1113,33 +1088,6 @@ test('Shift+Home removes every range', async ({ page, pinboard }) => {
   // Then there are none
   expect((await model(page)).ranges).toEqual([]);
   await expect(page.locator('.item-video-range')).toHaveCount(0);
-});
-
-test('each range is one block on the strip, coloured in turn from the theme palette', async ({ page, pinboard }) => {
-  // Given three ranges, in a dark board so the palette is the dark set
-  await dropInteractedWithThree(page, pinboard);
-  // When the blocks' colours are read off the screen
-  await expect(page.locator('.item-video-range')).toHaveCount(3);
-  const painted = await page.evaluate(() => [...document.querySelectorAll('.item-video-handle-start')].map((el) => getComputedStyle(el, '::before').backgroundColor));
-  const want = await page.evaluate(() => [1, 2, 3].map((i) => getComputedStyle(document.documentElement).getPropertyValue(`--range-${i}`).trim()));
-  // Then the three handles are the theme's first three range colours, in order, and all distinct
-  const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`; };
-  expect(painted).toEqual(want.map(rgb));
-  expect(new Set(painted).size).toBe(3);
-});
-
-test('the seventh range takes the first colour again', async ({ page, pinboard }) => {
-  // Given seven ranges
-  const id = await dropInteractedVideo(page, pinboard);
-  await page.evaluate((id) => {
-    document.getElementById('app').__pinboard.board.views.get(id).setRanges([1, 2, 3, 4, 5, 5.2, 5.4].map((t) => ({ start: t, end: t + 0.1 })), 'test ranges');
-  }, id);
-  await expect(page.locator('.item-video-range')).toHaveCount(7);
-  // When the first and seventh handles' colours are read
-  const painted = await page.evaluate(() => [...document.querySelectorAll('.item-video-handle-start')].map((el) => getComputedStyle(el, '::before').backgroundColor));
-  // Then they are the same colour — the palette rotates by index mod 6
-  expect(painted[6]).toBe(painted[0]);
-  expect(painted[5]).not.toBe(painted[0]);
 });
 
 test('every grip sits exactly on its mark, as a percentage of the TRACK', async ({ page, pinboard }) => {

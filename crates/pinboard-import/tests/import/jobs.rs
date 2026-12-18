@@ -6,8 +6,10 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use super::common::{
-    Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of, json_of, path_of,
+    BlockingRunner, Captured, Handles, PAGE, Serve, Web, capture_tracing, encode, error_of,
+    json_of, path_of,
 };
+use std::sync::{Arc, Mutex};
 
 /// The first eight characters of a job id, as a log line names it.
 fn short(job: &str) -> String {
@@ -62,7 +64,7 @@ async fn a_page_url_is_captured_and_the_runner_gets_the_url_and_options() {
     );
     let calls = handles.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
-    let (url, opts, executable) = &calls[0];
+    let (url, opts, executable, scratch) = &calls[0];
     assert_eq!(url.as_str(), web.url("/page"));
     assert_eq!(
         opts.get("blockScripts"),
@@ -72,6 +74,13 @@ async fn a_page_url_is_captured_and_the_runner_gets_the_url_and_options() {
     assert_eq!(opts.get("insertMetaCSP"), Some(&json!(true)));
     assert_eq!(opts.get("loadDeferredContent"), Some(&json!(true)));
     assert_eq!(executable.as_deref(), None);
+    // And the scratch directory it was handed is `pb-<job id>` directly under the OS temp
+    // dir, never under the project.
+    assert_eq!(
+        Some(scratch.as_path()),
+        Some(std::env::temp_dir().join(format!("pb-{job}")).as_path()),
+        "{scratch:?}"
+    );
 }
 
 #[rstest::rstest]
@@ -714,4 +723,168 @@ async fn a_hand_imported_html_file_is_written_byte_for_byte() {
         String::from_utf8(serve.read(&path_of(&body))).expect("utf8"),
         ESCAPED_PAGE
     );
+}
+
+/// The job id a scratch directory is named for: `pb-<id>`, and the id is the one the job
+/// answers under.
+fn scratch_name(job: &str) -> String {
+    format!("pb-{job}")
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_capture_scratch_directory_exists_while_the_runner_runs_and_is_gone_afterwards() {
+    // Given a runner that blocks until released, so the job is caught in flight.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let release = Arc::new(tokio::sync::Notify::new());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let runner = Arc::new(BlockingRunner {
+        calls: Arc::clone(&calls),
+        release: Arc::clone(&release),
+    });
+    let (serve, _handles) = Serve::with_dir_and_runner(dir, runner);
+    let web = Web::start(Arc::default()).await;
+
+    // When starting a page capture and waiting until the runner has been called.
+    let job = serve.start(&web.url("/page"), None, false).await;
+    let mut polls = 0u32;
+    while calls.lock().expect("calls").is_empty() {
+        polls += 1;
+        assert!(polls < 2_000, "job never called the runner");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    // Then the directory the runner was handed is named for the job, directly under the OS
+    // temp dir and nowhere near the project, and it is on disk at that moment — the CLI's
+    //  must exist before the CLI starts.
+    let scratch = {
+        let calls = calls.lock().expect("calls");
+        calls[0].3.clone()
+    };
+    assert_eq!(
+        scratch.parent(),
+        Some(std::env::temp_dir().as_path()),
+        "{scratch:?}"
+    );
+    assert_eq!(
+        scratch.file_name().and_then(|n| n.to_str()),
+        Some(scratch_name(&job).as_str()),
+        "{scratch:?}"
+    );
+    assert!(
+        scratch.is_dir(),
+        "{scratch:?} should exist while the runner runs"
+    );
+
+    // And once the job is done, it is gone, and the project holds only the capture.
+    release.notify_waiters();
+    let reply = serve.wait(&job).await;
+    assert_eq!(reply["status"], "done", "{reply}");
+    assert!(
+        !scratch.exists(),
+        "{scratch:?} should be gone once the job is done"
+    );
+    assert!(serve.path("pins/Fake Capture.html").is_file());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_socket_path_a_scratch_directory_yields_fits_the_kernel_cap() {
+    // Given the longest socket path Chromium binds under a scratch it is handed: its own
+    // 40-byte directory name and the 15-byte socket name under a `pb-` scratch of a
+    // full-length job id (16 hex characters).
+    let longest_id = "f".repeat(16);
+    let socket = std::env::temp_dir()
+        .join(scratch_name(&longest_id))
+        .join("org.chromium.Chromium.XXXXXX")
+        .join("SingletonSocket");
+
+    // When the path is measured as the kernel measures it: bytes, without the NUL.
+    let bytes = socket.as_os_str().len();
+
+    // Then it is under 107 bytes, the most an AF_UNIX address holds, with room to spare
+    // for a temp dir deeper than `/tmp`.
+    assert!(
+        bytes + 24 <= 107,
+        "{bytes} bytes for {socket:?}: the kernel caps an AF_UNIX path at 108"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn no_scratch_directory_is_left_after_a_failed_capture() {
+    // Given a runner that fails — which is also what a timed-out CLI looks like to the job.
+    let (serve, handles, web) = arranged().await;
+    *handles.runner_result.lock().expect("result") = Err("boom".into());
+
+    // When starting a capture and waiting for it to end.
+    let job = serve.start(&web.url("/page"), None, false).await;
+    let reply = serve.wait(&job).await;
+
+    // Then it is an error, and the job's scratch directory is gone.
+    assert_eq!(reply["status"], "error", "{reply}");
+    assert!(!std::env::temp_dir().join(scratch_name(&job)).exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn no_scratch_directory_is_made_when_the_job_never_spawns_the_cli() {
+    // Given a web that answers 404 for the page, so the probe fails before the runner.
+    let (serve, handles, web) = arranged().await;
+
+    // When starting a capture of it.
+    let job = serve.start(&web.url("/miss"), None, false).await;
+    let reply = serve.wait(&job).await;
+
+    // Then it is an error, the runner was never called, and no scratch was ever made.
+    assert_eq!(reply["status"], "error", "{reply}");
+    assert!(handles.calls.lock().expect("calls").is_empty());
+    assert!(!std::env::temp_dir().join(scratch_name(&job)).exists());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn two_captures_at_once_get_distinct_scratch_directories() {
+    // Given a runner that blocks until released.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let release = Arc::new(tokio::sync::Notify::new());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let runner = Arc::new(BlockingRunner {
+        calls: Arc::clone(&calls),
+        release: Arc::clone(&release),
+    });
+    let (serve, _handles) = Serve::with_dir_and_runner(dir, runner);
+    let web = Web::start(Arc::default()).await;
+
+    // When starting two captures before either is released.
+    let first = serve.start(&web.url("/page"), None, false).await;
+    let second = serve.start(&web.url("/page"), None, false).await;
+    let mut polls = 0u32;
+    while calls.lock().expect("calls").len() < 2 {
+        polls += 1;
+        assert!(polls < 2_000, "both jobs never reached the runner");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    // Then each was handed its own directory, named for its own job, both present at once.
+    let (a, b) = {
+        let calls = calls.lock().expect("calls");
+        (calls[0].3.clone(), calls[1].3.clone())
+    };
+    assert_ne!(a, b);
+    let (want_first, want_second) = (
+        std::env::temp_dir().join(scratch_name(&first)),
+        std::env::temp_dir().join(scratch_name(&second)),
+    );
+    assert!(
+        (a == want_first && b == want_second) || (a == want_second && b == want_first),
+        "{a:?} {b:?} vs {want_first:?} {want_second:?}"
+    );
+    assert!(a.is_dir() && b.is_dir(), "{a:?} {b:?}");
+
+    // And after both finish, both are gone.
+    release.notify_waiters();
+    assert_eq!(serve.wait(&first).await["status"], "done");
+    assert_eq!(serve.wait(&second).await["status"], "done");
+    assert!(!a.exists() && !b.exists(), "{a:?} {b:?}");
 }

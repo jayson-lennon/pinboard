@@ -593,6 +593,26 @@ async fn a_dotfile_under_the_project_is_404() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_file_inside_a_dot_directory_under_pins_is_404() {
+    // Given a project whose pins/ holds a dot-directory with a file in it — anything a
+    // tool might leave beside the pins.
+    let serve = Serve::new();
+    let inside = serve.path("pins/.capture-0a1b2c3d4e5f7080/SingletonCookie");
+    std::fs::create_dir_all(inside.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&inside, b"12184937885433465233").expect("write");
+
+    // When GET the file by its path, dot-directory and all.
+    let (status, _, _) = serve
+        .get("/pins/.capture-0a1b2c3d4e5f7080/SingletonCookie")
+        .await;
+
+    // Then it is 404: the rule reads every component below the root, so a directory that
+    // merely starts with a dot is infrastructure too, whatever it holds.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn a_full_get_has_accept_ranges() {
     // Given the 16384-byte clip.
     let serve = Serve::new();

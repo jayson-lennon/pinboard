@@ -5,6 +5,7 @@
 //! the CLI's command-line flags are stable across its versions, which its programmatic API
 //! is not.
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -21,12 +22,14 @@ pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(120);
 /// console shows and the client reads: the CLI's own message when it has one.
 pub trait CaptureRunner: Send + Sync {
     /// Capture `url` under `opts`, driving `executable` when one is named, and return the
-    /// page's HTML.
+    /// page's HTML. `scratch` is a directory the caller made for this one capture and
+    /// removes afterwards; everything the run writes outside the project goes there.
     fn capture<'a>(
         &'a self,
         url: &'a str,
         opts: &'a serde_json::Map<String, Value>,
         executable: Option<&'a str>,
+        scratch: &'a Path,
     ) -> futures_util::future::BoxFuture<'a, Result<String, String>>;
 }
 
@@ -36,8 +39,9 @@ impl<T: CaptureRunner + ?Sized> CaptureRunner for std::sync::Arc<T> {
         url: &'a str,
         opts: &'a serde_json::Map<String, Value>,
         executable: Option<&'a str>,
+        scratch: &'a Path,
     ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
-        (**self).capture(url, opts, executable)
+        (**self).capture(url, opts, executable, scratch)
     }
 }
 
@@ -75,6 +79,7 @@ impl CaptureRunner for SingleFile {
         url: &'a str,
         opts: &'a serde_json::Map<String, Value>,
         executable: Option<&'a str>,
+        scratch: &'a Path,
     ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let Some(bin) = &self.bin else {
@@ -85,6 +90,13 @@ impl CaptureRunner for SingleFile {
                 .arg("--dump-content")
                 .arg("--filename-template={page-title}.html")
                 .current_dir(self.project.as_path())
+                // The CLI's temp dir is the capture's own, never the OS one. SingleFile ends
+                // its browser without Chromium's singleton cleanup, so every capture leaves
+                // an `org.chromium.Chromium.*` dir behind wherever `$TMPDIR` points — and a
+                // Deno compile cache beside it. Pointed at `scratch`, both are the caller's
+                // to remove, and a user's temp dir never sees them. The child inherits the
+                // rest of the server's environment.
+                .env("TMPDIR", scratch)
                 .stdout(Stdio::piped())
                 // stderr goes to our console as it comes: the CLI's own words are the
                 // diagnosis of a slow or failed capture, and a 300-char tail of them lost

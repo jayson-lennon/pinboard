@@ -20,8 +20,15 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
-/// One call the fake runner received: `(url, options, executable)`.
-pub type RunnerCall = (String, serde_json::Map<String, Value>, Option<String>);
+/// One call the fake runner received: `(url, options, executable, scratch)`. `scratch` is
+/// the directory the job made for the CLI's `$TMPDIR`, and whether it was still there when
+/// the runner ran is what the scratch tests read from it.
+pub type RunnerCall = (
+    String,
+    serde_json::Map<String, Value>,
+    Option<String>,
+    std::path::PathBuf,
+);
 /// One request the fake web received: `(method, path-with-query)`.
 pub type WebRequest = (String, String);
 
@@ -219,12 +226,14 @@ impl pinboard_import::capture::CaptureRunner for FakeRunner {
         url: &'a str,
         opts: &'a serde_json::Map<String, Value>,
         executable: Option<&'a str>,
+        scratch: &'a std::path::Path,
     ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             self.calls.lock().expect("calls").push((
                 url.to_owned(),
                 opts.clone(),
                 executable.map(str::to_owned),
+                scratch.to_path_buf(),
             ));
             self.result.lock().expect("result").clone()
         })
@@ -448,4 +457,35 @@ pub fn encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// A runner that records its call and then never answers, until the test releases it. For
+/// the tests that need a job to be *in flight* — two captures at once, or a scratch
+/// directory that must still exist while the CLI would be running.
+pub struct BlockingRunner {
+    /// Every call so far, as [`FakeRunner`] records them.
+    pub calls: Arc<Mutex<Vec<RunnerCall>>>,
+    /// Released by the test; each call waits on it before answering.
+    pub release: Arc<tokio::sync::Notify>,
+}
+
+impl pinboard_import::capture::CaptureRunner for BlockingRunner {
+    fn capture<'a>(
+        &'a self,
+        url: &'a str,
+        opts: &'a serde_json::Map<String, Value>,
+        executable: Option<&'a str>,
+        scratch: &'a std::path::Path,
+    ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            self.calls.lock().expect("calls").push((
+                url.to_owned(),
+                opts.clone(),
+                executable.map(str::to_owned),
+                scratch.to_path_buf(),
+            ));
+            self.release.notified().await;
+            Ok(DEFAULT_FAKE_PAGE.into())
+        })
+    }
 }
