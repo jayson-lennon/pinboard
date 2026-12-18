@@ -21,13 +21,15 @@
   --timer-green: #8ab4f8;
   --timer-yellow: #f5e6a3;
   --timer-red: #f49aa0;
-  /* The players' range palette: a range's colour by its index, mod 6. Six hues far enough
-     apart that two overlapping ranges read as two colours where they cross, each bright
-     enough to see as a 2px handle on a dark panel. Every shipped theme defines all six. */
-  --range-1: #8ab4f8;
-  --range-2: #f5a623;
-  --range-3: #a9dc76;
-  --range-4: #f49aa0;
-  --range-5: #c39ac9;
-  --range-6: #89ddff;
+  /* The players' range palette: a range's colour by its index, mod 6. No colour here is
+     the accent's blue — the playhead and the fill own that — and every pair is at least
+     ΔE2000 15 apart, so a range never reads as a shade of the timeline nor of its
+     neighbour (themes.test.mjs measures it). Each is bright enough
+     to read as a grip on this theme's panel. Every shipped theme defines all six. */
+  --range-1: #ff7b72;
+  --range-2: #f0883e;
+  --range-3: #e3b341;
+  --range-4: #7ee787;
+  --range-5: #ff9bce;
+  --range-6: #56d4dd;
 }

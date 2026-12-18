@@ -745,6 +745,64 @@ test('closing the range shows the end handle', async ({ page, pinboard }) => {
   await expect(page.locator('.item-video-handle-end')).toHaveCount(1);
 });
 
+test('a range grip is a solid block in the range\'s colour under the resize cursor', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  // When the start grip's painted style and cursor are read
+  const grip = await page.evaluate(() => {
+    const h = document.querySelector('.item-video-handle-start');
+    const cs = getComputedStyle(h);
+    const cap = getComputedStyle(h, '::before');
+    const root = getComputedStyle(document.documentElement);
+    return {
+      cursor: cs.cursor, capBg: cap.backgroundColor, capW: parseFloat(cap.width), capH: parseFloat(cap.height),
+      range: getComputedStyle(h.parentElement).getPropertyValue('--range').trim().toLowerCase(),
+      palette: [1, 2, 3, 4, 5, 6].map((i) => root.getPropertyValue(`--range-${i}`).trim().toLowerCase()),
+    };
+  });
+  // Then the grip takes the resize cursor and its cap is a solid block at least 8px by 10px, painted in one of the theme's range colours
+  expect(grip.cursor).toBe('ew-resize');
+  expect(grip.capBg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(grip.capW).toBeGreaterThanOrEqual(8);
+  expect(grip.capH).toBeGreaterThanOrEqual(10);
+  expect(grip.palette).toContain(grip.range);
+});
+
+test('a range grip is never the playhead\'s colour', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  // When the cap's painted colour and the theme's accent are read
+  const c = await page.evaluate(() => ({
+    cap: getComputedStyle(document.querySelector('.item-video-handle-start'), '::before').backgroundColor,
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+  }));
+  // Then the grip is not painted in the accent — the timeline's own blue
+  expect(c.cap).not.toBe(rgbOf(c.accent));
+});
+
+test('a range grip brightens under the pointer', async ({ page, pinboard }) => {
+  // Given an interacted video with a range at a quarter..half, the pointer parked away from its grips
+  await dropInteractedVideo(page, pinboard);
+  await setRange(page, 0.25, 0.5);
+  const read = () => page.evaluate(() => getComputedStyle(document.querySelector('.item-video-handle-start')).filter);
+  await page.mouse.move(5, 5);
+  await expect.poll(read).toBe('none');
+  // When the pointer is moved onto the start grip
+  const h = await page.locator('.item-video-handle-start').boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  // Then the grip's filter becomes a brightening — it brightens on hover
+  await expect.poll(read).toMatch(/^brightness\((1\.\d+)\)$/);
+});
+
+function rgbOf(css) {
+  const m = /#([0-9a-f]{6})/i.exec(css.trim());
+  if (!m) return css.trim();
+  const n = parseInt(m[1], 16);
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
 test('dragging the end handle sets the end mark, and one undo restores it', async ({ page, pinboard }) => {
   // Given an interacted video with a range at a quarter..half
   await dropInteractedVideo(page, pinboard);
@@ -1244,7 +1302,7 @@ test('the toolbar is removed when the video leaves INTERACT', async ({ page, pin
   await expect(toolbar(page)).toHaveCount(0);
 });
 
-// ---------- the strip: a tall band with the plain pointer ----------
+// ---------- the strip: a tall band, the plain pointer on its track, the resize cursor on its grips ----------
 
 test('the seek strip is a 56-pixel band', async ({ page, pinboard }) => {
   // Given an interacted video
@@ -1255,8 +1313,8 @@ test('the seek strip is a 56-pixel band', async ({ page, pinboard }) => {
   expect(bar.height).toBe(56);
 });
 
-test('the strip, its track and both handles show the plain pointer cursor', async ({ page, pinboard }) => {
-  // Given an interacted video with one closed range, so both handles exist
+test('the strip and its track show the plain pointer cursor, and only the grips resize', async ({ page, pinboard }) => {
+  // Given an interacted video with one closed range, so both grips exist
   await dropInteractedVideo(page, pinboard);
   await setRange(page, 0.25, 0.5);
   // When the computed cursor is read on each surface
@@ -1264,8 +1322,11 @@ test('the strip, its track and both handles show the plain pointer cursor', asyn
     const cs = (sel) => getComputedStyle(document.querySelector(sel)).cursor;
     return [cs('.item-video-strip'), cs('.item-video-track'), cs('.item-video-handle-start'), cs('.item-video-handle-end')];
   });
-  // Then none is a resize cursor
-  expect(cursors.every((c) => c !== 'ew-resize' && c !== 'col-resize'), JSON.stringify(cursors)).toBe(true);
+  // Then the band and its track — the scrub surface — show the plain pointer, and the two grips the resize cursor
+  expect(cursors[0]).toBe('default');
+  expect(cursors[1]).toBe('default');
+  expect(cursors[2]).toBe('ew-resize');
+  expect(cursors[3]).toBe('ew-resize');
 });
 
 // ---------- the scrub: the thumb tracks the pointer, the picture lands on release ----------
