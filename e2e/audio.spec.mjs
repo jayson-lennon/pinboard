@@ -479,6 +479,61 @@ test('a clip with a range opens at the first range\'s start', async ({ page, pin
   expect(a.paused).toBe(true);
 });
 
+// ---------- the playhead a tab switch retains ----------
+// An audio item ALREADY on the board, with no ranges so its position is the presenter's
+// alone, on the first tab, and a second, empty tab. Resolves once the metadata is in.
+async function seedClip(page, pinboard) {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  pinboard.seedBoard([{ name: 'T', items: [{ id: 'a1', type: 'audio', src: `pins/${CLIP.name}`, x: 200, y: 150, w: 500, h: 80, rotation: 0 }] }, { name: 'T2' }]);
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', CLIP.name), CLIP.buffer);
+  await pinboard.openPage();
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return a && a.readyState >= 1; }, null, { timeout: 8000 });
+}
+// The clip is two seconds long, so a parked position is 1.5s: far from the 0 a reset would
+// show, and a tolerance of 50ms is one decode on either side, never a quarter of the clip.
+const PARKED = 1.5;
+// Seek the clip to PARKED through the element and wait until the seek has landed.
+async function parkClip(page) {
+  await page.evaluate((t) => { document.querySelector('audio.item-audio-media').currentTime = t; }, PARKED);
+  await page.waitForFunction((t) => { const a = document.querySelector('audio.item-audio-media'); return !a.seeking && a.readyState >= 2 && Math.abs(a.currentTime - t) < 0.05; }, PARKED, { timeout: 8000 });
+}
+// Leave the first tab for the second and come straight back.
+async function flipAwayAndBack(page) {
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => !document.querySelector('audio.item-audio-media'));
+  await page.keyboard.press('PageUp');
+  await page.waitForFunction(() => { const a = document.querySelector('audio.item-audio-media'); return a && a.readyState >= 1 && !a.seeking; }, null, { timeout: 8000 });
+}
+
+test('an audio clip that was PLAYING when the tab was left reopens where it got to, paused', async ({ page, pinboard }) => {
+  // Given a board holding an audio clip on the first tab and a second tab, the clip playing from 1.5s
+  await seedClip(page, pinboard);
+  await parkClip(page);
+  await page.evaluate(() => document.querySelector('audio.item-audio-media').play());
+  await page.waitForFunction(() => document.querySelector('audio.item-audio-media').currentTime >= 1.6, null, { timeout: 6000 });
+  const before = await audioEl(page);
+  // When the second tab is chosen and the first returned to
+  await flipAwayAndBack(page);
+  // Then the clip is where it had got to when the tab was left, and paused
+  const after = await audioEl(page);
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - before.t)).toBeLessThan(0.1);
+});
+
+test('an audio clip that was PAUSED when the tab was left reopens exactly there', async ({ page, pinboard }) => {
+  // Given a board holding an audio clip on the first tab and a second tab, the clip paused at 1.5s
+  await seedClip(page, pinboard);
+  await parkClip(page);
+  // When the second tab is chosen and the first returned to
+  await flipAwayAndBack(page);
+  // Then the clip is still at 1.5, paused
+  const after = await audioEl(page);
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - PARKED)).toBeLessThan(0.05);
+});
+
 test('a region-handle drag rewrites the range and one undo restores it', async ({ page, pinboard }) => {
   // Given an interacted audio item with an open range at 0.5
   await dropInteractedClip(page, pinboard);

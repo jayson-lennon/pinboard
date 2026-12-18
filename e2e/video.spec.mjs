@@ -372,6 +372,127 @@ test('a tab switch and back leaves the playhead where it was, not at the range s
   expect(Math.abs(v.t - 5)).toBeLessThan(0.1);
 });
 
+// ---------- the playhead a tab switch retains ----------
+// A board holding one video with NO ranges on the first tab and a second, empty tab: the
+// clip's position is then the presenter's alone, with no mark it could fall back to. The
+// video file is written into pins/ by hand (a seeded board does not import it). Resolves once
+// the metadata is in.
+async function seedPlain(page, pinboard, items) {
+  pinboard.seedBoard([{ name: 'T', items }, { name: 'T2' }]);
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  mkdirSync(join(pinboard.root, 'pins'), { recursive: true });
+  writeFileSync(join(pinboard.root, 'pins', VIDEO.name), VIDEO.buffer);
+  await pinboard.openPage();
+  await page.waitForFunction((n) => document.querySelectorAll('video').length === n && [...document.querySelectorAll('video')].every((v) => v.readyState >= 1), items.length, { timeout: 8000 });
+}
+// The video element inside the item with this id, as its position and play state.
+const videoIn = (page, id) => page.evaluate((id) => { const v = document.querySelector(`.item[data-id="${id}"] video`); return v ? { t: v.currentTime, paused: v.paused, ready: v.readyState, seeking: v.seeking } : null; }, id);
+// Wait until every video on the tab has its metadata, is no longer seeking, and its picture
+// is decoded there (readyState 4): the position is where it will stay, not a seek in flight.
+const allSettled = (page) => page.waitForFunction(() => { const vs = [...document.querySelectorAll('video')]; return vs.length > 0 && vs.every((v) => v.readyState >= 1 && !v.seeking); }, null, { timeout: 8000 });
+// Leave the first tab for the second and come straight back: the round trip every test here
+// makes, with nothing between the two switches but the rail's rebuild.
+async function flipAwayAndBack(page) {
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelectorAll('video').length === 0);
+  await page.keyboard.press('PageUp');
+  await allSettled(page);
+}
+// Seek one video to t seconds through the element and wait until the seek has landed.
+async function parkVideo(page, id, t) {
+  await page.evaluate(([id, t]) => { document.querySelector(`.item[data-id="${id}"] video`).currentTime = t; }, [id, t]);
+  await page.waitForFunction(([id, t]) => { const v = document.querySelector(`.item[data-id="${id}"] video`); return v && !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - t) < 0.05; }, [id, t], { timeout: 8000 });
+}
+
+test('a video that was PLAYING when the tab was left reopens where it got to, paused', async ({ page, pinboard }) => {
+  // Given a board holding one video on the first tab and a second tab, the video playing
+  await seedPlain(page, pinboard, [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0 }]);
+  await parkVideo(page, 'v1', 2);
+  await page.evaluate(() => document.querySelector('video').play());
+  await page.waitForFunction(() => document.querySelector('video').currentTime >= 2.5, null, { timeout: 6000 });
+  const before = await videoIn(page, 'v1');
+  // When the second tab is chosen and the first returned to
+  await flipAwayAndBack(page);
+  // Then the video is where it had got to when the tab was left, and paused
+  const after = await videoIn(page, 'v1');
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - before.t)).toBeLessThan(0.1);
+});
+
+test('a video that was PAUSED when the tab was left reopens exactly there', async ({ page, pinboard }) => {
+  // Given a board holding one video on the first tab and a second tab, the video paused at 4s
+  await seedPlain(page, pinboard, [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0 }]);
+  await parkVideo(page, 'v1', 4);
+  // When the second tab is chosen and the first returned to
+  await flipAwayAndBack(page);
+  // Then the video is still at 4, paused
+  const after = await videoIn(page, 'v1');
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.05);
+});
+
+test('two videos on one tab each reopen at their own position', async ({ page, pinboard }) => {
+  // Given two videos showing the same file on the first tab, one parked at 1s and one at 5s
+  await seedPlain(page, pinboard, [
+    { id: 'va', type: 'video', src: `pins/${VIDEO.name}`, x: 100, y: 100, w: 640, h: 360, rotation: 0 },
+    { id: 'vb', type: 'video', src: `pins/${VIDEO.name}`, x: 100, y: 500, w: 640, h: 360, rotation: 0 },
+  ]);
+  await parkVideo(page, 'va', 1);
+  await parkVideo(page, 'vb', 5);
+  // When the second tab is chosen and the first returned to
+  await flipAwayAndBack(page);
+  // Then each video is at its own position, neither at the other's
+  const a = await videoIn(page, 'va'), b = await videoIn(page, 'vb');
+  expect(Math.abs(a.t - 1)).toBeLessThan(0.05);
+  expect(Math.abs(b.t - 5)).toBeLessThan(0.05);
+});
+
+test('a round trip taken twice in quick succession still reopens where the video was left', async ({ page, pinboard }) => {
+  // Given a board holding one video on the first tab and a second tab, the video paused at 3s
+  await seedPlain(page, pinboard, [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0 }]);
+  await parkVideo(page, 'v1', 3);
+  // When the tab is left and returned to, then left and returned to again at once
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelectorAll('video').length === 0);
+  await page.keyboard.press('PageUp');
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelectorAll('video').length === 0);
+  await page.keyboard.press('PageUp');
+  await allSettled(page);
+  // Then the video is still at 3
+  const after = await videoIn(page, 'v1');
+  expect(Math.abs(after.t - 3)).toBeLessThan(0.05);
+});
+
+test('a video that loses its resource after the open seek is put back where it was left', async ({ page, pinboard }) => {
+  // Given a board holding one video on the first tab and a second tab, and a script standing
+  // in for a load step nobody controls: once the video has reopened, it re-sets the element's
+  // source a tick after the element first becomes playable, which reloads it at 0
+  await seedPlain(page, pinboard, [{ id: 'v1', type: 'video', src: `pins/${VIDEO.name}`, x: 200, y: 150, w: 640, h: 360, rotation: 0 }]);
+  await parkVideo(page, 'v1', 4);
+  await page.evaluate(() => {
+    const first = document.querySelector('video');
+    window.__reloaded = false;
+    document.addEventListener('canplay', (e) => {
+      if (e.target.tagName !== 'VIDEO' || e.target === first || e.target.dataset.fired) return; // once, on the reopened video
+      e.target.dataset.fired = '1';
+      setTimeout(() => { e.target.src = e.target.currentSrc; window.__reloaded = true; }, 0);
+    }, true);
+  });
+  // When the second tab is chosen and the first returned to
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelectorAll('video').length === 0);
+  await page.keyboard.press('PageUp');
+  await allSettled(page);
+  await page.waitForFunction(() => window.__reloaded === true, null, { timeout: 8000 });
+  // Then the video is back at 4 — the view opened it again where the presenter left it
+  await page.waitForFunction(() => { const v = document.querySelector('.item[data-id="v1"] video'); return v && !v.seeking && v.readyState >= 1 && Math.abs(v.currentTime - 4) < 0.05; }, null, { timeout: 8000 });
+  const after = await videoIn(page, 'v1');
+  expect(after.paused).toBe(true);
+  expect(Math.abs(after.t - 4)).toBeLessThan(0.05);
+});
+
 test('opening a range never moves the playhead', async ({ page, pinboard }) => {
   // Given an interacted video with the playhead at 3
   await dropInteractedVideo(page, pinboard);

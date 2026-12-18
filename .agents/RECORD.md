@@ -358,7 +358,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) A video item's mini toolbar floats below the item with audio's controls, shown only while interacted. BECAUSE: video and audio are both players and must read alike.
 - (items) Every video mark change, by key, button, or handle drag, is one undo entry. BECAUSE: one gesture is one step of history.
 - (keys) A video item's `,` and `.` step one frame while it is interacted, with no on-screen buttons. BECAUSE: the user wants frame stepping as keys only.
-- (items) A video or audio item with a start mark loads with its playhead at the start mark, once per board load; a tab switch leaves the playhead where it was. BECAUSE: a clip with a marked frame should open on it, but re-seeking on every tab switch would move a playhead the presenter parked.
+- (items) A video or audio item with a start mark opens on it once per page load, and every tab switch away and back reopens it where the presenter left it, paused. BECAUSE: a clip with a marked frame should open on it, but a presenter who parks a clip mid-playback must find it there on return.
 - (items) A player's ranges are stored as an array, and a board saved with the old start and end fields loads with no ranges. BECAUSE: the user chose a clean break over a migration.
 - (items) Home opens a new range at the playhead and End closes the newest open one; no existing range is changed by either. BECAUSE: the user wants segments added, not edited.
 - (items) Shift+End removes the range at the playhead, and Shift+Home removes every range. BECAUSE: one key for one range and one for all covers both without a dialog.

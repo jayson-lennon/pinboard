@@ -25,19 +25,40 @@ export function reachedEnd(prev, t, end) {
 }
 
 // ---------- the playhead a player re-opens at ----------
-// Where each player's playhead was when its view last went away, by item id, for the life
-// of the page only. A tab switch destroys every view and rebuilds them on return, so without
-// this the playhead the presenter parked would snap back on every flip; with it, a remount
-// re-opens where it left off. The map is empty at a board load — nothing is persisted — so
-// the FIRST mount of an item has nothing to restore and opens at its start mark instead.
-// The src is kept with the position: a file re-downloaded under the same path is new media,
-// and a position in the old one means nothing in it.
+// Where each player's playhead is, by item id, for the life of the page only. A tab switch
+// destroys every view and rebuilds them on return, so without this the playhead the presenter
+// parked would snap back on every flip; with it, a remount re-opens where it left off. The map
+// is empty at a board load — nothing is persisted — so the FIRST mount of an item has nothing
+// to restore and opens at its start mark instead. The src is kept with the position: a file
+// re-downloaded under the same path is new media, and a position in the old one means nothing
+// in it.
+//
+// The position is written LIVE — at every timeupdate, pause and seek the element reports —
+// and not only when the view is destroyed. Destroy was the one writer, so everything depended
+// on destroy running, in order, with a usable reading: a mount that is still pending when the
+// board tears the tab down holds no view for it to destroy (audio's awaits a dynamic import),
+// and a destroy whose element has already lost its resource reads 0. Each lost the position.
+// With the write on the element's own clock, the latest position is in the map before
+// anything tears the view down, whatever order it happens in.
 const playheads = new Map();
 
-// Remember (or forget, with null) where a player's playhead was, for its item and src.
-export function rememberPlayhead(id, src, t) {
+// Whether an element's reading is worth remembering: a finite, non-negative position, and —
+// when the element's `duration` is given — an element whose duration is known. An element with
+// no duration has not loaded its media, so its "position" is the default 0 and not where
+// anything was. A caller with no element to ask (a position it already knows is real) passes
+// none, and only the position is judged.
+export function usablePosition(t, duration) {
+  if (!Number.isFinite(t) || t < 0) return false;
+  return duration === undefined || (Number.isFinite(duration) && duration > 0);
+}
+
+// Remember (or forget, with null) where a player's playhead is, for its item and src.
+// `duration` is the element's own: a reading from an element with none is refused, and an
+// existing entry is left alone — a fresh element reporting 0 before its open seek must never
+// erase the position the view that replaces it is about to restore.
+export function rememberPlayhead(id, src, t, duration) {
   if (t == null) playheads.delete(id);
-  else playheads.set(id, { src, t });
+  else if (usablePosition(t, duration)) playheads.set(id, { src, t });
 }
 
 // Where a player re-opens: the remembered position for this item and THIS src, or null when
