@@ -88,6 +88,30 @@ pub fn default_zoom_step() -> f64 {
     0.15_f64.exp()
 }
 
+/// `zoomStep` as the FILE writes it, and as a person reads it: the percent one notch zooms
+/// by. `16.18` is the default, `5` a gentle notch, `100` a doubling. Smaller is less zoom,
+/// which a multiplier cannot say — a multiplier of 1.16 and one of 0.86 are the same amount
+/// of zoom in opposite directions, and "less" would be a number closer to 1 from above,
+/// which nobody wants to type. The page still receives a multiplier; see
+/// [`Config::zoom_step`].
+#[must_use]
+pub fn default_zoom_step_percent() -> f64 {
+    percent_of(default_zoom_step())
+}
+
+/// The percent a multiplier `step` zooms by: `step = 1 + percent / 100`.
+#[must_use]
+pub fn percent_of(step: f64) -> f64 {
+    (step - 1.0) * 100.0
+}
+
+/// The multiplier a `zoomStep` in percent is: the one conversion, so the page's maths and
+/// the file's wording never disagree about the unit.
+#[must_use]
+pub fn multiplier_of(percent: f64) -> f64 {
+    1.0 + percent / 100.0
+}
+
 /// The glide's length in ms: how long one notch takes to reach its result.
 pub const DEFAULT_ZOOM_DURATION: i64 = 150;
 /// The lowest glide length that is still a glide; below it the notch lands at once.
@@ -100,13 +124,18 @@ pub const DEFAULT_GRID_ANGLE: f64 = 35.0;
 const MIN_GRID_ANGLE: f64 = 1.0;
 /// The highest grid rotation; 90° is the unrotated grid again.
 const MAX_GRID_ANGLE: f64 = 89.0;
-/// The highest zoom step accepted: a single notch from 1× would reach the camera's ceiling.
-const MAX_ZOOM_STEP: f64 = 32.0;
+/// The smallest zoom step accepted, in percent: a tenth of a percent. Below it a notch
+/// moves the scale by less than the camera clamps can show, and the wheel would seem dead.
+const MIN_ZOOM_STEP_PERCENT: f64 = 0.1;
+/// The largest zoom step accepted, in percent: 3100% is a multiplier of 32, so a single notch
+/// from 1× reaches the camera's ceiling and no further.
+const MAX_ZOOM_STEP_PERCENT: f64 = 3_100.0;
 
 /// The resolved configuration: every value validated, every missing key on its default.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// The scale multiplier one wheel notch applies (÷ when zooming out).
+    /// The scale multiplier one wheel notch applies (÷ when zooming out). The file's
+    /// `zoomStep` is this as a percent; [`multiplier_of`] is the conversion.
     pub zoom_step: f64,
     /// How long one notch's zoom glide takes, in ms. `0` lands it at once.
     pub zoom_duration: i64,
@@ -322,9 +351,9 @@ fn bad(path: &str, key: &str, need: &str) -> ConfigWarning {
     ConfigWarning(format!("{path}: {key} {need}; using the default"))
 }
 
-/// `zoomStep`: a number above 1 and at most the camera's ceiling. The value to serve: the
-/// file's when it is one, else the default with a warning. An absent key is the default,
-/// silently.
+/// `zoomStep`: the percent one notch zooms by, from a tenth of a percent to 3100. The
+/// multiplier to serve: the file's when it is one, else the default with a warning. An
+/// absent key is the default, silently.
 fn read_zoom_step(
     value: Option<&Value>,
     default: f64,
@@ -334,13 +363,16 @@ fn read_zoom_step(
     let Some(value) = value else {
         return default;
     };
-    match as_float(value).filter(|n| *n > 1.0 && *n <= MAX_ZOOM_STEP) {
+    match as_float(value)
+        .filter(|n| (MIN_ZOOM_STEP_PERCENT..=MAX_ZOOM_STEP_PERCENT).contains(n))
+        .map(multiplier_of)
+    {
         Some(step) => step,
         None => {
             warnings.push(bad(
                 path,
                 "zoomStep",
-                "must be a number above 1 and at most 32",
+                "must be a percentage from 0.1 to 3100 (16.18 is the default; smaller zooms less)",
             ));
             default
         }
@@ -427,8 +459,8 @@ mod tests {
     )]
 
     use super::{
-        Config, ConfigWarning, DEFAULT_FILE, Loaded, Modifier, default_zoom_step, load_blocking,
-        parse,
+        Config, ConfigWarning, DEFAULT_FILE, Loaded, Modifier, default_zoom_step,
+        default_zoom_step_percent, load_blocking, multiplier_of, parse, percent_of,
     };
 
     const PATH: &str = "/home/u/.config/pinboard/pinboard.toml";
@@ -479,7 +511,7 @@ mod tests {
     fn every_key_loads_from_the_file() {
         // Given a file naming all four keys.
         let text =
-            "zoomStep = 2.0\nzoomDuration = 400\ngridAngle = 55\ninteractModifier = \"ctrl\"\n";
+            "zoomStep = 100\nzoomDuration = 400\ngridAngle = 55\ninteractModifier = \"ctrl\"\n";
 
         // When it is parsed.
         let loaded = parse(text, PATH);
@@ -552,14 +584,15 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::a_string("zoomStep = \"2\"")]
-    #[case::below_one("zoomStep = 0.5")]
-    #[case::exactly_one("zoomStep = 1")]
-    #[case::at_the_camera_ceiling("zoomStep = 32.0001")]
+    #[case::a_string("zoomStep = \"16\"")]
+    #[case::zero("zoomStep = 0")]
+    #[case::negative("zoomStep = -5")]
+    #[case::below_the_floor("zoomStep = 0.05")]
+    #[case::above_the_ceiling("zoomStep = 3100.5")]
     #[case::not_a_number("zoomStep = nan")]
     #[case::infinite("zoomStep = inf")]
     fn a_bad_zoom_step_is_the_default_with_one_warning(#[case] line: &str) {
-        // Given a zoomStep that is not a usable multiplier.
+        // Given a zoomStep that is not a usable percentage.
         // When it is parsed.
         let loaded = parse(line, PATH);
 
@@ -571,17 +604,45 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::just_above_one("zoomStep = 1.000_000_1", 1.000_000_1)]
-    #[case::an_integer("zoomStep = 2", 2.0)]
-    #[case::at_the_ceiling("zoomStep = 32", 32.0)]
-    fn a_zoom_step_on_the_edges_is_accepted(#[case] line: &str, #[case] expected: f64) {
-        // Given a zoomStep at either end of the accepted range.
+    #[case::at_the_floor("zoomStep = 0.1", 1.001)]
+    #[case::a_gentle_notch("zoomStep = 5", 1.05)]
+    #[case::a_tenth_of_the_default("zoomStep = 1.618_342_427_282_83", 1.016_183_424_272_828_3)]
+    #[case::an_integer("zoomStep = 16", 1.16)]
+    #[case::doubling("zoomStep = 100", 2.0)]
+    #[case::at_the_ceiling("zoomStep = 3100", 32.0)]
+    fn a_zoom_step_across_the_range_is_accepted(#[case] line: &str, #[case] expected: f64) {
+        // Given a zoomStep somewhere in the accepted range, floor to ceiling.
         // When it is parsed.
         let loaded = parse(line, PATH);
 
-        // Then it is used, with no warning.
-        assert_eq!(loaded.config.zoom_step, expected);
+        // Then it is used as its multiplier, with no warning.
+        assert!((loaded.config.zoom_step - expected).abs() < 1e-12);
         assert_eq!(loaded.warnings, Vec::new(), "{loaded:?}");
+    }
+
+    #[rstest::rstest]
+    fn the_default_as_a_percent_converts_back_to_the_default_multiplier() {
+        // Given the default expressed the way the file writes it.
+        let percent = default_zoom_step_percent();
+
+        // When it is converted to the multiplier.
+        let step = multiplier_of(percent);
+
+        // Then it is the default multiplier to the last bit, so a first start's written
+        // file — which holds this percent — changes nothing on the next start.
+        assert_eq!(step.to_bits(), default_zoom_step().to_bits());
+    }
+
+    #[rstest::rstest]
+    fn percent_and_multiplier_are_each_other_s_inverse() {
+        // Given a multiplier.
+        let step = 1.25;
+
+        // When it is written as a percent and read back as a multiplier.
+        let back = multiplier_of(percent_of(step));
+
+        // Then it is the same multiplier, to within one rounding.
+        assert!((back - step).abs() < 1e-15);
     }
 
     #[rstest::rstest]
@@ -681,7 +742,7 @@ mod tests {
     fn one_bad_key_leaves_the_good_ones_applied() {
         // Given a file with three good keys and one bad.
         let text =
-            "zoomStep = 2\nzoomDuration = \"x\"\ngridAngle = 55\ninteractModifier = \"meta\"\n";
+            "zoomStep = 100\nzoomDuration = \"x\"\ngridAngle = 55\ninteractModifier = \"meta\"\n";
 
         // When it is parsed.
         let loaded = parse(text, PATH);
@@ -791,13 +852,15 @@ mod tests {
 
     #[rstest::rstest]
     fn the_written_file_s_step_literal_is_the_default_to_the_last_bit() {
-        // Given the template's zoomStep, read as the TOML number it is written as.
+        // Given the template's zoomStep, read as the TOML percent it is written as and
+        // converted the way the server converts it.
         let written = parse(DEFAULT_FILE, PATH).config.zoom_step;
 
         // When compared to the computed default.
         let computed = default_zoom_step();
 
-        // Then they are the same f64: the decimal in the file is the shortest that round-trips.
+        // Then they are the same f64: the percent in the file converts back to the default
+        // exactly, so a first start's written file changes nothing on the next start.
         assert_eq!(written.to_bits(), computed.to_bits());
     }
 
@@ -806,7 +869,7 @@ mod tests {
         // Given a file the user wrote, with a value of their own.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("pinboard.toml");
-        std::fs::write(&path, "zoomStep = 3\n").expect("write");
+        std::fs::write(&path, "zoomStep = 50\n").expect("write");
         let before = std::fs::metadata(&path)
             .expect("stat")
             .modified()
@@ -816,10 +879,10 @@ mod tests {
         let loaded = load_blocking(Some(&path));
 
         // Then the user's value is used and the file on disk is byte-for-byte what they wrote.
-        assert_eq!(loaded.config.zoom_step, 3.0);
+        assert_eq!(loaded.config.zoom_step, 1.5);
         assert_eq!(
             std::fs::read_to_string(&path).expect("read"),
-            "zoomStep = 3\n"
+            "zoomStep = 50\n"
         );
         let after = std::fs::metadata(&path)
             .expect("stat")
@@ -900,13 +963,13 @@ mod tests {
         // Given a file with one good key and one bad.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("pinboard.toml");
-        std::fs::write(&path, "zoomStep = 3\nzoomDuration = -5\n").expect("write");
+        std::fs::write(&path, "zoomStep = 50\nzoomDuration = -5\n").expect("write");
 
         // When the file is loaded.
         let loaded = load_blocking(Some(&path));
 
         // Then the good key applies and the warning names the real path and the bad key.
-        assert_eq!(loaded.config.zoom_step, 3.0);
+        assert_eq!(loaded.config.zoom_step, 1.5);
         assert_eq!(
             loaded.warnings,
             vec![ConfigWarning(format!(

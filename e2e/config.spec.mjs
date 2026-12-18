@@ -22,8 +22,8 @@ const configDir = (pinboard, text) => {
 };
 
 test('a zoomStep in pinboard.toml changes where one wheel notch lands', async ({ page, pinboard }) => {
-  // Given a config file whose zoomStep is 2, and the server restarted under it
-  const dir = configDir(pinboard, 'zoomStep = 2.0\n');
+  // Given a config file whose zoomStep is 100 percent — a doubling — and the server restarted under it
+  const dir = configDir(pinboard, 'zoomStep = 100\n');
   await pinboard.restartServerWithEnv({ XDG_CONFIG_HOME: dir });
   pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
   await pinboard.openPage();
@@ -34,6 +34,22 @@ test('a zoomStep in pinboard.toml changes where one wheel notch lands', async ({
   // Then the settled scale is exactly 2, the file's step, not the default's
   const after = await settledCamera(page);
   expect(after.scale).toBeCloseTo(2, 10);
+});
+
+test('a small zoomStep zooms less than the default', async ({ page, pinboard }) => {
+  // Given a config file whose zoomStep is 2 percent, and the server restarted under it
+  const dir = configDir(pinboard, 'zoomStep = 2\n');
+  await pinboard.restartServerWithEnv({ XDG_CONFIG_HOME: dir });
+  pinboard.seedBoard([{ name: 'T', camera: { x: 0, y: 0, scale: 1 } }]);
+  await pinboard.openPage();
+  await settledCamera(page);
+  // When the wheel is turned one notch up at the centre
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -100);
+  // Then the settled scale is 1.02, a far smaller step than the default's 1.16
+  const after = await settledCamera(page);
+  expect(after.scale).toBeCloseTo(1.02, 10);
+  expect(after.scale).toBeLessThan(Math.exp(0.15));
 });
 
 test('without a config file one wheel notch lands at the default step', async ({ page, pinboard }) => {

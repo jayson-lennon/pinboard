@@ -15,7 +15,11 @@ export const MOD_LABEL = { alt: 'Alt', ctrl: 'Ctrl', shift: 'Shift', meta: 'Meta
 export const DEFAULT_ZOOM_STEP = Math.exp(0.15);
 
 // The four configurable values as the server sent them, or {} when the document carries
-// none (Node, a test, a page served by something else). Pure: reads one element by id and
+// none (Node, a test, a page served by something else). The server has already turned the
+// file's zoomStep — a percentage — into the multiplier the zoom maths wants, so what is read
+// here is the multiplier, over the same range the file accepts: 1.001 (a tenth of a percent)
+// to 32 (3100%). The bounds are the server's; this is the second gate, for a hand-edited
+// document, and must not be looser than the first. Pure: reads one element by id and
 // parses it; nothing here fetches. A value of the wrong shape is dropped here as well, so
 // a hand-edited document cannot put a string where a number belongs.
 export function readUserConfig(doc = typeof document === 'undefined' ? null : document) {
@@ -25,7 +29,7 @@ export function readUserConfig(doc = typeof document === 'undefined' ? null : do
   try { raw = JSON.parse(el.textContent); } catch { return {}; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out = {};
-  if (Number.isFinite(raw.zoomStep) && raw.zoomStep > 1 && raw.zoomStep <= 32) out.zoomStep = raw.zoomStep;
+  if (Number.isFinite(raw.zoomStep) && raw.zoomStep >= 1.001 && raw.zoomStep <= 32) out.zoomStep = raw.zoomStep;
   if (Number.isInteger(raw.zoomDuration) && raw.zoomDuration >= 0 && raw.zoomDuration <= 5000) out.zoomDuration = raw.zoomDuration;
   if (Number.isFinite(raw.gridAngle) && raw.gridAngle >= 1 && raw.gridAngle <= 89) out.gridAngle = raw.gridAngle;
   if (Object.hasOwn(MOD_LABEL, raw.interactModifier)) out.interactModifier = raw.interactModifier;

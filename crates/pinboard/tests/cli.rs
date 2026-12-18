@@ -487,7 +487,7 @@ fn a_first_start_writes_the_config_file_with_the_defaults() {
     // Then the file is on disk, with every key at its default.
     let written = std::fs::read_to_string(&file).expect("the file was written");
     for line in [
-        "zoomStep = 1.161834242728283",
+        "zoomStep = 16.1834242728283",
         "zoomDuration = 150",
         "gridAngle = 35",
         "interactModifier = \"alt\"",
@@ -510,7 +510,7 @@ fn a_second_start_reads_the_file_the_first_one_wrote() {
     // And the user then edited one key in it.
     let file = config.join("pinboard").join("pinboard.toml");
     let written = std::fs::read_to_string(&file).expect("the file was written");
-    let edited = written.replace("zoomStep = 1.161834242728283", "zoomStep = 2.5");
+    let edited = written.replace("zoomStep = 16.1834242728283", "zoomStep = 50");
     std::fs::write(&file, &edited).expect("edit");
 
     // When the binary starts again over the same project.
@@ -521,7 +521,7 @@ fn a_second_start_reads_the_file_the_first_one_wrote() {
         .expect("GET /")
         .text()
         .expect("the page");
-    assert_eq!(config_json(&page)["zoomStep"], 2.5);
+    assert_eq!(config_json(&page)["zoomStep"], 1.5);
     assert_eq!(
         std::fs::read_to_string(&file).expect("read"),
         edited,
@@ -538,7 +538,7 @@ fn a_config_file_reaches_the_document() {
     std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
     std::fs::write(
         &file,
-        "zoomStep = 2.0\nzoomDuration = 400\ngridAngle = 55\ninteractModifier = \"ctrl\"\n",
+        "zoomStep = 100\nzoomDuration = 400\ngridAngle = 55\ninteractModifier = \"ctrl\"\n",
     )
     .expect("write config");
     let proj = empty_project(&tmp);
@@ -566,7 +566,7 @@ fn a_bad_config_key_is_warned_once_and_serves_its_default() {
     let config = tmp.path().join("config");
     let file = config.join("pinboard").join("pinboard.toml");
     std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
-    std::fs::write(&file, "zoomStep = 3.0\nzoomDuration = \"x\"\n").expect("write config");
+    std::fs::write(&file, "zoomStep = 50\nzoomDuration = \"x\"\n").expect("write config");
     let proj = empty_project(&tmp);
     let port = free_port();
 
@@ -575,7 +575,7 @@ fn a_bad_config_key_is_warned_once_and_serves_its_default() {
 
     // Then the good key applies, the bad one is its default, and one warning names the
     // file and the key.
-    assert_eq!(json["zoomStep"], 3.0);
+    assert_eq!(json["zoomStep"], 1.5);
     assert_eq!(json["zoomDuration"], 150);
     let warnings = running.lines_containing("WARN");
     let warnings: Vec<&String> = warnings

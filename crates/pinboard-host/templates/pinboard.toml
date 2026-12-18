@@ -3,9 +3,9 @@
 # remove or leave out runs on its default, and a value that is the wrong type or out of
 # range runs on its default with one warning naming the key.
 
-# How far one wheel notch zooms: the scale is multiplied by this per notch (and divided by
-# it when zooming out), around the cursor. Above 1 and at most 32.
-zoomStep = 1.161834242728283
+# How far one wheel notch zooms, as a percentage: 16.18 zooms in by 16% per notch, 5 is a
+# gentle notch, 100 doubles. Smaller zooms less. From 0.1 to 3100.
+zoomStep = 16.1834242728283
 
 # How long one notch's zoom takes to reach its result, in milliseconds. 0 lands it at once.
 # 0 to 5000.

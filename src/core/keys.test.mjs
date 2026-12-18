@@ -33,12 +33,12 @@ test('with no config element every configurable value is its default', () => {
 });
 
 test('a well-formed script yields each of its four values', () => {
-  // Given a script naming all four keys.
-  const text = JSON.stringify({ zoomStep: 2, zoomDuration: 400, gridAngle: 55, interactModifier: 'ctrl' });
+  // Given a script naming all four keys (zoomStep as the multiplier the server sends).
+  const text = JSON.stringify({ zoomStep: 1.05, zoomDuration: 400, gridAngle: 55, interactModifier: 'ctrl' });
 
   // When it is read.
   // Then each value comes through as the server validated it.
-  assert.deepEqual(readUserConfig(doc(text)), { zoomStep: 2, zoomDuration: 400, gridAngle: 55, interactModifier: 'ctrl' });
+  assert.deepEqual(readUserConfig(doc(text)), { zoomStep: 1.05, zoomDuration: 400, gridAngle: 55, interactModifier: 'ctrl' });
 });
 
 test('a script with some keys yields only those', () => {
@@ -72,6 +72,7 @@ test('a null script yields nothing', () => {
 for (const [text, why] of [
   ['{"zoomStep": 0.5}', 'below one, which would zoom the wrong way'],
   ['{"zoomStep": 1}', 'exactly one, which would do nothing'],
+  ['{"zoomStep": 1.00001}', 'under a tenth of a percent, which the file does not accept'],
   ['{"zoomStep": 32.5}', 'above the camera ceiling'],
   ['{"zoomStep": "2"}', 'a string'],
   ['{"zoomStep": null}', 'null'],

@@ -77,8 +77,9 @@ editing it.
 | Windows | `%APPDATA%\pinboard\pinboard.toml` |
 
 ```toml
-# How far one wheel notch zooms: the scale is multiplied by this per notch.
-zoomStep = 1.5
+# How far one wheel notch zooms, as a percentage: 16.18 is the default, 5 is a gentle
+# notch, 100 doubles. Smaller zooms less.
+zoomStep = 16.18
 
 # How long one notch's zoom takes to reach its result, in ms. 0 lands it at once.
 zoomDuration = 150
@@ -92,7 +93,7 @@ interactModifier = "alt"
 
 | Key | Default | Accepts |
 | --- | --- | --- |
-| `zoomStep` | `1.1618…` (one notch zooms by about 16%) | a number above 1 and at most 32 |
+| `zoomStep` | `16.18` (one notch zooms by about 16%) | a percentage from 0.1 to 3100 |
 | `zoomDuration` | `150` | a whole number from 0 to 5000 |
 | `gridAngle` | `35` | a number from 1 to 89 |
 | `interactModifier` | `"alt"` | `"alt"`, `"ctrl"`, `"shift"` or `"meta"` |
