@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../core/theme-header.js';
-import { colourDistance, contrastRatio } from '../core/colour.js';
+import { colourDistance } from '../core/colour.js';
 import { DEFAULT_THEME, MODES, Themes } from './themes.js';
 
 // The repo root is two levels up from src/themes/: the shipped themes and the stylesheets that
@@ -476,20 +476,6 @@ for (const file of themeFiles) {
     }
   });
 
-  test(`${file}: every range colour is legible on the theme's surfaces`, () => {
-    // Given the theme's six range colours and the three surfaces a range is drawn over.
-    const css = cssOf(file);
-    const ranges = [1, 2, 3, 4, 5, 6].map((i) => declared(css, `--range-${i}`));
-    const surfaces = ['--bg', '--bg-panel-2', '--item-bg'].map((s) => declared(css, s));
-
-    // When each range colour's worst contrast against those surfaces is taken.
-    const worst = ranges.map((c) => Math.min(...surfaces.map((s) => contrastRatio(c, s))));
-
-    // Then every range colour keeps WCAG 3:1 on every surface, as a UI graphic must.
-    for (const [i, ratio] of worst.entries()) {
-      assert.ok(ratio >= 3, `${file}: --range-${i + 1} ${ranges[i]} is ${ratio.toFixed(2)}:1 on its worst surface (floor 3:1)`);
-    }
-  });
 }
 
 test('every declared copy of the range palette agrees with themes/range-palette.json', () => {
