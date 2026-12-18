@@ -172,16 +172,23 @@
 .item-video-range.open::before { background: transparent; }
 /* The playhead: a full-height accent line, so it reads across the whole band. */
 .item-video-thumb { left: var(--p, 0%); top: 0; height: 100%; transform: none; width: 4px; margin-left: -2px; background: var(--accent); }
-/* The two grips: the range's own colour, SOLID — a stem down the band and a cap (a wider
-   rounded flag) at the band's top, where nothing else is drawn. A 2px line under an arrow
-   cursor read as decoration and nobody found it; a grip must look grabbable at a glance,
-   so it takes the resize cursor and brightens under the pointer. The hit box is the full
-   band height and 12px wide (the cap is 10px), so it is easy to land on; the stem stops
-   short of the band's bottom so the length label in the lower half stays clear.
-   pointer-events is set explicitly because the block is none. */
+/* The two grips: the range's own colour, SOLID — a cap (a wider rounded flag) at the band's
+   top and a stem below it. A 2px line under an arrow cursor read as decoration and nobody
+   found it; a grip must look grabbable at a glance, so it takes the resize cursor and
+   brightens under the pointer. The hit box is the full band height and 12px wide (the cap is
+   10px), so it is easy to land on; the stem stops short of the band's bottom so the length
+   label in the lower half stays clear.
+   Each grip is a child of the RANGES CONTAINER (track-sized), positioned by --rs/--re the
+   view writes on it — a percentage of the TRACK. It must never live inside the range block:
+   a percentage left resolves against the containing block, and the block is only as wide as
+   the range, which put every grip at rs% of the range instead of the track.
+   pointer-events is set explicitly because the container is none. */
 .item-video-handle-start, .item-video-handle-end {
   position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px; padding: 0; border: 0;
   background: transparent; cursor: ew-resize; pointer-events: auto; touch-action: none;
+  /* Above every stripe, which are siblings: a later range's tint must not paint over an
+     earlier range's grip where the two overlap. */
+  z-index: 1;
 }
 .item-video-handle-start::before, .item-video-handle-end::before {
   content: ''; position: absolute; left: 1px; top: 2px; height: 14px; width: 10px;

@@ -682,6 +682,12 @@ export function mount(item, ctx = {}) {
     item.ranges.forEach((r, i) => {
       const start = d ? Math.min(r.start, d) : r.start;
       const end = r.end == null ? null : (d ? Math.min(r.end, d) : r.end);
+      // Each range is a stripe (the block) and up to two grips. The grips are positioned by a
+      // PERCENTAGE of the track, so they are children of the track-sized container, never of
+      // the block: a percentage left resolves against the containing block, and the block is
+      // only as wide as the range — a grip inside it landed at rs% OF THE RANGE, not of the
+      // track, which put every mark in the wrong place and made a drag snap the mark to the
+      // pointer from far away. The range's colour rides each node as --range.
       const block = document.createElement('div');
       block.className = 'item-video-range' + (end == null ? ' open' : '');
       block.dataset.index = String(i);
@@ -692,10 +698,17 @@ export function mount(item, ctx = {}) {
       label.className = 'item-video-range-len';
       label.textContent = end != null ? fmt(Math.max(0, end - start)) : '';
       block.appendChild(label);
-      dragHandle(handle('start'), 'start', i).forEach((h) => block.appendChild(h));
-      const endHandles = end != null ? dragHandle(handle('end'), 'end', i) : [];
-      endHandles.forEach((h) => block.appendChild(h));
       rangesEl.appendChild(block);
+      const position = (h, which) => {
+        h.dataset.index = String(i);
+        h.style.setProperty('--range', `var(--range-${(i % 6) + 1})`);
+        h.style.setProperty('--rs', d ? pct(start / d) : '0%');
+        h.style.setProperty('--re', d ? pct((end ?? d) / d) : '0%');
+        return h;
+      };
+      dragHandle(position(handle('start'), 'start'), 'start', i, block).forEach((h) => rangesEl.appendChild(h));
+      const endHandles = end != null ? dragHandle(position(handle('end'), 'end'), 'end', i, block) : [];
+      endHandles.forEach((h) => rangesEl.appendChild(h));
       fitLabel(block, label);
     });
   }
@@ -837,24 +850,30 @@ export function mount(item, ctx = {}) {
   // per pixel. The start handle cannot pass the end (or the file's end when the range is
   // open); the end handle cannot pass the start. `i` is the range's index — the one fact the
   // release needs to write the right range.
-  function dragHandle(handle, which, i) {
+  function dragHandle(handle, which, i, block) {
     // A press on a button would take focus off the item wrapper, and the wrapper is what the
     // board's key path listens on: keep focus where it is.
     handle.addEventListener('mousedown', (e) => e.preventDefault());
     handle.addEventListener('pointerdown', (e) => {
       if (!interact) return;
       e.stopPropagation();
-      const block = handle.parentElement;
       const label = block.querySelector('.item-video-range-len');
       handle.setPointerCapture(e.pointerId);
       const limit = duration();
       const r = item.ranges[i];
       const other = which === 'start' ? (r.end ?? limit) : r.start;
       const clamp = (t) => (which === 'start' ? Math.min(t, other) : Math.max(t, other));
-      // The block's variable and the label follow the pointer; the model is not touched.
+      // The grip keeps the press's offset from its mark: the mark follows the POINTER'S
+      // travel, not the pointer's absolute position, so grabbing a 12px grip off-centre
+      // never jumps the mark on the first move.
+      const grabOffset = e.clientX - handle.getBoundingClientRect().x - handle.offsetWidth / 2;
+      // The block's variable, the grip's own, and the label follow the pointer; the model is
+      // not touched.
       const preview = (t) => {
         const f = Math.max(0, Math.min(clamp(t), limit));
         block.style.setProperty(which === 'start' ? '--rs' : '--re', pct(f / limit));
+        handle.style.setProperty('--rs', block.style.getPropertyValue('--rs'));
+        handle.style.setProperty('--re', block.style.getPropertyValue('--re'));
         const rs = which === 'start' ? f : r.start;
         const re = which === 'end' ? f : (r.end ?? limit);
         label.textContent = fmt(Math.max(0, re - rs));
@@ -863,7 +882,7 @@ export function mount(item, ctx = {}) {
       };
       // The last x the pointer was at, so release commits there and not where the press began.
       let x = e.clientX;
-      const at = () => clamp(fractionOf(x) * limit);
+      const at = () => clamp(fractionOf(x - grabOffset) * limit);
       preview(at());
       const move = (ev) => { x = ev.clientX; preview(at()); };
       const up = () => {

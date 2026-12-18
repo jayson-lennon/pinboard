@@ -757,7 +757,7 @@ test('a range grip is a solid block in the range\'s colour under the resize curs
     const root = getComputedStyle(document.documentElement);
     return {
       cursor: cs.cursor, capBg: cap.backgroundColor, capW: parseFloat(cap.width), capH: parseFloat(cap.height),
-      range: getComputedStyle(h.parentElement).getPropertyValue('--range').trim().toLowerCase(),
+      range: cs.getPropertyValue('--range').trim().toLowerCase(),
       palette: [1, 2, 3, 4, 5, 6].map((i) => root.getPropertyValue(`--range-${i}`).trim().toLowerCase()),
     };
   });
@@ -1115,7 +1115,7 @@ test('each range is one block on the strip, coloured in turn from the theme pale
   await dropInteractedWithThree(page, pinboard);
   // When the blocks' colours are read off the screen
   await expect(page.locator('.item-video-range')).toHaveCount(3);
-  const painted = await page.evaluate(() => [...document.querySelectorAll('.item-video-range')].map((el) => getComputedStyle(el.querySelector('.item-video-handle-start'), '::before').backgroundColor));
+  const painted = await page.evaluate(() => [...document.querySelectorAll('.item-video-handle-start')].map((el) => getComputedStyle(el, '::before').backgroundColor));
   const want = await page.evaluate(() => [1, 2, 3].map((i) => getComputedStyle(document.documentElement).getPropertyValue(`--range-${i}`).trim()));
   // Then the three handles are the theme's first three range colours, in order, and all distinct
   const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`; };
@@ -1131,10 +1131,48 @@ test('the seventh range takes the first colour again', async ({ page, pinboard }
   }, id);
   await expect(page.locator('.item-video-range')).toHaveCount(7);
   // When the first and seventh handles' colours are read
-  const painted = await page.evaluate(() => [...document.querySelectorAll('.item-video-range')].map((el) => getComputedStyle(el.querySelector('.item-video-handle-start'), '::before').backgroundColor));
+  const painted = await page.evaluate(() => [...document.querySelectorAll('.item-video-handle-start')].map((el) => getComputedStyle(el, '::before').backgroundColor));
   // Then they are the same colour — the palette rotates by index mod 6
   expect(painted[6]).toBe(painted[0]);
   expect(painted[5]).not.toBe(painted[0]);
+});
+
+test('every grip sits exactly on its mark, as a percentage of the TRACK', async ({ page, pinboard }) => {
+  // Given three ranges 1..1.5, 3..3.5 and 5..5.5 on a six-second file
+  await dropInteractedWithThree(page, pinboard);
+  // When each grip's centre is read beside the x its mark should be at
+  const g = await page.evaluate(() => {
+    const t = document.querySelector('.item-video-track').getBoundingClientRect();
+    const cx = (el) => { const b = el.getBoundingClientRect(); return b.x + b.width / 2; };
+    const pairs = [];
+    for (const h of document.querySelectorAll('.item-video-handle-start, .item-video-handle-end')) {
+      const which = h.classList.contains('item-video-handle-start') ? 'start' : 'end';
+      const sec = [1, 3, 5][Number(h.dataset.index)] + (which === 'end' ? 0.5 : 0);
+      pairs.push({ label: `range ${h.dataset.index} ${which}`, grip: cx(h), mark: t.x + t.width * (sec / 6) });
+    }
+    return pairs;
+  });
+  // Then every grip is within a pixel of its mark — a grip positioned by a percentage of its
+  // own range block sat at so-many-percent OF THE RANGE, far from the mark it named
+  for (const p of g) expect(Math.abs(p.grip - p.mark), p.label).toBeLessThan(1);
+});
+
+test('grabbing a grip off-centre and moving it drags the mark by the pointer\'s travel', async ({ page, pinboard }) => {
+  // Given three ranges, and the pointer pressing the first range's end grip 4px right of its centre
+  await dropInteractedWithThree(page, pinboard);
+  const b = await strip(page).boundingBox();
+  const h = await page.locator('.item-video-handle-end[data-index="0"]').boundingBox();
+  const y = h.y + h.height / 2;
+  await page.mouse.move(h.x + h.width / 2 + 4, y);
+  await page.mouse.down();
+  // When the pointer moves 20px right — a fifth of a second on a 640px strip, well short of the next range
+  await page.mouse.move(h.x + h.width / 2 + 4 + 20, y, { steps: 3 });
+  await page.mouse.up();
+  // Then the end mark moved by the pointer's travel (20px in seconds) and no more: had the mark
+  // snapped to the pointer's absolute position it would have jumped by the press's offset too
+  const travel = 20 / b.width * 6;
+  const end = (await model(page)).ranges[0].end;
+  expect(end).toBeCloseTo(1.5 + travel, 1);
 });
 
 test('dragging the SECOND range\'s end handle moves that range only', async ({ page, pinboard }) => {
@@ -1142,7 +1180,7 @@ test('dragging the SECOND range\'s end handle moves that range only', async ({ p
   await dropInteractedWithThree(page, pinboard);
   // When the second range's end handle is dragged right, to about 4 seconds
   const b = await strip(page).boundingBox();
-  const h = await page.locator('.item-video-range[data-index="1"] .item-video-handle-end').boundingBox();
+  const h = await page.locator('.item-video-handle-end[data-index="1"]').boundingBox();
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width * (4 / 6), b.y + b.height / 2, { steps: 8 });
