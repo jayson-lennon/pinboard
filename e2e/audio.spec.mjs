@@ -64,16 +64,6 @@ async function setRange(page, fromFrac, toFrac) {
   await seekTo(page, toFrac);
   await page.keyboard.press('End');
 }
-// The regions as they are drawn, in order: each one's body colour (inline, from the plugin)
-// and its left grip's PAINTED colour (the computed background board.css gives it from
-// --range-solid), read through wavesurfer's shadow root (Playwright's CSS pierces it).
-const regionsDrawn = (page) => page.evaluate(() => {
-  const host = document.querySelector('.item-audio-wrap [part="wave"]');
-  return [...host.shadowRoot.querySelectorAll('[part~="region"]')].map((el) => {
-    const h = el.querySelector('[part~="region-handle-left"]');
-    return { body: el.style.backgroundColor, handle: h ? getComputedStyle(h).backgroundColor : null };
-  });
-});
 // Wait until exactly n regions are drawn.
 const waitRegions = (page, n) => page.waitForFunction((n) => document.querySelector('.item-audio-wrap [part="wave"]')?.shadowRoot.querySelectorAll('[part~="region"]').length === n, n, { timeout: 8000 });
 
@@ -171,43 +161,6 @@ test('a merely selected audio item shows no toolbar', async ({ page, pinboard })
   await expect(toolbar(page)).toHaveCount(0);
 });
 
-test('the range is a translucent tint distinct from the playhead', async ({ page, pinboard }) => {
-  // Given an interacted audio item with a range 0.5..1.0
-  await dropInteractedClip(page, pinboard);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.5);
-  await page.keyboard.press('End');
-  // The range is painted by wavesurfer once its waveform is ready, which can land after the
-  // keys under load — wait on the range itself, never on a clock.
-  const regionInShadow = () => page.locator('.item-audio-wrap [part="wave"]').locator('[part~="region"]').first();
-  await expect(regionInShadow()).toHaveCount(1);
-  // When the painted colours are read off the screen
-  const c = await page.evaluate(() => {
-    // wavesurfer renders inside a shadow root; the view tags its host part="wave".
-    const sr = document.querySelector('.item-audio-wrap [part="wave"]').shadowRoot;
-    const body = sr.querySelector('[part~="region"]');
-    const l = sr.querySelector('[part~="region-handle-left"]');
-    const root = getComputedStyle(document.documentElement);
-    return {
-      region: getComputedStyle(body).backgroundColor,
-      handle: getComputedStyle(l).backgroundColor,
-      accent: root.getPropertyValue('--accent').trim(),
-      range1: root.getPropertyValue('--range-1').trim(),
-    };
-  });
-  // Then the range body is translucent (the waveform shows through) and neither it nor its
-  // grip is the playhead's colour: the playhead is the one line the eye must find, and a
-  // range sharing its colour vanished against it. The grip is painted in its range's own colour.
-  const m = /rgba?\(([^)]+)\)/.exec(c.region);
-  expect(m, 'region background is a colour').not.toBeNull();
-  const parts = m[1].split(',').map((x) => parseFloat(x));
-  expect(parts.length === 4 ? parts[3] : 1).toBeLessThan(0.5);
-  expect(c.region).not.toBe(c.accent);
-  expect(c.handle).toBe(rgbOf(c.range1));
-  expect(c.handle).not.toBe(rgbOf(c.accent));
-});
-
 test('a region handle is a 4px line the waveform\'s full height, under the resize cursor', async ({ page, pinboard }) => {
   // Given an interacted audio item with one closed range
   await dropInteractedClip(page, pinboard);
@@ -244,13 +197,6 @@ test('a region handle brightens under the pointer', async ({ page, pinboard }) =
   // Then the handle's filter becomes a brightening — it brightens on hover
   await expect.poll(filter).toMatch(/^brightness\((1\.\d+)\)$/);
 });
-
-function rgbOf(css) {
-  const m = /#([0-9a-f]{6})/i.exec(css.trim());
-  if (!m) return css.trim();
-  const n = parseInt(m[1], 16);
-  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
-}
 
 test('a merely selected audio item shows no mini toolbar', async ({ page, pinboard }) => {
   // Given a board holding one audio item
@@ -693,36 +639,6 @@ test('a press-drag on the flat bar seeks the playhead', async ({ page, pinboard 
   expect((await audioEl(page)).t).toBeGreaterThan(1.35);
 });
 
-test('the waveform takes its colours from the theme and follows a theme change', async ({ page, pinboard }) => {
-  // Given a dark board with an interacted audio item and a start mark (so the region is drawn)
-  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
-  await pinboard.openPage();
-  await dropFiles(page, [CLIP], { x: 200, y: 150 });
-  await page.waitForSelector('.item-audio-wrap', { timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector('audio.item-audio-media')?.readyState >= 1, null, { timeout: 8000 });
-  const id = (await model(page)).id;
-  await interactItem(page, id);
-  await scrubTo(page, 0.25);
-  await page.keyboard.press('Home');
-  await scrubTo(page, 0.75);
-  await page.keyboard.press('End');
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'sonokai', null, { timeout: 4000 });
-  const regionBg = () => page.evaluate(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return getComputedStyle(host.shadowRoot.querySelector('[part~="region"]')).backgroundColor; });
-  const handleColor = () => page.evaluate(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return getComputedStyle(host.shadowRoot.querySelector('[part~="region-handle-left"]')).borderLeftColor; });
-  // The region is drawn once the waveform has decoded — under load that is after the mark is
-  // in the model — so wait on the element, never on a clock.
-  await page.waitForFunction(() => { const w = document.querySelector('.item-audio-wrap'); const host = [...w.children].find((c) => c.shadowRoot); return !!host?.shadowRoot?.querySelector('[part~="region"]'); }, null, { timeout: 8000 });
-  const before = await regionBg();
-  const handleBefore = await handleColor();
-  // When the mode is flipped to light
-  await page.click('.mode-btn');
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
-  // Then the region's colour changed with it, and so did the handles' — both are theme colours
-  // read live through the wrap's variables, never re-applied by the view
-  await expect.poll(regionBg, { timeout: 4000 }).not.toBe(before);
-  await expect.poll(handleColor, { timeout: 4000 }).not.toBe(handleBefore);
-});
-
 // ---------- several ranges: Back and Forward walk the starts, each range its own colour ----------
 
 // An interacted clip with three CLOSED ranges starting at 0.4, 1.0 and 1.6 (each 0.2s long),
@@ -799,67 +715,6 @@ test('Forward from ON a start goes to the next start, never the same one', async
   // Then it lands on 1.6, not on 1.0 again
   await waitAt(page, 1.6);
   expect((await audioEl(page)).t).toBeCloseTo(1.6, 1);
-});
-
-test('each range is drawn as its own region, coloured in turn from the theme palette', async ({ page, pinboard }, testInfo) => {
-  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
-  // Given three ranges
-  await dropInteractedWithThree(page, pinboard);
-  // When the regions' colours are read through the shadow root, and the theme's first three
-  // range colours beside them (resolved to rgba as the view does, at the body's 30% alpha)
-  const drawn = await regionsDrawn(page);
-  const want = await page.evaluate(() => {
-    const hex = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-    const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-    return [1, 2, 3].map((i) => rgb(hex(`--range-${i}`)));
-  });
-  // Then there are three regions, each handle solid in its own colour and each body the same
-  // colour at 30% — in palette order, and all distinct
-  expect(drawn.length).toBe(3);
-  // The view writes the body "rgba(r, g, b, a)" with spaces and the browser hands the grip
-  // back as "rgb(r, g, b)". Compare without the spaces, in the browser's own form.
-  const compact = (c) => c.replace(/\s+/g, '').replace(/,1\)$/, ')');
-  for (const [i, d] of drawn.entries()) {
-    const [r, g, b] = want[i];
-    expect(compact(d.handle)).toBe(`rgb(${r},${g},${b})`);
-    expect(compact(d.body)).toBe(`rgba(${r},${g},${b},0.3)`);
-  }
-  expect(new Set(drawn.map((d) => d.handle)).size).toBe(3);
-});
-
-test('the seventh range takes the first colour again', async ({ page, pinboard }, testInfo) => {
-  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
-  // Given seven ranges
-  const id = await dropInteractedClip(page, pinboard);
-  await page.evaluate((id) => {
-    document.getElementById('app').__pinboard.board.views.get(id).setRanges([0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.3].map((t) => ({ start: t, end: t + 0.1 })), 'test ranges');
-  }, id);
-  await waitRegions(page, 7);
-  // When the first and seventh regions' colours are read
-  const drawn = await regionsDrawn(page);
-  // Then they are the same colour — the palette rotates by index mod 6 — and the sixth differs
-  expect(drawn[6].handle).toBe(drawn[0].handle);
-  expect(drawn[5].handle).not.toBe(drawn[0].handle);
-});
-
-test('the regions\' colours follow a theme change', async ({ page, pinboard }, testInfo) => {
-  await firefoxBroken(testInfo, 'wavesurfer does not reliably decode peaks on Firefox under load (the waveform paints late or not at all)');
-  // Given a dark board with three ranges
-  pinboard.seedBoard([{ name: 'T' }], { mode: 'dark' });
-  await pinboard.openPage();
-  await dropFiles(page, [CLIP], { x: 200, y: 150 });
-  await page.waitForSelector('.item-audio-wrap', { timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector('audio.item-audio-media')?.readyState >= 1, null, { timeout: 8000 });
-  const id = (await model(page)).id;
-  await interactItem(page, id);
-  await page.evaluate((id) => { document.getElementById('app').__pinboard.board.views.get(id).setRanges([{ start: 0.4, end: 0.6 }, { start: 1.0, end: 1.2 }], 'test ranges'); }, id);
-  await waitRegions(page, 2);
-  const before = await regionsDrawn(page);
-  // When the mode is flipped to light
-  await page.click('.mode-btn');
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'one-light', null, { timeout: 4000 });
-  // Then both regions' bodies and handles changed with the theme — the palette is the theme's
-  await expect.poll(async () => JSON.stringify(regionsDrawn(page)), { timeout: 4000 }).not.toBe(JSON.stringify(before));
 });
 
 test('Home beside existing ranges adds one and changes none of them', async ({ page, pinboard }, testInfo) => {

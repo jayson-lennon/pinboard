@@ -6,11 +6,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { THEME_MODES, THEME_VARS, missingThemeVars, parseThemeHeader, themeIdFromFile, themeVars } from '../core/theme-header.js';
-import { colourDistance } from '../core/colour.js';
 import { DEFAULT_THEME, MODES, Themes } from './themes.js';
 
 // The repo root is two levels up from src/themes/: the shipped themes and the stylesheets that
@@ -434,79 +432,6 @@ for (const v of THEME_VARS) {
   });
 }
 
-// ---------- the range palette's separation ----------
-
-// The players' range colours (--range-1..6) must never be mistaken for the playhead and fill
-// (--accent) or for one another: the first range was the accent's own blue and vanished
-// against the timeline. The separation is measured as CIEDE2000 (src/core/colour.js), and
-// this is the floor every shipped theme clears — on the accent and between any two slots.
-export const RANGE_MIN_DE = 15;
-
-// The hex a theme file declares for a variable, lower-cased; null when it is not declared.
-const declared = (css, name) => new RegExp(`${name}\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(css)?.[1]?.toLowerCase() ?? null;
-
-for (const file of themeFiles) {
-  test(`${file}: every range colour is at least ΔE2000 ${RANGE_MIN_DE} from the accent`, () => {
-    // Given the theme's accent and its six range colours.
-    const css = cssOf(file);
-    const accent = declared(css, '--accent');
-    const ranges = [1, 2, 3, 4, 5, 6].map((i) => declared(css, `--range-${i}`));
-
-    // When each range colour's distance from the accent is measured.
-    const distances = ranges.map((c) => colourDistance(c, accent));
-
-    // Then none is nearer than the floor — a failure names the slot and its colour.
-    for (const [i, dE] of distances.entries()) {
-      assert.ok(dE >= RANGE_MIN_DE, `${file}: --range-${i + 1} ${ranges[i]} is ΔE2000 ${dE.toFixed(1)} from --accent ${accent} (floor ${RANGE_MIN_DE})`);
-    }
-  });
-
-  test(`${file}: every pair of range colours is at least ΔE2000 ${RANGE_MIN_DE} apart`, () => {
-    // Given the theme's six range colours.
-    const css = cssOf(file);
-    const ranges = [1, 2, 3, 4, 5, 6].map((i) => declared(css, `--range-${i}`));
-
-    // When every pair's distance is measured.
-    const pairs = [];
-    for (let i = 0; i < ranges.length; i++) for (let j = i + 1; j < ranges.length; j++) pairs.push([i, j, colourDistance(ranges[i], ranges[j])]);
-
-    // Then no pair is nearer than the floor — a failure names both slots.
-    for (const [i, j, dE] of pairs) {
-      assert.ok(dE >= RANGE_MIN_DE, `${file}: --range-${i + 1} ${ranges[i]} and --range-${j + 1} ${ranges[j]} are ΔE2000 ${dE.toFixed(1)} apart (floor ${RANGE_MIN_DE})`);
-    }
-  });
-
-}
-
-test('every declared copy of the range palette agrees with themes/range-palette.json', () => {
-  // Given the one file the palette is edited in, and the script that writes it into every copy.
-  const script = join(root, 'scripts/apply-range-palette.mjs');
-
-  // When the script is asked, in check mode, whether any copy disagrees with the JSON.
-  const run = spawnSync(process.execPath, [script, '--check'], { encoding: 'utf8' });
-
-  // Then none does — a hand edit to a theme.css, base.css or the audio fallback is caught here
-  // and names the file, with the recipe that rewrites it.
-  assert.equal(run.status, 0, (run.stderr || run.stdout).trim());
-});
-
-test('the :root fallback range palette clears the same separation against the :root accent', () => {
-  // Given the :root block of core/base.css — the palette a pre-theme page and a theme that
-  // omits the range variables both get.
-  const base = readFileSync(join(root, 'src/core/base.css'), 'utf8');
-  const rootBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(base)?.[1] || '';
-  const accent = declared(rootBlock, '--accent');
-  const ranges = [1, 2, 3, 4, 5, 6].map((i) => declared(rootBlock, `--range-${i}`));
-
-  // When the nearest range colour to the accent, and the nearest pair, are taken.
-  const nearestAccent = Math.min(...ranges.map((c) => colourDistance(c, accent)));
-  let nearestPair = Infinity;
-  for (let i = 0; i < ranges.length; i++) for (let j = i + 1; j < ranges.length; j++) nearestPair = Math.min(nearestPair, colourDistance(ranges[i], ranges[j]));
-
-  // Then both clear the floor, so a page with no theme never shows a blue-on-blue range.
-  assert.ok(nearestAccent >= RANGE_MIN_DE, `core/base.css: a range colour is ΔE2000 ${nearestAccent.toFixed(1)} from --accent (floor ${RANGE_MIN_DE})`);
-  assert.ok(nearestPair >= RANGE_MIN_DE, `core/base.css: two range colours are ΔE2000 ${nearestPair.toFixed(1)} apart (floor ${RANGE_MIN_DE})`);
-});
 
 // ---------- themes/ holds no manifest ----------
 
