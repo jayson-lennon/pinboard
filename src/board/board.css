@@ -134,12 +134,13 @@
    index). Live only while the item is interacted: hidden until the view adds .live, and the
    shield covers a non-interacted item like every other. */
 /* z-index 4: above .item-handles (z 3), whose 32px corner grips sit exactly where the start
-   and end handles are at 0% and 100% — under the grips, a mark at the file's start could
+   and end grips are at 0% and 100% — under the grips, a mark at the file's start could
    never be grabbed. The strip is shown only while interacted, and a grip's painted circle
    is 16px inside a 32px hit area, so each corner grip keeps its upper half reachable.
    The strip is a tall band over the frame's bottom edge (it overlays the picture only while
-   interacted), with the plain pointer cursor everywhere on it: it is a surface to press and
-   drag, not an edge to resize. */
+   interacted), with the plain pointer cursor on its track — a surface to press and drag —
+   and the resize cursor on its range grips alone, which are the one thing on it that
+   resizes. */
 .item-video-strip { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: 4; cursor: default; }
 .item-video-wrap.live .item-video-strip { display: block; }
 .item-video-track { position: absolute; inset: 0; cursor: default; }
@@ -149,39 +150,59 @@
 .item-video-buffer { left: 0; width: var(--b, 0%); background: var(--fg-dim); opacity: 0.45; }
 .item-video-fill { left: 0; width: var(--p, 0%); background: var(--accent); }
 /* The ranges: a full-size container between the fill and the playhead, holding one block per
-   range. The container takes no pointer; each block is a bar positioned by its own --rs/--re
-   and tinted with its own --range at a fifth opacity — the range's colour, read through the
-   picture — while its handles take the colour solid. A later block paints over an earlier one
-   where they overlap, which is how two overlapping ranges read as two. */
+   range. The container takes no pointer; each block spans the band and is positioned by its
+   own --rs/--re, carrying a centred stripe tinted with its own --range at 30% — the range's
+   colour, read through the picture — while its grips take the colour solid. A later block
+   paints over an earlier one where they overlap, which is how two overlapping ranges read
+   as two. */
 .item-video-ranges { position: absolute; inset: 0; pointer-events: none; }
+/* The block spans the WHOLE band, and its tinted stripe is a child pseudo-element centred
+   on the band: the grips are positioned against the block, so it must be as tall as they
+   are — a block the height of the 8px stripe gave every grip an 8px hit box. */
 .item-video-range {
-  position: absolute; top: 50%; height: 8px; transform: translateY(-50%); pointer-events: none;
+  position: absolute; top: 0; bottom: 0; pointer-events: none;
   left: var(--rs, 0%); width: calc(var(--re, 0%) - var(--rs, 0%));
+}
+.item-video-range::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 8px; transform: translateY(-50%);
   background: color-mix(in srgb, var(--range, var(--accent)) 30%, transparent);
 }
 /* An open range (no end) has no tinted span: its bar runs to the file's end and would read as
-   a closed one, so only its start handle is shown. */
-.item-video-range.open { background: transparent; }
+   a closed one, so only its start grip is shown. */
+.item-video-range.open::before { background: transparent; }
 /* The playhead: a full-height accent line, so it reads across the whole band. */
 .item-video-thumb { left: var(--p, 0%); top: 0; height: 100%; transform: none; width: 4px; margin-left: -2px; background: var(--accent); }
-/* The two handles: the range's own colour — the full band's height with a painted line inset
-   from the ends. pointer-events is set explicitly because the block is none. */
+/* The two grips: plain LINES in the range's own colour, the full height of the band. A 2px
+   line under an arrow cursor read as decoration and nobody found it, so the line is 4px,
+   takes the resize cursor and brightens under the pointer — but it is a line and nothing
+   more: no cap, no flag. The hit box is the full band height and 12px wide, so it is easy to
+   land on.
+   Each grip is a child of the RANGES CONTAINER (track-sized), positioned by --rs/--re the
+   view writes on it — a percentage of the TRACK. It must never live inside the range block:
+   a percentage left resolves against the containing block, and the block is only as wide as
+   the range, which put every grip at rs% of the range instead of the track.
+   pointer-events is set explicitly because the container is none. */
 .item-video-handle-start, .item-video-handle-end {
-  position: absolute; top: 0; bottom: 0; width: 10px; margin-left: -5px; padding: 0; border: 0;
-  background: transparent; cursor: default; pointer-events: auto; touch-action: none;
+  position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px; padding: 0; border: 0;
+  background: transparent; cursor: ew-resize; pointer-events: auto; touch-action: none;
+  /* Above every stripe, which are siblings: a later range's tint must not paint over an
+     earlier range's grip where the two overlap. */
+  z-index: 1;
 }
 .item-video-handle-start::before, .item-video-handle-end::before {
-  content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px;
-  background: var(--range, #8ab4f8); border-radius: 1px;
+  content: ''; position: absolute; left: 4px; top: 0; bottom: 0; width: 4px;
+  background: var(--range, #00bab4);
 }
+.item-video-handle-start:hover, .item-video-handle-end:hover { filter: brightness(1.25); }
 .item-video-handle-start { left: var(--rs, 0%); }
 .item-video-handle-end { left: var(--re, 0%); }
-/* The range's length: a small dark translucent pill in the band's lower half, under the bar,
-   as on audio. It is positioned from the range (the bar) downward, so it stays inside the
-   band. The view hides it when the range is too narrow. pointer-events:none so a press is a
+/* The range's length: a small dark translucent pill in the band's lower half, under the
+   stripe, as on audio. The block is the whole band, so the stripe's lower edge is at 50%+4px;
+   the pill sits just below it and its right edge is kept clear of the end grip's 12px box.
+   The view hides it when the range is too narrow. pointer-events:none so a press is a
    scrub. */
 .item-video-range-len {
-  position: absolute; right: 4px; top: calc(50% + 8px); padding: 1px 5px;
+  position: absolute; right: 12px; top: calc(50% + 6px); padding: 1px 5px;
   font: 600 10px/14px var(--font); color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: 3px;
   pointer-events: none; white-space: nowrap;
 }
@@ -271,13 +292,14 @@
 }
 /* The region and its two handles are wavesurfer's own elements inside the wrapper (parts
    "region", "region-handle-left"/"-right"). Their colour comes from the theme through the view
-   (the region's `color` option); the handles are tinted here so they read as the marks. The
-   item's shield still covers everything while it is not interacted. */
+   (the region's `color` option, and --range-solid on each handle); the handles are painted
+   here as solid grips so they read as the marks. The item's shield still covers everything
+   while it is not interacted. */
 /* wavesurfer renders inside an open shadow root and paints each range's fill INLINE from
    the `color` the view passes at region init — the range's own colour from the theme's
    --range-1..6 palette at 30%, so overlapping ranges read as two colours where they cross —
-   and the view paints each region's two handles with the same colour solid (the plugin gives
-   them a fixed grey inline and never re-paints them). The host is wavesurfer's own container
+   and the view hands each region's two handles the same colour solid, as --range-solid (the
+   plugin gives them a fixed grey inline and never re-paints them). The host is wavesurfer's own container
    div, which the view tags part="wave" on ready: ::part must name the shadow host. */
 /* Every range's BODY is transparent to the pointer: a press or drag anywhere but on a handle
    must reach the waveform and scrub the playhead. The plugin paints the body
@@ -288,6 +310,21 @@
 .item-audio-wrap [part="wave"]::part(region) { pointer-events: none !important; }
 .item-audio-wrap [part="wave"]::part(region-handle-left),
 .item-audio-wrap [part="wave"]::part(region-handle-right) { pointer-events: all !important; }
+/* The grips: plain LINES in the range's colour (--range-solid, which the view writes on each
+   handle), 4px wide and the full height of the waveform, taking the resize cursor and
+   brightening under the pointer — the video strip's grip, on a waveform. !important because
+   the plugin paints each handle inline (a 2px grey border on a 6px box); the element itself
+   is never replaced, so the plugin's drag observer, bound to it, keeps working. */
+.item-audio-wrap [part="wave"]::part(region-handle-left),
+.item-audio-wrap [part="wave"]::part(region-handle-right) {
+  width: 4px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: var(--range-solid, #00bab4) !important;
+  cursor: ew-resize !important;
+}
+.item-audio-wrap [part="wave"]::part(region-handle-left):hover,
+.item-audio-wrap [part="wave"]::part(region-handle-right):hover { filter: brightness(1.25); }
 /* The range's length: a small dark translucent pill at the range's bottom-right. The view
    hides it when the range is too narrow to hold it. pointer-events:none so a press on the
    pill is a press on the body — a scrub. margin:0 overrides the plugin's overlap-avoidance

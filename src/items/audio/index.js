@@ -130,7 +130,7 @@ function tint(fg, alpha) {
 // (the plugin paints a region's body INLINE from its `color`, so a var() would never resolve
 // inside its shadow root), and a theme that omits one falls back to RANGE_FALLBACK. The
 // palette's order is the variables' order; a range's index picks its colour by modulo.
-export const RANGE_FALLBACK = ['#8ab4f8', '#f5a623', '#a9dc76', '#f49aa0', '#c39ac9', '#89ddff'];
+export const RANGE_FALLBACK = ['#00bab4', '#bab408', '#ba0ab7', '#12ba1d', '#ba1313', '#dddddd'];
 function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
@@ -366,15 +366,17 @@ export async function mount(item, ctx = {}) {
     }
   }
 
-  // Paint a region's two handles' borders with one colour, overriding the plugin's inline grey.
-  // The handles are the region element's first two children (part region-handle-left/right);
-  // queried by part so a plugin layout change fails loudly here rather than silently unstyling.
+  // Give a region's two handles their range's SOLID colour, as a custom property the
+  // stylesheet reads (board.css paints the grip from --range-solid through ::part). A custom
+  // property is the one thing that crosses the shadow boundary, and it keeps the paint in CSS,
+  // where the hover state lives too. The handles are queried by part so a plugin layout change
+  // fails loudly here rather than silently unstyling.
   function paintHandles(region, color) {
     const el = region.element;
     if (!el) return;
     for (const part of ['region-handle-left', 'region-handle-right']) {
       const h = el.querySelector(`[part~="${part}"]`);
-      if (h) h.style.borderLeftColor = h.style.borderRightColor = color;
+      if (h) h.style.setProperty('--range-solid', color);
     }
   }
 

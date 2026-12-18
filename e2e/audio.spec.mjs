@@ -64,14 +64,15 @@ async function setRange(page, fromFrac, toFrac) {
   await seekTo(page, toFrac);
   await page.keyboard.press('End');
 }
-// The regions as they are drawn, in order: each one's body colour and left-handle border
-// colour, read through wavesurfer's shadow root (Playwright's CSS pierces it).
+// The regions as they are drawn, in order: each one's body colour (inline, from the plugin)
+// and its left grip's PAINTED colour (the computed background board.css gives it from
+// --range-solid), read through wavesurfer's shadow root (Playwright's CSS pierces it).
 const regionsDrawn = (page) => page.evaluate(() => {
   const host = document.querySelector('.item-audio-wrap [part="wave"]');
-  return [...host.shadowRoot.querySelectorAll('[part~="region"]')].map((el) => ({
-    body: el.style.backgroundColor,
-    handle: el.querySelector('[part~="region-handle-left"]')?.style.borderLeftColor ?? null,
-  }));
+  return [...host.shadowRoot.querySelectorAll('[part~="region"]')].map((el) => {
+    const h = el.querySelector('[part~="region-handle-left"]');
+    return { body: el.style.backgroundColor, handle: h ? getComputedStyle(h).backgroundColor : null };
+  });
 });
 // Wait until exactly n regions are drawn.
 const waitRegions = (page, n) => page.waitForFunction((n) => document.querySelector('.item-audio-wrap [part="wave"]')?.shadowRoot.querySelectorAll('[part~="region"]').length === n, n, { timeout: 8000 });
@@ -190,21 +191,58 @@ test('the range is a translucent tint distinct from the playhead', async ({ page
     const root = getComputedStyle(document.documentElement);
     return {
       region: getComputedStyle(body).backgroundColor,
-      handle: getComputedStyle(l).borderLeftColor,
+      handle: getComputedStyle(l).backgroundColor,
       accent: root.getPropertyValue('--accent').trim(),
-      green: root.getPropertyValue('--timer-green').trim(),
+      range1: root.getPropertyValue('--range-1').trim(),
     };
   });
-  // Then the range body is translucent (the waveform shows through) and is not the playhead's
-  // colour — and the handles are the theme's status green, never the playhead's accent: the
-  // playhead is the one line the eye must find, and a handle sharing its colour hid it
+  // Then the range body is translucent (the waveform shows through) and neither it nor its
+  // grip is the playhead's colour: the playhead is the one line the eye must find, and a
+  // range sharing its colour vanished against it. The grip is painted in its range's own colour.
   const m = /rgba?\(([^)]+)\)/.exec(c.region);
   expect(m, 'region background is a colour').not.toBeNull();
   const parts = m[1].split(',').map((x) => parseFloat(x));
   expect(parts.length === 4 ? parts[3] : 1).toBeLessThan(0.5);
   expect(c.region).not.toBe(c.accent);
-  expect(c.handle).toBe(rgbOf(c.green));
+  expect(c.handle).toBe(rgbOf(c.range1));
   expect(c.handle).not.toBe(rgbOf(c.accent));
+});
+
+test('a region handle is a 4px line the waveform\'s full height, under the resize cursor', async ({ page, pinboard }) => {
+  // Given an interacted audio item with one closed range
+  await dropInteractedClip(page, pinboard);
+  await setRange(page, 0.25, 0.75);
+  await waitRegions(page, 1);
+  // When the left handle's painted style, its box and its cursor are read
+  const grip = await page.evaluate(() => {
+    const sr = document.querySelector('.item-audio-wrap [part="wave"]').shadowRoot;
+    const l = sr.querySelector('[part~="region-handle-left"]');
+    const cs = getComputedStyle(l);
+    const region = sr.querySelector('[part~="region"]').getBoundingClientRect();
+    const b = l.getBoundingClientRect();
+    return { bg: cs.backgroundColor, bw: cs.borderLeftWidth, cursor: cs.cursor, w: b.width, h: b.height, regionH: region.height };
+  });
+  // Then it is a 4px painted line (no border) the full height of its region, under the resize cursor
+  expect(grip.bg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(grip.bw).toBe('0px');
+  expect(grip.w).toBe(4);
+  expect(grip.h).toBe(grip.regionH);
+  expect(grip.cursor).toBe('ew-resize');
+});
+
+test('a region handle brightens under the pointer', async ({ page, pinboard }) => {
+  // Given an interacted audio item with one closed range, the pointer parked well away from it
+  await dropInteractedClip(page, pinboard);
+  await setRange(page, 0.25, 0.75);
+  await waitRegions(page, 1);
+  const filter = () => page.evaluate(() => getComputedStyle(document.querySelector('.item-audio-wrap [part="wave"]').shadowRoot.querySelector('[part~="region-handle-left"]')).filter);
+  await page.mouse.move(5, 5);
+  await expect.poll(filter).toBe('none');
+  // When the pointer is moved onto the left handle
+  const h = await page.locator('.item-audio-wrap [part~="region-handle-left"]').first().boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  // Then the handle's filter becomes a brightening — it brightens on hover
+  await expect.poll(filter).toMatch(/^brightness\((1\.\d+)\)$/);
 });
 
 function rgbOf(css) {
@@ -778,8 +816,8 @@ test('each range is drawn as its own region, coloured in turn from the theme pal
   // Then there are three regions, each handle solid in its own colour and each body the same
   // colour at 30% — in palette order, and all distinct
   expect(drawn.length).toBe(3);
-  // The view writes "rgba(r, g, b, a)" with spaces; the browser folds an alpha of 1 to
-  // "rgb(r, g, b)". Compare without the spaces, in the browser's own form.
+  // The view writes the body "rgba(r, g, b, a)" with spaces and the browser hands the grip
+  // back as "rgb(r, g, b)". Compare without the spaces, in the browser's own form.
   const compact = (c) => c.replace(/\s+/g, '').replace(/,1\)$/, ')');
   for (const [i, d] of drawn.entries()) {
     const [r, g, b] = want[i];

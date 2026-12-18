@@ -1,0 +1,19 @@
+{
+    "_": "The players' range colours — six slots per mode, by index (a seventh range wraps to the first). EDIT THE HEXES HERE, then run `just range-palette`: it writes the dark table into every dark theme.css, the light table into every light one, the dark table into core/base.css's :root fallback (which equals sonokai) and the audio view's fallback list. A unit test enforces two rules per theme and names the slot that breaks one: no colour within ΔE2000 15 of that theme's --accent or of another slot, and at least 3:1 contrast on every theme surface (so a light theme needs deeper colours than a dark one — that is why there are two tables). To override one colour for one theme only, edit that theme.css after running the recipe; the recipe rewrites the slot on its next run.",
+    "dark": [
+        "#00bab4",
+        "#bab408",
+        "#ba0ab7",
+        "#12ba1d",
+        "#ba1313",
+        "#dddddd"
+    ],
+    "light": [
+        "#00bab4",
+        "#bab408",
+        "#ba0ab7",
+        "#12ba1d",
+        "#ba1313",
+        "#dddddd"
+    ]
+}

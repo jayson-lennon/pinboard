@@ -25,13 +25,13 @@
   --timer-green: #1a56db;
   --timer-yellow: #7c6c00;
   --timer-red: #8f1c2a;
-  /* The players' range palette: a range's colour by its index, mod 6. Six hues far enough
-     apart that two overlapping ranges read as two colours where they cross, each deep enough
-     to see as a 2px handle on a light panel. Every shipped theme defines all six. */
-  --range-1: #1a56db;
-  --range-2: #b35900;
-  --range-3: #3b7a1f;
-  --range-4: #b3243c;
-  --range-5: #7a3e8f;
-  --range-6: #0c6e8a;
+  /* The players' range palette: a range's colour by its index, mod 6. WRITTEN by `just range-palette`
+     from themes/range-palette.json (this theme's mode picks the table) — edit it THERE, not
+     here; the unit test measures every colour against the accent and the others. */
+  --range-1: #00bab4;
+  --range-2: #bab408;
+  --range-3: #ba0ab7;
+  --range-4: #12ba1d;
+  --range-5: #ba1313;
+  --range-6: #dddddd;
 }
