@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-18 v0.12.0
+
 - Video player now works when trying to play clips beyond end markers.
 - Video and audio items support multiple ranges
   - Back and Forward buttons added to step between ranges.
