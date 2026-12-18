@@ -809,14 +809,16 @@ mod tests {
         let subs = Subs::default();
         subs.status(&project_at(dir.path()), "pins/clip.mp4", Some(&tool))
             .await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // The extraction is in flight once the fake has recorded its run — waited on, never
+        // a clock: under load a fixed sleep ended before the spawned job had even started,
+        // and the second ask below then found nothing in flight.
+        wait_for(|| runs(tool_dir.path(), "ffmpeg-ran") == 1).await;
 
         // When the same video is asked about again while the first is still running — a
         // second view over the same de-duplicated file.
         let again = subs
             .status(&project_at(dir.path()), "pins/clip.mp4", Some(&tool))
             .await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
 
         // Then the answer is running, and ffmpeg has run exactly once.
         assert_eq!(again, SubsStatus::Running);
@@ -881,7 +883,8 @@ mod tests {
         let subs = Subs::default();
         subs.status(&project_at(dir.path()), "pins/clip.mp4", Some(&tool))
             .await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // In flight: the fake has started and is now blocking on its `go` file.
+        wait_for(|| runs(tool_dir.path(), "ffmpeg-ran") == 1).await;
         let hand = b"the user's own captions";
         std::fs::write(dir.path().join("pins/clip.mp4.srt"), hand).expect("hand-written sidecar");
 

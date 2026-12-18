@@ -11,9 +11,10 @@ pub mod log;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use marked_path::MarkedPathAccess as _;
-use pinboard_host::Project;
+use pinboard_host::{Config, Project, config};
 
 /// The default port.
 pub use args::DEFAULT_PORT;
@@ -52,6 +53,14 @@ pub fn run(words: &[String]) -> ExitCode {
 
     init_logging(parsed.verbosity);
 
+    // The user's configuration, read once: the file is small and read before the runtime
+    // exists, exactly where `--dir` is checked above. Each warning names the file and the
+    // key it is about; the server starts on the default for that key either way.
+    let loaded = config::load_blocking(Config::file_path().as_deref());
+    for warning in &loaded.warnings {
+        tracing::warn!("{warning}");
+    }
+
     // Multi-threaded on purpose. Handlers do file work, and a single-threaded runtime would
     // park the one thread on a long read or hash — and with it the heartbeat's `/ping`,
     // which the browser reads as "server offline". With a worker per core, a handler that
@@ -67,7 +76,12 @@ pub fn run(words: &[String]) -> ExitCode {
         }
     };
     let address = SocketAddr::new(parsed.bind.ip(), parsed.port);
-    match runtime.block_on(serve(project, address, parsed.bind.url_host())) {
+    match runtime.block_on(serve(
+        project,
+        Arc::new(loaded.config),
+        address,
+        parsed.bind.url_host(),
+    )) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("pinboard: {message}");
@@ -101,7 +115,7 @@ fn open_project(dir: Option<&std::path::Path>) -> Result<Project, String> {
     Project::open(&root).map_err(|e| format!("{} is not a folder: {e}", root.display()))
 }
 
-/// Bind and serve until interrupted. Every bind failure names the address and port asked for,
+/// Serve the project under the user's configuration until interrupted. Every bind failure names the address and port asked for,
 /// in the user's words and not the kernel's: the address is the part of it the user chose, so
 /// it is the part the message has to show. A port already in use names the port and suggests
 /// the next one, so a user who reads it knows what to do.
@@ -109,8 +123,13 @@ fn open_project(dir: Option<&std::path::Path>) -> Result<Project, String> {
     clippy::print_stdout,
     reason = "the serving banner goes to stdout, and the CLI test reads it"
 )]
-async fn serve(project: Project, address: SocketAddr, url_host: String) -> Result<(), String> {
-    let router = compose::compose(project.clone());
+async fn serve(
+    project: Project,
+    config: Arc<Config>,
+    address: SocketAddr,
+    url_host: String,
+) -> Result<(), String> {
+    let router = compose::compose(project.clone(), config);
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .map_err(|e| match e.kind() {

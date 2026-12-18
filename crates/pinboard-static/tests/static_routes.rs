@@ -6,6 +6,10 @@
     reason = "arranging a test fixture is the test's own claim"
 )]
 #![allow(clippy::panic, reason = "a failed arrangement is a failed test")]
+#![allow(
+    clippy::indexing_slicing,
+    reason = "a test reads the JSON keys it arranged for by name and the one warning by position"
+)]
 
 use std::sync::Arc;
 
@@ -14,7 +18,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
-use pinboard_host::{Project, SliceHost};
+use pinboard_host::{Config, Modifier, Project, SliceHost};
 use tempfile::TempDir;
 
 /// The 16384 bytes served as `pins/clip.bin`: 0..=255, 64 times.
@@ -31,12 +35,17 @@ struct Serve {
 
 impl Serve {
     fn new() -> Self {
+        Self::with(Config::default())
+    }
+
+    /// The slice's router serving a project under `config`.
+    fn with(config: Config) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(dir.path().join("pins")).expect("mkdir pins");
         std::fs::write(dir.path().join("pins").join("clip.bin"), clip()).expect("write clip");
         let project = Arc::new(Project::open(dir.path()).expect("open"));
         let folder = project.folder_token().to_owned();
-        let mut host = SliceHost::new(Arc::clone(&project));
+        let mut host = SliceHost::with_config(Arc::clone(&project), Arc::new(config));
         pinboard_static::activate(&mut host);
         Self {
             dir,
@@ -129,6 +138,210 @@ async fn index_served_at_root() {
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&body).contains("pinboard"));
     assert!(header(&headers, "content-type").starts_with("text/html"));
+}
+
+/// The body of the configuration script element in `page`, or `None` when there is none.
+fn config_script(page: &str) -> Option<&str> {
+    let open = format!(
+        "<script id=\"{}\" type=\"application/json\">",
+        pinboard_static::CONFIG_SCRIPT_ID
+    );
+    let start = page.find(&open)? + open.len();
+    let (_, rest) = page.split_at(start);
+    let end = rest.find("</script>")?;
+    let (body, _) = rest.split_at(end);
+    Some(body)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_document_carries_the_configuration_ahead_of_the_bundle() {
+    // Given a configuration that is not the defaults.
+    let serve = Serve::with(Config {
+        zoom_step: 2.5,
+        zoom_duration: 400,
+        grid_angle: 55.0,
+        interact_modifier: Modifier::Ctrl,
+    });
+
+    // When GET /.
+    let (status, _, body) = serve.get("/").await;
+    let page = String::from_utf8_lossy(&body).into_owned();
+
+    // Then one JSON script holds the four values, and it comes before the bundle's script.
+    assert_eq!(status, StatusCode::OK);
+    let json = config_script(&page).expect("the configuration script");
+    let value: serde_json::Value = serde_json::from_str(json).expect("the script is JSON");
+    assert_eq!(value["zoomStep"], 2.5);
+    assert_eq!(value["zoomDuration"], 400);
+    assert_eq!(value["gridAngle"], 55.0);
+    assert_eq!(value["interactModifier"], "ctrl");
+    let script_at = page
+        .find(&format!("id=\"{}\"", pinboard_static::CONFIG_SCRIPT_ID))
+        .expect("the element");
+    let bundle_at = page.find("src=\"./bundle.js\"").expect("the bundle");
+    assert!(
+        script_at < bundle_at,
+        "the configuration must precede the bundle:\n{page}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_document_without_a_config_holds_the_defaults() {
+    // Given the slice on the default configuration, as a test with no file runs it.
+    let serve = Serve::new();
+
+    // When GET /.
+    let (_, _, body) = serve.get("/").await;
+    let page = String::from_utf8_lossy(&body).into_owned();
+
+    // Then the script's step is the old per-notch amount, and the rest are the defaults.
+    let value: serde_json::Value =
+        serde_json::from_str(config_script(&page).expect("the script")).expect("JSON");
+    assert_eq!(value["zoomStep"], (100_f64 * 0.0015).exp());
+    assert_eq!(value["zoomDuration"], 150);
+    assert_eq!(value["gridAngle"], 35.0);
+    assert_eq!(value["interactModifier"], "alt");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn index_html_by_name_carries_the_same_configuration() {
+    // Given a configuration, and GET /index.html — the catch-all's path to the document.
+    let serve = Serve::with(Config {
+        zoom_step: 3.0,
+        ..Config::default()
+    });
+    let (_, _, body) = serve.get("/index.html").await;
+    let page = String::from_utf8_lossy(&body).into_owned();
+
+    // When the script is read.
+    let value: serde_json::Value =
+        serde_json::from_str(config_script(&page).expect("the script")).expect("JSON");
+
+    // Then it is the configuration.
+    assert_eq!(value["zoomStep"], 3.0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_project_index_html_override_carries_the_configuration_too() {
+    // Given a project with its own index.html, which wins over the embedded one.
+    let serve = Serve::with(Config {
+        zoom_step: 3.0,
+        ..Config::default()
+    });
+    std::fs::write(
+        serve.path("index.html"),
+        b"<!doctype html><html><body><script type=\"module\" src=\"./x.js\"></script></body></html>",
+    )
+    .expect("write");
+
+    // GET /.
+    let (status, _, body) = serve.get("/").await;
+    let page = String::from_utf8_lossy(&body).into_owned();
+
+    // Then the override is served, with the configuration spliced ahead of its script.
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("src=\"./x.js\""),
+        "the override is served: {page}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(config_script(&page).expect("the script")).expect("JSON");
+    assert_eq!(value["zoomStep"], 3.0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_bundle_and_other_assets_carry_no_configuration() {
+    // Given a configuration and a project.
+    let serve = Serve::with(Config {
+        zoom_step: 3.0,
+        ..Config::default()
+    });
+
+    // When GET the bundle, a project file, and a missing path.
+    let (_, _, bundle) = serve.get("/bundle.js").await;
+    let (_, _, served_clip) = serve.get("/pins/clip.bin").await;
+    let (status, _, _) = serve.get("/nope.js").await;
+
+    // Then none of them is touched: the bundle has no script element, the clip is the
+    // exact bytes written, and the missing path is still 404.
+    let bundle = String::from_utf8_lossy(&bundle).into_owned();
+    assert!(
+        !bundle.contains(CONFIG_ID_IN_PAGE),
+        "the bundle was spliced"
+    );
+    assert_eq!(served_clip, clip());
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+const CONFIG_ID_IN_PAGE: &str = "id=\"pinboard-config\"";
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_range_on_the_document_is_answered_with_the_whole_page() {
+    // Given a configuration.
+    let serve = Serve::with(Config::default());
+
+    // When GET / with a Range.
+    let (status, headers, body) = serve.get_with("/", "bytes=0-9").await;
+
+    // Then the whole page answers, 200 with no Content-Range: a range into a spliced
+    // document would be a range into a body the client never saw.
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_RANGE).is_none());
+    assert!(body.len() > 10);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn head_of_the_document_carries_the_spliced_length_and_no_body() {
+    // Given a configuration.
+    let serve = Serve::with(Config::default());
+
+    // When HEAD /.
+    let (status, headers, body) = serve.head("/").await;
+
+    // Then the headers are a GET's, the length is the spliced page's, and there is no body.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, Vec::<u8>::new());
+    let len: usize = header(&headers, "content-length")
+        .parse()
+        .expect("a length");
+    let (_, _, get) = serve.get("/").await;
+    assert_eq!(len, get.len());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_document_content_type_is_still_html_with_the_charset() {
+    // Given a configuration.
+    let serve = Serve::with(Config::default());
+
+    // When GET /.
+    let (_, headers, _) = serve.get("/").await;
+
+    // Then the type is what it was before the splice.
+    assert!(header(&headers, "content-type").starts_with("text/html"));
+}
+
+#[rstest::rstest]
+fn the_splice_escapes_an_angle_bracket_so_no_value_can_close_the_tag() {
+    // Given a page with one script, and a JSON body carrying markup.
+    let page = b"<html><body><script src=\"./b.js\"></script></body></html>";
+
+    // When it is spliced.
+    let out = pinboard_static::splice_config(page, "{\"k\":\"</script><b>\"}");
+
+    // Then the result parses back to the same value, and nothing in the element can end it.
+    let out = String::from_utf8(out).expect("utf8");
+    let json = config_script(&out).expect("the script");
+    let value: serde_json::Value = serde_json::from_str(json).expect("JSON");
+    assert_eq!(value["k"], "</script><b>");
+    assert_eq!(out.matches("</script>").count(), 2, "{out}");
 }
 
 #[rstest::rstest]

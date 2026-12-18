@@ -11,12 +11,14 @@
 use std::sync::Arc;
 
 use axum::Router;
-use pinboard_host::{Project, SliceHost};
+use pinboard_host::{Config, Project, SliceHost};
 
-/// Assemble the whole server over `project`: every slice's routes on one router.
-pub fn compose(project: Project) -> Router {
-    let mut host = SliceHost::new(Arc::new(project));
-    // The static slice first: it owns `/` and the catch-all every unknown path falls to.
+/// Assemble the whole server over `project`, serving `config` to the page: every slice's
+/// routes on one router.
+pub fn compose(project: Project, config: Arc<Config>) -> Router {
+    let mut host = SliceHost::with_config(Arc::new(project), config);
+    // The static slice first: it owns `/` and the catch-all every unknown path falls to,
+    // and `/` is the one response that carries the configuration.
     pinboard_static::activate(&mut host);
     // The board slice: POST /save, the one writer of board.json.
     pinboard_board::activate(&mut host);

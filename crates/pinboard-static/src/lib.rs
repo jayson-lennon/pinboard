@@ -2,7 +2,8 @@
 //!
 //! The lookup order, with the embedded table standing where a build folder would:
 //!
-//! 1. `/` is the embedded `index.html`.
+//! 1. `/` is the embedded `index.html`, with the user's configuration as one inline JSON
+//!    `<script>` ahead of the bundle (see [`serve::splice_config`]).
 //! 2. `/ping` is a bodiless 204 �� before the fallthrough, so a project file named `ping`
 //!    can never shadow it.
 //! 3. `/board.json` with no board yet is a 204, so the browser console stays clean on a
@@ -25,15 +26,18 @@
 
 mod serve;
 
+pub use serve::{CONFIG_SCRIPT_ID, splice_config};
+
 use std::sync::Arc;
 
 use axum::routing::get;
-use pinboard_host::{Project, SliceHost};
+use pinboard_host::{Config, Project, SliceHost};
 
-/// The slice's handler state: the project, shared by reference.
+/// The slice's handler state: the project and the user's configuration, shared by reference.
 #[derive(Clone)]
 pub struct StaticState {
     project: Arc<Project>,
+    config: Arc<Config>,
 }
 
 /// Mount the static routes. The slice owns `/`, `/ping`, and the catch-all every path no
@@ -41,6 +45,7 @@ pub struct StaticState {
 pub fn activate(host: &mut SliceHost) {
     let state = StaticState {
         project: Arc::clone(host.project()),
+        config: Arc::clone(host.config()),
     };
     host.mount(
         axum::Router::new()

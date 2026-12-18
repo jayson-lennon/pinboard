@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sections, MOUSE_GESTURES } from './help.js';
+import { CONFIG, MOD_LABEL } from '../core/keys.js';
 
 const binding = (slice, keys, when = 'always', desc = `${slice} ${keys}`) => ({ slice, keys, when, desc });
 
@@ -66,11 +67,13 @@ test('a section entry carries the binding\'s keys and description untouched', ()
   assert.deepEqual(out[0].bindings[0], { keys: ['shift+/', 'escape'], desc: 'Show keyboard shortcuts', items: false });
 });
 
-test('the mouse gestures line names pan, zoom, interact, the Alt hold and Shift-click', () => {
+test('the mouse gestures line names pan, zoom, interact, the modifier hold and Shift-click', () => {
   // Given the footer text
   // When it is read
   // Then it mentions each gesture the README sentence documents
-  for (const word of ['pan', 'zoom', 'double-click', 'Alt', 'Shift-click']) assert.ok(MOUSE_GESTURES.includes(word), `footer lacks "${word}"`);
+  for (const word of ['pan', 'zoom', 'double-click', 'Shift-click']) assert.ok(MOUSE_GESTURES.includes(word), `footer lacks "${word}"`);
+  // And the interact hold is named by the configured modifier's label
+  assert.ok(MOUSE_GESTURES.includes(`hold ${MOD_LABEL[CONFIG.interactModifier]} =`), `footer lacks the ${MOD_LABEL[CONFIG.interactModifier]} hold`);
 });
 
 test('the mouse gestures line says how a follower takes leadership', () => {

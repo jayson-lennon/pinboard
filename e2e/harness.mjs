@@ -75,9 +75,9 @@ export function removeProject(dir) {
 // heartbeat reaches it); otherwise a free one. The project is passed as `-d` as well as being
 // the cwd: the two agree, and the flag is what `just e2e-clean` matches a stray server by.
 // Resolves { baseUrl, stop }.
-export async function startServer(dir, port = null) {
+export async function startServer(dir, port = null, env = {}) {
   port = port ?? await freePort();
-  const proc = spawn(BINARY, ['-d', dir, String(port)], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(BINARY, ['-d', dir, String(port)], { cwd: dir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });

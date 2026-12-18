@@ -4,6 +4,7 @@
 //
 // The grouping is pure (sections) and unit-tested; the DOM half (Help) is screen-only.
 import { prettyKey } from '../core/keymap.js';
+import { CONFIG, MOD_LABEL } from '../core/keys.js';
 
 // The order the popup shows the slice sections in, and what each binding's `slice` tag is called
 // on screen. A slice not listed here (a future slice) is appended after these, titled by name.
@@ -37,7 +38,7 @@ export function sections(bindings) {
 
 // Pure. The one line of mouse gestures that are not key bindings, shown under the key table so
 // the popup is the complete reference.
-export const MOUSE_GESTURES = 'Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · Shift-click an item = add it to or remove it from the selection · Shift+drag empty board = select every item the rectangle touches (added to the selection) · drag any selected item = move the whole selection · double-click an item = interact · hold Alt = show every item\'s command bar, and the item under the pointer is interacted while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation · click Leader | Follower on a page that is following = take leadership (the other pages then follow this one).';
+export const MOUSE_GESTURES = `Mouse: drag empty board or middle-drag = pan · wheel = zoom · Shift+wheel = scroll sideways · Shift-click an item = add it to or remove it from the selection · Shift-drag empty board = select every item the rectangle touches (added to the selection) · drag any selected item = move the whole selection · double-click an item = interact · hold ${MOD_LABEL[CONFIG.interactModifier]} = show every item's command bar, and the item under the pointer is interacted while held · hold Ctrl during a corner drag = free (non-proportional) resize · double-click a corner grip = reset to the imported size · double-click just outside a corner = reset rotation · click Leader | Follower on a page that is following = take leadership (the other pages then follow this one).`;
 
 // Build the popup's DOM from grouped sections. Everything is set through textContent: no
 // description ever reaches innerHTML. The backdrop is the returned element; the panel is its

@@ -8,6 +8,10 @@
     reason = "arranging a test fixture is the test's own claim"
 )]
 #![allow(clippy::panic, reason = "a failed arrangement is a failed test")]
+#![allow(
+    clippy::indexing_slicing,
+    reason = "a test reads the JSON keys it arranged for by name"
+)]
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -98,6 +102,17 @@ impl Running {
         (self, token)
     }
 
+    /// Every captured line, stdout and stderr alike, that contains `needle`.
+    fn lines_containing(&self, needle: &str) -> Vec<String> {
+        self.stdout
+            .lock()
+            .expect("stdout lock")
+            .iter()
+            .filter(|l| l.contains(needle))
+            .cloned()
+            .collect()
+    }
+
     /// The first stdout line starting with `prefix`.
     fn line_starting(&self, prefix: &str) -> Option<String> {
         self.stdout
@@ -123,19 +138,42 @@ fn launch(args: &[&str], cwd: &Path, port: u16) -> Running {
 /// As [`launch`], for a server started with `--bind <address>`: it waits until `/` answers
 /// on that address, and not before.
 fn launch_on(args: &[&str], cwd: &Path, address: &str, port: u16) -> Running {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pinboard"))
+    launch_with_env(args, cwd, address, port, &[])
+}
+
+/// As [`launch_on`], with the environment variables `env` set for the child, and its
+/// stderr captured beside its stdout: the configuration file's warnings go to stderr, so
+/// a test that asserts on them must keep the stream.
+fn launch_with_env(
+    args: &[&str],
+    cwd: &Path,
+    address: &str,
+    port: u16,
+    env: &[(&str, &str)],
+) -> Running {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pinboard"));
+    command
         .args(args)
         .current_dir(cwd)
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn pinboard");
+        .stderr(Stdio::piped());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command.spawn().expect("spawn pinboard");
     let stdout = child.stdout.take().expect("stdout");
+    let stderr = child.stderr.take().expect("stderr");
     let lines = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&lines);
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             sink.lock().expect("stdout lock").push(line);
+        }
+    });
+    let sink = Arc::clone(&lines);
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            sink.lock().expect("stderr lock").push(line);
         }
     });
     let host = match address.parse::<std::net::IpAddr>() {
@@ -368,6 +406,113 @@ fn an_empty_dir_serves_the_app() {
     assert_eq!(response.status(), StatusCode::OK);
     let board = reqwest::blocking::get(running.url("/board.json")).expect("GET board.json");
     assert_eq!(board.status(), StatusCode::NO_CONTENT);
+}
+
+/// The script element's body in `page`: the JSON the configuration is carried as.
+fn config_json(page: &str) -> serde_json::Value {
+    let open = "<script id=\"pinboard-config\" type=\"application/json\">";
+    let start = page.find(open).expect("the configuration script") + open.len();
+    let (_, rest) = page.split_at(start);
+    let end = rest.find("</script>").expect("the script closes");
+    let (body, _) = rest.split_at(end);
+    serde_json::from_str(body).expect("the script is JSON")
+}
+
+/// Launch the binary over `proj` with `XDG_CONFIG_HOME` at `config`, and GET `/`.
+fn document_under(config: &Path, proj: &Path, port: u16) -> (Running, serde_json::Value) {
+    let running = launch_with_env(
+        &[&port.to_string()],
+        proj,
+        "127.0.0.1",
+        port,
+        &[("XDG_CONFIG_HOME", config.to_str().expect("utf8"))],
+    );
+    let page = reqwest::blocking::get(running.url("/"))
+        .expect("GET /")
+        .text()
+        .expect("the page");
+    (running, config_json(&page))
+}
+
+#[rstest::rstest]
+fn without_a_config_file_the_document_carries_the_defaults() {
+    // Given a config directory with no pinboard file in it.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let config = tmp.path().join("config");
+    std::fs::create_dir_all(&config).expect("mkdir config");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts and / is read.
+    let (_running, json) = document_under(&config, &proj, port);
+
+    // Then the document carries the defaults, the step being the old per-notch amount.
+    assert_eq!(json["zoomStep"], (100_f64 * 0.0015).exp());
+    assert_eq!(json["zoomDuration"], 150);
+    assert_eq!(json["gridAngle"], 35);
+    assert_eq!(json["interactModifier"], "alt");
+}
+
+#[rstest::rstest]
+fn a_config_file_reaches_the_document() {
+    // Given a pinboard.toml naming all four keys.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let config = tmp.path().join("config");
+    let file = config.join("pinboard").join("pinboard.toml");
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+    std::fs::write(
+        &file,
+        "zoomStep = 2.0\nzoomDuration = 400\ngridAngle = 55\ninteractModifier = \"ctrl\"\n",
+    )
+    .expect("write config");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts and / is read.
+    let (running, json) = document_under(&config, &proj, port);
+
+    // Then the document carries each of the file's values, and nothing was warned.
+    assert_eq!(json["zoomStep"], 2.0);
+    assert_eq!(json["zoomDuration"], 400);
+    assert_eq!(json["gridAngle"], 55);
+    assert_eq!(json["interactModifier"], "ctrl");
+    assert!(
+        running.lines_containing("WARN").is_empty(),
+        "a clean file warns nothing: {:?}",
+        running.lines_containing("WARN")
+    );
+}
+
+#[rstest::rstest]
+fn a_bad_config_key_is_warned_once_and_serves_its_default() {
+    // Given a pinboard.toml with one good key and one bad.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let config = tmp.path().join("config");
+    let file = config.join("pinboard").join("pinboard.toml");
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&file, "zoomStep = 3.0\nzoomDuration = \"x\"\n").expect("write config");
+    let proj = empty_project(&tmp);
+    let port = free_port();
+
+    // When the binary starts and / is read.
+    let (running, json) = document_under(&config, &proj, port);
+
+    // Then the good key applies, the bad one is its default, and one warning names the
+    // file and the key.
+    assert_eq!(json["zoomStep"], 3.0);
+    assert_eq!(json["zoomDuration"], 150);
+    let warnings = running.lines_containing("WARN");
+    let warnings: Vec<&String> = warnings
+        .iter()
+        .filter(|l| l.contains("pinboard.toml"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("zoomDuration"), "{}", warnings[0]);
+    assert!(
+        warnings[0].contains(&file.display().to_string()),
+        "{}",
+        warnings[0]
+    );
 }
 
 #[rstest::rstest]

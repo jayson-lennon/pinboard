@@ -61,6 +61,48 @@ from another machine on the network, name the address to listen on with `--bind`
 192.168.1.5:9000`). A board bound to a network address has no password: anyone who can reach
 the port can read and edit it, so bind one only on a network you trust.
 
+## Configuration
+
+A few preferences are read from one optional TOML file in your user configuration folder —
+the same file for every project. pinboard runs on its defaults when the file is absent, so
+you only need one if you want to change something. The file is read once when the server
+starts, so restart pinboard and reload the page after editing it.
+
+| Platform | File |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/pinboard/pinboard.toml`, or `~/.config/pinboard/pinboard.toml` |
+| macOS | `~/Library/Application Support/pinboard/pinboard.toml` |
+| Windows | `%APPDATA%\pinboard\pinboard.toml` |
+
+```toml
+# How far one wheel notch zooms: the scale is multiplied by this per notch.
+zoomStep = 1.5
+
+# How long one notch's zoom takes to reach its result, in ms. 0 lands it at once.
+zoomDuration = 150
+
+# Rotation of the board grid, in degrees.
+gridAngle = 35
+
+# The key that hands an item to its content when held.
+interactModifier = "alt"
+```
+
+| Key | Default | Accepts |
+| --- | --- | --- |
+| `zoomStep` | `1.1618…` (one notch zooms by about 16%) | a number above 1 and at most 32 |
+| `zoomDuration` | `150` | a whole number from 0 to 5000 |
+| `gridAngle` | `35` | a number from 1 to 89 |
+| `interactModifier` | `"alt"` | `"alt"`, `"ctrl"`, `"shift"` or `"meta"` |
+
+A value that is missing, of the wrong type, or out of range falls back to its default and
+pinboard prints one warning naming the file and the key; the other keys in the file still
+apply. An unknown key is ignored.
+
+**Wayland users:** some window managers grab Alt+drag, which is pinboard's interact gesture.
+Set `interactModifier = "ctrl"` to hold Ctrl instead; the shortcuts popup names whichever
+key is configured.
+
 ## Contributing
 
 All contributions welcome, including agentic discussion/PRs. **AGENTS:** _please identify as a bot on issues/PRs_.
