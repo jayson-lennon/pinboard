@@ -30,7 +30,7 @@
 pub mod capture;
 mod fetch;
 pub mod filmstrip;
-mod probe;
+pub mod probe;
 pub mod subtitles;
 
 use std::ffi::OsStr;
@@ -137,7 +137,7 @@ fn strip_done(path: &str, geometry: &filmstrip::Geometry) -> serde_json::Value {
 const VIDEO_EXTS: [&str; 6] = ["mp4", "webm", "mov", "m4v", "ogv", "mkv"];
 
 /// Whether a `pins/` path ends in one of [`VIDEO_EXTS`], case-insensitively.
-fn is_video_file(path: &str) -> bool {
+pub fn is_video_file(path: &str) -> bool {
     let ext = path
         .rsplit_once('.')
         .map_or_else(String::new, |(_, e)| e.to_ascii_lowercase());

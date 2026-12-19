@@ -396,6 +396,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (items) Two new lines arriving together in a rolling file scroll in as one unit. BECAUSE: one motion for every change means no special case to test or explain.
 - (items) A rolling caption's scroll is a swap under reduced motion. BECAUSE: a user who asked for no motion must not get it from captions.
 - (server) A video's subtitle sidecar is `<video>.srt` beside it in `pins/`. BECAUSE: extraction and a file added by hand must be the same thing, under one name.
+- (server) `import-clips` verifies each clip's quote against its transcript before any board is written. BECAUSE: a clip whose quote is not where the list says is a wrong clip, and must never reach the board.
+- (server) `import-clips` writes a board only when every clip passed verification. BECAUSE: a rejected clip is a compile error, so a partial board is a wrong show.
+- (server) `import-clips` links media into `pins/` as symlinks, never copies. BECAUSE: the pool is the only copy of the data, so a pin is a path to it.
+- (server) `import-clips` refuses a regular file where a pin goes. BECAUSE: a real file may be the only copy, and other tabs may reference it.
+- (server) `import-clips` resolves each clip's source against the working directory. BECAUSE: pinboard has no repo root, so the list's paths are the user's own.
 - (server) A video's first embedded subtitle track is extracted to its sidecar when none exists. BECAUSE: the user chose no button, so extraction runs unasked the first time the video is asked about.
 - (server) A video's subtitles are looked up by pins path, never by job id. BECAUSE: a reload, a de-duplicated drop, and a sidecar added by hand must all be found the same way.
 - (import) A dropped subtitle file is a sidecar, never an item. BECAUSE: the video is the only thing shown, so its captions must not appear on the board as a file.

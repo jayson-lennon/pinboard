@@ -4,6 +4,7 @@
 
 - No longer leak test artifacts in /tmp
 - Video and audio clips now retain their positions when switching tabs.
+- New `pinboard import-clips` subcommand builds a verified board from a clip list.
 
 ## 2026-12-18 v0.12.0
 
