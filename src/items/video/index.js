@@ -297,6 +297,25 @@ export function mount(item, ctx = {}) {
   let stopArmed = false;
   let stopFrom = 0;
   let stopTimer = null;
+  // Whether this view has issued its opening seek. Until it has, the element's events are
+  // a fresh element's — a durationchange at position 0 lands BEFORE the metadata's seek and
+  // would write 0 over the very position this view is about to restore — so nothing is
+  // written to the page's memory before the open.
+  let opened = false;
+  // The playhead's position in the page's memory, written live on the element's own clock
+  // (see playrange.js). A reading from an element with no duration is refused inside, and
+  // `opened` holds back the events of a fresh or reloaded element, so nothing writes 0 over
+  // the position this view is about to restore.
+  function rememberNow() { if (opened) rememberPlayhead(item.id, item.src, video.currentTime, video.duration); }
+  // Open where the page remembers this player: at every `loadedmetadata`, so an element
+  // that lost its resource and reloaded at 0 is put back. What is remembered is the user's
+  // own last position — the live tracker wrote their scrub there — so re-seeking to it is
+  // always where they want the clip, never a fight with them.
+  function reopen() {
+    const where = openPosition(item.id, item.src, item.ranges);
+    // A position of 0 is nudged to a millisecond: the element's own resting position.
+    seekTo(where > 0 ? where : 0.001);
+  }
   // True from a seek being issued until its `seeked` event has been HANDLED. The element's own
   // `seeking` property flips false before `seeked` dispatches, so a poll in that gap would
   // read the landed position against a `stopFrom` that still names the pre-seek one. The flag
@@ -976,13 +995,23 @@ export function mount(item, ctx = {}) {
     // else its first range's start — a clip with a marked frame opens on it. With preload="metadata"
     // a paused video at 0 shows black, and the seek decodes the frame either way, so an
     // unmarked video still shows its poster-like frame after a reload. A seek is not a model
-    // change: no history entry, no emit, no save.
-    const open = openPosition(item.id, item.src, item.ranges);
-    // A position of 0 is nudged to a millisecond: the element's own resting position.
-    if (video.currentTime !== open) { try { video.currentTime = open > 0 ? open : 0.001; } catch { /* ignore */ } }
+    // change: no history entry, no emit, no save. Issued at every `loadedmetadata` (see
+    // reopen): an element that lost its resource and reloaded at 0 is put back where the
+    // presenter left the clip.
+    opened = true;
+    reopen();
+    rememberNow();
   });
-  video.addEventListener('durationchange', () => { drawStrip(); applyMarks(); });
-  video.addEventListener('timeupdate', () => { drawStrip(); applyCue(); });
+  // Every later load step and every seek is where the clock's advance is written to the
+  // page's memory, so the latest position is always the one remembered.
+  video.addEventListener('durationchange', () => { drawStrip(); applyMarks(); rememberNow(); });
+  video.addEventListener('canplay', () => rememberNow());
+  video.addEventListener('timeupdate', () => { drawStrip(); applyCue(); rememberNow(); });
+  video.addEventListener('seeking', () => { seekInFlight = true; });
+  // The element lost its resource: between here and the next metadata it reports a duration
+  // with position 0, which is not where anything was. Nothing is recorded until the next
+  // metadata has opened it again.
+  video.addEventListener('emptied', () => { opened = false; });
   video.addEventListener('progress', drawStrip);
   video.addEventListener('seeked', () => {
     // A scrub's seek completed: the decoder is free, so the queue takes the freshest target
@@ -991,6 +1020,7 @@ export function mount(item, ctx = {}) {
     if (scrub.target != null) scrub.settled();
     drawStrip();
     applyCue();
+    rememberNow();
     seekInFlight = false;
     // A seek that lands while PLAYING is a play from where it lands: the watch is re-armed
     // for the landed position, so a jump or a scrub back before the end mark stops there,
@@ -998,10 +1028,9 @@ export function mount(item, ctx = {}) {
     // play() arms from its own position.)
     if (!video.paused) armStop(video.currentTime);
   });
-  video.addEventListener('seeking', () => { seekInFlight = true; });
   video.addEventListener('play', () => tb.sync());
-  video.addEventListener('pause', () => { stopArmed = false; tb.sync(); });
-  video.addEventListener('ended', () => { stopArmed = false; tb.sync(); });
+  video.addEventListener('pause', () => { stopArmed = false; tb.sync(); rememberNow(); });
+  video.addEventListener('ended', () => { stopArmed = false; tb.sync(); rememberNow(); });
   video.addEventListener('error', () => { video.classList.add('failed'); });
 
   const view = {
@@ -1043,9 +1072,9 @@ export function mount(item, ctx = {}) {
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
       disposed = true;
-      // Where the playhead was, for the view that replaces this one (a tab switch back).
-      // Remembered before the element is emptied, which is when its position is lost.
-      if (Number.isFinite(video.duration) && video.duration > 0) rememberPlayhead(item.id, item.src, video.currentTime);
+      // Where the playhead is, for the view that replaces this one (a tab switch back): the
+      // last of the live writes, made before the element is emptied and its position lost.
+      rememberNow();
       if (stopTimer) cancelAnimationFrame(stopTimer);
       scrub.release();
       // An owed wheel write is dropped, not flushed: the view is going away, and a write

@@ -197,6 +197,26 @@ export async function mount(item, ctx = {}) {
   // nothing between the two, so a landed position is never judged against a pre-seek
   // `stopFrom`. As on video.
   let seekInFlight = false;
+  // Whether this view has issued its opening seek. Until it has, the element's events are
+  // a fresh element's — a durationchange at position 0 lands BEFORE the metadata's seek and
+  // would write 0 over the very position this view is about to restore — so nothing is
+  // written to the page's memory before the open.
+  let opened = false;
+  // The playhead's position in the page's memory, written live on the element's own clock
+  // (see playrange.js). A reading from an element with no duration is refused inside, and
+  // `opened` holds back the events of a fresh or reloaded element, so nothing writes 0 over
+  // the position this view is about to restore.
+  function rememberNow() { if (opened) rememberPlayhead(item.id, item.src, audio.currentTime, audio.duration); }
+  // Open where the page remembers this player: at every `loadedmetadata`, so an element
+  // that lost its resource and reloaded at 0 is put back. What is remembered is the user's
+  // own last position — the live tracker wrote their scrub there — so re-seeking to it is
+  // always where they want the clip, never a fight with them.
+  function reopen() {
+    const where = openPosition(item.id, item.src, item.ranges);
+    // Straight to the element: the open must land before wavesurfer exists, and the plugin
+    // is handed this very element, so the two can never disagree about where it is.
+    try { audio.currentTime = where > 0 ? where : 0.001; } catch { /* not ready */ }
+  }
   let colors = themeColors();
 
   // ---------- the toolbar (built once; the board places it while the item is interacted) ----------
@@ -516,27 +536,39 @@ export async function mount(item, ctx = {}) {
     bar.addEventListener('pointercancel', up);
   });
 
-  audio.addEventListener('timeupdate', drawBar);
+  audio.addEventListener('timeupdate', () => { drawBar(); rememberNow(); });
   audio.addEventListener('play', () => { if (mode === 'idle') mode = 'playing'; tb.sync(); });
-  audio.addEventListener('pause', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
-  audio.addEventListener('ended', () => { mode = 'idle'; stopArmed = false; tb.sync(); });
+  audio.addEventListener('pause', () => { mode = 'idle'; stopArmed = false; tb.sync(); rememberNow(); });
+  audio.addEventListener('ended', () => { mode = 'idle'; stopArmed = false; tb.sync(); rememberNow(); });
   // Where this player opens: where the page last left its playhead (a tab switch back),
   // else its first range's start — a clip with a marked frame opens on it. A seek is not a model
-  // change: no history entry, no emit, no save.
+  // change: no history entry, no emit, no save. Issued at every `loadedmetadata` (see
+  // reopen): an element that lost its resource and reloaded at 0 is put back where the
+  // presenter left the clip.
   audio.addEventListener('loadedmetadata', () => {
     drawBar();
-    const open = openPosition(item.id, item.src, item.ranges);
-    if (audio.currentTime !== open) { try { audio.currentTime = open; } catch { /* ignore */ } }
+    opened = true;
+    reopen();
+    rememberNow();
+  });
+  // Every later load step and every seek is where the clock's advance is written to the
+  // page's memory, so the latest position is always the one remembered.
+  audio.addEventListener('durationchange', () => rememberNow());
+  audio.addEventListener('canplay', () => rememberNow());
+  audio.addEventListener('seeked', () => {
+    rememberNow();
+    seekInFlight = false;
+    if (!audio.paused) armStop(audio.currentTime);
   });
   // A seek that lands while PLAYING is a play from where it lands: the watch is re-armed for
   // the landed position, so a jump or a scrub back before the end mark stops there, and one
   // to at or past the mark plays on. (A seek while paused arms nothing: the next play() arms
   // from its own position.)
   audio.addEventListener('seeking', () => { seekInFlight = true; });
-  audio.addEventListener('seeked', () => {
-    seekInFlight = false;
-    if (!audio.paused) armStop(audio.currentTime);
-  });
+  // The element lost its resource: between here and the next metadata it reports a duration
+  // with position 0, which is not where anything was. Nothing is recorded until the next
+  // metadata has opened it again.
+  audio.addEventListener('emptied', () => { opened = false; });
 
   // ---------- wavesurfer ----------
   try {
@@ -572,6 +604,9 @@ export async function mount(item, ctx = {}) {
       applyMarks();
       applyInteract();
       drawBar();
+      // The library has taken the element over by now: its load may well have moved the
+      // playhead, and whatever position it left is the one remembered.
+      rememberNow();
     });
     ws.on('error', fail);
     ws.on('timeupdate', checkEnd);
@@ -636,9 +671,9 @@ export async function mount(item, ctx = {}) {
     refresh() { applyMarks(); applyVolume(); },
     toolbar() { tb.sync(); return tb.el; },
     destroy() {
-      // Where the playhead was, for the view that replaces this one (a tab switch back).
-      // Remembered before the element is emptied, which is when its position is lost.
-      if (Number.isFinite(audio.duration) && audio.duration > 0) rememberPlayhead(item.id, item.src, audio.currentTime);
+      // Where the playhead is, for the view that replaces this one (a tab switch back): the
+      // last of the live writes, made before the element is emptied and its position lost.
+      rememberNow();
       if (stopTimer) cancelAnimationFrame(stopTimer);
       // An owed wheel write is dropped, not flushed: the view is going away, and a write
       // from a destroyed view would emit into a board that has moved on.

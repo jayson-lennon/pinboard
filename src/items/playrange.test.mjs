@@ -2,7 +2,7 @@
 // cage, so a play from at or past the mark is never stopped while a play from before it is.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reachedEnd, STOP_WINDOW, rememberPlayhead, openPosition } from './playrange.js';
+import { reachedEnd, STOP_WINDOW, rememberPlayhead, recallPlayhead, openPosition, usablePosition } from './playrange.js';
 
 const END = 4;
 
@@ -150,4 +150,47 @@ test('a position remembered at exactly zero is restored, not read as absent', ()
   const t = openPosition('p7', 'pins/a.mp4', [{ start: 2, end: null }]);
   // Then it re-opens at 0
   assert.equal(t, 0);
+});
+
+// ---------- a reading worth remembering ----------
+
+test('a reading from an element with no duration is refused and leaves the entry alone', () => {
+  // Given a remembered position of 3.5
+  rememberPlayhead('u1', 'pins/a.mp4', 3.5);
+  // When a fresh element that has not loaded its media reports position 0 with no duration
+  rememberPlayhead('u1', 'pins/a.mp4', 0, NaN);
+  // Then the remembered position is still 3.5
+  assert.equal(recallPlayhead('u1', 'pins/a.mp4'), 3.5);
+});
+
+test('a reading that is not a finite non-negative number is refused', () => {
+  // Given nothing remembered
+  rememberPlayhead('u2', null);
+  // When NaN, a negative and an undefined position are each offered with a real duration
+  rememberPlayhead('u2', 'pins/a.mp4', NaN, 6);
+  rememberPlayhead('u2', 'pins/a.mp4', -1, 6);
+  rememberPlayhead('u2', 'pins/a.mp4', undefined, 6);
+  // Then nothing is remembered
+  assert.equal(recallPlayhead('u2', 'pins/a.mp4'), null);
+});
+
+test('a reading of exactly zero from an element with a duration IS remembered', () => {
+  // Given nothing remembered
+  rememberPlayhead('u3', null);
+  // When a loaded element parked at the very start reports 0
+  rememberPlayhead('u3', 'pins/a.mp4', 0, 6);
+  // Then 0 is the remembered position — a parked clip at the top is a position, not an absence
+  assert.equal(recallPlayhead('u3', 'pins/a.mp4'), 0);
+});
+
+test('usablePosition is the one rule: a finite non-negative position from a known duration', () => {
+  // Given the pairs of a position and a duration
+  // When each is asked
+  // Then only a loaded element with a real position answers true
+  assert.equal(usablePosition(1, 6), true);
+  assert.equal(usablePosition(0, 6), true);
+  assert.equal(usablePosition(1, NaN), false);
+  assert.equal(usablePosition(1, 0), false);
+  assert.equal(usablePosition(NaN, 6), false);
+  assert.equal(usablePosition(-0.5, 6), false);
 });
