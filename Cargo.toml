@@ -8,6 +8,7 @@ members = [
     "crates/pinboard-themes",
     "crates/pinboard-board",
     "crates/pinboard-import",
+    "crates/pinboard-clips",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ pinboard-static = { path = "crates/pinboard-static" }
 pinboard-themes = { path = "crates/pinboard-themes" }
 pinboard-board = { path = "crates/pinboard-board" }
 pinboard-import = { path = "crates/pinboard-import" }
+pinboard-clips = { path = "crates/pinboard-clips" }
 
 axum = { version = "0.8", features = ["macros", "ws"] }
 tokio = { version = "1", features = ["full"] }

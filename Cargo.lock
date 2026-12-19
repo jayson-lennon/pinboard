@@ -951,6 +951,7 @@ dependencies = [
  "marked-path",
  "pinboard-assets",
  "pinboard-board",
+ "pinboard-clips",
  "pinboard-host",
  "pinboard-import",
  "pinboard-static",
@@ -993,6 +994,22 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tower",
+ "tracing",
+]
+
+[[package]]
+name = "pinboard-clips"
+version = "0.12.0"
+dependencies = [
+ "marked-path",
+ "pinboard-import",
+ "regex",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
  "tracing",
 ]
 

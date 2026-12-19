@@ -12,6 +12,10 @@
 //! [`parse_bind`] after clap rather than by a clap value parser, so that every refusal is an
 //! [`ArgError`] in the project's own words and with the project's own exit code, and so that
 //! nothing about it can disturb the three port behaviours above.
+//!
+//! One subcommand exists, `import-clips`, and it is recognised by its first word: a command
+//! line that does not begin with it is parsed exactly as before, flag for flag. A serve flag
+//! beside the subcommand is clap's own conflict error, exit 2.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
@@ -30,6 +34,10 @@ use clap_verbosity_flag::{InfoLevel, Verbosity};
     // test) read `default: 8765` and `-p PORT`. --version is ours for symmetry.
     disable_help_flag = true,
     disable_version_flag = true,
+    // A subcommand and a serve flag never mix: the first word decides which parser the
+    // rest of the line belongs to, so `pinboard import-clips … --port 3` is a usage error
+    // and not a clip list served on port 3.
+    args_conflicts_with_subcommands = true,
 )]
 pub struct Cli {
     /// Show the help and exit.
@@ -71,6 +79,36 @@ pub struct Cli {
     /// stay at warn. -q quiets them too; -qq is silent. RUST_LOG overrides all of it.
     #[command(flatten)]
     pub verbosity: Verbosity<InfoLevel>,
+
+    /// `import-clips`: build a board from a reaction clip list. Absent when serving.
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+/// The subcommands. One, today; an enum so clap recognises the word and refuses anything
+/// else rather than treating it as a bare port.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum Command {
+    /// Build a pinboard project from a reaction clip list: verify every clip against its
+    /// transcript, and lay the clips out as a board.
+    #[command(name = "import-clips")]
+    ImportClips {
+        /// The clip list (JSON).
+        #[arg(value_name = "CLIPS_JSON")]
+        clips: PathBuf,
+
+        /// The project folder to write: board.json and pins/.
+        #[arg(short = 'd', long = "dir", value_name = "DIR")]
+        dir: PathBuf,
+
+        /// Verify every clip and print the report; write nothing.
+        #[arg(long)]
+        check: bool,
+
+        /// The window the tab cameras frame, as WxH.
+        #[arg(long = "viewport", value_name = "WxH", allow_hyphen_values = true)]
+        viewport: Option<String>,
+    },
 }
 
 /// The resolved command line.
@@ -86,6 +124,21 @@ pub struct Args {
     pub help: Option<String>,
     /// `-v`/`-q`, for the tracing filter.
     pub verbosity: Verbosity<InfoLevel>,
+    /// `import-clips` and what it was given, when the command line named it.
+    pub command: Option<ImportClips>,
+}
+
+/// `import-clips` as resolved: the clip list, the folder, the flags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportClips {
+    /// The clip list (JSON).
+    pub clips: PathBuf,
+    /// The project folder to write into.
+    pub dir: PathBuf,
+    /// Verify and report only; write nothing.
+    pub check: bool,
+    /// The window the tab cameras frame, `(width, height)` in screen pixels.
+    pub viewport: (u32, u32),
 }
 
 /// Why the command line was refused. `Display` is what the user sees on stderr.
@@ -117,6 +170,10 @@ pub enum ArgError {
     /// `--bind` carried a port and the command line named one elsewhere as well.
     #[error("give the port once: a port on --bind leaves no room for --port or a bare number")]
     PortGivenWithBind,
+    /// `import-clips --viewport` with a value that is not `WxH`. The message says what was
+    /// given and what a viewport is, since "not a viewport" alone leaves nothing to type.
+    #[error("--viewport {0}: expected WxH, two numbers around an x (1920x1080)")]
+    BadViewport(String),
 }
 
 /// The address to listen on: the one `--bind` named, or loopback when nothing did.
@@ -258,12 +315,18 @@ pub fn help_text() -> String {
          \x20                       an address alone keeps the port above.\n\
          \x20                       default: 127.0.0.1, this machine only\n\
          \n\
-         A bare number is also accepted as the port:  pinboard 9000\n"
+         A bare number is also accepted as the port:  pinboard 9000\n\
+         \n\
+         subcommands:\n\
+         \x20 import-clips           build a board from a reaction clip list (pinboard import-clips --help)\n"
     )
 }
 
 /// The default port.
 pub const DEFAULT_PORT: u16 = 8765;
+
+/// The default viewport `import-clips` frames a tab's camera for.
+pub const DEFAULT_VIEWPORT: (u32, u32) = (1920, 1080);
 
 /// Parse the argument words (without the program name).
 ///
@@ -272,6 +335,21 @@ pub const DEFAULT_PORT: u16 = 8765;
 /// Clap's usage errors (exit 2), then the two of the port rule: a port given twice, a port
 /// out of range. The error's `Display` is the sentence printed to the user.
 pub fn parse(words: &[String]) -> Result<Args, ArgError> {
+    // `import-clips --help` is read before clap: the subcommand's clip list is required, and
+    // clap would refuse the missing list before it ever saw the help. The flat command has
+    // no such clash, so its `--help` stays clap's to find.
+    if words.first().is_some_and(|w| w == "import-clips")
+        && words.iter().skip(1).any(|w| w == "--help" || w == "-h")
+    {
+        return Ok(Args {
+            bind: Bind::Loopback,
+            port: DEFAULT_PORT,
+            dir: None,
+            help: Some(import_clips_help()),
+            verbosity: Verbosity::default(),
+            command: None,
+        });
+    }
     let cli =
         Cli::try_parse_from(std::iter::once("pinboard".to_owned()).chain(words.iter().cloned()))
             .map_err(|error| {
@@ -300,6 +378,7 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
             dir: None,
             help: Some(help_text()),
             verbosity: cli.verbosity,
+            command: None,
         });
     }
     if cli.version {
@@ -309,7 +388,14 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
             dir: None,
             help: Some(format!("pinboard {}\n", env!("CARGO_PKG_VERSION"))),
             verbosity: cli.verbosity,
+            command: None,
         });
+    }
+
+    // The subcommand, when the first word named one: resolved here and returned before any
+    // serve flag is read, since none of them can legally be on the line with it.
+    if let Some(command) = cli.command {
+        return subcommand(command, cli.verbosity);
     }
 
     // `--bind` first, and on its own: whatever it says is refused before a port is read, so
@@ -356,7 +442,74 @@ pub fn parse(words: &[String]) -> Result<Args, ArgError> {
         dir: cli.dir,
         help: None,
         verbosity: cli.verbosity,
+        command: None,
     })
+}
+
+/// The subcommand branch of [`parse`]: what clap read after the subcommand's word,
+/// resolved, with every serve field at its default since none of them is on the line.
+///
+/// # Errors
+///
+/// A `--viewport` that is not `WxH`.
+fn subcommand(command: Command, verbosity: Verbosity<InfoLevel>) -> Result<Args, ArgError> {
+    let Command::ImportClips {
+        clips,
+        dir,
+        check,
+        viewport,
+    } = command;
+    let viewport = match viewport.as_deref() {
+        None => DEFAULT_VIEWPORT,
+        Some(raw) => parse_viewport(raw)?,
+    };
+    Ok(Args {
+        bind: Bind::Loopback,
+        port: DEFAULT_PORT,
+        dir: None,
+        help: None,
+        verbosity,
+        command: Some(ImportClips {
+            clips,
+            dir,
+            check,
+            viewport,
+        }),
+    })
+}
+
+/// Read one `--viewport` value: two whole numbers around an `x`, each at least 1.
+///
+/// # Errors
+///
+/// Anything that is not `WxH` with positive numbers, as [`ArgError::BadViewport`] naming
+/// the value.
+fn parse_viewport(value: &str) -> Result<(u32, u32), ArgError> {
+    let bad = || ArgError::BadViewport(value.to_owned());
+    let (w, h) = value.split_once(['x', 'X']).ok_or_else(bad)?;
+    let size = |s: &str| s.parse::<u32>().ok().filter(|n| *n > 0);
+    match (size(w), size(h)) {
+        (Some(w), Some(h)) => Ok((w, h)),
+        _ => Err(bad()),
+    }
+}
+
+/// The `import-clips` help text: its flags, one per line, in the order a user reads them.
+pub fn import_clips_help() -> String {
+    "usage: pinboard import-clips CLIPS_JSON --dir DIR [--check] [--viewport WxH]\n\
+         \n\
+         Build a pinboard project from a reaction clip list. Every clip is verified against\n\
+         its transcript; one rejected clip means no board is written.\n\
+         \n\
+         positional arguments:\n\
+         \x20 CLIPS_JSON            the clip list (JSON)\n\
+         \n\
+         options:\n\
+         \x20 -d DIR, --dir DIR    the project folder to write: board.json and pins/\n\
+         \x20 --check               verify every clip and print the report; write nothing\n\
+         \x20 --viewport WxH        the window the tab cameras frame (default: 1920x1080)\n\
+         \x20 -h, --help            show this help message and exit\n"
+        .to_owned()
 }
 
 /// A port word as any integer. The range check is the caller's, at the end, because it runs
@@ -378,7 +531,9 @@ mod tests {
     use clap_verbosity_flag::Verbosity;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    use super::{ArgError, Args, BIND_DOC, Bind, DEFAULT_PORT, parse};
+    use super::{
+        ArgError, Args, BIND_DOC, Bind, DEFAULT_PORT, DEFAULT_VIEWPORT, ImportClips, parse,
+    };
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(str::to_owned).collect()
@@ -403,6 +558,7 @@ mod tests {
                 dir: None,
                 help: None,
                 verbosity: Verbosity::default(),
+                command: None,
             }
         );
     }
@@ -645,6 +801,135 @@ mod tests {
         for needle in ["--bind ADDR", "192.168.1.5", "default: 127.0.0.1"] {
             assert!(help.contains(needle), "help is missing {needle:?}:\n{help}");
         }
+    }
+
+    #[rstest::rstest]
+    fn the_serve_command_has_no_subcommand() {
+        // Given a command line with no subcommand.
+        // When parsing.
+        let args = parse_str("--port 9000").expect("parses");
+
+        // Then none was read.
+        assert_eq!(args.command, None);
+    }
+
+    #[rstest::rstest]
+    #[case::long("--dir /tmp/show")]
+    #[case::short("-d /tmp/show")]
+    fn import_clips_reads_its_positional_and_folder(#[case] flag: &str) {
+        // Given import-clips with a clip list and a folder, in either spelling.
+        // When parsing.
+        let args = parse_str(&format!("import-clips list.json {flag}")).expect("parses");
+
+        // Then both are read, with no check and the default viewport.
+        assert_eq!(
+            args.command,
+            Some(ImportClips {
+                clips: std::path::PathBuf::from("list.json"),
+                dir: std::path::PathBuf::from("/tmp/show"),
+                check: false,
+                viewport: DEFAULT_VIEWPORT,
+            })
+        );
+    }
+
+    #[rstest::rstest]
+    fn import_clips_reads_check_and_viewport() {
+        // Given import-clips with --check and a viewport.
+        // When parsing.
+        let args = parse_str("import-clips list.json --dir out --check --viewport 1280x720")
+            .expect("parses");
+
+        // Then both flags are read.
+        let command = args.command.expect("a subcommand");
+        assert!(command.check);
+        assert_eq!(command.viewport, (1280, 720));
+    }
+
+    #[rstest::rstest]
+    #[case::no_x("1920")]
+    #[case::one_side("x1080")]
+    #[case::zero("0x1080")]
+    #[case::letters("wxh")]
+    #[case::negative("-1x1080")]
+    #[case::float("1920.5x1080")]
+    fn a_viewport_that_is_not_wxh_is_refused(#[case] value: &str) {
+        // Given --viewport with a value that is not WxH.
+        // When parsing.
+        let error = parse_str(&format!(
+            "import-clips list.json --dir out --viewport {value}"
+        ))
+        .expect_err("refused");
+
+        // Then the refusal names the value and says what a viewport is.
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("--viewport {value}")),
+            "message: {message}"
+        );
+        assert!(message.contains("1920x1080"), "message: {message}");
+    }
+
+    #[rstest::rstest]
+    #[case::upper_x("1280X720", (1280, 720))]
+    #[case::explicit_default("1920x1080", DEFAULT_VIEWPORT)]
+    fn a_viewport_in_either_x_is_read(#[case] value: &str, #[case] want: (u32, u32)) {
+        // Given --viewport in either spelling of the x.
+        // When parsing.
+        let args = parse_str(&format!(
+            "import-clips list.json --dir out --viewport {value}"
+        ))
+        .expect("parses");
+
+        // Then it is that size.
+        assert_eq!(args.command.expect("a subcommand").viewport, want);
+    }
+
+    #[rstest::rstest]
+    fn import_clips_help_names_its_flags() {
+        // Given import-clips --help.
+        // When parsing.
+        let args = parse_str("import-clips --help").expect("parses");
+
+        // Then the help text names each flag and the default viewport.
+        let help = args.help.expect("help text");
+        for needle in [
+            "--dir DIR",
+            "--check",
+            "--viewport WxH",
+            "1920x1080",
+            "CLIPS_JSON",
+        ] {
+            assert!(help.contains(needle), "help is missing {needle:?}:\n{help}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::port("import-clips list.json --dir out --port 3")]
+    #[case::bare("import-clips list.json --dir out 3")]
+    #[case::serve_dir("import-clips list.json 3 --dir out")]
+    #[case::bind("import-clips list.json --dir out --bind 127.0.0.1")]
+    fn a_serve_flag_beside_the_subcommand_is_a_usage_error(#[case] line: &str) {
+        // Given import-clips beside a serve flag.
+        // When parsing.
+        let error = parse_str(line).expect_err("refused");
+
+        // Then clap refuses it, exit 2, rather than serving.
+        assert!(matches!(error, ArgError::Clap(_)), "{error}");
+    }
+
+    #[rstest::rstest]
+    fn the_flat_help_names_the_subcommand() {
+        // Given --help.
+        // When parsing.
+        let args = parse_str("--help").expect("parses");
+
+        // Then the help names the subcommand.
+        let help = args.help.expect("help text");
+        assert!(
+            help.contains("import-clips"),
+            "help is missing the subcommand:\n{help}"
+        );
     }
 
     #[rstest::rstest]
