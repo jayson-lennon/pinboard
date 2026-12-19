@@ -1,0 +1,23 @@
+[package]
+name = "pinboard-clips"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The import-clips command: verify a reaction clip list against its transcripts and lay it out as a pinboard project."
+
+[dependencies]
+marked-path = { workspace = true }
+pinboard-import = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+
+[lints]
+workspace = true

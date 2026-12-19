@@ -1,6 +1,7 @@
 //! The pinboard server binary's library half: the command line as a pure function, and the
 //! composition root. In a lib target so the integration tests under `tests/` can reach
-//! them; `main.rs` is a thin shell over this.
+//! them; `main.rs` is a thin shell over this. The one subcommand, `import-clips`, is
+//! dispatched from [`run`] into the `pinboard-clips` crate and never reaches the server.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -41,6 +42,19 @@ pub fn run(words: &[String]) -> ExitCode {
     if let Some(help) = &parsed.help {
         print!("{help}");
         return ExitCode::SUCCESS;
+    }
+
+    // `import-clips` builds a board and exits; it never opens a project or a listener.
+    // Its own logging, since the server's is installed after the project is opened.
+    if let Some(command) = &parsed.command {
+        init_logging(parsed.verbosity);
+        let ask = pinboard_clips::ImportClips {
+            clips: command.clips.clone(),
+            dir: command.dir.clone(),
+            check: command.check,
+            viewport: command.viewport,
+        };
+        return pinboard_clips::run(&ask);
     }
 
     let project = match open_project(parsed.dir.as_deref()) {
